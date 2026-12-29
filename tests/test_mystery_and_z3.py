@@ -282,6 +282,40 @@ def test_a_journey_that_is_too_fast_names_its_rule(road):
     assert _sums(road, "k:road").inconclusive_reason == "stale_or_missing_formal_spec"
 
 
+@pytest.mark.parametrize(
+    ("layer", "edge", "honoured"),
+    [
+        ("contract", {}, False),
+        ("contract", {"provenance": "author_stated"}, True),
+        ("contract", {"provenance": "author_stated", "canon_status": "tentative"}, False),
+        ("diegetic", {}, True),
+        ("diegetic", {"canon_status": "tentative"}, False),
+    ],
+)
+def test_the_solver_honours_the_exemptions_f1_does(road, layer, edge, honoured):
+    law = Constraint(id="k:road", name="k:road", statement="Rule k:road.", layer=layer)
+    slots = {"side_a": "p:london", "side_b": "p:paris", "min_time": 5}
+
+    def confirm():
+        snap = road.snapshot()
+        spec = build_confirmed_formal_spec(snap.nodes["k:road"], snap, "arith.travel_time_bound", slots)
+        _commit(road, SetFormalSpecOp(target_id="k:road", formal_spec=spec))
+
+    # Finn is late enough to give the rule something to check once Mara is excused.
+    _commit(road, _node(law), _node(Event(
+        id="e:slow", summary="Finn arrives", t_story=9, location_id="p:cafe", actors=("c:finn",))))
+    confirm()
+    wings = EdgeAssertion(id="^wings", src="c:mara", rel="bound_by", dst="k:road", props={"exempt": True}, **edge)
+    _commit(road, AssertEdgeOp(edge=wings))
+    if not honoured:
+        # An exemption that excuses nobody leaves what the author confirmed standing.
+        assert _sums(road, "k:road").status == "UNSAT"
+        return
+    assert _sums(road, "k:road").inconclusive_reason == "stale_or_missing_formal_spec"
+    confirm()
+    assert _sums(road, "k:road").status == "PASS"
+
+
 @pytest.mark.parametrize("mode,status", [("flashback", "UNSAT"), ("dream", "PASS"), ("frame", "PASS")])
 def test_dreaming_of_a_place_is_not_travelling_there(road, mode, status):
     arrive = road.snapshot().nodes["e:arrive"]

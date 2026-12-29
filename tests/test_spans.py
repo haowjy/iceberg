@@ -413,6 +413,26 @@ def test_agency_checks_tagged_and_tentative_events():
     assert not res["ok"] and res["locks"][0]["checks"][0]["status"] == "no_span"
 
 
+def test_a_committed_tagged_event_is_locked_end_to_end(tmp_path):
+    law = Constraint(id="k:mira", name="n", statement="s", layer="contract", forbids_tags=("speak_for:c:mira",))
+    with LoroKBStore(tmp_path / "main.loro") as store:
+
+        def agency(text=PROSE):
+            res = service.verify_agency(store, texts={"ch1.md": text})
+            (row,) = res["locks"]
+            return res["ok"], [c["status"] for c in row["checks"]], row["live_hashes"]
+
+        _commit(store, Char(id="c:mira", name="Mira"), law)
+        event = Event(id="e:1", summary="s", tags=("speak_for:c:mira",), spans=(SPAN,))
+        _commit(store, event, ctx=CommitContext())
+        assert store.snapshot().nodes["e:1"].canon_status == "committed"
+        ok, statuses, hashes = agency()
+        assert not ok and statuses == ["unconfirmed"]
+        _commit(store, law.model_copy(update={"locked_hashes": hashes}))
+        assert agency()[:2] == (True, ["confirmed"])
+        assert agency(PROSE.replace("not", "nod"))[:2] == (False, ["changed"])
+
+
 def test_superseding_an_event_keeps_its_speech_in_the_gate():
     store = MemoryKBStore()
     _commit(

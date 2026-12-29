@@ -120,7 +120,7 @@ def _travel_time_bound(
 ) -> list[z3.BoolRef]:
     """Anyone who takes part in an event at each end needs the travel time between the two."""
     side_a, side_b = (_places_within(snapshot, slots[s]) for s in ("side_a", "side_b"))
-    exempt = set(exempt_ids(c.id, snapshot))
+    exempt = set(exempt_ids(c, snapshot))
 
     def travelers(e: Event) -> set[str]:
         if e.staging_mode in ("dream", "frame"):

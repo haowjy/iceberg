@@ -13,7 +13,7 @@ from itertools import combinations
 from math import comb
 from typing import Any
 
-from ..schema import Constraint, Event, Snapshot, Thread
+from ..schema import Constraint, EdgeAssertion, Event, Snapshot, Thread
 from .schema import (
     BOOL_VALUES,
     CHANNEL_PRECEDENCE,
@@ -391,7 +391,7 @@ def _locked_door(c: Constraint, slots: Mapping[str, Any], snapshot: Snapshot, ho
         f'violated({cid},T) :- step(T), locked_obligation({cid},T), holds({door},"open",T).',
     ]
     rules += [
-        f"authorized_unlock({cid},T) :- {moved}, X == {quote(who)}." for who in exempt_ids(c.id, snapshot)
+        f"authorized_unlock({cid},T) :- {moved}, X == {quote(who)}." for who in exempt_ids(c, snapshot)
     ]
     return Obligation(
         constraint_id=c.id,
@@ -401,12 +401,22 @@ def _locked_door(c: Constraint, slots: Mapping[str, Any], snapshot: Snapshot, ho
     )
 
 
-def exempt_ids(constraint_id: str, snapshot: Snapshot) -> list[str]:
-    return sorted(
-        e.src
+def exemptions(c: Constraint, snapshot: Snapshot) -> list[EdgeAssertion]:
+    """The edges that excuse someone from `c`, by the same test as F1 in `iceberg-core`: committed,
+    and stated by the author when `c` is a contract."""
+    return [
+        e
         for e in snapshot.edges.values()
-        if e.rel == "bound_by" and e.dst == constraint_id and e.props.get("exempt") is True
-    )
+        if e.rel == "bound_by"
+        and e.dst == c.id
+        and e.props.get("exempt") is True
+        and e.canon_status == "committed"
+        and (c.layer != "contract" or e.provenance == "author_stated")
+    ]
+
+
+def exempt_ids(c: Constraint, snapshot: Snapshot) -> list[str]:
+    return sorted({e.src for e in exemptions(c, snapshot)})
 
 
 def closure_threads(slots: Mapping[str, Any], snapshot: Snapshot) -> list[Thread]:

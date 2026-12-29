@@ -665,7 +665,8 @@ def test_f1_forbidden_tags():
     assert _diagnostics(gun, local, bound) == breach
     assert _diagnostics(gun, local, exempt) == set()
     assert _diagnostics(gun, project) == breach
-    assert _diagnostics(gun, project, exempt) == set()
+    assert _diagnostics(gun, project, exempt) == breach
+    assert _diagnostics(gun, project, exempt.model_copy(update={"provenance": "author_stated"})) == set()
     assert _diagnostics(gun.model_copy(update={"canon_status": "hypothetical"}), project) == set()
     assert _diagnostics(Fact(id="f:1", text="x", tags=("gun",), truth_mode="unknowable_by_design"), project) == set()
 

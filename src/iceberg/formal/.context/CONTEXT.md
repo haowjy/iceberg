@@ -36,6 +36,9 @@ with its own family; the answer's caveat names the rules it left out.
   near 0 and fit in the horizon (at most 20).
 - **Staleness and a rule's places:** the hash covers the place, its passages and door states. Who
   is standing there is left out, or every move would stale the rule.
+- **Exemptions match F1.** `asp_compiler.exemptions` honours what the Rust rule honours: committed,
+  and `author_stated` on a contract. Only honoured ones enter the staleness hash, so an agent's
+  exemption can neither excuse anyone nor stale the author's rule.
 - **clingo is a child process** because it cannot be interrupted while grounding. The memory limit
   is `RLIMIT_DATA`, which is slightly stricter than resident memory. Z3 honors its own time and
   memory limits, so it runs in-process.

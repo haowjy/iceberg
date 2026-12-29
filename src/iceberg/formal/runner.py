@@ -188,8 +188,7 @@ def _dependency_hashes(
 ) -> dict[str, str]:
     """Hash all the rule rests on. `formal_spec` is left out, or confirming a rule would stale it."""
     exempt = sorted(
-        ([e.src, e.props, e.model_dump(mode="json", include=_VALIDITY)] for e in snapshot.edges.values()
-         if e.rel == "bound_by" and e.dst == constraint.id and e.props.get("exempt") is True),
+        ([e.src, e.props, e.model_dump(mode="json", include=_VALIDITY)] for e in asp.exemptions(constraint, snapshot)),
         key=_sha,
     )
     own = constraint.model_dump(mode="json", include=set(_CONSTRAINT_FIELDS))
@@ -353,7 +352,7 @@ def _rule_inputs(constraint: Constraint, snapshot: Snapshot) -> set[str]:
     if spec.template_id == "story.chekhov_closure" and "thread" not in spec.slot_bindings:
         for th in asp.closure_threads({}, snapshot):
             out |= _slot_nodes(spec.template_id, {"thread": th.id}, snapshot)
-    return out | set(asp.exempt_ids(constraint.id, snapshot))
+    return out | set(asp.exempt_ids(constraint, snapshot))
 
 
 def _constraints(run: _Run) -> list[Constraint]:
@@ -789,7 +788,7 @@ def _verify_manifest_obligations(
                 f'violated({cid},T) :- step(T), locked_obligation({cid},T), holds({door},"open",T).',
                 *(
                     f"authorized_unlock({cid},T) :- {moved}, X == {asp.quote(who)}."
-                    for who in asp.exempt_ids(c.id, run.projected)
+                    for who in asp.exempt_ids(c, run.projected)
                 ),
             }
             ok = required <= lines

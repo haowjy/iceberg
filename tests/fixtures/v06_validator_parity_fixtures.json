@@ -2531,6 +2531,318 @@
         ]
       ],
       "notes": "violates.waiver_ref: F1 waived, cost still owed, F4 when the reader was not shown it first."
+    },
+    {
+      "name": "v06_exempt_contract_tag_authored",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "k:1": "{\"forbids_tags\": [\"gun\"], \"id\": \"k:1\", \"kind\": \"Constraint\", \"layer\": \"contract\", \"name\": \"Constraint\", \"statement\": \"No\"}",
+          "x:1": "{\"id\": \"x:1\", \"kind\": \"Event\", \"summary\": \"Event\", \"tags\": [\"gun\"]}"
+        },
+        "edges": {
+          "^e0": "{\"dst\": \"k:1\", \"id\": \"^e0\", \"props\": {\"exempt\": true}, \"provenance\": \"author_stated\", \"rel\": \"bound_by\", \"src\": \"x:1\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "bound_by(exempt=true) excuses a contract breach only when the author stated the edge."
+    },
+    {
+      "name": "v06_exempt_contract_tag_model",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "k:1": "{\"forbids_tags\": [\"gun\"], \"id\": \"k:1\", \"kind\": \"Constraint\", \"layer\": \"contract\", \"name\": \"Constraint\", \"statement\": \"No\"}",
+          "x:1": "{\"id\": \"x:1\", \"kind\": \"Event\", \"summary\": \"Event\", \"tags\": [\"gun\"]}"
+        },
+        "edges": {
+          "^e0": "{\"dst\": \"k:1\", \"id\": \"^e0\", \"props\": {\"exempt\": true}, \"rel\": \"bound_by\", \"src\": \"x:1\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "F1_HARD_CONSTRAINT_BREACH",
+          "error",
+          "x:1"
+        ]
+      ],
+      "notes": "bound_by(exempt=true) excuses a contract breach only when the author stated the edge."
+    },
+    {
+      "name": "v06_exempt_contract_tag_text",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "k:1": "{\"forbids_tags\": [\"gun\"], \"id\": \"k:1\", \"kind\": \"Constraint\", \"layer\": \"contract\", \"name\": \"Constraint\", \"statement\": \"No\"}",
+          "x:1": "{\"id\": \"x:1\", \"kind\": \"Event\", \"summary\": \"Event\", \"tags\": [\"gun\"]}"
+        },
+        "edges": {
+          "^e0": "{\"dst\": \"k:1\", \"id\": \"^e0\", \"props\": {\"exempt\": true}, \"provenance\": \"text_explicit\", \"rel\": \"bound_by\", \"src\": \"x:1\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "F1_HARD_CONSTRAINT_BREACH",
+          "error",
+          "x:1"
+        ]
+      ],
+      "notes": "bound_by(exempt=true) excuses a contract breach only when the author stated the edge."
+    },
+    {
+      "name": "v06_exempt_contract_tag_authored_beside_model",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "k:1": "{\"forbids_tags\": [\"gun\"], \"id\": \"k:1\", \"kind\": \"Constraint\", \"layer\": \"contract\", \"name\": \"Constraint\", \"statement\": \"No\"}",
+          "x:1": "{\"id\": \"x:1\", \"kind\": \"Event\", \"summary\": \"Event\", \"tags\": [\"gun\"]}"
+        },
+        "edges": {
+          "^e0": "{\"dst\": \"k:1\", \"id\": \"^e0\", \"props\": {\"exempt\": true}, \"provenance\": \"author_stated\", \"rel\": \"bound_by\", \"src\": \"x:1\"}",
+          "^e1": "{\"dst\": \"k:1\", \"id\": \"^e1\", \"props\": {\"exempt\": true}, \"rel\": \"bound_by\", \"src\": \"x:1\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "bound_by(exempt=true) excuses a contract breach only when the author stated the edge."
+    },
+    {
+      "name": "v06_exempt_contract_tag_authored_tentative",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "k:1": "{\"forbids_tags\": [\"gun\"], \"id\": \"k:1\", \"kind\": \"Constraint\", \"layer\": \"contract\", \"name\": \"Constraint\", \"statement\": \"No\"}",
+          "x:1": "{\"id\": \"x:1\", \"kind\": \"Event\", \"summary\": \"Event\", \"tags\": [\"gun\"]}"
+        },
+        "edges": {
+          "^e0": "{\"canon_status\": \"tentative\", \"dst\": \"k:1\", \"id\": \"^e0\", \"props\": {\"exempt\": true}, \"provenance\": \"author_stated\", \"rel\": \"bound_by\", \"src\": \"x:1\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "F1_HARD_CONSTRAINT_BREACH",
+          "error",
+          "x:1"
+        ]
+      ],
+      "notes": "bound_by(exempt=true) excuses a contract breach only when the author stated the edge."
+    },
+    {
+      "name": "v06_exempt_contract_violates_authored",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "k:1": "{\"forbids_tags\": [], \"id\": \"k:1\", \"kind\": \"Constraint\", \"layer\": \"contract\", \"name\": \"Constraint\", \"statement\": \"No\"}",
+          "x:1": "{\"id\": \"x:1\", \"kind\": \"Event\", \"summary\": \"Event\", \"tags\": []}"
+        },
+        "edges": {
+          "^v": "{\"dst\": \"k:1\", \"id\": \"^v\", \"provenance\": \"author_stated\", \"rel\": \"violates\", \"src\": \"x:1\"}",
+          "^e0": "{\"dst\": \"k:1\", \"id\": \"^e0\", \"props\": {\"exempt\": true}, \"provenance\": \"author_stated\", \"rel\": \"bound_by\", \"src\": \"x:1\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "bound_by(exempt=true) excuses a contract breach only when the author stated the edge."
+    },
+    {
+      "name": "v06_exempt_contract_violates_model",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "k:1": "{\"forbids_tags\": [], \"id\": \"k:1\", \"kind\": \"Constraint\", \"layer\": \"contract\", \"name\": \"Constraint\", \"statement\": \"No\"}",
+          "x:1": "{\"id\": \"x:1\", \"kind\": \"Event\", \"summary\": \"Event\", \"tags\": []}"
+        },
+        "edges": {
+          "^v": "{\"dst\": \"k:1\", \"id\": \"^v\", \"provenance\": \"author_stated\", \"rel\": \"violates\", \"src\": \"x:1\"}",
+          "^e0": "{\"dst\": \"k:1\", \"id\": \"^e0\", \"props\": {\"exempt\": true}, \"rel\": \"bound_by\", \"src\": \"x:1\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "F1_HARD_CONSTRAINT_BREACH",
+          "error",
+          "x:1"
+        ]
+      ],
+      "notes": "bound_by(exempt=true) excuses a contract breach only when the author stated the edge."
+    },
+    {
+      "name": "v06_exempt_contract_violates_text",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "k:1": "{\"forbids_tags\": [], \"id\": \"k:1\", \"kind\": \"Constraint\", \"layer\": \"contract\", \"name\": \"Constraint\", \"statement\": \"No\"}",
+          "x:1": "{\"id\": \"x:1\", \"kind\": \"Event\", \"summary\": \"Event\", \"tags\": []}"
+        },
+        "edges": {
+          "^v": "{\"dst\": \"k:1\", \"id\": \"^v\", \"provenance\": \"author_stated\", \"rel\": \"violates\", \"src\": \"x:1\"}",
+          "^e0": "{\"dst\": \"k:1\", \"id\": \"^e0\", \"props\": {\"exempt\": true}, \"provenance\": \"text_explicit\", \"rel\": \"bound_by\", \"src\": \"x:1\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "F1_HARD_CONSTRAINT_BREACH",
+          "error",
+          "x:1"
+        ]
+      ],
+      "notes": "bound_by(exempt=true) excuses a contract breach only when the author stated the edge."
+    },
+    {
+      "name": "v06_exempt_contract_violates_authored_beside_model",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "k:1": "{\"forbids_tags\": [], \"id\": \"k:1\", \"kind\": \"Constraint\", \"layer\": \"contract\", \"name\": \"Constraint\", \"statement\": \"No\"}",
+          "x:1": "{\"id\": \"x:1\", \"kind\": \"Event\", \"summary\": \"Event\", \"tags\": []}"
+        },
+        "edges": {
+          "^v": "{\"dst\": \"k:1\", \"id\": \"^v\", \"provenance\": \"author_stated\", \"rel\": \"violates\", \"src\": \"x:1\"}",
+          "^e0": "{\"dst\": \"k:1\", \"id\": \"^e0\", \"props\": {\"exempt\": true}, \"provenance\": \"author_stated\", \"rel\": \"bound_by\", \"src\": \"x:1\"}",
+          "^e1": "{\"dst\": \"k:1\", \"id\": \"^e1\", \"props\": {\"exempt\": true}, \"rel\": \"bound_by\", \"src\": \"x:1\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "bound_by(exempt=true) excuses a contract breach only when the author stated the edge."
+    },
+    {
+      "name": "v06_exempt_contract_violates_authored_tentative",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "k:1": "{\"forbids_tags\": [], \"id\": \"k:1\", \"kind\": \"Constraint\", \"layer\": \"contract\", \"name\": \"Constraint\", \"statement\": \"No\"}",
+          "x:1": "{\"id\": \"x:1\", \"kind\": \"Event\", \"summary\": \"Event\", \"tags\": []}"
+        },
+        "edges": {
+          "^v": "{\"dst\": \"k:1\", \"id\": \"^v\", \"provenance\": \"author_stated\", \"rel\": \"violates\", \"src\": \"x:1\"}",
+          "^e0": "{\"canon_status\": \"tentative\", \"dst\": \"k:1\", \"id\": \"^e0\", \"props\": {\"exempt\": true}, \"provenance\": \"author_stated\", \"rel\": \"bound_by\", \"src\": \"x:1\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "F1_HARD_CONSTRAINT_BREACH",
+          "error",
+          "x:1"
+        ]
+      ],
+      "notes": "bound_by(exempt=true) excuses a contract breach only when the author stated the edge."
+    },
+    {
+      "name": "v06_exempt_diegetic_tag_model",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "k:1": "{\"forbids_tags\": [\"gun\"], \"id\": \"k:1\", \"kind\": \"Constraint\", \"layer\": \"diegetic\", \"name\": \"Constraint\", \"statement\": \"No\"}",
+          "x:1": "{\"id\": \"x:1\", \"kind\": \"Event\", \"summary\": \"Event\", \"tags\": [\"gun\"]}"
+        },
+        "edges": {
+          "^b": "{\"dst\": \"k:1\", \"id\": \"^b\", \"rel\": \"bound_by\", \"src\": \"x:1\"}",
+          "^e0": "{\"dst\": \"k:1\", \"id\": \"^e0\", \"props\": {\"exempt\": true}, \"rel\": \"bound_by\", \"src\": \"x:1\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "Outside a contract anyone may record an exemption."
+    },
+    {
+      "name": "v06_speak_for_contract",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "k:1": "{\"forbids_tags\": [\"speak_for:c:a\"], \"id\": \"k:1\", \"kind\": \"Constraint\", \"layer\": \"contract\", \"name\": \"Constraint\", \"statement\": \"No\"}",
+          "x:1": "{\"id\": \"x:1\", \"kind\": \"Event\", \"summary\": \"Event\", \"tags\": [\"speak_for:c:a\"]}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "speak_for: entries are left to verify-agency."
+    },
+    {
+      "name": "v06_speak_for_diegetic_bound",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "k:1": "{\"forbids_tags\": [\"speak_for:c:a\"], \"id\": \"k:1\", \"kind\": \"Constraint\", \"layer\": \"diegetic\", \"name\": \"Constraint\", \"statement\": \"No\"}",
+          "x:1": "{\"id\": \"x:1\", \"kind\": \"Event\", \"summary\": \"Event\", \"tags\": [\"speak_for:c:a\"]}"
+        },
+        "edges": {
+          "^b": "{\"dst\": \"k:1\", \"id\": \"^b\", \"rel\": \"bound_by\", \"src\": \"x:1\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "speak_for: entries are left to verify-agency."
+    },
+    {
+      "name": "v06_speak_for_beside_forbidden_tag",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "k:1": "{\"forbids_tags\": [\"speak_for:c:a\", \"gun\"], \"id\": \"k:1\", \"kind\": \"Constraint\", \"layer\": \"contract\", \"name\": \"Constraint\", \"statement\": \"No\"}",
+          "x:1": "{\"id\": \"x:1\", \"kind\": \"Event\", \"summary\": \"Event\", \"tags\": [\"speak_for:c:a\", \"gun\"]}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "F1_HARD_CONSTRAINT_BREACH",
+          "error",
+          "x:1"
+        ]
+      ],
+      "notes": "speak_for: entries are left to verify-agency."
     }
   ],
   "transactions": [

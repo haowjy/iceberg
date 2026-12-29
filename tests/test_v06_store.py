@@ -147,6 +147,35 @@ def _lock(**kw):
                          "forbids_tags": ("speak_for:c:a",), **kw})
 
 
+def test_an_agent_cannot_excuse_itself_from_a_contract(store) -> None:
+    law = {"name": "n", "statement": "s", "provenance": "author_stated"}
+    _put(
+        store,
+        Event(id="e:1", summary="s"),
+        Constraint(id="k:tag", layer="contract", forbids_tags=("gun",), **law),
+        Constraint(id="k:rule", layer="contract", **law),
+    )
+
+    def exempt(rule, **kw):
+        edge = EdgeAssertion(id=f"^x_{rule[2:]}", src="e:1", rel="bound_by", dst=rule, props={"exempt": True}, **kw)
+        return AssertEdgeOp(edge=edge)
+
+    tagged = UpsertNodeOp(node=Event(id="e:1", summary="s", tags=("gun",)))
+    breaks = AssertEdgeOp(edge=EdgeAssertion(id="^v", src="e:1", rel="violates", dst="k:rule"))
+    for rule, act, code in (("k:tag", tagged, "forbidden-tag"), ("k:rule", breaks, "contract-breach")):
+        plain = _commit(store, act, ctx=AGENT)
+        assert _codes(plain) == {code}
+        assert "exempts" not in plain.validation.new_errors[0].advice
+        excused = _commit(store, exempt(rule), act, ctx=AGENT)
+        assert _codes(excused) == {code}
+        assert f"^x_{rule[2:]} exempts e:1 from {rule} only once the author" in excused.validation.new_errors[0].advice
+        assert "provenance-above-ceiling" in _codes(
+            _commit(store, exempt(rule, provenance="author_stated"), act, ctx=AGENT)
+        )
+        assert _commit(store, exempt(rule, provenance="author_stated")).ok
+        assert _commit(store, act, ctx=AGENT).ok
+
+
 def test_locked_hashes_are_the_authors_alone(store) -> None:
     assert _codes(_commit(store, UpsertNodeOp(node=_lock(locked_hashes=LOCK)), ctx=AGENT)) == {"author-only-field-changed"}
     _put(store, _lock(locked_hashes=LOCK))

@@ -847,11 +847,16 @@ pub(super) fn validate(
 
 type Frame<'a> = Option<&'a str>;
 
+/// `forbids_tags` entries with this prefix lock a character's speech. `verify-agency` checks them
+/// against `locked_hashes`, which it can do only if the tagged event may be committed.
+const SPEAK_FOR: &str = "speak_for:";
+
 /// What a later rule needs to know about the committed graph as a whole.
 #[derive(Default)]
 struct Canon<'a> {
     bound: HashSet<(&'a str, &'a str)>,
-    exempt: HashSet<(&'a str, &'a str)>,
+    /// The `bound_by` edge that exempts each pair, and whether the author stated it.
+    exempt: HashMap<(&'a str, &'a str), (bool, &'a str)>,
     tagged: HashMap<&'a str, Vec<&'a str>>,
     /// The first page on which the reader is openly told of each record.
     shown: HashMap<&'a str, i64>,
@@ -861,6 +866,23 @@ struct Canon<'a> {
 }
 
 impl<'a> Canon<'a> {
+    /// Whether `src` is excused from `rule`. Only the author can excuse anything from a contract.
+    fn exempts(&self, src: &str, rule: &str, contract: bool) -> bool {
+        self.exempt
+            .get(&(src, rule))
+            .is_some_and(|&(authored, _)| authored || !contract)
+    }
+
+    /// Advice for a contract breach, naming the exemption that failed to excuse it if there is one.
+    fn contract_advice(&self, src: &str, rule: &str, advice: String) -> String {
+        match self.exempt.get(&(src, rule)) {
+            Some((false, id)) => format!(
+                "{advice}; {id} exempts {src} from {rule} only once the author restates it as author_stated"
+            ),
+            _ => advice,
+        }
+    }
+
     fn new(canon: &[&'a Record]) -> Self {
         use Body::*;
         let mut c = Self::default();
@@ -870,7 +892,9 @@ impl<'a> Canon<'a> {
                     let pair = (e.src.as_str(), e.dst.as_str());
                     match e.rel {
                         Rel::BoundBy if e.flag("exempt") => {
-                            c.exempt.insert(pair);
+                            let new = (r.provenance == Provenance::AuthorStated, r.id.as_str());
+                            let kept = c.exempt.entry(pair).or_insert(new);
+                            *kept = (*kept).max(new);
                         }
                         Rel::BoundBy => {
                             c.bound.insert(pair);
@@ -994,14 +1018,15 @@ fn fiction(
                 layer,
                 ..
             } => {
+                let contract = *layer == Layer::Contract;
                 for &carrier in forbids_tags
                     .iter()
+                    .filter(|tag| !tag.starts_with(SPEAK_FOR))
                     .filter_map(|tag| index.tagged.get(tag.as_str()))
                     .flatten()
                 {
-                    let pair = (carrier, id);
-                    if !index.exempt.contains(&pair)
-                        && (*layer == Layer::Contract || index.bound.contains(&pair))
+                    if !index.exempts(carrier, id, contract)
+                        && (contract || index.bound.contains(&(carrier, id)))
                     {
                         report.emit(
                             FORBIDDEN_TAG,
@@ -1009,8 +1034,12 @@ fn fiction(
                             "tags",
                             &[id],
                             "Node carries a forbidden tag",
-                            format!(
-                                "Remove from {carrier} the tags that forbids_tags on {id} lists"
+                            index.contract_advice(
+                                carrier,
+                                id,
+                                format!(
+                                    "Remove from {carrier} the tags that forbids_tags on {id} lists"
+                                ),
                             ),
                         );
                     }
@@ -1047,7 +1076,7 @@ fn fiction(
                     continue;
                 };
                 let time = r.span();
-                if e.rel == Violates && !index.exempt.contains(&(a, b)) {
+                if e.rel == Violates {
                     breach(live, &index, r, e, src, dst, report);
                 }
                 if e.rel == Controls && e.flag("exclusive") && overlaps(time, time) {
@@ -1129,6 +1158,9 @@ fn breach(
         Layer::Norm => return,
     };
     let (rule, id) = (dst.id.as_str(), edge.id.as_str());
+    if index.exempts(&src.id, rule, contract) {
+        return;
+    }
     let waiver = e
         .waiver()
         .and_then(|w| live.get(w))
@@ -1146,7 +1178,11 @@ fn breach(
             return f1(
                 CONTRACT_BREACH,
                 "Hard contract violation: remove violation or document an exemption",
-                format!("Remove {id}, or have the author set props.waiver_ref on it to an author_stated exception to {rule}"),
+                index.contract_advice(
+                    &src.id,
+                    rule,
+                    format!("Remove {id}, or have the author set props.waiver_ref on it to an author_stated exception to {rule}"),
+                ),
             );
         }
         Some(w) if contract && !authored => {
