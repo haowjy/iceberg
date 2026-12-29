@@ -58,13 +58,24 @@ fn trust(ctx: &CommitContext, r: &Record, old: &Record, report: &mut Report) {
         );
     }
     if old.provenance == Provenance::FromMemory && r.provenance < Provenance::TextExplicit {
+        let advice = if ctx.max_provenance < Provenance::TextExplicit {
+            format!(
+                "Leave {} as tentative, or have the text or the author ground {}",
+                old.id, r.id
+            )
+        } else {
+            format!(
+                "Set provenance on {} to text_explicit with a span that quotes the text, or to author_stated",
+                r.id
+            )
+        };
         report.emit(
             MEMORY_UNGROUNDED,
             &r.id,
             "provenance",
             &[&old.id],
             "Replacing from_memory requires author_stated or text_explicit",
-            format!("Set provenance on {} to text_explicit with a span that quotes the text, or to author_stated", r.id),
+            advice,
         );
     }
 }
@@ -267,16 +278,25 @@ fn envelope(
             let Some(r) = records.get(id) else { continue };
             let prior = old.and_then(|raw| Record::parse(map, id, raw).ok());
             if r.provenance > ctx.max_provenance {
+                let advice = if prior.as_ref().is_some_and(|p| {
+                    (p.provenance > ctx.max_provenance && !ctx.allow_trust_override)
+                        || (p.provenance == Provenance::FromMemory
+                            && ctx.max_provenance < Provenance::TextExplicit)
+                }) {
+                    format!("Leave {id} as it is, or have the author make this change to it")
+                } else {
+                    format!(
+                        "Set provenance on {id} to {} or lower",
+                        ctx.max_provenance.name()
+                    )
+                };
                 report.emit(
                     PROVENANCE_CEILING,
                     id,
                     "provenance",
                     &[],
                     "Incoming provenance exceeds caller ceiling",
-                    format!(
-                        "Set provenance on {id} to {} or lower",
-                        ctx.max_provenance.name()
-                    ),
+                    advice,
                 );
             }
             if r.provenance == Provenance::FromMemory && r.canon_status == Status::Committed {

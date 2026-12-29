@@ -477,8 +477,9 @@ def _migrate(
             report = _replay(branches, store, validate_result)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(report.to_json() + "\n", encoding="utf-8")
-        if (Path(tmp) / "branches").exists():
-            (Path(tmp) / "branches").rename(branch_dir)
+        staged_branches = _branch_directory(staged)
+        if staged_branches.exists():
+            staged_branches.rename(branch_dir)
         staged.rename(out)
     return report
 

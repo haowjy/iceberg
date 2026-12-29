@@ -343,12 +343,17 @@ def _stage(op: WriteOp, maps: Maps, ctx: CommitContext, index: int) -> Record | 
     if target.provenance == "from_memory" and provenance not in GROUNDED_PROVENANCE:
         provenance = "from_memory"
     if provenance == "from_memory" and op.canon_status == "committed":
+        advice = (
+            f"Set provenance on the set_canon_status op for {target.id} to text_explicit or author_stated"
+            if ctx.max_provenance in GROUNDED_PROVENANCE
+            else f"Leave {target.id} as tentative until the text or the author confirms it"
+        )
         return _failure(
             "E1_TRUST_VIOLATION",
             "memory-committed",
             target.id,
             "Committing memory requires grounded provenance",
-            f"Set provenance on the set_canon_status op for {target.id} to text_explicit or author_stated",
+            advice,
             index,
             "provenance",
         )

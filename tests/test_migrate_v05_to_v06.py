@@ -9,6 +9,7 @@ from pathlib import Path
 import loro
 import pytest
 
+from iceberg.errors import IcebergServiceError
 from iceberg.formal.runner import is_formal_spec_stale
 from iceberg.migrate_v05_to_v06 import migrate_v05_to_v06
 from iceberg.ops import UpsertNodeOp, WriteOpBatch
@@ -135,6 +136,7 @@ def test_ambient_override_and_v05_open_hint(tmp_path):
     result = _cli("migrate", "--from-v05", old, out, "--default-commitment", "ambient", "--json")
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
+    assert report["ok"] is True
     assert report["validation"]["main"]["abi_version"] == 4
     assert any(d["severity"] == "error" for d in report["validation"]["legacy-waiver"]["diagnostics"])
     with LoroKBStore(out) as store:
@@ -156,8 +158,17 @@ def test_failure_leaves_destination_empty(tmp_path):
     output = tmp_path / "output"
     output.mkdir()
     out = output / "main.loro"
-    with pytest.raises(FileNotFoundError, match="nested.loro"):
+    with pytest.raises(IcebergServiceError, match="nested.loro") as exc_info:
         migrate_v05_to_v06(source / "main.loro", out)
+    assert exc_info.value.advice and "nested.loro" in exc_info.value.advice
+    assert list(output.iterdir()) == []
+
+    cli_fail = _cli("migrate", "--from-v05", source / "main.loro", out, "--json")
+    assert cli_fail.returncode == 1
+    payload = json.loads(cli_fail.stdout)
+    assert payload["ok"] is False
+    assert payload["advice"] and "nested.loro" in payload["error"]
+    assert "FileNotFoundError" not in payload["error"]
     assert list(output.iterdir()) == []
 
     out.write_bytes(b"existing")

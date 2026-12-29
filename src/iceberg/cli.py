@@ -451,6 +451,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         results = migrate_v05_to_v06(source, destination, default_commitment=args.default_commitment)
         if as_json:
             _print_json({
+                "ok": True,
                 "destination": str(destination),
                 "validation": {branch: result.model_dump(mode="json") for branch, result in results.items()},
             })

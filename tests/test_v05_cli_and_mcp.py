@@ -161,7 +161,7 @@ def test_cli_node_patch_upsert_formal_spec_and_spans(tmp_path: Path) -> None:
         "node", "c:hero", "--kind", "Char", "--set", "name=Hero", "--quote", "She entered.", "--json", kb=kb
     )
     assert p_bad_span.returncode == 1
-    assert "--doc" in _json_out(p_bad_span)["error"]
+    assert "doc" in _json_out(p_bad_span)["error"]
 
     # Create with --doc + --quote + JSON array tags
     p_create = _run_ikb(

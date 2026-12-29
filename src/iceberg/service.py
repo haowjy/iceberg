@@ -74,6 +74,7 @@ from .store import (
     KBStore,
     LoroKBStore,
     Maps,
+    _branch_directory,
     decoding,
 )
 from .validator import Pack
@@ -211,8 +212,8 @@ def _build_span(doc: str | None, quote: str | None) -> SourceSpan | None:
     if quote is not None:
         if not doc or not doc.strip():
             raise IcebergServiceError(
-                "--doc is required whenever --quote is provided",
-                advice="Add --doc with the file the quote is from, relative to the manuscript folder",
+                "doc is required whenever quote is provided",
+                advice="Provide doc with the file the quote is from, relative to the manuscript folder",
             )
         return SourceSpan(doc_id=doc.strip(), quote=quote)
     return None
@@ -343,7 +344,7 @@ def init_kb(
         if not force:
             raise IcebergServiceError(f"KB already exists at {path} (pass --force to overwrite)")
         path.unlink()
-        branches_dir = path.parent / "branches"
+        branches_dir = _branch_directory(path)
         if branches_dir.is_dir():
             shutil.rmtree(branches_dir)
     store = LoroKBStore(path, pack=pack)
@@ -387,8 +388,8 @@ def upsert_node(
     else:
         if kind is None:
             raise IcebergServiceError(
-                f"--kind is required when creating new node {nid!r}",
-                advice=f"Add --kind to create {nid}, or correct the ID if it should exist already",
+                f"kind is required when creating new node {nid!r}",
+                advice=f"Specify kind to create {nid}, or correct the ID if it should exist already",
                 valid_options=get_args(NodeKind),
             )
         data = {"id": nid, "kind": kind}
@@ -1062,7 +1063,8 @@ def get_pov(
                     break
             if resolved_place is None:
                 raise IcebergServiceError(
-                    f"--place is required with --chars when {cid!r} has no located_at place"
+                    f"place_id is required with char_ids when {cid!r} has no located_at place",
+                    advice=f"Provide a place for {cid}, or add a located_at edge for it first",
                 )
         try:
             packet = build_world_packet(

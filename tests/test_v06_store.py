@@ -285,3 +285,98 @@ def test_older_store_is_refused_by_version(path) -> None:
     path.write_bytes(doc.export(loro.ExportMode.Snapshot()))
     with pytest.raises(ValueError, match="0.5.0.*0.6.0"):
         LoroKBStore(path)
+
+
+def test_init_force_only_deletes_target_kb_branches(tmp_path) -> None:
+    from iceberg import service
+
+    main_kb = tmp_path / "main.loro"
+    side_kb = tmp_path / "side.loro"
+    service.init_kb(main_kb)
+    service.create_kb_branch(service.open_store(main_kb), "b1")
+    service.init_kb(side_kb)
+    service.create_kb_branch(service.open_store(side_kb), "s1")
+    assert (tmp_path / "branches" / "b1.loro").is_file()
+    assert (tmp_path / "side.branches" / "s1.loro").is_file()
+
+    # Re-initializing side.loro must remove side.branches/ and leave main.loro's branches/ intact.
+    service.init_kb(side_kb, force=True)
+    assert not (tmp_path / "side.branches").exists()
+    assert (tmp_path / "branches" / "b1.loro").is_file()
+    assert {b["branch_id"] for b in service.open_store(main_kb).list_branches()} == {"main", "b1"}
+    assert {b["branch_id"] for b in service.open_store(side_kb).list_branches()} == {"main"}
+
+    # Re-initializing main.loro must remove branches/ and leave side.loro's side.branches/ intact.
+    service.create_kb_branch(service.open_store(side_kb), "s2")
+    service.init_kb(main_kb, force=True)
+    assert not (tmp_path / "branches").exists()
+    assert (tmp_path / "side.branches" / "s2.loro").is_file()
+    assert {b["branch_id"] for b in service.open_store(side_kb).list_branches()} == {"main", "s2"}
+    assert {b["branch_id"] for b in service.open_store(main_kb).list_branches()} == {"main"}
+
+
+def test_advice_does_not_loop_under_agent_trust_ceiling(store) -> None:
+    _put(
+        store,
+        Char(id="c:ann", name="Ann", provenance="author_stated"),
+        Fact(id="f:mem", text="A vague memory", provenance="from_memory", canon_status="tentative"),
+    )
+
+    # Editing an existing author_stated record as an agent cannot succeed by lowering provenance.
+    edit_authored = _commit(
+        store,
+        UpsertNodeOp(node=Char(id="c:ann", name="Ann", motive="Revenge", provenance="author_stated")),
+        ctx=AGENT,
+    )
+    assert _codes(edit_authored) == {"provenance-above-ceiling"}
+    assert "Leave c:ann as it is" in edit_authored.validation.new_errors[0].advice
+    assert "Set provenance" not in edit_authored.validation.new_errors[0].advice
+
+    # A brand-new record above ceiling still tells the agent to lower provenance.
+    new_authored = _commit(
+        store,
+        UpsertNodeOp(node=Char(id="c:bo", name="Bo", provenance="author_stated")),
+        ctx=AGENT,
+    )
+    assert _codes(new_authored) == {"provenance-above-ceiling"}
+    assert "Set provenance on c:bo to model_inferred or lower" in new_authored.validation.new_errors[0].advice
+
+    # Replacing a from_memory record under an agent ceiling must not advise setting text_explicit/author_stated.
+    edit_mem_agent = _commit(
+        store,
+        UpsertNodeOp(node=Fact(id="f:mem", text="Sharper memory", provenance="model_inferred", canon_status="tentative")),
+        ctx=AGENT,
+    )
+    assert _codes(edit_mem_agent) == {"memory-replaced-ungrounded"}
+    assert "Leave f:mem as tentative" in edit_mem_agent.validation.new_errors[0].advice
+    assert "Set provenance" not in edit_mem_agent.validation.new_errors[0].advice
+
+    # A caller with text_explicit ceiling still gets the actionable grounding advice.
+    grounded_ctx = CommitContext(max_provenance="text_explicit")
+    edit_mem_grounded = _commit(
+        store,
+        UpsertNodeOp(node=Fact(id="f:mem", text="Sharper memory", provenance="model_inferred", canon_status="tentative")),
+        ctx=grounded_ctx,
+    )
+    assert _codes(edit_mem_grounded) == {"memory-replaced-ungrounded"}
+    assert "Set provenance on f:mem to text_explicit" in edit_mem_grounded.validation.new_errors[0].advice
+
+    # Committing a from_memory record via SetCanonStatusOp under agent ceiling must not advise grounded provenance.
+    commit_mem_agent = _commit(
+        store,
+        SetCanonStatusOp(target_id="f:mem", canon_status="committed", provenance="model_inferred"),
+        ctx=AGENT,
+    )
+    assert _codes(commit_mem_agent) == {"memory-committed"}
+    assert "Leave f:mem as tentative" in commit_mem_agent.validation.new_errors[0].advice
+    assert "Set provenance" not in commit_mem_agent.validation.new_errors[0].advice
+
+    commit_mem_author = _commit(
+        store,
+        SetCanonStatusOp(target_id="f:mem", canon_status="committed", provenance="model_inferred"),
+        ctx=AUTHOR,
+    )
+    assert _codes(commit_mem_author) == {"memory-committed"}
+    assert "Set provenance on the set_canon_status op for f:mem to text_explicit or author_stated" in (
+        commit_mem_author.validation.new_errors[0].advice
+    )

@@ -10,12 +10,23 @@ from tempfile import TemporaryDirectory
 import loro
 
 from ._store_format import V05_SCHEMA_VERSION, LegacyCommitment
+from .errors import IcebergServiceError
 from .schema import ValidationResult
 from .store import _branch_directory, _registry, _upgrade_v05_doc, decoding
 from .validator import validate_raw_maps
 
 
-def _load(path: Path) -> loro.LoroDoc:
+def _load(path: Path, *, branch: str | None = None) -> loro.LoroDoc:
+    if not path.is_file():
+        if branch is not None:
+            raise IcebergServiceError(
+                f"Missing branch file for registered branch {branch!r}: {path}",
+                advice=f"Restore {path} from the source project before migrating",
+            )
+        raise IcebergServiceError(
+            f"Source project not found: {path}",
+            advice="Pass the path to an existing v0.5 .loro file",
+        )
     doc = loro.LoroDoc()
     with decoding(path):
         pending = doc.import_(path.read_bytes()).pending
@@ -35,7 +46,7 @@ def _documents(source: Path) -> Iterator[tuple[str, loro.LoroDoc]]:
     yield "main", main
     for branch in sorted(registry):
         path = _branch_directory(source) / f"{branch}.loro"
-        child = _load(path)
+        child = _load(path, branch=branch)
         child_meta = child.get_map("meta").get_value()
         if any(child_meta.get(k) != meta[k] for k in ("project_id", "pack")):
             raise ValueError(f"Branch belongs to a different project or pack: {path}")

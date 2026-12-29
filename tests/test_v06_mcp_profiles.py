@@ -243,3 +243,20 @@ async def test_the_command_line_starts_a_locked_server(tmp_path) -> None:
         assert "UNSEEN" not in await _call(client, "ikb_find", {"query": "UNSEEN Bo"})
     unlocked = subprocess.run([sys.executable, *args], capture_output=True, text=True, check=False)
     assert unlocked.returncode == 1 and "--lock-mode" in unlocked.stderr and unlocked.stdout == ""
+
+
+async def test_service_errors_do_not_name_cli_flags_over_mcp(tmp_path) -> None:
+    kb = _kb(tmp_path / "kb.loro", SHOWN)
+    async with Client(create_mcp_server(kb, profile="full")) as client:
+        pov_err = (await client.call_tool("ikb_pov", {"char_id": "c:bo", "char_ids": ["c:ann"]})).structured_content
+        assert pov_err["ok"] is False and pov_err["advice"]
+        assert "--place" not in pov_err["error"] and "--chars" not in pov_err["error"]
+
+        kind_err = (await client.call_tool("ikb_node", {"node_id": "c:new", "updates": {"name": "New"}})).structured_content
+        assert kind_err["ok"] is False and kind_err["advice"]
+        assert "--kind" not in kind_err["error"] and "--kind" not in kind_err["advice"]
+
+        span_err = (await client.call_tool("ikb_node", {"node_id": "c:ann", "quote": "Ann spoke."})).structured_content
+        assert span_err["ok"] is False and span_err["advice"]
+        assert "--doc" not in span_err["error"] and "--quote" not in span_err["error"]
+        assert "--doc" not in span_err["advice"]

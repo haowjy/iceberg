@@ -52,7 +52,7 @@ from ..schema import (
     _RecordBase,
     _StrictModel,
 )
-from ..store import KBStore, LoroKBStore
+from ..store import KBStore, LoroKBStore, _branch_directory
 from ..validator import validate_raw_maps
 from . import asp_compiler as asp
 from .executor import ExecutionResult, execute
@@ -1225,7 +1225,7 @@ def preview_rule_change(
         main_path = Path(tmpdir) / "main.loro"
         main_path.write_bytes(store.export_loro_bytes("main"))
         if branch_id != "main":
-            br_path = Path(tmpdir) / "branches" / f"{branch_id}.loro"
+            br_path = _branch_directory(main_path) / f"{branch_id}.loro"
             br_path.parent.mkdir(parents=True, exist_ok=True)
             br_path.write_bytes(store.export_loro_bytes(branch_id))
         with LoroKBStore(main_path, pack=store.pack) as candidate:
