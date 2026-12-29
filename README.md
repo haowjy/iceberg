@@ -13,6 +13,7 @@ validator in Rust that also compiles to WASM. It has no machine-learning depende
 |---|---|---|
 | PyPI | `meridian-iceberg` | `import iceberg`, `import iceberg_core`, `ikb`, `iceberg` |
 | Rust (core/WASM) | `meridian-iceberg-core` | `use iceberg_core::*` |
+| npm (WASM) | `meridian-iceberg` | `import { validate } from "meridian-iceberg"` |
 | Rust (PyO3) | `meridian-iceberg-py` | `iceberg_core` Python extension |
 
 ## Install
@@ -139,12 +140,18 @@ the story, and those findings do not fail the migration. Repair them in the new 
 
 ## Rust, WASM & TLA+ Verification
 
-The Rust workspace lives under `rust/` (`meridian-iceberg-core` + `meridian-iceberg-py`):
+The Rust workspace lives under `rust/` (`meridian-iceberg-core`, `meridian-iceberg-py` and `meridian-iceberg-wasm`):
 
 ```bash
 cargo test --manifest-path rust/Cargo.toml
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 cargo check --manifest-path rust/Cargo.toml -p meridian-iceberg-core --target wasm32-unknown-unknown
+```
+
+Build and test the npm package (needs Node 22.12 or later):
+
+```bash
+cd rust/iceberg-wasm && npm ci && npm run build && npm test
 ```
 
 Build a release Python wheel (`abi3-py310`, bundling both `iceberg` and `iceberg_core`):

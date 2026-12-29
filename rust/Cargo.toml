@@ -1,3 +1,3 @@
 [workspace]
-members = ["iceberg-core", "iceberg-py"]
+members = ["iceberg-core", "iceberg-py", "iceberg-wasm"]
 resolver = "2"
