@@ -3,11 +3,15 @@
 A version is a branch and a frontier on it. It has taken in its own earlier versions, the version its
 branch forked from, every version merged into it, and whatever those had taken in. Frontiers of
 different branches are compared only as Loro version vectors: a fork keeps its parent's operation IDs.
+
+A replica may lack a branch's file or hold an old one. Then all that is known of a version is where its
+branch forked; it may have taken in anything from the branches below. A merge that could turn on that stops.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 import loro
@@ -21,70 +25,77 @@ type Version = tuple[str, str]
 
 
 class Ancestry:
-    """Reads one locked store on behalf of a merge of `source`, whose lineage is itself and its ancestors."""
+    """Reads one locked store on behalf of a merge of `source`."""
 
-    def __init__(
-        self, store: _Store, registry: dict[str, dict[str, Any]], source: str, lineage: set[str]
-    ) -> None:
+    def __init__(self, store: _Store, registry: dict[str, dict[str, Any]], source: str) -> None:
         self._store = store
         self._registry = registry
         self._source = source
-        self._lineage = lineage
         self._docs: dict[str, loro.LoroDoc] = {}
 
-    def _doc(self, branch: str) -> loro.LoroDoc:
-        if branch not in self._docs:
-            self._docs[branch] = self._store._load(branch)
-        return self._docs[branch]
-
-    def _local(self, version: Version) -> loro.VersionVector | None:
-        """Its own operations, if this replica has the branch and has caught up to that version."""
+    def _find(self, version: Version) -> tuple[loro.LoroDoc, loro.VersionVector] | None:
+        """A document that holds this version, and its operations. The source's own document carries the
+        history of the branches it descends from, so it can stand in for their files."""
         branch, frontier = version
-        if not self._store._exists(branch):
-            return None
-        return self._doc(branch).frontiers_to_vv(parse_frontiers(self._store._native(branch, frontier)))
+        ids = parse_frontiers(self._store._native(branch, frontier))
+        for name in (branch, self._source):
+            if name not in self._docs:
+                if (name != "main" and name not in self._registry) or not self._store._exists(name):
+                    continue
+                self._docs[name] = self._store._load(name)
+            if (vv := self._docs[name].frontiers_to_vv(ids)) is not None:
+                return self._docs[name], vv
+        return None
 
-    def _maps(self, version: Version) -> Maps:
-        branch, frontier = version
-        doc = self._store._at(branch, self._doc(branch), frontier)
-        return {name: doc.get_map(name).get_value() for name in MAP_NAMES}
+    def _checkout(self, version: Version) -> loro.LoroDoc:
+        doc, _ = self._find(version)
+        return self._store._at(version[0], doc, version[1])
 
     def _parents(self, version: Version) -> list[Version]:
-        branch, frontier = version
-        if self._local(version) is not None:
+        if self._find(version) is not None:
             # The metadata as of that version: before the fork it is still the parent's.
-            meta = self._store._at(branch, self._doc(branch), frontier).get_map("meta").get_value()
+            meta = self._checkout(version).get_map("meta").get_value()
         else:
-            meta = self._registry[branch]
+            meta = self._registry.get(version[0])
+            if meta is None:
+                raise ValueError(
+                    f"This merge needs the file of branch main as it was when it listed {version[0]}, but it is "
+                    f"behind here. Bring the store's copy of main up to date, then merge again"
+                )
         parents = list(json.loads(meta.get("merged_from_frontiers", "{}")).items())
         if meta.get("parent_branch"):
             parents.append((meta["parent_branch"], meta["fork_frontiers"]))
         return parents
 
-    def _taken_in(self, version: Version) -> list[Version]:
-        found, todo = [], [version]
+    def _taken_in(self, *versions: Version) -> list[Version]:
+        found, todo = [], [*versions]
         while todo:
             if (v := todo.pop()) not in found:
                 found.append(v)
                 todo += self._parents(v)
         return found
 
-    def _vv(self, version: Version) -> loro.VersionVector:
-        """Its own operations. What the source shares with a branch this replica has no copy of is that
-        branch's fork point, unless the source descends from it."""
-        branch, frontier = version
-        vv = self._local(version)
-        if vv is None:
-            vv = self._doc(self._source).frontiers_to_vv(parse_frontiers(frontier))
-        if vv is None and branch in self._lineage:
-            raise ValueError(f"Merging {self._source} needs the file of branch {branch} at {frontier}")
-        return loro.VersionVector() if vv is None else vv
-
-    def _all_of(self, version: Version) -> loro.VersionVector:
+    def _all_of(self, versions: Iterable[Version]) -> loro.VersionVector:
+        """Every operation of these versions that this replica knows of."""
         out = loro.VersionVector()
-        for v in self._taken_in(version):
-            out.merge(self._vv(v))
+        for v in versions:
+            if (found := self._find(v)) is not None:
+                out.merge(found[1])
         return out
+
+    def _is_below(self, branch: str, ancestor: str) -> bool:
+        while branch != ancestor and branch in self._registry:
+            branch = self._registry[branch]["parent_branch"]
+        return branch == ancestor
+
+    def _need(self, unread: Version, other: Version) -> None:
+        """Stop if `unread` has no file here and might hold more of `other` than can be seen."""
+        if self._find(unread) is None and self._is_below(other[0], unread[0]):
+            branch, frontier = unread
+            raise ValueError(
+                f"This merge needs the file of branch {branch} at {frontier}, but it is missing or behind here. "
+                f"Bring the store's copy of {branch} up to date, then merge again"
+            )
 
     def merge_base(self, source: Version, target: Version) -> tuple[str, Maps]:
         """The newest version in the source's own history that the target has taken in, and what each
@@ -94,22 +105,49 @@ class Ancestry:
         share a newer version. If several shared versions stand and none includes the others, a record
         they disagree on gets no base, so it conflicts unless both sides now read the same.
         """
-        taken = self._all_of(target)
+        held = self._taken_in(target)
+        taken = self._all_of(held)
         shared: list[tuple[Version, loro.VersionVector]] = []
-        for branch, frontier in self._taken_in(source):
-            if (own := self._local((branch, frontier))) is None:
+        beyond: list[Version] = []
+        seen: set[Version] = set()
+        todo = [source]
+        while todo:
+            if (v := todo.pop()) in seen:
                 continue
-            doc, vv = self._doc(branch), own.intersection(taken)
-            if not any(other.includes_vv(vv) for _, other in shared):
-                shared.append(((branch, self._store._name(branch, format_frontiers(doc.vv_to_frontiers(vv)))), vv))
+            seen.add(v)
+            parents = self._parents(v)
+            found = self._find(v)
+            if found is None:
+                beyond.append(v)
+            else:
+                doc, own = found
+                vv = own.intersection(taken)
+                common = (v[0], self._store._name(v[0], format_frontiers(doc.vv_to_frontiers(vv))))
+                if not any(other.includes_vv(vv) for _, other in shared):
+                    shared.append((common, vv))
+                if not vv.includes_vv(own):
+                    beyond.append(v)
+                # What the shared version had taken in, both sides have.
+                parents = [p for p in parents if p not in self._parents(common)]
+            todo += parents
+        settled = self._taken_in(*(v for v, _ in shared))
+        for ours in beyond:
+            for theirs in held:
+                if ours not in settled and theirs not in settled:
+                    self._need(ours, theirs)
+                    self._need(theirs, ours)
+
         base = shared[0][0][1]
         if len(shared) > 1:
-            whole = [self._all_of(v) for v, _ in shared]
+            whole = [self._all_of(self._taken_in(v)) for v, _ in shared]
             shared = [
                 s for i, s in enumerate(shared)
                 if not any(j != i and w.includes_vv(s[1]) for j, w in enumerate(whole))
             ]
-        first, *rest = (self._maps(v) for v, _ in shared)
+        first, *rest = (
+            {name: doc.get_map(name).get_value() for name in MAP_NAMES}
+            for doc in (self._checkout(v) for v, _ in shared)
+        )
         for maps in rest:
             for name, entries in maps.items():
                 for rid, raw in entries.items():

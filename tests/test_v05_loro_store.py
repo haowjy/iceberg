@@ -422,6 +422,48 @@ def test_merge_without_the_file_of_a_merged_parent(tmp_path, nested_forked):
                 store.merge_branch("b")
 
 
+@pytest.mark.parametrize("copy", ["missing", "behind"])
+def test_merge_stops_without_the_history_of_a_branch_both_sides_merged(tmp_path, copy):
+    """As `test_a_revert_the_source_merged_reaches_the_target`, on a replica that lacks b's return to x."""
+    store = LoroKBStore(tmp_path / "main.loro")
+    file = tmp_path / "branches/b.loro"
+    _family(store)
+    assert write(store, fact("f:k", "y"), branch_id="b").ok
+    behind = file.read_bytes()
+    _merge(store, "b")
+    assert write(store, fact("f:k", "x"), branch_id="b").ok
+    _merge(store, "b", "a")
+    whole = file.read_bytes()
+    file.unlink() if copy == "missing" else file.write_bytes(behind)
+    head = store.head_frontier()
+    with pytest.raises(ValueError, match="needs the file of branch b"):
+        store.merge_branch("a")
+    assert store.head_frontier() == head
+    file.write_bytes(whole)
+    _merge(store, "a")
+    assert store.snapshot().nodes["f:k"].text == "x"
+
+
+def test_merges_that_do_not_need_a_missing_branch(tmp_path):
+    store = LoroKBStore(tmp_path / "main.loro")
+    _family(store)
+    assert write(store, fact("f:b"), branch_id="b").ok
+    _merge(store, "b", "a")
+    (tmp_path / "branches/b.loro").rename(tmp_path / "b.away")
+    _merge(store, "a")  # main never took b in except through a
+    store.create_branch("late")
+    assert write(store, fact("f:a"), branch_id="a").ok
+    _merge(store, "a")  # what b gave a, main already has
+    assert write(store, fact("f:late"), branch_id="late").ok
+    _merge(store, "late")  # forked from a main that had b
+    (tmp_path / "b.away").rename(tmp_path / "branches/b.loro")
+    assert write(store, fact("f:b2"), branch_id="b").ok
+    _merge(store, "b", "a")
+    (tmp_path / "branches/b.loro").unlink()
+    _merge(store, "a")  # newer work from b, of which main holds only what an earlier a held
+    assert set(store.snapshot().nodes) == {"f:k", "f:a", "f:b", "f:b2", "f:late"}
+
+
 @pytest.mark.parametrize("kind", ["key_conflict", "lineage_conflict", "trust"])
 def test_merge_rejection(store, kind):
     assert write(store, fact("f:a")).ok

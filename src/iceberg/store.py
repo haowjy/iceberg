@@ -722,7 +722,7 @@ class _Store(ABC):
             dst_head = self._head(into_branch, target)
             meta = target.get_map("meta")
             merged = json.loads(meta.get_value()["merged_from_frontiers"])
-            base, base_maps = Ancestry(self, registry, source_branch, visited).merge_base(
+            base, base_maps = Ancestry(self, registry, source_branch).merge_base(
                 (source_branch, src_head), (into_branch, dst_head)
             )
             result = MergeResult(

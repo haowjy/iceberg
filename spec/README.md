@@ -31,6 +31,9 @@ has no base and conflicts unless both sides now read the same.
 what each side has taken in. If only one side has such writes, its value must survive the merge. Stated
 against the chosen base instead, it would hold for any base, including a wrong one.
 
+The model gives every peer every branch's history. The store also refuses a merge when a missing or
+outdated branch file could change the base; that refusal is tested, not modeled.
+
 ## Trust profiles
 
 `RecFormal` stands for either a `FormalRuleSpec` or a constraint with `locked_hashes`:

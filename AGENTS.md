@@ -17,7 +17,8 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
     live replication between peers already trusted, and checks neither. A store file must be named `*.loro`
     (`store_path`), because its branch folder is named from the stem.
   - `_ancestry.py` — the merge base, from which versions each side has taken in. Compare versions of different branches
-    only as Loro version vectors, never by ordinal or by which branch was merged last.
+    only as Loro version vectors, never by ordinal or by which branch was merged last. A version whose file is missing or
+    behind has an unknown history, not an empty one: the merge stops if that could change the base.
   - `projections.py`, `projection_types.py`, `slices.py` — author/POV/reader projections and
     bounded slices (zero-leak guarantees). A Thread nags (`open_setups`, `is_open_thread`, `stalled_chapters`)
     only when its `commitment` is `promised`. `needs_plant` and `readiness` read the whole plan: a page or story
@@ -51,7 +52,7 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
     v0.5 encoding, and the store converts an old checkout in memory. Rule findings are reported and do not fail it; a
     record v0.6 cannot represent does.
 - `spec/` — TLA+/TLC formal protocol specification (`LoroKBStore.tla`, `LoroKBStoreNested.tla`, `run_tlc.sh`, and
-  mutations that must fail). A change to merging or to the trust gate goes in the model too..
+  mutations that must fail). A change to merging or to the trust gate goes in the model too.
 - `tests/` — pytest suite and fixtures (`fixtures/familiar_media_pd/`, validator parity fixtures).
 
 ## Invariants
