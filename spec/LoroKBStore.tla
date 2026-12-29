@@ -4,8 +4,8 @@
   concurrency, branching/merge, and CommitContext trust-boundary layer.
 
   Maps directly to:
-    - src/iceberg/store.py       (_Store.commit, create_branch, merge_branch, import_loro_bytes)
-    - src/iceberg/service.py     (author-trust gate on binary .loro import)
+    - src/iceberg/store.py       (_Store.commit, create_branch, merge_branch, commit_loro_bytes)
+    - src/iceberg/_ancestry.py   (merge base)
     - rust/iceberg-core/src/merge.rs       (3-way merge_map + conflict detection)
     - rust/iceberg-core/src/transaction.rs (CommitContext trust envelope)
 
@@ -18,20 +18,22 @@
   Safety invariants checked exhaustively by TLC:
     1. TypeOK                   -- state well-formedness
     2. NoSilentClobber          -- stale expected_frontier CAS always rejects without mutation
-    3. NoDroppedOneSidedEdits   -- successful 3-way merge preserves all one-sided edits
+    3. NoDroppedOneSidedEdits   -- successful merge keeps every edit only one side
+                                   has, judged from who wrote what, not from the base
     4. TrustBoundaryPreserved   -- untrusted agent cannot escalate provenance, edit
                                    formal specs, locked hashes or committed invariants,
                                    bypass anachrony, overwrite higher provenance,
                                    or execute binary .loro import
     5. MonotonicFrontier        -- branch heads never regress
-    6. MergedFromTrackingValid  -- merged_from_frontiers points to valid source frontiers
+    6. MergeRecordsValid        -- merge records point to existing source versions
 *)
 EXTENDS Integers, FiniteSets, Sequences, TLC
 
 CONSTANTS
     Peers,          \* e.g. {"p1", "p2"}
     Keys,           \* e.g. {"k1", "k2"}
-    MaxFrontier     \* e.g. 2 (bounds frontier ordinals for exhaustive TLC)
+    MaxFrontier,    \* e.g. 2 (bounds frontier ordinals for exhaustive TLC)
+    MaxWrites       \* e.g. 3 (bounds commits, merges and imports over all branches)
 
 Branches == {"main", "A", "B"}
 TrustModes == {"agent", "author"}
@@ -39,6 +41,7 @@ None == "NONE"
 
 \* Canonical record profiles covering every trust-boundary & merge-conflict class:
 \*   NoRecord   -- absent / deleted
+\*   NoBase     -- the shared versions disagree, so a merge has nothing to compare with
 \*   RecAgent   -- model_inferred (prov=0), no formal spec, no anachrony
 \*   RecAuthor  -- author_stated (prov=1), no formal spec, no anachrony
 \*   RecFormal  -- author_stated (prov=1) + FormalRuleSpec or locked hashes
@@ -50,6 +53,8 @@ RecAuthor    == [present |-> TRUE,  prov |-> 1, formal |-> FALSE, anachrony |-> 
 RecFormal    == [present |-> TRUE,  prov |-> 1, formal |-> TRUE,  anachrony |-> FALSE, invariant |-> FALSE]
 RecAnach     == [present |-> TRUE,  prov |-> 1, formal |-> FALSE, anachrony |-> TRUE,  invariant |-> FALSE]
 RecInvariant == [present |-> TRUE,  prov |-> 0, formal |-> FALSE, anachrony |-> FALSE, invariant |-> TRUE]
+
+NoBase       == [present |-> FALSE, prov |-> -1, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE]
 
 PresentRecords == {RecAgent, RecAuthor, RecFormal, RecAnach, RecInvariant}
 MaybeRecord == PresentRecords \cup {NoRecord}
@@ -70,16 +75,15 @@ VARIABLES
     branchExists,   \* [Branches -> BOOLEAN]
     parentBranch,   \* [Branches -> Branches \cup {None}]
     forkFrontier,   \* [Branches -> 0..MaxFrontier]
-    forkMap,        \* [Branches -> MapState]
-    mergedFrom,     \* [Branches -> [Branches -> (-1)..MaxFrontier]] (-1 = never merged)
+    mergeOf,        \* [Branches -> [0..MaxFrontier -> Version]] (the source version a merge took in)
     head,           \* [Branches -> 0..MaxFrontier]
     history,        \* [Branches -> [0..MaxFrontier -> MapState]]
     peerRead,       \* [Peers -> [active: BOOLEAN, branch: Branches, expected: 0..MaxFrontier]]
     violated        \* SUBSET ViolationTags (must remain {} in every reachable state)
 
 vars == <<
-    branchExists, parentBranch, forkFrontier, forkMap,
-    mergedFrom, head, history, peerRead, violated
+    branchExists, parentBranch, forkFrontier, mergeOf,
+    head, history, peerRead, violated
 >>
 
 \* ---------------------------------------------------------------------------
@@ -141,14 +145,49 @@ MergedMap(baseMap, targetMap, branchMap) ==
         ELSE targetMap[k]
     ]
 
-OneSidedEditsPreserved(baseMap, beforeMap, branchMap, afterMap) ==
-    \A k \in Keys:
-        /\ ((branchMap[k] # baseMap[k] /\ beforeMap[k] = baseMap[k])
-            => afterMap[k] = branchMap[k])
-        /\ ((beforeMap[k] # baseMap[k] /\ branchMap[k] = baseMap[k])
-            => afterMap[k] = beforeMap[k])
+\* A version is <<branch, ordinal>>. Version 0 of a branch holds what its parent held at the fork.
+NoVersion == <<"none", -1>>
 
-\* Ancestor lineage walk (store.py:549-560)
+Parents(v) ==
+    LET b == v[1]
+        h == v[2]
+    IN (IF h > 0 THEN {<<b, h - 1>>}
+        ELSE IF parentBranch[b] = None THEN {}
+        ELSE {<<parentBranch[b], forkFrontier[b]>>})
+       \cup (IF mergeOf[b][h] = NoVersion THEN {} ELSE {mergeOf[b][h]})
+
+RECURSIVE TakenIn(_)
+TakenIn(v) == {v} \cup UNION {TakenIn(p): p \in Parents(v)}
+
+MapAt(v) == history[v[1]][v[2]]
+
+\* Merge base (_ancestry.py:merge_base): the newest versions both sides have taken in.
+MergeBaseMap(dst, src) ==
+    LET shared == TakenIn(<<dst, head[dst]>>) \cap TakenIn(<<src, head[src]>>)
+        newest == {v \in shared: \A u \in shared \ {v}: v \notin TakenIn(u)}
+        one == CHOOSE v \in newest: TRUE
+    IN [k \in Keys |->
+           IF \A v \in newest: MapAt(v)[k] = MapAt(one)[k] THEN MapAt(one)[k] ELSE NoBase]
+
+\* The commits and imports that wrote k in anything v has taken in. No base is involved.
+Edits(v, k) ==
+    {w \in TakenIn(v):
+        /\ w[2] > 0
+        /\ mergeOf[w[1]][w[2]] = NoVersion
+        /\ MapAt(w)[k] # MapAt(<<w[1], w[2] - 1>>)[k]}
+
+\* If only one side has edited k beyond what the other has taken in, that side's value stands.
+\* If both have, the merge may refuse, or keep either value when the other side's edits cancel out.
+OneSidedEditsPreserved(dst, src, afterMap) ==
+    LET d == <<dst, head[dst]>>
+        s == <<src, head[src]>>
+    IN \A k \in Keys:
+        LET dstEdits == Edits(d, k)
+            srcEdits == Edits(s, k)
+        IN /\ (dstEdits \subseteq srcEdits => afterMap[k] = MapAt(s)[k])
+           /\ (srcEdits \subseteq dstEdits => afterMap[k] = MapAt(d)[k])
+
+\* Ancestor lineage walk (store.py:merge_branch)
 IsAncestor(dst, src) ==
     /\ branchExists[dst]
     /\ branchExists[src]
@@ -156,26 +195,10 @@ IsAncestor(dst, src) ==
     /\ \/ parentBranch[src] = dst
        \/ (parentBranch[src] # None /\ parentBranch[parentBranch[src]] = dst)
 
-DirectChild(dst, src) ==
-    IF parentBranch[src] = dst THEN src ELSE parentBranch[src]
-
-\* Base snapshot resolution (store.py:567-569)
-MergeBaseMap(dst, src) ==
-    LET dc == DirectChild(dst, src)
-    IN IF mergedFrom[dst][src] >= 0 THEN
-           history[src][mergedFrom[dst][src]]
-       ELSE IF mergedFrom[dst][dc] >= 0 THEN
-           history[dc][mergedFrom[dst][dc]]
-       ELSE
-           forkMap[dc]
-
 \* Transition audit helper
-TransitionViolations(kind, ok, trust, expected, hBefore, hAfter, baseMap, beforeMap, branchMap, afterMap) ==
-    (IF kind \in {"commit", "merge"} /\ expected # hBefore /\ (ok \/ hAfter # hBefore \/ afterMap # beforeMap)
+TransitionViolations(kind, ok, trust, expected, hBefore, hAfter, beforeMap, afterMap) ==
+    (IF expected # hBefore /\ (ok \/ hAfter # hBefore \/ afterMap # beforeMap)
      THEN {"clobber"} ELSE {})
-    \cup
-    (IF kind = "merge" /\ ok /\ ~OneSidedEditsPreserved(baseMap, beforeMap, branchMap, afterMap)
-     THEN {"dropped_one_sided"} ELSE {})
     \cup
     (IF ok /\ trust = "agent" /\ ~AgentPostconditionOk(kind, beforeMap, afterMap)
      THEN {"trust_breach"} ELSE {})
@@ -191,8 +214,7 @@ Init ==
     /\ branchExists = [b \in Branches |-> b = "main"]
     /\ parentBranch = [b \in Branches |-> None]
     /\ forkFrontier = [b \in Branches |-> 0]
-    /\ forkMap = [b \in Branches |-> EmptyMap]
-    /\ mergedFrom = [b \in Branches |-> [s \in Branches |-> -1]]
+    /\ mergeOf = [b \in Branches |-> [i \in 0..MaxFrontier |-> NoVersion]]
     /\ head = [b \in Branches |-> 0]
     /\ history = [b \in Branches |-> [i \in 0..MaxFrontier |-> EmptyMap]]
     /\ peerRead = [p \in Peers |-> [active |-> FALSE, branch |-> "main", expected |-> 0]]
@@ -207,9 +229,9 @@ PeerReadHead(p, b) ==
     /\ branchExists[b]
     /\ ~peerRead[p].active
     /\ head[b] < MaxFrontier
-    /\ head["main"] + head["A"] + head["B"] < 3
+    /\ head["main"] + head["A"] + head["B"] < MaxWrites
     /\ peerRead' = [peerRead EXCEPT ![p] = [active |-> TRUE, branch |-> b, expected |-> head[b]]]
-    /\ UNCHANGED <<branchExists, parentBranch, forkFrontier, forkMap, mergedFrom, head, history, violated>>
+    /\ UNCHANGED <<branchExists, parentBranch, forkFrontier, mergeOf, head, history, violated>>
 
 \* 2. Commit under exclusive flock with frontier CAS + CommitContext trust check
 Commit(p, b, k, newRec, trust, useCas) ==
@@ -231,9 +253,9 @@ Commit(p, b, k, newRec, trust, useCas) ==
           ELSE
               UNCHANGED <<head, history>>
        /\ violated' = violated \cup TransitionViolations(
-              "commit", canCommit, trust, expected, h, hAfter, before, before, after, finalMap)
+              "commit", canCommit, trust, expected, h, hAfter, before, finalMap)
        /\ peerRead' = IF useCas THEN [peerRead EXCEPT ![p].active = FALSE] ELSE peerRead
-       /\ UNCHANGED <<branchExists, parentBranch, forkFrontier, forkMap, mergedFrom>>
+       /\ UNCHANGED <<branchExists, parentBranch, forkFrontier, mergeOf>>
 
 \* 3. Create nested/chained branch (main -> A, A -> B, or main -> B) under flock
 CreateBranch(child, parent) ==
@@ -248,10 +270,9 @@ CreateBranch(child, parent) ==
        /\ branchExists' = [branchExists EXCEPT ![child] = TRUE]
        /\ parentBranch' = [parentBranch EXCEPT ![child] = parent]
        /\ forkFrontier' = [forkFrontier EXCEPT ![child] = ph]
-       /\ forkMap' = [forkMap EXCEPT ![child] = snap]
        /\ head' = [head EXCEPT ![child] = 0]
        /\ history' = [history EXCEPT ![child][0] = snap]
-       /\ UNCHANGED <<mergedFrom, peerRead, violated>>
+       /\ UNCHANGED <<mergeOf, peerRead, violated>>
 
 \* 4. Strict 3-way semantic merge under flock (store.py:merge_branch + merge.rs:plan_merge)
 MergeBranch(p, src, dst, trust, useCas) ==
@@ -274,22 +295,27 @@ MergeBranch(p, src, dst, trust, useCas) ==
        /\ IF canMerge THEN
               /\ head' = [head EXCEPT ![dst] = dstH + 1]
               /\ history' = [history EXCEPT ![dst][dstH + 1] = merged]
-              /\ mergedFrom' = [mergedFrom EXCEPT ![dst][src] = srcH]
+              /\ mergeOf' = [mergeOf EXCEPT ![dst][dstH + 1] = <<src, srcH>>]
           ELSE
-              UNCHANGED <<head, history, mergedFrom>>
+              UNCHANGED <<head, history, mergeOf>>
        /\ violated' = violated \cup TransitionViolations(
-              "merge", canMerge, trust, expected, dstH, hAfter, base, before, srcMap, finalMap)
+              "merge", canMerge, trust, expected, dstH, hAfter, before, finalMap)
+              \cup (IF canMerge /\ ~OneSidedEditsPreserved(dst, src, merged)
+                    THEN {"dropped_one_sided"} ELSE {})
        /\ peerRead' = IF useCas THEN [peerRead EXCEPT ![p].active = FALSE] ELSE peerRead
-       /\ UNCHANGED <<branchExists, parentBranch, forkFrontier, forkMap>>
+       /\ UNCHANGED <<branchExists, parentBranch, forkFrontier>>
 
-\* 5. Binary .loro import under flock (service.py:1308 + store.py:import_loro_bytes)
-ImportLoro(b, k, incomingRec, trust) ==
+\* 5. Binary .loro import under flock (store.py:commit_loro_bytes). Live replication between trusted
+\* peers (import_loro_bytes) takes no context and is not modelled.
+ImportLoro(p, b, k, incomingRec, trust, useCas) ==
     /\ branchExists[b]
+    /\ (~useCas \/ (peerRead[p].active /\ peerRead[p].branch = b))
     /\ incomingRec.present
     /\ LET h == head[b]
+           expected == IF useCas THEN peerRead[p].expected ELSE h
            before == history[b][h]
            after == [before EXCEPT ![k] = incomingRec]
-           canImport == (trust = "author") /\ h < MaxFrontier /\ after # before
+           canImport == (trust = "author") /\ expected = h /\ h < MaxFrontier /\ after # before
            hAfter == IF canImport THEN h + 1 ELSE h
            finalMap == IF canImport THEN after ELSE before
        IN
@@ -299,8 +325,9 @@ ImportLoro(b, k, incomingRec, trust) ==
           ELSE
               UNCHANGED <<head, history>>
        /\ violated' = violated \cup TransitionViolations(
-              "import", canImport, trust, h, h, hAfter, before, before, after, finalMap)
-       /\ UNCHANGED <<branchExists, parentBranch, forkFrontier, forkMap, mergedFrom, peerRead>>
+              "import", canImport, trust, expected, h, hAfter, before, finalMap)
+       /\ peerRead' = IF useCas THEN [peerRead EXCEPT ![p].active = FALSE] ELSE peerRead
+       /\ UNCHANGED <<branchExists, parentBranch, forkFrontier, mergeOf>>
 
 \* ---------------------------------------------------------------------------
 \* Next-State Relation
@@ -314,14 +341,14 @@ Next ==
            CreateBranch(child, parent)
     \/ \E p \in Peers, src \in {"A", "B"}, dst \in {"main", "A"}, t \in TrustModes, cas \in BOOLEAN:
            MergeBranch(p, src, dst, t, cas)
-    \/ \E b \in Branches, k \in Keys, r \in PresentRecords, t \in TrustModes:
-           ImportLoro(b, k, r, t)
+    \/ \E p \in Peers, b \in Branches, k \in Keys, r \in PresentRecords, t \in TrustModes, cas \in BOOLEAN:
+           ImportLoro(p, b, k, r, t, cas)
 
 Spec == Init /\ [][Next]_vars
 
 \* Bound total writes across branches for fast exhaustive TLC while preserving
 \* concurrent CAS races, nested main -> A -> B merges, and incremental re-merges.
-StateBound == head["main"] + head["A"] + head["B"] <= 3
+StateBound == head["main"] + head["A"] + head["B"] <= MaxWrites
 
 Sym == Permutations(Peers) \cup Permutations(Keys)
 
@@ -335,7 +362,8 @@ TypeOK ==
     /\ parentBranch \in [Branches -> Branches \cup {None}]
     /\ forkFrontier \in [Branches -> 0..MaxFrontier]
     /\ head \in [Branches -> 0..MaxFrontier]
-    /\ \A b \in Branches: \A s \in Branches: mergedFrom[b][s] \in (-1)..MaxFrontier
+    /\ \A b \in Branches: \A h \in 0..MaxFrontier:
+           mergeOf[b][h] \in {NoVersion} \cup (Branches \X (0..MaxFrontier))
     /\ violated \subseteq ViolationTags
 
 NoSilentClobber ==
@@ -350,11 +378,12 @@ TrustBoundaryPreserved ==
 MonotonicFrontier ==
     "frontier_regress" \notin violated
 
-MergedFromTrackingValid ==
-    \A dst \in Branches: \A src \in Branches:
-        mergedFrom[dst][src] >= 0 =>
-            /\ branchExists[dst]
-            /\ branchExists[src]
-            /\ mergedFrom[dst][src] <= head[src]
+MergeRecordsValid ==
+    \A dst \in Branches: \A h \in 0..MaxFrontier:
+        LET m == mergeOf[dst][h] IN
+        m # NoVersion =>
+            /\ h <= head[dst]
+            /\ branchExists[m[1]]
+            /\ m[2] <= head[m[1]]
 
 =============================================================================

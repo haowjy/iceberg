@@ -5,15 +5,31 @@ CRDT store, branching/merge lineage, frontier CAS, and `CommitContext` trust-bou
 
 - `LoroKBStore.tla` / `LoroKBStore.cfg` — models concurrent peers acquiring `flock`,
   optimistic `expected_frontier` CAS, nested/chained branch creation (`main -> A -> B`)
-  and 3-way semantic merges (`merged_from_frontiers` tracking, key conflicts), binary
-  `.loro` import gating, and `CommitContext` trust-boundary invariants (`max_provenance`,
+  and 3-way semantic merges (merge ancestry, key conflicts), binary
+  `.loro` import with its author and frontier checks, and `CommitContext` trust-boundary invariants (`max_provenance`,
   `allow_trust_override`, `allow_formal_spec_write`, `allow_anachrony_exemption`).
+- `LoroKBStoreNested.tla` / `LoroKBStoreNested.cfg` — the same protocol with one key, one author and
+  two record values, which lets TLC reach histories where a nested branch is merged into both its
+  parent and `main`, more than once, with reverted edits.
 - `LoroKBStoreBuggy.tla` / `LoroKBStoreBuggy.cfg` — intentional-bug mutation that omits
   the `expected_frontier` CAS check, proving TLC produces a counterexample violating
   `NoSilentClobber`.
-- `run_tlc.sh` — runs the main TLC model check and two negative mutation checks. The
-  second removes the invariant-record guard in a temporary copy; the independent
+- `LoroKBStoreStaleBase.tla` / `LoroKBStoreStaleBase.cfg` — intentional-bug mutation that takes the
+  merge base from the ancestor's last merged version even when the source forked before it. It
+  must violate `NoDroppedOneSidedEdits`.
+- `run_tlc.sh` — runs the two model checks and three mutation checks. One
+  removes the invariant-record guard in a temporary copy; the independent
   postcondition must still report `TrustBoundaryPreserved` violated.
+
+## Merges
+
+A version is a branch and an ordinal, and `TakenIn` follows forks and merges back from it. The merge
+base is the newest version both sides have taken in. When several stand and disagree on a key, the key
+has no base and conflicts unless both sides now read the same.
+
+`NoDroppedOneSidedEdits` never looks at the base. It asks which commits and imports wrote each key in
+what each side has taken in. If only one side has such writes, its value must survive the merge. Stated
+against the chosen base instead, it would hold for any base, including a wrong one.
 
 ## Trust profiles
 

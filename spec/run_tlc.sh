@@ -34,15 +34,19 @@ check_mutation() {
     grep -E '^Error: Invariant |^State [0-9]+:|states generated,|^Finished in ' <<<"$out"
 }
 
-echo "=== [1/3] TLC model check: LoroKBStore.tla ==="
+echo "=== [1/5] TLC model check: LoroKBStore.tla ==="
 run_tlc "$SPEC_DIR" LoroKBStore main
 
 echo ""
-echo "=== [2/3] TLC mutation check: omit expected-frontier CAS ==="
+echo "=== [2/5] TLC model check: LoroKBStoreNested.tla ==="
+run_tlc "$SPEC_DIR" LoroKBStoreNested nested
+
+echo ""
+echo "=== [3/5] TLC mutation check: omit expected-frontier CAS ==="
 check_mutation "$SPEC_DIR" LoroKBStoreBuggy buggy NoSilentClobber
 
 echo ""
-echo "=== [3/3] TLC mutation check: omit the invariant-record guard ==="
+echo "=== [4/5] TLC mutation check: omit the invariant-record guard ==="
 MUTANT="$TMP_META/without-invariant-guard"
 mkdir "$MUTANT"
 cp "$SPEC_DIR/LoroKBStore.cfg" "$MUTANT/"
@@ -53,3 +57,7 @@ if cmp -s "$SPEC_DIR/LoroKBStore.tla" "$MUTANT/LoroKBStore.tla"; then
     exit 1
 fi
 check_mutation "$MUTANT" LoroKBStore trust TrustBoundaryPreserved
+
+echo ""
+echo "=== [5/5] TLC mutation check: merge from the ancestor's last merged version ==="
+check_mutation "$SPEC_DIR" LoroKBStoreStaleBase stale NoDroppedOneSidedEdits

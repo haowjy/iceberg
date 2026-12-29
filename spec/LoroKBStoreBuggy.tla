@@ -25,9 +25,9 @@ BuggyCommit(p, b, k, newRec, trust, useCas) ==
           ELSE
               UNCHANGED <<head, history>>
        /\ violated' = violated \cup TransitionViolations(
-              "commit", canCommit, trust, expected, h, hAfter, before, before, after, finalMap)
+              "commit", canCommit, trust, expected, h, hAfter, before, finalMap)
        /\ peerRead' = IF useCas THEN [peerRead EXCEPT ![p].active = FALSE] ELSE peerRead
-       /\ UNCHANGED <<branchExists, parentBranch, forkFrontier, forkMap, mergedFrom>>
+       /\ UNCHANGED <<branchExists, parentBranch, forkFrontier, mergeOf>>
 
 BuggyNext ==
     \/ \E p \in Peers, b \in Branches: PeerReadHead(p, b)
@@ -37,8 +37,8 @@ BuggyNext ==
            CreateBranch(child, parent)
     \/ \E p \in Peers, src \in {"A", "B"}, dst \in {"main", "A"}, t \in TrustModes, cas \in BOOLEAN:
            MergeBranch(p, src, dst, t, cas)
-    \/ \E b \in Branches, k \in Keys, r \in PresentRecords, t \in TrustModes:
-           ImportLoro(b, k, r, t)
+    \/ \E p \in Peers, b \in Branches, k \in Keys, r \in PresentRecords, t \in TrustModes, cas \in BOOLEAN:
+           ImportLoro(p, b, k, r, t, cas)
 
 BuggySpec == Init /\ [][BuggyNext]_vars
 
