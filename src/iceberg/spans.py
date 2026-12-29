@@ -8,6 +8,7 @@ Flat documents use code-point offsets into the raw text (`\\r` and a BOM count);
 from __future__ import annotations
 
 import difflib
+import fcntl
 import hashlib
 import json
 import os
@@ -15,7 +16,8 @@ import shutil
 import tempfile
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from functools import cached_property
 from itertools import pairwise
@@ -52,6 +54,20 @@ class SpliceError(SpanError):
     def __init__(self, errors: list[dict[str, Any]]) -> None:
         super().__init__(f"{len(errors)} splice edit(s) refused; nothing was written")
         self.errors = errors
+
+
+class PartialSpliceError(SpanError):
+    """A failed splice changed these files and could not put them back. Maps each to a copy of its old text."""
+
+    def __init__(self, kept: Mapping[Path, Path], cause: BaseException) -> None:
+        files = ", ".join(f"{path} (old text in {copy})" for path, copy in kept.items())
+        super().__init__(f"Splice failed and could not put back {files}: {cause}")
+
+
+class _LiveTextChanged(Exception):
+    def __init__(self, path: Path) -> None:
+        super().__init__(str(path))
+        self.path = path
 
 
 class SpliceEdit(BaseModel):
@@ -449,14 +465,15 @@ def verify_spans(
             records.update((rid, _sha(serialize_record(by_id[rid]))) for rid in records)
         live = {s: _stamp(source, s, records.values()) for s, records in shards.items()}
         path = _stamps_path(store, stamps_path)
-        stamps = _read_stamps(path)
-        recorded = stamps.get(branch, {})
-        if update_stamps:
-            kept = {} if scope is None else {s: v for s, v in recorded.items() if s[0] not in scope}
-            fresh = {s: v for s, v in live.items() if v is not None and s not in unclean}
-            recorded = stamps[branch] = kept | fresh
-            _write_stamps(path, stamps)
-            result["stamped"] = len(fresh)
+        with _locked(path.parent) if update_stamps else nullcontext():
+            stamps = _read_stamps(path)
+            recorded = stamps.get(branch, {})
+            if update_stamps:
+                kept = {} if scope is None else {s: v for s, v in recorded.items() if s[0] not in scope}
+                fresh = {s: v for s, v in live.items() if v is not None and s not in unclean}
+                recorded = stamps[branch] = kept | fresh
+                _write_stamps(path, stamps)
+                result["stamped"] = len(fresh)
         if check_coverage:
             targets = set(live) | {s for s in recorded if scope is None or s[0] in scope}
             gaps = []
@@ -546,26 +563,69 @@ def _write_stamps(path: Path, stamps: dict[str, dict[_Shard, str]]) -> None:
     _write_all({path: (json.dumps(data, ensure_ascii=False, indent=1) + "\n").encode()})
 
 
-def _write_all(files: Mapping[Path, bytes]) -> None:
-    """Stage every file beside its target, then swap them in, so a failed write changes none."""
-    staged: list[tuple[Path, Path]] = []
+@contextmanager
+def _locked(folder: Path) -> Iterator[None]:
+    """Keep other writers out of `folder`. Locks the folder itself, so no lock file lands in a manuscript."""
+    fd = os.open(folder, os.O_RDONLY)
     try:
-        for path, data in files.items():
-            fd, tmp = tempfile.mkstemp(prefix=f".{path.name[:100]}.", dir=path.parent)
-            staged.append((Path(tmp), path))
-            with os.fdopen(fd, "wb") as out:
-                out.write(data)
-                out.flush()
-                os.fsync(out.fileno())
-            if path.exists():
-                shutil.copymode(path, tmp)
-            else:
-                os.chmod(tmp, 0o644)
-        for tmp, path in staged:
-            os.replace(tmp, path)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
     finally:
-        for tmp, _ in staged:
+        os.close(fd)
+
+
+def _write_all(files: Mapping[Path, bytes], originals: Mapping[Path, bytes] | None = None) -> None:
+    """Stage every file beside its target, then swap them in. A failure puts back what was swapped.
+
+    `originals` holds what each file must still contain when it is swapped, and is what is put back.
+    """
+    originals = originals or {}
+    temps: list[Path] = []
+
+    def stage(path: Path, data: bytes) -> Path:
+        fd, name = tempfile.mkstemp(prefix=f".{path.name[:100]}.", dir=path.parent)
+        temps.append(Path(name))
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        if path.exists():
+            shutil.copymode(path, name)
+        else:
+            os.chmod(name, 0o644)
+        return temps[-1]
+
+    try:
+        staged = {path: stage(path, data) for path, data in files.items()}
+        # Staged now, so putting a file back needs no disk space.
+        copies = {path: stage(path, data) for path, data in originals.items()}
+        swapped: list[Path] = []
+        try:
+            for path, tmp in staged.items():
+                if path in originals and path.read_bytes() != originals[path]:
+                    raise _LiveTextChanged(path)
+                swapped.append(path)
+                os.replace(tmp, path)
+        except BaseException as exc:
+            kept = {p: copies[p] for p in swapped if p in copies and not _put_back(p, copies[p], files[p], originals[p])}
+            if not kept:
+                raise
+            temps = [t for t in temps if t not in kept.values()]
+            raise PartialSpliceError(kept, exc) from exc
+    finally:
+        for tmp in temps:
             tmp.unlink(missing_ok=True)
+
+
+def _put_back(path: Path, copy: Path, new: bytes, old: bytes) -> bool:
+    """Whether `path` holds its old text again. An edit made since the swap is left alone."""
+    try:
+        live = path.read_bytes()
+        if live == new:
+            os.replace(copy, path)
+        return live in (new, old)
+    except OSError:
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -581,6 +641,11 @@ def apply_splices(
 
     With an in-memory source nothing is written and the patched documents come back in `texts`.
     A line feed in `new_text` becomes CRLF in a document that uses only CRLF.
+
+    Files are read again and written under a lock on the root folder, so splices given the same root
+    take turns. An editor that ignores the lock is refused by a last check of each file, except in the
+    instant between that check and the swap, when its save is lost. A process killed between two swaps
+    leaves the earlier files changed: `verify-spans` reports the linked passages that no longer match.
     """
     try:
         parsed = _EDITS.validate_python([e.model_dump() if isinstance(e, SpliceEdit) else e for e in edits])
@@ -592,9 +657,52 @@ def apply_splices(
     if not parsed:
         raise SpanError("No splice edits given")
 
+    writes = source.root is not None and not dry_run
+    with _locked(source.root) if writes else nullcontext():
+        if source.root is not None:
+            source = ProseSource(root=source.root)
+        by_doc = _edits_by_doc(source, parsed)
+        patched: dict[str, str] = {}
+        report: dict[str, Any] = {}
+        for doc, doc_edits in sorted(by_doc.items()):
+            before = source.load(doc).text
+            patched[doc] = text = _patch(before, [edit for _, edit in doc_edits])
+            report[doc] = {"edits": len(doc_edits), "sha256_before": _sha(before), "sha256_after": _sha(text)}
+        if writes:
+            paths = {source.path(doc): doc for doc in patched}
+            try:
+                _write_all(
+                    {path: patched[doc].encode() for path, doc in paths.items()},
+                    {path: source.load(doc).text.encode() for path, doc in paths.items()},
+                )
+            except _LiveTextChanged as exc:
+                message = "The file was saved by something else during this splice"
+                raise SpliceError(
+                    [{"edit_index": i, "doc_id": edit.doc_id, "reason": "stale", "message": message}
+                     for i, edit in sorted(by_doc[paths[exc.path]], key=lambda x: x[0])]
+                ) from exc
+            except OSError as exc:
+                raise SpanError(f"Splice failed and no file was changed: {exc}") from exc
+        result = {
+            "ok": True,
+            "dry_run": dry_run,
+            "patched_docs": report,
+            "preserved_hashes": {
+                d: _sha(p.text)
+                for d in source.documents()
+                if d not in patched and isinstance(p := source.load(d), _Prose)
+            },
+        }
+    if source.texts is not None:
+        result["texts"] = patched
+    return result
+
+
+def _edits_by_doc(source: ProseSource, edits: Sequence[SpliceEdit]) -> dict[str, list[tuple[int, SpliceEdit]]]:
+    """The edits of each document in text order, numbered as given. Refuses them all if one is unusable."""
     errors: list[dict[str, Any]] = []
     by_doc: dict[str, list[tuple[int, SpliceEdit]]] = defaultdict(list)
-    for i, edit in enumerate(parsed):
+    for i, edit in enumerate(edits):
         error = _splice_error(source, edit)
         if error is None:
             by_doc[source.doc_key(edit.doc_id)].append((i, edit))
@@ -608,38 +716,15 @@ def apply_splices(
                 errors.append({"edit_index": j, "doc_id": b.doc_id, "reason": "overlap", "message": message})
     if errors:
         raise SpliceError(sorted(errors, key=lambda e: e["edit_index"]))
+    return by_doc
 
-    patched: dict[str, str] = {}
-    report: dict[str, Any] = {}
-    for doc, doc_edits in sorted(by_doc.items()):
-        prose = source.load(doc)
-        assert isinstance(prose, _Prose)
-        before = text = prose.text
-        crlf = "\r\n" in before and not regex.search(r"(?<!\r)\n", before)
-        for _, edit in reversed(doc_edits):
-            new = regex.sub(r"(?<!\r)\n", "\r\n", edit.new_text) if crlf else edit.new_text
-            text = text[: edit.start] + new + text[edit.end :]
-        patched[doc] = text
-        report[doc] = {"edits": len(doc_edits), "sha256_before": _sha(before), "sha256_after": _sha(text)}
 
-    if source.root is not None and not dry_run:
-        _write_all({source.path(doc): text.encode("utf-8") for doc, text in patched.items()})
-        others = ProseSource(root=source.root)
-    else:
-        others = source
-    result = {
-        "ok": True,
-        "dry_run": dry_run,
-        "patched_docs": report,
-        "preserved_hashes": {
-            d: _sha(p.text)
-            for d in source.documents()
-            if d not in patched and isinstance(p := others.load(d), _Prose)
-        },
-    }
-    if source.texts is not None:
-        result["texts"] = patched
-    return result
+def _patch(text: str, edits: Sequence[SpliceEdit]) -> str:
+    crlf = "\r\n" in text and not regex.search(r"(?<!\r)\n", text)
+    for edit in reversed(edits):
+        new = regex.sub(r"(?<!\r)\n", "\r\n", edit.new_text) if crlf else edit.new_text
+        text = text[: edit.start] + new + text[edit.end :]
+    return text
 
 
 def _splice_error(source: ProseSource, edit: SpliceEdit) -> dict[str, Any] | None:

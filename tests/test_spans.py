@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from iceberg import cli, service
+from iceberg import cli, service, spans
 from iceberg.ops import AssertEdgeOp, RecordDeliveryOp, UpsertNodeOp, WriteOpBatch
 from iceberg.schema import (
     Char,
@@ -253,6 +255,14 @@ def test_stamps_fail_closed_and_never_vouch_for_a_span(book, kb):
     assert gaps() == {"ch1.md": "never_stamped"}
 
 
+def test_concurrent_stamp_updates_keep_both_branches(book, kb, monkeypatch):
+    kb.create_branch("draft")
+    _meet_before_writing(monkeypatch)
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda b: service.verify_spans(kb, root=book, branch=b, update_stamps=True), ("main", "draft")))
+    assert set(json.loads((kb.path.parent / "stamps.json").read_text())) == {"main", "draft"}
+
+
 # --- splice ----------------------------------------------------------------
 def _edit(text: str, old: str, new: str, doc: str = "ch1.md") -> dict:
     at = text.index(old)
@@ -315,9 +325,90 @@ def test_failed_write_changes_no_file(book, monkeypatch):
         real(fd)
 
     monkeypatch.setattr(os, "fsync", fail_second)
-    with pytest.raises(OSError, match="disk full"):
+    with pytest.raises(service.IcebergServiceError, match="no file was changed: disk full"):
         service.splice_prose([GOOD, _edit(CH1, "bell", "gong")], root=book)
     assert {p.name: p.read_bytes() for p in book.iterdir()} == before
+
+
+def _meet_before_writing(monkeypatch):
+    """Hold each writer at the write until the other arrives, or until a lock has clearly kept it out."""
+    real, both = spans._write_all, threading.Barrier(2)
+
+    def meet(*args, **kw):
+        try:
+            both.wait(timeout=0.3)
+        except threading.BrokenBarrierError:
+            pass
+        real(*args, **kw)
+
+    monkeypatch.setattr(spans, "_write_all", meet)
+
+
+def test_concurrent_splices_keep_both_edits(book, monkeypatch):
+    (book / "ch1.md").write_text("abc")
+    _meet_before_writing(monkeypatch)
+    edits = [_edit("abc", old, "x") for old in "ab"]
+    with ThreadPoolExecutor(2) as pool:
+        assert all(r["ok"] for r in pool.map(lambda e: service.splice_prose([e], root=book), edits))
+    assert (book / "ch1.md").read_text() == "xxc"
+
+
+def test_a_splice_reads_the_prose_again_under_the_lock(book):
+    source = spans.ProseSource(root=book)
+    source.load("ch1.md")
+    (book / "ch1.md").write_text(CH1 + "Added since.\n")
+    spans.apply_splices(source, [_edit(CH1, "bell", "gong")])
+    assert (book / "ch1.md").read_text() == CH1.replace("bell", "gong") + "Added since.\n"
+
+
+@pytest.mark.parametrize("doc", ["ch1.md", "ch2.md"])
+def test_an_outside_edit_during_a_splice_is_kept(book, monkeypatch, doc):
+    before = {p.name: p.read_bytes() for p in book.iterdir()}
+    real = os.fsync
+
+    def save_elsewhere(fd):
+        (book / doc).write_bytes(b"Saved by an editor.\n")
+        real(fd)
+
+    monkeypatch.setattr(os, "fsync", save_elsewhere)
+    with pytest.raises(service.IcebergValidationError) as err:
+        service.splice_prose([GOOD, _edit(CH1, "bell", "gong")], root=book)
+    (error,) = err.value.payload["errors"]
+    assert (error["doc_id"], error["reason"]) == (doc, "stale")
+    assert {p.name: p.read_bytes() for p in book.iterdir()} == {**before, doc: b"Saved by an editor.\n"}
+
+
+def _fail_replace(monkeypatch, *failing):
+    real, calls = os.replace, []
+
+    def replace(src, dst):
+        calls.append(dst)
+        if len(calls) in failing:
+            raise OSError("disk error")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", replace)
+
+
+def test_a_failed_swap_puts_the_other_files_back(book, monkeypatch):
+    os.chmod(book / "ch1.md", 0o640)
+    before = {p.name: p.read_bytes() for p in book.iterdir()}
+    _fail_replace(monkeypatch, 2)
+    with pytest.raises(service.IcebergServiceError, match="no file was changed: disk error"):
+        service.splice_prose([GOOD, _edit(CH1, "bell", "gong")], root=book)
+    assert {p.name: p.read_bytes() for p in book.iterdir()} == before
+    assert (book / "ch1.md").stat().st_mode & 0o777 == 0o640
+
+
+def test_a_file_that_cannot_be_put_back_is_named_with_its_old_text(book, monkeypatch):
+    _fail_replace(monkeypatch, 2, 3)
+    with pytest.raises(service.IcebergServiceError, match="disk error") as err:
+        service.splice_prose([GOOD, _edit(CH1, "bell", "gong")], root=book)
+    assert (book / "ch1.md").read_text() == CH1.replace("bell", "gong")
+    assert (book / "ch2.md").read_text() == "Ann waited.\n"
+    (saved,) = (p for p in book.iterdir() if p.name.startswith("."))
+    assert saved.read_text() == CH1
+    assert str(book / "ch1.md") in str(err.value) and str(saved) in str(err.value) and err.value.advice
 
 
 def test_splice_refuses_other_file_types_and_serves_texts(book):

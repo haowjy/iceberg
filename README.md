@@ -130,7 +130,12 @@ the story, and those findings do not fail the migration. Repair them in the new 
 ## Platform Notes
 
 - Requires Python `>=3.12` (the bundled `iceberg_core` Rust extension targets `abi3-py310`).
-- `LoroKBStore` file locking uses POSIX `fcntl`; bounded `clingo` execution in `iceberg.formal.runner` uses Linux `resource.prlimit`.
+- `LoroKBStore` and `ikb splice` file locking uses POSIX `fcntl`; bounded `clingo` execution in `iceberg.formal.runner` uses Linux `resource.prlimit`.
+- `ikb splice` puts files back if a write fails, but it keeps no journal. If the process is killed between two files, the
+  earlier ones stay changed and hidden `.<file>.*` copies may be left beside them. `ikb verify-spans` lists the linked
+  passages that no longer match; with `--check-coverage` it also lists every changed file that had been stamped.
+- Splices given the same `--root` take turns. An editor does not take that lock: `splice` refuses if a file was saved
+  while it ran, but a save in the instant between that last check and the write is lost.
 
 ## Rust, WASM & TLA+ Verification
 

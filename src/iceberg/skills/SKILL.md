@@ -153,7 +153,7 @@ ikb verify-spans --root book                 # does every quote still match? exi
 ikb rename-preview Bo Beau --root book --json | ikb splice --root book --edits - --dry-run
 ```
 
-After an edit, fix the records `verify-spans` lists before you add new ones. `splice` applies exact edits to Markdown, all or none, and refuses if the text has moved.
+After an edit, fix the records `verify-spans` lists before you add new ones. `splice` applies exact edits to Markdown, all or none, and refuses if the text has moved. Give every splice of one manuscript the same `--root`: that is what makes them take turns. Do not save a chapter in an editor while one runs. If one is killed partway, some files may be changed and others not: `verify-spans` lists the linked passages that no longer match, and `rename-preview` lists what is left of a rename.
 
 ## Habits to drop
 

@@ -73,6 +73,10 @@ def splice_prose(
             },
             str(exc),
         ) from exc
+    except spans.PartialSpliceError as exc:
+        raise IcebergServiceError(
+            str(exc), advice="Move each old text back over its file, then splice again"
+        ) from exc
     except spans.SpanError as exc:
         raise IcebergServiceError(str(exc)) from exc
 
