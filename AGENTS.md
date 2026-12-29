@@ -107,6 +107,10 @@ uv run pytest
 uv run maturin build --release
 ```
 
+## Pull Requests
+
+Merge a PR yourself once it is reviewed and CI passes; don't leave it waiting on Jimmy.
+
 ## Releasing
 
 `.github/workflows/release.yml` publishes one version to PyPI, crates.io and npm when a `v*` tag is pushed. It builds and
