@@ -87,7 +87,7 @@ def test_dsl_and_projections():
         assert not pov.signals
         assert set(reader.signals) == {"^s", "^edge"}
         assert reader.signals["^s"].meta == {}
-        assert reader.signals["^s"].spans[0].quote is None
+        assert reader.signals["^s"].spans == ()
         assert reader.reader_assertions["^r"].narrator_id is None
         assert reader.reader_assertions["^q"].narrator_id == "a"
         for view in (reader, pov):

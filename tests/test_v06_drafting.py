@@ -23,6 +23,7 @@ from iceberg import (
     what_knows,
 )
 from iceberg.cli import main
+from iceberg.clusters.tools import ViewQuery, get_spans
 from iceberg.dsl import DSLParseError, render_dsl
 from iceberg.ops import (
     AssertBeliefOp,
@@ -52,6 +53,7 @@ from iceberg.schema import (
     ThreadStakes,
 )
 from iceberg.service import IcebergServiceError, IcebergValidationError
+from iceberg.service._common import _projection
 
 AUTHOR = CommitContext(
     max_provenance="author_stated",
@@ -471,16 +473,43 @@ def test_reader_quotes_come_only_from_records_dated_by_the_page(store) -> None:
         assert quotes == {"on page 2", "shown on 3", "cold on 1"}
         assert ("e:3" in view.nodes) == undated and {"c:a", "f:1", "t:1"} <= view.nodes.keys()
     silent = project_snapshot(store, ProjectionKey(**kw))
-    assert not any(s.quote for r in silent.records.values() for s in r.spans)
+    assert not any(r.spans for r in silent.records.values())
     for mode in ({"projection_mode": "author"}, {"projection_mode": "pov", "pov_char_id": "c:a"}):
         with pytest.raises(ValueError, match="reader mode only"):
             ProjectionKey(branch_id="main", include_quotes=True, **mode)
     read = {"mode": "reader", "page": 5, "include_quotes": True}
     cards = {c["node_id"]: c["quotes"] for c in service.expand_kb_cluster(store, "place:p:1", **read)["nodes"]}
     assert cards == {"e:1": ["on page 2"], "p:1": []}
-    assert [s.get("quote") for s in service.recall_record(store, "e:1", **read)["spans"]] == ["on page 2", None]
+    assert [s.get("quote") for s in service.recall_record(store, "e:1", **read)["spans"]] == ["on page 2"]
     with pytest.raises(IcebergServiceError, match="NOT_FOUND_OR_HIDDEN"):
         service.recall_record(store, "e:2", **read)
+
+
+def test_restricted_views_name_no_document_they_do_not_quote(store) -> None:
+    """A later chapter's file name can give away what happens in it."""
+    later = SourceSpan(doc_id="Ann-dies.md", quote="later")
+    _put(
+        store,
+        Char(id="c:a", name="Ann"),
+        Place(id="p:1", name="Hall"),
+        Event(id="e:1", summary="s", t_page=1, actors=("c:a",), location_id="p:1",
+              spans=(SourceSpan(doc_id="start", quote="here"), later)),
+        Event(id="e:2", summary="s", t_page=1, actors=("c:a",), location_id="p:1",
+              spans=(SourceSpan(doc_id="Ann-dies.md", start=0, end=5), later)),
+        _edge("^e", "c:a", "located_at", "p:1", spans=(later,)),
+    )
+    quoting = {"mode": "reader", "page": 2, "include_quotes": True}
+    for scope in ({"mode": "pov", "pov": "c:a"}, {"mode": "reader", "page": 2}, quoting):
+        first, second = (service.recall_record(store, e, **scope) for e in ("e:1", "e:2"))
+        assert first["spans"] == ([{"doc_id": "start", "quote": "here"}] if scope is quoting else [])
+        assert second["spans"] == []
+        key = _projection(store, **scope)
+        grounded = get_spans(store, ViewQuery(projection=key), ["e:1", "e:2"])
+        assert [s.doc_id for s in grounded.spans] == (["start"] if scope is quoting else [None]) + [None]
+        answers = [first, second, service.expand_kb_cluster(store, "place:p:1", **scope)]
+        assert "Ann-dies" not in f"{answers}{grounded.model_dump_json()}{project_snapshot(store, key).model_dump_json()}"
+    assert "Ann-dies" not in json.dumps(service.get_pov(store, "c:a"))
+    assert len(service.recall_record(store, "e:1")["spans"]) == 2
 
 
 @pytest.mark.parametrize("detail", ("full", "compact", "names_only"))

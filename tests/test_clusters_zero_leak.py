@@ -345,7 +345,7 @@ def test_cursors_work_only_for_the_request_that_issued_them(stores, mode):
         "near": lambda st, q, c: neighbors(st, q, "c:ann", limit=1, cursor=c),
         "near_deep": lambda st, q, c: neighbors(st, q, "c:ann", 2, limit=1, cursor=c),
         "near_hidden": lambda st, q, c: neighbors(st, q, "o:knife", limit=1, cursor=c),
-        "spans": lambda st, q, c: get_spans(st, q, ["f:oil"], 1, c),
+        "spans": lambda st, q, c: get_spans(st, q, ["c:ann", "f:oil"], 1, c),
         "spans_more": lambda st, q, c: get_spans(st, q, ["f:oil", "^oil"], 1, c),
     }
     others = [

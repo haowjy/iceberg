@@ -491,7 +491,7 @@ _STATUS_WHY = {
     "verified": "The quote matches its recorded hash.",
     "stale_hash": "The quote no longer matches its recorded hash.",
     "unverified_no_hash": "The passage has not been checked.",
-    "inferred_no_quote": "No manuscript passage is recorded for it.",
+    "inferred_no_quote": "This view has no manuscript passage for it.",
 }
 
 
@@ -499,7 +499,6 @@ def _grounded(rec: Record, span: SourceSpan | None) -> GroundedSpanDTO:
     if span is None:
         status = "inferred_no_quote"
     elif span.quote is None or span.sha256 is None:
-        # Restricted projections drop the quote, so its hash cannot be checked there.
         status = "unverified_no_hash"
     else:
         matches = hashlib.sha256(span.quote.encode()).hexdigest() == span.sha256

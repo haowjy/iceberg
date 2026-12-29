@@ -272,9 +272,10 @@ def _redacted(
         return tuple(t for t in targets if t in ids)
 
     def clean(rec: Any, **changes: Any) -> Any:
+        # A document's name can give away as much as its text, so a span stays only with a quote to show.
         # Later spans are appended when the record comes up again, perhaps chapters further on.
-        kept = 1 if quote_page is not None and _quotable(rec, quote_page) else 0
-        spans = tuple(sp if i < kept else sp.model_copy(update={"quote": None}) for i, sp in enumerate(rec.spans))
+        quoted = quote_page is not None and _quotable(rec, quote_page)
+        spans = tuple(sp for sp in rec.spans[:1] if quoted and sp.quote is not None)
         return _only_public(rec, **{"spans": spans, "frame_id": ref(rec.frame_id), **changes})
 
     def clean_edge(e: EdgeAssertion) -> EdgeAssertion:

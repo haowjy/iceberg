@@ -113,7 +113,10 @@ async def test_a_locked_server_answers_as_if_the_hidden_records_did_not_exist(tm
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
     bare = _kb(tmp_path / "a" / "kb.loro", SHOWN)
-    full = _kb(tmp_path / "b" / "kb.loro", SHOWN, HIDDEN)
+    later = '"quote":"Ann met Bo."},{"doc_id":"UNSEEN-ch40.md","quote":"UNSEEN"}'
+    shown = SHOWN.replace('"quote":"Ann met Bo."}', later)
+    assert later in shown
+    full = _kb(tmp_path / "b" / "kb.loro", shown, HIDDEN)
     service.create_kb_branch(service.open_store(full), "unseen-ending")
     seen = await _everything(create_mcp_server(full, profile="pov-read", **LOCKS[lock]))
     assert seen == await _everything(create_mcp_server(bare, profile="pov-read", **LOCKS[lock]))
