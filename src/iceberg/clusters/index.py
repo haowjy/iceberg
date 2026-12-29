@@ -18,10 +18,12 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any, Literal, NamedTuple
 
+from ..dsl import node_label
 from ..ids import normalize_id
 from ..projection_types import ProjectionKey
 from ..projections import _event_chars, project_snapshot
 from ..schema import (
+    OPEN_THREAD_STATUSES,
     BeliefAssertion,
     Char,
     DeliveryRecord,
@@ -56,7 +58,6 @@ _REMAINDER: dict[str, tuple[str, str]] = {
     "group": ("group:__unaffiliated__", "Unaffiliated"),
     "arc": ("arc:__unthreaded__", "Unthreaded"),
 }
-OPEN_THREAD_STATUSES = frozenset({"planted", "open", "advanced", "blocked"})
 _MAX_EXTERNAL_IDS = 5
 
 # Node fields that point at other nodes. Each becomes a link named after its field.
@@ -154,12 +155,6 @@ class Link(NamedTuple):
     edge: EdgeAssertion | None
 
 
-def node_label(n: Node) -> str:
-    if isinstance(n, Fact):
-        return n.text
-    return n.summary if isinstance(n, (Event, Thread)) else n.name
-
-
 @dataclass(frozen=True)
 class ProjectedGraph:
     """One projected snapshot with the links and alerts every endpoint reads."""
@@ -181,8 +176,7 @@ class ProjectedGraph:
 
     @cached_property
     def records(self) -> dict[str, Record]:
-        s = self.snap
-        return {**s.nodes, **s.edges, **s.deliveries, **s.beliefs, **s.reader_assertions, **s.signals}
+        return self.snap.records
 
     def anchors(self, record_id: str, _seen: frozenset[str] = frozenset()) -> frozenset[str]:
         """The nodes a record is about; a node anchors itself."""
@@ -272,7 +266,7 @@ class ProjectedGraph:
 
     @cached_property
     def conflict_ids(self) -> frozenset[str]:
-        """Records with an active alert, the nodes those concern, and unresolved Threads."""
+        """Records with an active alert, the nodes those concern, and unkept promises."""
         out = {n.id for n in self.snap.nodes.values() if is_open_thread(n)}
         for subject, nodes in self.alerts:
             out |= {subject, *nodes}
@@ -280,7 +274,8 @@ class ProjectedGraph:
 
 
 def is_open_thread(n: Node) -> bool:
-    return isinstance(n, Thread) and n.status in OPEN_THREAD_STATUSES
+    """An unresolved Thread the author promised to pay off. Restricted views hide the promise, so none is."""
+    return isinstance(n, Thread) and n.commitment == "promised" and n.status in OPEN_THREAD_STATUSES
 
 
 def _load_history(store: KBStore, projection: ProjectionKey) -> dict[str, HistoricalStatus]:
@@ -296,14 +291,7 @@ def _load_history(store: KBStore, projection: ProjectionKey) -> dict[str, Histor
             max_content_rating=projection.max_content_rating,
         )
     )
-    all_records = (
-        *full.nodes.values(),
-        *full.edges.values(),
-        *full.deliveries.values(),
-        *full.beliefs.values(),
-        *full.reader_assertions.values(),
-        *full.signals.values(),
-    )
+    all_records = full.records.values()
     out: dict[str, HistoricalStatus] = {}
     for r in all_records:
         if r.canon_status in ("rejected", "shelved"):

@@ -17,13 +17,20 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
     bounded slices (zero-leak guarantees).
   - `redaction.py` — what a content-rating ceiling keeps. A new persisted field must be classified
     here (`RATING_RULES`) and in `projections._PUBLIC_FIELDS`, or restricted views drop it.
+  - Restricted views never hold a `hot_note` Fact, and nothing they return may vary with hidden records,
+    `budget` and `truncated` included. With `include_quotes`, a reader sees only the first span's quote of a
+    record that is itself dated by the page: later spans may come from later chapters.
   - `spans.py` — prose ↔ KB links: `verify-spans`, sidecar stamps, `splice`, rename preview, `verify-agency`.
     Doc IDs are root-relative; absolute, `..`, hidden and symlink-escaping paths are refused for reads
     and writes. Anything that cannot be checked fails rather than passing. A stamp never decides a span's status.
+    A Thread nags (`open_setups`, `is_open_thread`, `stalled_chapters`) only when its `commitment` is `promised`.
+    `needs_plant` and `readiness` read the whole plan: a page or story cutoff would remove what they look for.
+    A slice returns at most 15 records, so filter before `_bounded`, never after.
   - `clusters/` — cluster indexing and bounded retrieval tools.
   - `viz_api/` — visualization/export API (including Mermaid & ACH projections).
   - `service.py`, `cli.py`, `mcp_server.py` — service layer, `ikb`/`iceberg` CLI, optional FastMCP
-    server (`[mcp]` extra).
+    server (`[mcp]` extra). Reads through a projection share `ScopeArgs`. `dismantle_scaffolding` asks the
+    validator what a teardown leaves dangling, so a new checked reference needs no change there.
   - `formal/` — bounded formal verification (`schema.py`, `executor.py` have no solver deps;
     `asp_compiler.py`, `z3_sidecar.py`, `runner.py` require `[formal]` extra). See
     `src/iceberg/formal/.context/CONTEXT.md`.

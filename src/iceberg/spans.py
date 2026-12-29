@@ -332,26 +332,30 @@ def _check_span(prose: _Prose | str, span: SourceSpan) -> _Check:
     return _Check("drifted", reason, at, detail)
 
 
+def locate(source: ProseSource, span: SourceSpan) -> dict[str, Any]:
+    """Where a span's text is in the live prose, and whether it still reads as recorded."""
+    prose = source.load(span.doc_id, span.block_id)
+    check = _check_span(prose, span)
+    found = [] if isinstance(prose, str) else check.ranges
+    return {
+        "status": check.status,
+        "reason": check.reason,
+        "found_at": [
+            {k: v for k, v in _anchor(prose.text, at, utf16=span.block_id is not None).items() if k != "sha256"}
+            for at in found
+        ],
+    }
+
+
 def live_snapshot(store: KBStore, branch: str = "main") -> Snapshot:
     """Committed and tentative records. Only a committed record retires the one it supersedes,
     so a tentative replacement cannot hide a committed record's spans from a check."""
     snap = store.snapshot(QueryContext(branch_id=branch, include_tentative=True, include_superseded=True))
-    retired = {r.supersedes for r in _records(snap) if r.canon_status == "committed"}
+    retired = {r.supersedes for r in snap.records.values() if r.canon_status == "committed"}
     names = ("nodes", "edges", "deliveries", "beliefs", "reader_assertions", "signals")
     return snap.model_copy(
         update={n: {rid: r for rid, r in getattr(snap, n).items() if rid not in retired} for n in names}
     )
-
-
-def _records(snap: Snapshot) -> list[Record]:
-    return [
-        *snap.nodes.values(),
-        *snap.edges.values(),
-        *snap.deliveries.values(),
-        *snap.beliefs.values(),
-        *snap.reader_assertions.values(),
-        *snap.signals.values(),
-    ]
 
 
 type _Shard = tuple[str, str | None]
@@ -375,7 +379,7 @@ def verify_spans(
     checked, and only shards whose spans are all clean are stamped.
     """
     snap = live_snapshot(store, branch)
-    linked = [(rec, i, span) for rec in _records(snap) for i, span in enumerate(rec.spans)]
+    linked = [(rec, i, span) for rec in snap.records.values() for i, span in enumerate(rec.spans)]
     documents = source.documents(span for _, _, span in linked if span.block_id is not None)
     scope = None if doc_ids is None else {source.doc_key(d) for d in doc_ids}
     if scope is not None:
@@ -440,7 +444,7 @@ def verify_spans(
             row for d in documents if isinstance(p := source.load(d), _Prose) for row in _untracked(d, p, ranges[d])
         ]
     if update_stamps or check_coverage:
-        by_id = {r.id: r for r in _records(snap)}
+        by_id = snap.records
         for records in shards.values():
             records.update((rid, _sha(serialize_record(by_id[rid]))) for rid in records)
         live = {s: _stamp(source, s, records.values()) for s, records in shards.items()}

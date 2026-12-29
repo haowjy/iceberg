@@ -365,19 +365,24 @@ def test_timeline_lanes_and_coordinates(story):
         _node(Event(id="e:unplaced", summary="A birth", t_story=0)),
         _node(Event(id="e:draft", summary="Someday")),
         _node(Fact(id="f:alibi", text="The alibi")),
-        _node(Thread(id="t:gun", summary="The gun", setup_event_id="e:shown")),
+        _node(Thread(id="t:gun", summary="The gun", setup_event_id="e:shown", commitment="promised")),
+        _node(Thread(id="t:rain", summary="The rain", setup_event_id="e:shown")),
+        _node(Thread(id="t:seen", summary="The scar", setup_event_id="e:shown", commitment="promised",
+                     last_touched_page=7)),
         _node(Thread(id="t:done", summary="The heist", parent_id="t:gun", status="blocked",
                      closed_by=("f:alibi",))),
     )
     timeline = get_timeline_projection(story, _view())
-    done, gun = timeline.lanes
+    done, gun, rain, seen = timeline.lanes
+    # Loose texture never nags, and the author's own page wins over the events'.
+    assert (rain.stalled_chapters, seen.stalled_chapters) == (None, 2)
     assert (gun.stalled_chapters, gun.reopenable, gun.status) == (8, False, "open")
     assert (done.stalled_chapters, done.reopenable, done.status, done.parent_id) == (None, False, "blocked", "t:gun")
     assert [(e.event_id, e.coord_status) for e in timeline.events] == [
         ("e:shown", "placed"), ("e:undated", "undated_story"), ("e:quiet", "placed"),
         ("e:unplaced", "unplaced_page"), ("e:draft", "unplaced_both")]
     first = timeline.events[0]
-    assert (first.prominence_rank, first.thread_ids) == (1, ("t:gun",))
+    assert (first.prominence_rank, first.thread_ids) == (1, ("t:gun", "t:rain", "t:seen"))
     assert timeline.events[2].prominence_rank == 5
 
     _commit(story, SetCanonStatusOp(target_id="f:alibi", canon_status="rejected", provenance="author_stated"))
@@ -673,7 +678,9 @@ def test_dynamics_curves_conflicts_only(story):
     _commit(
         story,
         _node(Char(id="c:ann", name="Ann")),
-        _node(Thread(id="t:who", summary="Who did it?")),
+        _node(Thread(id="t:who", summary="Who did it?", commitment="promised")),
+        _node(Thread(id="t:rain", summary="It rains")),
+        _signal("^s_rain", "dread", 0.4, target="t:rain", t_page=2),
         _signal("^s_conflict", "tension", 0.9, target="t:who", t_page=2),
         _signal("^s_char", "fortune", 0.5, target="c:ann", t_page=1),
         _signal("^s_clean", "tension", 0.2, t_page=1),

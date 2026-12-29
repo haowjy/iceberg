@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic import Field
 
-from .dsl import render_record
+from .dsl import Detail, render_brief, render_record
 from .ids import normalize_id
 from .projection_types import ProjectionKey
 from .schema import (
@@ -68,8 +68,14 @@ def project_snapshot(store: KBStore, projection: ProjectionKey) -> Snapshot:
             snap,
             projection.as_of_syuzhet_page,
             include_undated_reveals=projection.include_undated_reveals,
+            include_quotes=projection.include_quotes,
         )
     return snap
+
+
+def _is_hot_note(rec: Record | None) -> bool:
+    """The author's reminder about the next session. It is not part of the story."""
+    return isinstance(rec, Fact) and rec.role == "hot_note"
 
 
 def _project_pov(snap: Snapshot, pov: str, scene: Iterable[str] = ()) -> Snapshot:
@@ -89,6 +95,8 @@ def _project_pov(snap: Snapshot, pov: str, scene: Iterable[str] = ()) -> Snapsho
     held = {e.dst for e in snap.edges.values() if e.rel == "holds" and e.src == pov}
 
     def permitted(n: Node) -> bool:
+        if _is_hot_note(n):
+            return False
         if isinstance(n, Fact):
             return not n.secret or n.id in known
         if isinstance(n, Thread):
@@ -143,7 +151,9 @@ def _project_pov(snap: Snapshot, pov: str, scene: Iterable[str] = ()) -> Snapsho
     return _redacted(snap, visible, edges, deliveries, beliefs, [], signals=[], own_char=pov)
 
 
-def _project_reader(snap: Snapshot, page: int, *, include_undated_reveals: bool = False) -> Snapshot:
+def _project_reader(
+    snap: Snapshot, page: int, *, include_undated_reveals: bool = False, include_quotes: bool = False
+) -> Snapshot:
     """What a reader who has finished `page` has been shown.
 
     `snap` is already cut at `page`, so its reader assertions are disclosed and dated
@@ -176,6 +186,8 @@ def _project_reader(snap: Snapshot, page: int, *, include_undated_reveals: bool 
             named.add(e.dst)
 
     def permitted(n: Node) -> bool:
+        if _is_hot_note(n):
+            return False
         if isinstance(n, Event):
             return n.id in events
         if isinstance(n, Thread):
@@ -191,7 +203,27 @@ def _project_reader(snap: Snapshot, page: int, *, include_undated_reveals: bool 
         if not s.secret
         and ((s.t_page is not None and s.t_page <= page) or (include_undated_reveals and s.t_page is None))
     )
-    return _redacted(snap, visible, edges, [], [], snap.reader_assertions.values(), signals=signals)
+    return _redacted(
+        snap,
+        visible,
+        edges,
+        [],
+        [],
+        snap.reader_assertions.values(),
+        signals=signals,
+        quote_page=page if include_quotes else None,
+    )
+
+
+def _quotable(rec: Record, page: int) -> bool:
+    """Whether the record itself is dated, and by then. Anything else may be quoted from later text."""
+    if isinstance(rec, (Event, SignalAssertion)):
+        at = rec.t_page
+    elif isinstance(rec, ReaderAssertion):
+        at = rec.revealed_at_page
+    else:
+        return False
+    return at is not None and at <= page
 
 
 def _event_chars(e: Event) -> set[str]:
@@ -228,6 +260,7 @@ def _redacted(
     signals: Iterable[SignalAssertion] = (),
     *,
     own_char: str | None = None,
+    quote_page: int | None = None,
 ) -> Snapshot:
     """Pack the permitted records with private fields and hidden references removed."""
     ids = set(visible)
@@ -239,7 +272,9 @@ def _redacted(
         return tuple(t for t in targets if t in ids)
 
     def clean(rec: Any, **changes: Any) -> Any:
-        spans = tuple(sp.model_copy(update={"quote": None}) for sp in rec.spans)
+        # Later spans are appended when the record comes up again, perhaps chapters further on.
+        kept = 1 if quote_page is not None and _quotable(rec, quote_page) else 0
+        spans = tuple(sp if i < kept else sp.model_copy(update={"quote": None}) for i, sp in enumerate(rec.spans))
         return _only_public(rec, **{"spans": spans, **changes})
 
     def clean_edge(e: EdgeAssertion) -> EdgeAssertion:
@@ -472,8 +507,11 @@ class WorldViewPacket(_StrictModel):
     traces: tuple[ObservableTrace, ...] = ()
     truncated: bool = False
 
-    def render(self) -> str:
-        lines = [("[SECRET] " if i.secret else "") + render_record(i.record) for i in self.items]
+    def render(self, detail: Detail = "full") -> str:
+        def line(rec: Record) -> str:
+            return render_record(rec) if detail == "full" else render_brief(rec, names_only=detail == "names_only")
+
+        lines = [("[SECRET] " if i.secret else "") + line(i.record) for i in self.items]
         return "\n".join(lines + [f"observable: {t.text}" for t in self.traces])
 
 
@@ -555,7 +593,7 @@ def build_world_packet(
                     touching[hidden].append(hops.get(seen, far) + 1)
         for nid, n in full.nodes.items():
             sign = n.observable_sign if isinstance(n, Fact) else n.visible_sign if isinstance(n, Thread) else ""
-            if sign and nid not in snap.nodes:
+            if sign and nid not in snap.nodes and not _is_hot_note(n):
                 ranked.append((min(touching[nid], default=far), 1, sign, ObservableTrace(text=sign)))
     ranked.sort(key=lambda r: r[:3])
     kept = [r[3] for r in ranked[:limit]]

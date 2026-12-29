@@ -59,7 +59,7 @@ MAX_BRIDGES = 10
 
 class ViewQuery(_StrictModel):
     projection: ProjectionKey
-    # Keep only records with an active alert, the nodes those concern, and open Threads.
+    # Keep only records with an active alert, the nodes those concern, and promised Threads still open.
     conflicts_only: bool = False
 
     @classmethod
@@ -90,6 +90,8 @@ class NodeCard(_StrictModel):
     detail: str = ""
     # "tentative" in any mode; "secret" for the author only.
     flags: tuple[str, ...] = ()
+    # Filled only when the projection asks for quotes.
+    quotes: tuple[str, ...] = ()
 
 
 class RelationGroup(_StrictModel):
@@ -227,6 +229,7 @@ def _card(graph: ProjectedGraph, node_id: str) -> NodeCard:
         label=node_label(n),
         detail=_detail(n),
         flags=tuple(name for name, on in flags if on),
+        quotes=tuple(s.quote for s in n.spans if s.quote) if graph.projection.include_quotes else (),
     )
 
 

@@ -6,7 +6,7 @@ import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -26,12 +26,17 @@ from .schema import (
     BeliefAssertion,
     DeliveryRecord,
     EdgeAssertion,
+    Event,
+    Fact,
     Node,
     ReaderAssertion,
     Record,
     SignalAssertion,
     Snapshot,
+    Thread,
 )
+
+Detail = Literal["full", "compact", "names_only"]
 
 
 class DSLParseError(ValueError):
@@ -290,8 +295,65 @@ def render_record(rec: Record) -> str:
     raise TypeError(f"Unsupported record type: {type(rec).__name__}")
 
 
-def render_dsl(source: Snapshot | ParsedDSL | Iterable[Record]) -> str:
-    """Render a Snapshot, ParsedDSL, or iterable of records into canonical UTF-8 Line-DSL."""
+def node_label(n: Node) -> str:
+    if isinstance(n, Fact):
+        return n.text
+    return n.summary if isinstance(n, (Event, Thread)) else n.name
+
+
+# Where a record came from, not what it says about the story.
+_BOOKKEEPING = {
+    "spans",
+    "meta",
+    "provenance",
+    "variance",
+    "attestation",
+    "supersedes",
+    "content_rating",
+    "lang",
+    "external_id",
+}
+
+
+def render_brief(rec: Record, *, names_only: bool = False) -> str:
+    """One short line per record, for reading only.
+
+    It never parses as Line-DSL: applying a line without its spans and provenance would erase them.
+    """
+    marks = [rec.canon_status] if rec.canon_status != "committed" else []
+    marks += [name for name in ("secret", "concealed") if getattr(rec, name, False)]
+    if isinstance(rec, NODE_TYPES):
+        label = "text" if isinstance(rec, Fact) else "summary" if isinstance(rec, (Event, Thread)) else "name"
+        said = {"kind", label}
+        line = f"{rec.id} [{' '.join([rec.kind, *marks])}] {' '.join(node_label(rec).split())}"
+    else:
+        if isinstance(rec, EdgeAssertion):
+            said, claim = {"src", "rel", "dst"}, f"{rec.src} -{rec.rel}-> {rec.dst}"
+        elif isinstance(rec, DeliveryRecord):
+            said, claim = {"recipient_id", "channel"}, f"delivery({rec.recipient_id}, {rec.channel})"
+        elif isinstance(rec, BeliefAssertion):
+            said = {"holder", "target", "epistemic_state"}
+            claim = f"believes({rec.holder}, {rec.target}, {rec.epistemic_state})"
+        elif isinstance(rec, ReaderAssertion):
+            said = {"target", "revealed_at_page"}
+            page = "-" if rec.revealed_at_page is None else rec.revealed_at_page
+            claim = f"reader_knows({rec.target}, {page})"
+        else:
+            said = {"concept", "target", "value"}
+            claim = f"signal({rec.concept}, {rec.target or '-'}, {rec.value})"
+        line = f"{rec.id}{f' [{" ".join(marks)}]' if marks else ''} {claim}"
+    if names_only:
+        return line
+    hidden = {"id", "canon_status", "secret", "concealed", *_AUTHOR_ONLY, *_BOOKKEEPING, *said}
+    tail = rec.model_dump(mode="json", exclude=hidden, exclude_defaults=True)
+    return f"{line} {json.dumps(tail, ensure_ascii=False, sort_keys=True, separators=(',', ':'))}" if tail else line
+
+
+def render_dsl(source: Snapshot | ParsedDSL | Iterable[Record], detail: Detail = "full") -> str:
+    """Render a Snapshot, ParsedDSL, or iterable of records into canonical UTF-8 Line-DSL.
+
+    Only `full` is Line-DSL; the other levels use `render_brief`.
+    """
     if isinstance(source, (Snapshot, ParsedDSL)):
         nodes = list(source.nodes.values())
         edges = list(source.edges.values())
@@ -318,20 +380,13 @@ def render_dsl(source: Snapshot | ParsedDSL | Iterable[Record]) -> str:
             else:
                 raise TypeError(f"Unsupported record type: {type(rec).__name__}")
 
-    lines: list[str] = []
-    for n in sorted(nodes, key=lambda x: (_NODE_KIND_ORDER[x.kind], x.id)):
-        lines.append(render_record(n))
-    for e in sorted(edges, key=lambda x: x.id):
-        lines.append(render_record(e))
-    for d in sorted(deliveries, key=lambda x: x.id):
-        lines.append(render_record(d))
-    for b in sorted(beliefs, key=lambda x: x.id):
-        lines.append(render_record(b))
-    for r in sorted(readers, key=lambda x: x.id):
-        lines.append(render_record(r))
-    for s in sorted(signals, key=lambda x: x.id):
-        lines.append(render_record(s))
-    return "\n".join(lines)
+    ordered = [
+        *sorted(nodes, key=lambda x: (_NODE_KIND_ORDER[x.kind], x.id)),
+        *(r for group in (edges, deliveries, beliefs, readers, signals) for r in sorted(group, key=lambda x: x.id)),
+    ]
+    if detail == "full":
+        return "\n".join(render_record(r) for r in ordered)
+    return "\n".join(render_brief(r, names_only=detail == "names_only") for r in ordered)
 
 
 def dsl_to_op_batch(text: str) -> WriteOpBatch:

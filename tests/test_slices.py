@@ -53,7 +53,13 @@ def test_all_seven_bounded_slices_and_caps():
                     UpsertNodeOp(node=Event(id="e:2", summary="Escalation", t_story=2, t_page=3)),
                     UpsertNodeOp(node=Event(id="e:3", summary="Payoff", t_story=3, t_page=9)),
                     UpsertNodeOp(
-                        node=Thread(id="t:heist", summary="Vault heist", status="open", setup_event_id="e:1")
+                        node=Thread(
+                            id="t:heist",
+                            summary="Vault heist",
+                            status="open",
+                            setup_event_id="e:1",
+                            commitment="promised",
+                        )
                     ),
                     AssertEdgeOp(edge=EdgeAssertion(id="^loc_a", src="c:alice", rel="located_at", dst="p:hall")),
                     AssertEdgeOp(edge=EdgeAssertion(id="^loc_b", src="c:bob", rel="located_at", dst="p:garden")),

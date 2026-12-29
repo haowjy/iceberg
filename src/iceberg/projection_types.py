@@ -30,6 +30,9 @@ class ProjectionKey(_StrictModel):
     include_tentative: bool = False
     include_undated_reveals: bool = False
     max_content_rating: ContentRating | None = None
+    include_quotes: bool = Field(
+        default=False, description="Reader mode: quote the records dated on or before the page."
+    )
 
     @field_validator("pov_char_id")
     @classmethod
@@ -42,6 +45,8 @@ class ProjectionKey(_StrictModel):
             raise ValueError("pov_char_id is required in pov mode and must be None otherwise")
         if self.projection_mode == "reader" and self.as_of_syuzhet_page is None:
             raise ValueError("PROJECTION_CURSOR_REQUIRED: reader mode requires as_of_syuzhet_page")
+        if self.include_quotes and self.projection_mode != "reader":
+            raise ValueError("include_quotes is for reader mode only: author views always quote, pov views never do")
         return self
 
 

@@ -20,12 +20,76 @@ def _common_flags() -> argparse.ArgumentParser:
     return common
 
 
+def _add_read_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--page", type=int, default=None, help="Page cutoff (syuzhet)")
+    parser.add_argument(
+        "--story", "--at-world-time", dest="story", type=int, default=None, help="World-time cutoff (fabula)"
+    )
+    parser.add_argument("--include-tentative", action="store_true", default=False)
+    parser.add_argument("--include-undated", action="store_true", default=False)
+    _add_rating_flag(parser)
+
+
+def _add_rating_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--max-content-rating",
+        choices=("general", "teen", "mature", "explicit"),
+        default=None,
+        help="Redact the prose of records rated above this",
+    )
+
+
 def _add_projection_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--mode", choices=("author", "pov", "reader"), default="author")
     parser.add_argument("--pov", default=None, help="POV character ID (required when --mode pov)")
-    parser.add_argument("--page", type=int, default=None, help="Syuzhet page cutoff")
-    parser.add_argument("--include-tentative", action="store_true", default=False)
-    parser.add_argument("--include-undated", action="store_true", default=False)
+    _add_read_flags(parser)
+
+
+def _add_quote_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--include-quotes",
+        action="store_true",
+        default=False,
+        help="With --mode reader: quote the events, reveals and signals dated by --page",
+    )
+
+
+def _add_detail_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--detail",
+        choices=("full", "compact", "names_only"),
+        default="full",
+        help="compact drops spans and bookkeeping; names_only keeps one short line per record",
+    )
+
+
+def _scope(args: argparse.Namespace) -> dict[str, Any]:
+    return {
+        "branch": args.branch,
+        "mode": args.mode,
+        "pov": args.pov,
+        "page": args.page,
+        "story": args.story,
+        "include_tentative": args.include_tentative,
+        "include_undated_reveals": args.include_undated,
+        "include_quotes": getattr(args, "include_quotes", False),
+        "max_content_rating": args.max_content_rating,
+    }
+
+
+def _comments(result: dict[str, Any]) -> list[str]:
+    """What a slice worked out, as `#` lines that `ikb apply` skips."""
+    def value(v: Any) -> str:
+        return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+
+    lines = [
+        f"# {rid}: " + ", ".join(f"{k}={value(v)}" for k, v in note.items()) for rid, note in result["notes"].items()
+    ]
+    if totals := result.get("totals"):
+        lines.append("# " + ", ".join(f"{k}: {v}" for k, v in totals.items()))
+    if result["truncated"]:
+        lines.append("# more than --limit; this list is cut short")
+    return lines
 
 
 def _split_csv(value: str | None) -> list[str] | None:
@@ -72,6 +136,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_edge.add_argument("--idempotency-key", default=None, help="Deterministic ID key for safe retries")
     p_edge.add_argument("--canon-status", default="committed")
     p_edge.add_argument("--provenance", default="model_inferred")
+    p_edge.add_argument("--scaffolding", action="store_true", default=False, help="Temporary; see 'dismantle'")
 
     # 4. belief
     p_belief = sub.add_parser("belief", parents=[common], help="Assert a character belief")
@@ -89,6 +154,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_belief.add_argument("--quote", default=None)
     p_belief.add_argument("--canon-status", default="committed")
     p_belief.add_argument("--provenance", default="model_inferred")
+    p_belief.add_argument("--scaffolding", action="store_true", default=False, help="Temporary; see 'dismantle'")
 
     # 5. delivery
     p_deliv = sub.add_parser("delivery", parents=[common], help="Record an information delivery")
@@ -106,6 +172,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_deliv.add_argument("--quote", default=None)
     p_deliv.add_argument("--canon-status", default="committed")
     p_deliv.add_argument("--provenance", default="model_inferred")
+    p_deliv.add_argument("--scaffolding", action="store_true", default=False, help="Temporary; see 'dismantle'")
 
     # 6. reader
     p_reader = sub.add_parser("reader", parents=[common], help="Assert reader knowledge")
@@ -121,6 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_reader.add_argument("--quote", default=None)
     p_reader.add_argument("--canon-status", default="committed")
     p_reader.add_argument("--provenance", default="model_inferred")
+    p_reader.add_argument("--scaffolding", action="store_true", default=False, help="Temporary; see 'dismantle'")
 
     # 7. signal
     p_sig = sub.add_parser("signal", parents=[common], help="Assert a dynamics signal")
@@ -139,11 +207,34 @@ def build_parser() -> argparse.ArgumentParser:
     p_sig.add_argument("--quote", default=None)
     p_sig.add_argument("--canon-status", default="committed")
     p_sig.add_argument("--provenance", default="model_inferred")
+    p_sig.add_argument("--scaffolding", action="store_true", default=False, help="Temporary; see 'dismantle'")
 
     # 8. retract
     p_ret = sub.add_parser("retract", parents=[common], help="Mark a record rejected and report dependents")
     p_ret.add_argument("record_id", help="Node or assertion ID to retract")
-    p_ret.add_argument("--reason", default=None)
+    p_ret.add_argument("--reason", default=None, help="Saved on the record")
+
+    p_shelve = sub.add_parser("shelve", parents=[common], help="Set a good idea aside for another place")
+    p_shelve.add_argument("record_id", help="Node or assertion ID to shelve")
+    p_shelve.add_argument("--reason", default=None, help="Saved on the record")
+
+    p_ws = sub.add_parser("workshop", parents=[common], help="Shelved and rejected ideas")
+    ws_sub = p_ws.add_subparsers(dest="workshop_cmd", required=True)
+    p_ws_list = ws_sub.add_parser("list", parents=[common], help="List what was set aside and why")
+    p_ws_list.add_argument("--status", choices=("shelved", "rejected"), default=None)
+    p_ws_list.add_argument("--tags", default=None, help="Comma-separated; keeps nodes with any of them")
+    p_ws_list.add_argument("--limit", type=int, default=50)
+    _add_rating_flag(p_ws_list)
+    p_ws_rev = ws_sub.add_parser("revive", parents=[common], help="Bring a shelved or rejected record back")
+    p_ws_rev.add_argument("record_id")
+    p_ws_rev.add_argument("--status", choices=("tentative", "hypothetical", "committed"), default="tentative")
+    p_ws_rev.add_argument("--reason", default=None, help="Replaces the old reason; without it the reason is cleared")
+
+    p_dis = sub.add_parser("dismantle", parents=[common], help="Set aside scaffolding and all scaffolding on it")
+    p_dis.add_argument("record_id", help="Scaffolding record to start from")
+    p_dis.add_argument("--reason", default=None, help="Saved on every record taken down")
+    p_dis.add_argument("--status", choices=("shelved", "rejected"), default="shelved")
+    p_dis.add_argument("--dry-run", action="store_true", default=False)
 
     # 9. supersede
     p_sup = sub.add_parser("supersede", parents=[common], help="Supersede a record with a replacement")
@@ -169,10 +260,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_pov.add_argument("char_id", help="POV character ID")
     p_pov.add_argument("--place", default=None, help="Scene place ID (builds WorldViewPacket)")
     p_pov.add_argument("--chars", default=None, help="Comma-separated scene character IDs")
-    p_pov.add_argument("--page", type=int, default=None)
-    p_pov.add_argument("--story", type=int, default=None)
-    p_pov.add_argument("--include-tentative", action="store_true", default=False)
-    p_pov.add_argument("--include-undated", action="store_true", default=False)
+    _add_read_flags(p_pov)
+    _add_detail_flag(p_pov)
     p_pov.add_argument("--limit", type=int, default=15)
 
     # 13. find / clusters / expand
@@ -192,20 +281,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--kinds", default=None, help="Comma-separated node kinds")
     p_exp.add_argument("--limit", type=int, default=50)
     _add_projection_flags(p_exp)
+    _add_quote_flag(p_exp)
+    _add_detail_flag(p_exp)
+
+    p_rec = sub.add_parser(
+        "recall",
+        parents=[common, _prose_flags("Also find each quote in this manuscript folder")],
+        help="One record with its quotes and the quotes that planted it",
+    )
+    p_rec.add_argument("record_id", help="Any record; the author view finds shelved and rejected ones too")
+    _add_projection_flags(p_rec)
+    _add_quote_flag(p_rec)
 
     # 14. slice
     p_sl = sub.add_parser("slice", parents=[common], help="Run a bounded typed graph slice")
     p_sl.add_argument(
         "slice_name",
-        choices=("what_knows", "sightlines", "open_setups", "reader_knows", "trace_back", "trace_forward", "relations"),
+        choices=service.SLICE_NAMES,
     )
     p_sl.add_argument("target_id", nargs="?", default=None)
-    p_sl.add_argument("--page", type=int, default=None)
-    p_sl.add_argument("--story", type=int, default=None)
-    p_sl.add_argument("--include-tentative", action="store_true", default=False)
-    p_sl.add_argument("--include-undated", action="store_true", default=False)
+    _add_read_flags(p_sl)
+    _add_detail_flag(p_sl)
     p_sl.add_argument("--max-hops", type=int, default=None)
     p_sl.add_argument("--kind", default=None, help="Relation filter for 'relations' slice")
+    p_sl.add_argument(
+        "--commitment",
+        choices=("promised", "ambient", "dropped", "all"),
+        default=None,
+        help="Which threads 'open_setups' lists (default: promised)",
+    )
+    p_sl.add_argument("--before-page", type=int, default=None, help="Latest planting deadline for 'needs_plant'")
     p_sl.add_argument("--limit", type=int, default=15)
 
     # 15. ach
@@ -228,6 +333,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_diff.add_argument("branch_b")
     p_diff.add_argument("--curves", action="store_true", default=False)
     p_diff.add_argument("--epistemic", action="store_true", default=False)
+    _add_rating_flag(p_diff)
 
     # 18. merge
     p_merge = sub.add_parser("merge", parents=[common], help="Strict 3-way semantic branch merge")
@@ -330,6 +436,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             idempotency_key=args.idempotency_key,
             canon_status=args.canon_status,
             provenance=args.provenance,
+            scaffolding=args.scaffolding,
             branch=branch,
         )
         if as_json:
@@ -356,6 +463,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             quote=args.quote,
             canon_status=args.canon_status,
             provenance=args.provenance,
+            scaffolding=args.scaffolding,
             branch=branch,
         )
         if as_json:
@@ -382,6 +490,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             quote=args.quote,
             canon_status=args.canon_status,
             provenance=args.provenance,
+            scaffolding=args.scaffolding,
             branch=branch,
         )
         if as_json:
@@ -405,6 +514,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             quote=args.quote,
             canon_status=args.canon_status,
             provenance=args.provenance,
+            scaffolding=args.scaffolding,
             branch=branch,
         )
         if as_json:
@@ -431,6 +541,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             quote=args.quote,
             canon_status=args.canon_status,
             provenance=args.provenance,
+            scaffolding=args.scaffolding,
             branch=branch,
         )
         if as_json:
@@ -439,13 +550,71 @@ def _dispatch(args: argparse.Namespace) -> int:
             print(f"Asserted signal {result['id']}: {result['concept']}={result['value']}")
         return 0
 
-    if cmd == "retract":
-        result = service.retract_record(store, args.record_id, reason=args.reason, branch=branch)
+    if cmd in ("retract", "shelve"):
+        set_aside = service.retract_record if cmd == "retract" else service.shelve_record
+        result = set_aside(store, args.record_id, reason=args.reason, branch=branch)
         if as_json:
             _print_json(result)
         else:
-            n_dep = len(result["affected_dependents"])
-            print(f"Retracted {result['id']} ({n_dep} dependent warning(s))")
+            verb = "Retracted" if cmd == "retract" else "Shelved"
+            print(f"{verb} {result['id']} ({len(result['affected_dependents'])} dependent warning(s))")
+        return 0
+
+    if cmd == "workshop":
+        if args.workshop_cmd == "revive":
+            result = service.revive_record(
+                store, args.record_id, status=args.status, reason=args.reason, branch=branch
+            )
+            if as_json:
+                _print_json(result)
+            else:
+                why = f": {result['was_because']}" if result["was_because"] else ""
+                print(f"Revived {result['id']} as {result['canon_status']} (was {result['was']}{why})")
+            return 0
+        result = service.list_workshop(
+            store,
+            status=args.status,
+            tags=_split_csv(args.tags),
+            limit=args.limit,
+            branch=branch,
+            max_content_rating=args.max_content_rating,
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            for item in result["items"]:
+                why = f" — {item['reason']}" if item["reason"] else ""
+                print(f"{item['id']}\t[{item['kind']} {item['canon_status']}]\t{item['label']}{why}")
+            if result["truncated"]:
+                print(f"# {len(result['items'])} of {result['total']}; raise --limit or filter")
+        return 0
+
+    if cmd == "dismantle":
+        result = service.dismantle_scaffolding(
+            store, args.record_id, status=args.status, reason=args.reason, dry_run=args.dry_run, branch=branch
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            tag = "Would take down" if result["dry_run"] else "Took down"
+            print(f"{tag} {len(result['dismantled'])} record(s): {', '.join(result['dismantled'])}")
+            if result["restored"]:
+                print(f"back in force: {', '.join(result['restored'])}")
+            if result["remaining_scaffolding"]:
+                print(f"scaffolding left: {', '.join(result['remaining_scaffolding'])}")
+        return 0
+
+    if cmd == "recall":
+        result = service.recall_record(store, args.record_id, **_prose_source(args), **_scope(args))
+        if as_json:
+            _print_json(result)
+        else:
+            print(result["rendered"])
+            _print_spans(result["spans"], "")
+            for plant in result["plants"]:
+                page = "no page" if plant["page"] is None else f"page {plant['page']}"
+                print(f"planted by {plant['id']} ({page}, via {', '.join(plant['via'])}): {plant['label']}")
+                _print_spans(plant["spans"], "  ")
         return 0
 
     if cmd == "supersede":
@@ -507,6 +676,8 @@ def _dispatch(args: argparse.Namespace) -> int:
             as_of_story=args.story,
             include_tentative=args.include_tentative,
             include_undated_reveals=args.include_undated,
+            max_content_rating=args.max_content_rating,
+            detail=args.detail,
             limit=args.limit,
         )
         if as_json:
@@ -519,14 +690,9 @@ def _dispatch(args: argparse.Namespace) -> int:
         result = service.find_in_kb(
             store,
             args.query,
-            branch=branch,
             kinds=_split_csv(args.kinds),  # type: ignore[arg-type]
             limit=args.limit,
-            mode=args.mode,
-            pov=args.pov,
-            page=args.page,
-            include_tentative=args.include_tentative,
-            include_undated_reveals=args.include_undated,
+            **_scope(args),
         )
         if as_json:
             _print_json(result)
@@ -539,13 +705,8 @@ def _dispatch(args: argparse.Namespace) -> int:
         result = service.list_kb_clusters(
             store,
             lens=args.lens,
-            branch=branch,
             page_size=args.page_size,
-            mode=args.mode,
-            pov=args.pov,
-            page=args.page,
-            include_tentative=args.include_tentative,
-            include_undated_reveals=args.include_undated,
+            **_scope(args),
         )
         if as_json:
             _print_json(result)
@@ -559,14 +720,10 @@ def _dispatch(args: argparse.Namespace) -> int:
         result = service.expand_kb_cluster(
             store,
             args.cluster_id,
-            branch=branch,
             kinds=_split_csv(args.kinds),  # type: ignore[arg-type]
             limit=args.limit,
-            mode=args.mode,
-            pov=args.pov,
-            page=args.page,
-            include_tentative=args.include_tentative,
-            include_undated_reveals=args.include_undated,
+            detail=args.detail,
+            **_scope(args),
         )
         if as_json:
             _print_json(result)
@@ -575,6 +732,8 @@ def _dispatch(args: argparse.Namespace) -> int:
             for section in ("nodes", "constraints", "open_threads"):
                 for item in result[section]:
                     print(f"  {item['node_id']}\t[{item['kind']}]\t{item['label']}")
+                    for quote in item.get("quotes", ()):
+                        print(f"    “{quote}”")
         return 0
 
     if cmd == "slice":
@@ -589,12 +748,16 @@ def _dispatch(args: argparse.Namespace) -> int:
             include_undated_reveals=args.include_undated,
             max_hops=args.max_hops,
             kind=args.kind,
+            commitment=args.commitment,
+            before_page=args.before_page,
+            max_content_rating=args.max_content_rating,
+            detail=args.detail,
             limit=args.limit,
         )
         if as_json:
             _print_json(result)
         else:
-            print(result["dsl"])
+            print("\n".join(x for x in (result["dsl"], *_comments(result)) if x))
         return 0
 
     if cmd == "ach":
@@ -605,12 +768,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             store,
             hyps,
             diagnostic_only=args.diagnostic_only,
-            branch=branch,
-            mode=args.mode,
-            pov=args.pov,
-            page=args.page,
-            include_tentative=args.include_tentative,
-            include_undated_reveals=args.include_undated,
+            **_scope(args),
         )
         if as_json:
             _print_json(dto.model_dump(mode="json"))
@@ -638,7 +796,12 @@ def _dispatch(args: argparse.Namespace) -> int:
 
     if cmd == "diff":
         result = service.diff_branches(
-            store, args.branch_a, args.branch_b, curves=args.curves, epistemic=args.epistemic
+            store,
+            args.branch_a,
+            args.branch_b,
+            curves=args.curves,
+            epistemic=args.epistemic,
+            max_content_rating=args.max_content_rating,
         )
         if as_json:
             _print_json(result)
@@ -676,12 +839,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             hops=args.hops,
             max_nodes=args.max_nodes,
             direction=args.direction,
-            branch=branch,
-            mode=args.mode,
-            pov=args.pov,
-            page=args.page,
-            include_tentative=args.include_tentative,
-            include_undated_reveals=args.include_undated,
+            **_scope(args),
         )
         if as_json:
             _print_json({"ok": True, "view": args.view, "mermaid": mmd})
@@ -730,11 +888,34 @@ def _dispatch(args: argparse.Namespace) -> int:
 PROSE_COMMANDS = ("verify-spans", "verify-agency", "splice", "rename-preview")
 
 
-def _add_prose_commands(sub: Any, common: argparse.ArgumentParser) -> None:
+def _prose_flags(root_help: str = "Manuscript folder (default: current folder)") -> argparse.ArgumentParser:
     prose = argparse.ArgumentParser(add_help=False)
     where = prose.add_mutually_exclusive_group()
-    where.add_argument("--root", default=None, help="Manuscript folder (default: current folder)")
+    where.add_argument("--root", default=None, help=root_help)
     where.add_argument("--texts-json", default=None, help='JSON file {"doc_id" or "doc_id:block_id": text}')
+    return prose
+
+
+def _prose_source(args: argparse.Namespace) -> dict[str, Any]:
+    if args.texts_json is None:
+        return {"root": args.root}
+    texts = _load_json(args.texts_json)
+    if not isinstance(texts, dict):
+        raise service.IcebergServiceError("--texts-json must hold a JSON object")
+    return {"texts": texts}
+
+
+def _print_spans(spans: list[dict[str, Any]], indent: str) -> None:
+    for s in spans:
+        at = s.get("live", {}).get("found_at") or ([s] if "start" in s else [])
+        where = ":".join(str(x) for x in (s["doc_id"], s.get("block_id")) if x)
+        where += "".join(f":{a['start']}-{a['end']}" for a in at[:1])
+        status = f" [{s['live']['status']}]" if "live" in s else ""
+        print(f"{indent}{where}{status}" + (f" “{s['quote']}”" if s.get("quote") else ""))
+
+
+def _add_prose_commands(sub: Any, common: argparse.ArgumentParser) -> None:
+    prose = _prose_flags()
 
     p_spans = sub.add_parser("verify-spans", parents=[common, prose], help="Check KB source spans against live prose")
     p_spans.add_argument("--doc", dest="doc_ids", action="append", default=None, help="Check only this document")
@@ -768,12 +949,9 @@ def _load_json(path: str) -> Any:
 
 def _dispatch_prose(args: argparse.Namespace) -> int:
     cmd = args.command
-    where: dict[str, Any] = {"root": args.root or "."}
-    if args.texts_json is not None:
-        texts = _load_json(args.texts_json)
-        if not isinstance(texts, dict):
-            raise service.IcebergServiceError("--texts-json must hold a JSON object")
-        where = {"texts": texts}
+    where = _prose_source(args)
+    if "root" in where:
+        where["root"] = where["root"] or "."
 
     if cmd == "splice":
         edits = _load_json(args.edits)

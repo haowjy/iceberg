@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict, Unpack
 from uuid import uuid4
 
 import loro
@@ -22,7 +23,7 @@ from .clusters.tools import (
     find_nodes,
     list_clusters,
 )
-from .dsl import DSLParseError, dsl_to_op_batch, render_dsl
+from .dsl import Detail, DSLParseError, dsl_to_op_batch, node_label, render_brief, render_dsl, render_record
 from .ids import validate_any_id, validate_assertion_id, validate_node_id
 from .ops import (
     AssertBeliefOp,
@@ -37,13 +38,16 @@ from .ops import (
     WriteOpBatch,
 )
 from .projection_types import ProjectionKey, ProjectionMode
-from .projections import build_world_packet, project_snapshot
+from .projections import NOT_FOUND_OR_HIDDEN, build_world_packet, project_snapshot
 from .schema import (
+    NODE_TYPES,
     AcquisitionKind,
     BeliefAssertion,
     BeliefModality,
     CanonStatus,
     CommitContext,
+    CommitmentTier,
+    ContentRating,
     DeliveryChannel,
     DeliveryRecord,
     Diagnostic,
@@ -59,7 +63,9 @@ from .schema import (
     Record,
     ReliabilityKind,
     SignalAssertion,
+    Snapshot,
     SourceSpan,
+    Thread,
     TransactionValidationResult,
 )
 from .store import (
@@ -217,27 +223,61 @@ def _build_span(doc: str | None, quote: str | None) -> SourceSpan | None:
     return None
 
 
-def _make_projection_key(
-    store: KBStore,
-    *,
-    branch: str = "main",
-    mode: ProjectionMode = "author",
-    pov: str | None = None,
-    page: int | None = None,
-    story: int | None = None,
-    include_tentative: bool = False,
-    include_undated_reveals: bool = False,
-) -> ProjectionKey:
-    return ProjectionKey(
-        branch_id=branch,
-        frontier=store.head_frontier(branch),
-        projection_mode=mode,
-        pov_char_id=pov,
-        as_of_syuzhet_page=page,
-        as_of_fabula_story=story,
-        include_tentative=include_tentative,
-        include_undated_reveals=include_undated_reveals,
-    )
+class ScopeArgs(TypedDict, total=False):
+    """Who is looking, and from where. Every read that goes through a projection takes these."""
+
+    branch: str
+    mode: ProjectionMode
+    pov: str | None
+    page: int | None
+    story: int | None
+    include_tentative: bool
+    include_undated_reveals: bool
+    include_quotes: bool
+    max_content_rating: ContentRating | None
+
+
+def _projection(store: KBStore, **scope: Unpack[ScopeArgs]) -> ProjectionKey:
+    branch = scope.get("branch", "main")
+    try:
+        return ProjectionKey(
+            branch_id=branch,
+            frontier=store.head_frontier(branch),
+            projection_mode=scope.get("mode", "author"),
+            pov_char_id=scope.get("pov"),
+            as_of_syuzhet_page=scope.get("page"),
+            as_of_fabula_story=scope.get("story"),
+            include_tentative=scope.get("include_tentative", False),
+            include_undated_reveals=scope.get("include_undated_reveals", False),
+            include_quotes=scope.get("include_quotes", False),
+            max_content_rating=scope.get("max_content_rating"),
+        )
+    except ValidationError as exc:
+        raise IcebergServiceError("; ".join(e["msg"].removeprefix("Value error, ") for e in exc.errors())) from exc
+
+
+# These grow with the whole branch, so their size would say something about hidden records.
+_NOT_MEASURED = {"frontier", "pinned_frontier", "next_cursor"}
+
+
+def _with_budget(payload: dict[str, Any], *, returned: int, truncated: bool) -> dict[str, Any]:
+    """Add what the response costs to read. It counts only what the response itself holds."""
+
+    def content(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: content(v) for k, v in value.items() if k not in _NOT_MEASURED}
+        return value
+
+    text = json.dumps(content(payload), ensure_ascii=False)
+    size = len(text.encode("utf-8"))
+    budget = {
+        "chars": len(text),
+        "utf8_bytes": size,
+        "est_tokens": math.ceil(size / 4),
+        "returned_records": returned,
+        "truncated": truncated,
+    }
+    return {**payload, "budget": budget}
 
 
 def _find_in_maps(maps: Maps, record_id: str) -> tuple[str, str] | None:
@@ -245,6 +285,15 @@ def _find_in_maps(maps: Maps, record_id: str) -> tuple[str, str] | None:
         if record_id in maps[name]:
             return name, maps[name][record_id]
     return None
+
+
+def _pinned(store: KBStore, branch: str, commit_ctx: CommitContext | None) -> tuple[CommitContext, str]:
+    """A context that refuses the write if the branch moves after it was read at the returned head."""
+    ctx = commit_ctx or build_commit_context(branch)
+    head = store.head_frontier(ctx.branch_id)
+    if ctx.expected_frontier is None:
+        ctx = ctx.model_copy(update={"expected_frontier": head})
+    return ctx, head
 
 
 def _commit_or_raise(
@@ -323,11 +372,8 @@ def upsert_node(
     if updates and "id" in updates and updates["id"] != nid:
         raise ValueError(f"Cannot change node id from {nid!r} to {updates['id']!r}")
     span = _build_span(doc, quote)
-    ctx = commit_ctx or build_commit_context(branch)
-    head = store.head_frontier(ctx.branch_id)
+    ctx, head = _pinned(store, branch, commit_ctx)
     maps = store.raw_maps(ctx.branch_id, as_of_frontier=head)
-    if ctx.expected_frontier is None:
-        ctx = ctx.model_copy(update={"expected_frontier": head})
     existing_raw = maps["nodes"].get(nid)
 
     if existing_raw is not None:
@@ -374,6 +420,7 @@ def assert_edge(
     idempotency_key: str | None = None,
     canon_status: CanonStatus = "committed",
     provenance: Provenance = "model_inferred",
+    scaffolding: bool = False,
     branch: str = "main",
     commit_ctx: CommitContext | None = None,
 ) -> dict[str, Any]:
@@ -394,6 +441,7 @@ def assert_edge(
         "props": dict(props) if props else {},
         "canon_status": canon_status,
         "provenance": provenance,
+        "scaffolding": scaffolding,
         "spans": [span.model_dump(mode="json")] if span is not None else [],
     }
     try:
@@ -427,6 +475,7 @@ def assert_belief(
     quote: str | None = None,
     canon_status: CanonStatus = "committed",
     provenance: Provenance = "model_inferred",
+    scaffolding: bool = False,
     branch: str = "main",
     commit_ctx: CommitContext | None = None,
 ) -> dict[str, Any]:
@@ -445,6 +494,7 @@ def assert_belief(
         "delivery_id": delivery_id,
         "canon_status": canon_status,
         "provenance": provenance,
+        "scaffolding": scaffolding,
         "spans": [span.model_dump(mode="json")] if span is not None else [],
     }
     try:
@@ -478,6 +528,7 @@ def record_delivery(
     quote: str | None = None,
     canon_status: CanonStatus = "committed",
     provenance: Provenance = "model_inferred",
+    scaffolding: bool = False,
     branch: str = "main",
     commit_ctx: CommitContext | None = None,
 ) -> dict[str, Any]:
@@ -496,6 +547,7 @@ def record_delivery(
         "addressed_to": list(addressed_to),
         "canon_status": canon_status,
         "provenance": provenance,
+        "scaffolding": scaffolding,
         "spans": [span.model_dump(mode="json")] if span is not None else [],
     }
     try:
@@ -527,6 +579,7 @@ def assert_reader(
     quote: str | None = None,
     canon_status: CanonStatus = "committed",
     provenance: Provenance = "model_inferred",
+    scaffolding: bool = False,
     branch: str = "main",
     commit_ctx: CommitContext | None = None,
 ) -> dict[str, Any]:
@@ -543,6 +596,7 @@ def assert_reader(
         "omitted_by_narrator": omitted_by_narrator,
         "canon_status": canon_status,
         "provenance": provenance,
+        "scaffolding": scaffolding,
         "spans": [span.model_dump(mode="json")] if span is not None else [],
     }
     try:
@@ -577,6 +631,7 @@ def assert_signal(
     quote: str | None = None,
     canon_status: CanonStatus = "committed",
     provenance: Provenance = "model_inferred",
+    scaffolding: bool = False,
     branch: str = "main",
     commit_ctx: CommitContext | None = None,
 ) -> dict[str, Any]:
@@ -596,6 +651,7 @@ def assert_signal(
         "secret": secret,
         "canon_status": canon_status,
         "provenance": provenance,
+        "scaffolding": scaffolding,
         "spans": [span.model_dump(mode="json")] if span is not None else [],
     }
     try:
@@ -612,6 +668,31 @@ def assert_signal(
     )
 
 
+def _affected(result: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [w for w in result["warnings"] if w["rule_id"] in ("R7_STALE_DEPENDENCY", "R7_REOPENABLE_BRANCH")]
+
+
+def _set_aside(
+    store: KBStore,
+    record_id: str,
+    status: Literal["shelved", "rejected"],
+    reason: str | None,
+    branch: str,
+    commit_ctx: CommitContext | None,
+) -> dict[str, Any]:
+    rid = validate_any_id(record_id)
+    ctx = commit_ctx or build_commit_context(branch)
+    op = SetCanonStatusOp(target_id=rid, canon_status=status, provenance=ctx.max_provenance, reason=reason)
+    res = _commit_or_raise(store, WriteOpBatch(ops=(op,)), ctx)
+    return {
+        **res,
+        "id": rid,
+        "canon_status": status,
+        **({} if reason is None else {"reason": reason}),
+        "affected_dependents": _affected(res),
+    }
+
+
 def retract_record(
     store: KBStore,
     record_id: str,
@@ -620,19 +701,171 @@ def retract_record(
     branch: str = "main",
     commit_ctx: CommitContext | None = None,
 ) -> dict[str, Any]:
-    rid = validate_any_id(record_id)
-    ctx = commit_ctx or build_commit_context(branch)
-    op = SetCanonStatusOp(target_id=rid, canon_status="rejected", provenance=ctx.max_provenance)
-    res = _commit_or_raise(store, WriteOpBatch(ops=(op,)), ctx)
-    affected = [
-        w for w in res["warnings"] if w.get("rule_id") in ("R7_STALE_DEPENDENCY", "R7_REOPENABLE_BRANCH")
+    """Rule a record out. The reason is saved with it, so nobody pitches it again unknowingly."""
+    return _set_aside(store, record_id, "rejected", reason, branch, commit_ctx)
+
+
+def shelve_record(
+    store: KBStore,
+    record_id: str,
+    *,
+    reason: str | None = None,
+    branch: str = "main",
+    commit_ctx: CommitContext | None = None,
+) -> dict[str, Any]:
+    """Keep a good idea for another place: out of canon, listed in the workshop."""
+    return _set_aside(store, record_id, "shelved", reason, branch, commit_ctx)
+
+
+def list_workshop(
+    store: KBStore,
+    *,
+    status: Literal["shelved", "rejected"] | None = None,
+    tags: Sequence[str] | None = None,
+    limit: int = 50,
+    branch: str = "main",
+    max_content_rating: ContentRating | None = None,
+) -> dict[str, Any]:
+    """What was set aside and why. With `tags`, only nodes that carry at least one of them."""
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise IcebergServiceError(f"limit must be in [1, 100], got {limit}")
+    snap = store.snapshot(
+        QueryContext(
+            branch_id=branch,
+            include_shelved=status != "rejected",
+            include_rejected=status != "shelved",
+            max_content_rating=max_content_rating,
+        )
+    )
+    wanted = None if tags is None else set(tags)
+    found = [
+        r
+        for r in sorted(snap.records.values(), key=lambda r: r.id)
+        if r.canon_status in _SET_ASIDE and (wanted is None or wanted & set(getattr(r, "tags", ())))
     ]
-    res["id"] = rid
-    res["canon_status"] = "rejected"
-    if reason is not None:
-        res["reason"] = reason
-    res["affected_dependents"] = affected
-    return res
+    return {
+        "branch_id": branch,
+        "frontier": snap.frontier,
+        "total": len(found),
+        "truncated": len(found) > limit,
+        "items": [
+            {
+                "id": r.id,
+                "kind": _kind(r),
+                "label": _label(r),
+                "canon_status": r.canon_status,
+                "reason": r.disposition_reason,
+                "tags": list(getattr(r, "tags", ())),
+                "scaffolding": r.scaffolding,
+            }
+            for r in found[:limit]
+        ],
+    }
+
+
+def revive_record(
+    store: KBStore,
+    record_id: str,
+    *,
+    status: Literal["tentative", "hypothetical", "committed"] = "tentative",
+    reason: str | None = None,
+    branch: str = "main",
+    commit_ctx: CommitContext | None = None,
+) -> dict[str, Any]:
+    """Bring a shelved or rejected record back. What the author set aside, only the author revives."""
+    rid = validate_any_id(record_id)
+    ctx, head = _pinned(store, branch, commit_ctx)
+    snap = store.snapshot(QueryContext(branch_id=ctx.branch_id, as_of_frontier=head, **_EVERY_STATUS))
+    rec = snap.records.get(rid)
+    if rec is None:
+        raise IcebergServiceError(f"Record {rid!r} not found on branch {ctx.branch_id!r}")
+    if rec.canon_status not in _SET_ASIDE:
+        raise IcebergServiceError(f"{rid} is {rec.canon_status}, not shelved or rejected")
+    op = SetCanonStatusOp(target_id=rid, canon_status=status, provenance=ctx.max_provenance, reason=reason)
+    res = _commit_or_raise(store, WriteOpBatch(ops=(op,)), ctx)
+    return {**res, "id": rid, "canon_status": status, "was": rec.canon_status, "was_because": rec.disposition_reason}
+
+
+def dismantle_scaffolding(
+    store: KBStore,
+    root_id: str,
+    *,
+    status: Literal["shelved", "rejected"] = "shelved",
+    reason: str | None = None,
+    dry_run: bool = False,
+    branch: str = "main",
+    commit_ctx: CommitContext | None = None,
+) -> dict[str, Any]:
+    """Set aside a scaffolding record and all scaffolding that rests on it, in one commit.
+
+    Anything that rests on it and is not scaffolding stops the whole teardown.
+    """
+    rid = validate_any_id(root_id)
+    ctx, head = _pinned(store, branch, commit_ctx)
+    records = store.snapshot(
+        QueryContext(branch_id=ctx.branch_id, as_of_frontier=head, **_EVERY_STATUS)
+    ).records
+    root = records.get(rid)
+    if root is None:
+        raise IcebergServiceError(f"Record {rid!r} not found on branch {ctx.branch_id!r}")
+    if root.canon_status in _SET_ASIDE:
+        raise IcebergServiceError(f"{rid} is already {root.canon_status}")
+    if not root.scaffolding:
+        raise IcebergServiceError(f"{rid} is not marked scaffolding; use shelve or retract for a single record")
+
+    def removable(x: str | None) -> bool:
+        r = records.get(x)
+        return r is not None and r.scaffolding and r.canon_status not in _SET_ASIDE
+
+    doomed = {rid}
+    while True:
+        # Setting a replacement aside puts the version before it back in force.
+        stack = list(doomed)
+        while stack:
+            older = records[stack.pop()].supersedes
+            if older not in doomed and removable(older):
+                doomed.add(older)
+                stack.append(older)
+        batch = WriteOpBatch(
+            ops=tuple(
+                SetCanonStatusOp(
+                    target_id=x,
+                    canon_status=status,
+                    provenance=ctx.max_provenance,
+                    reason=f"Dismantled with {rid}" if reason is None else reason,
+                )
+                for x in sorted(doomed)
+            )
+        )
+        # Ask the validator what a teardown would leave dangling, so this follows every reference it checks.
+        trial = store.commit(batch, ctx, dry_run=True)
+        resting = {
+            d.subject_id
+            for d in trial.validation.new_errors
+            if d.code in ("ref-inactive", "predecessor-unusable") and doomed & set(d.witness_ids)
+        }
+        more = {x for x in resting - doomed if removable(x)}
+        if not more:
+            break
+        doomed |= more
+
+    result = _commit_or_raise(
+        store,
+        batch,
+        ctx,
+        dry_run=dry_run,
+        extra={"root": rid, "dry_run": dry_run, "blocked_by": sorted(resting)},
+    )
+    left = {x: r for x, r in records.items() if x not in doomed and r.canon_status not in _SET_ASIDE}
+    replaced = {r.supersedes for r in left.values()}
+    return {
+        **{k: v for k, v in result.items() if k != "blocked_by"},
+        "canon_status": status,
+        "dismantled": sorted(doomed),
+        "restored": sorted({records[x].supersedes for x in doomed} & left.keys()),
+        "remaining_scaffolding": sorted(x for x, r in left.items() if r.scaffolding and x not in replaced),
+        "affected_dependents": _affected(result),
+    }
 
 
 def _mint_successor_id(maps: Maps, old_id: str) -> str:
@@ -659,11 +892,8 @@ def supersede_record(
 ) -> dict[str, Any]:
     oid = validate_any_id(old_id)
     span = _build_span(doc, quote)
-    ctx = commit_ctx or build_commit_context(branch)
-    head = store.head_frontier(ctx.branch_id)
+    ctx, head = _pinned(store, branch, commit_ctx)
     maps = store.raw_maps(ctx.branch_id, as_of_frontier=head)
-    if ctx.expected_frontier is None:
-        ctx = ctx.model_copy(update={"expected_frontier": head})
     found = _find_in_maps(maps, oid)
     if found is None:
         raise IcebergServiceError(f"Record {oid!r} not found on branch {ctx.branch_id!r}")
@@ -785,8 +1015,11 @@ def get_pov(
     as_of_story: int | None = None,
     include_tentative: bool = False,
     include_undated_reveals: bool = False,
+    max_content_rating: ContentRating | None = None,
+    detail: Detail = "full",
     limit: int = slices.DEFAULT_LIMIT,
 ) -> dict[str, Any]:
+    """What one character may see. Below `full` detail only the rendered text comes back."""
     cid = validate_node_id(char_id)
     if place_id is not None or char_ids:
         qctx = QueryContext(
@@ -795,6 +1028,7 @@ def get_pov(
             as_of_story=as_of_story,
             include_tentative=include_tentative,
             include_undated_reveals=include_undated_reveals,
+            max_content_rating=max_content_rating,
         )
         resolved_place = place_id
         if resolved_place is None:
@@ -818,13 +1052,14 @@ def get_pov(
             )
         except (LookupError, ValueError) as exc:
             raise IcebergServiceError(str(exc)) from exc
-        return {
+        payload = {
             "mode": "world_packet",
-            "packet": packet.model_dump(mode="json"),
-            "rendered": packet.render(),
+            **({"packet": packet.model_dump(mode="json")} if detail == "full" else {}),
+            "rendered": packet.render(detail),
         }
+        return _with_budget(payload, returned=len(packet.items), truncated=packet.truncated)
 
-    key = _make_projection_key(
+    key = _projection(
         store,
         branch=branch,
         mode="pov",
@@ -833,40 +1068,29 @@ def get_pov(
         story=as_of_story,
         include_tentative=include_tentative,
         include_undated_reveals=include_undated_reveals,
+        max_content_rating=max_content_rating,
     )
     try:
         snap = project_snapshot(store, key)
     except LookupError as exc:
         raise IcebergServiceError(str(exc)) from exc
-    return {
+    payload = {
         "mode": "snapshot",
-        "snapshot": snap.model_dump(mode="json"),
-        "rendered": render_dsl(snap),
+        **({"snapshot": snap.model_dump(mode="json")} if detail == "full" else {}),
+        "rendered": render_dsl(snap, detail),
     }
+    return _with_budget(payload, returned=len(snap.records), truncated=False)
 
 
 def find_in_kb(
     store: KBStore,
     query_text: str,
     *,
-    branch: str = "main",
     kinds: Sequence[NodeKind] | None = None,
     limit: int = 15,
-    mode: ProjectionMode = "author",
-    pov: str | None = None,
-    page: int | None = None,
-    include_tentative: bool = False,
-    include_undated_reveals: bool = False,
+    **scope: Unpack[ScopeArgs],
 ) -> dict[str, Any]:
-    key = _make_projection_key(
-        store,
-        branch=branch,
-        mode=mode,
-        pov=pov,
-        page=page,
-        include_tentative=include_tentative,
-        include_undated_reveals=include_undated_reveals,
-    )
+    key = _projection(store, **scope)
     try:
         res = find_nodes(store, ViewQuery(projection=key), query_text, kinds=kinds, limit=limit)
     except (ClusterError, ValueError) as exc:
@@ -878,23 +1102,10 @@ def list_kb_clusters(
     store: KBStore,
     *,
     lens: Lens = "place",
-    branch: str = "main",
     page_size: int = 25,
-    mode: ProjectionMode = "author",
-    pov: str | None = None,
-    page: int | None = None,
-    include_tentative: bool = False,
-    include_undated_reveals: bool = False,
+    **scope: Unpack[ScopeArgs],
 ) -> dict[str, Any]:
-    key = _make_projection_key(
-        store,
-        branch=branch,
-        mode=mode,
-        pov=pov,
-        page=page,
-        include_tentative=include_tentative,
-        include_undated_reveals=include_undated_reveals,
-    )
+    key = _projection(store, **scope)
     try:
         res = list_clusters(store, ViewQuery(projection=key), lens=lens, page_size=page_size)
     except (ClusterError, ValueError) as exc:
@@ -906,29 +1117,40 @@ def expand_kb_cluster(
     store: KBStore,
     cluster_id: str,
     *,
-    branch: str = "main",
     kinds: Sequence[NodeKind] | None = None,
     limit: int = 50,
-    mode: ProjectionMode = "author",
-    pov: str | None = None,
-    page: int | None = None,
-    include_tentative: bool = False,
-    include_undated_reveals: bool = False,
+    detail: Detail = "full",
+    **scope: Unpack[ScopeArgs],
 ) -> dict[str, Any]:
-    key = _make_projection_key(
-        store,
-        branch=branch,
-        mode=mode,
-        pov=pov,
-        page=page,
-        include_tentative=include_tentative,
-        include_undated_reveals=include_undated_reveals,
-    )
+    key = _projection(store, **scope)
     try:
         res = expand_cluster(store, ViewQuery(projection=key), cluster_id, kinds=kinds, limit=limit)
     except (ClusterError, ValueError) as exc:
         raise IcebergServiceError(str(exc)) from exc
-    return res.model_dump(mode="json")
+    lists = ("nodes", "constraints", "open_threads")
+    payload = res.model_dump(mode="json")
+    if detail != "full":
+        del payload["edge_attrs"], payload["ports"]
+    if detail == "names_only":
+        del payload["relations"]
+        for name in lists:
+            payload[name] = [{k: c[k] for k in ("node_id", "kind", "label", "flags")} for c in payload[name]]
+    return _with_budget(payload, returned=sum(len(payload[x]) for x in lists), truncated=res.truncated)
+
+
+# Each slice, the ID it starts from if it needs one, and the options only it takes.
+_SLICES: dict[str, tuple[Callable[..., slices.SliceResult], str | None, tuple[str, ...]]] = {
+    "what_knows": (slices.what_knows, "char_id", ()),
+    "sightlines": (slices.sightlines, "place_id", ("max_hops",)),
+    "open_setups": (slices.open_setups, None, ("commitment",)),
+    "needs_plant": (slices.needs_plant, None, ("before_page",)),
+    "readiness": (slices.readiness, None, ()),
+    "reader_knows": (slices.reader_knows, None, ()),
+    "trace_back": (slices.trace_back, "target_id", ("max_hops",)),
+    "trace_forward": (slices.trace_forward, "target_id", ("max_hops",)),
+    "relations": (slices.relations, "entity_id", ("kind",)),
+}
+SLICE_NAMES = tuple(_SLICES)
 
 
 def run_slice(
@@ -941,74 +1163,171 @@ def run_slice(
     as_of_story: int | None = None,
     include_tentative: bool = False,
     include_undated_reveals: bool = False,
+    max_content_rating: ContentRating | None = None,
     max_hops: int | None = None,
     kind: str | None = None,
+    commitment: CommitmentTier | Literal["all"] | None = None,
+    before_page: int | None = None,
+    detail: Detail = "full",
     limit: int = slices.DEFAULT_LIMIT,
 ) -> dict[str, Any]:
+    """Run one author-side slice. For `readiness`, `as_of_page` is where the draft stands."""
+    if slice_name not in _SLICES:
+        raise IcebergServiceError(f"Unknown slice: {slice_name!r}")
+    run, target, takes = _SLICES[slice_name]
+    if target is not None and not target_id:
+        raise IcebergServiceError(f"slice {slice_name!r} requires a {target} argument")
+    tiers = None
+    if commitment is not None:
+        tiers = ("promised", "ambient", "dropped") if commitment == "all" else (commitment,)
+    given = {"max_hops": max_hops, "kind": kind, "commitment": tiers, "before_page": before_page}
+    options = {k: v for k, v in given.items() if v is not None}
+    if unused := sorted(options.keys() - set(takes)):
+        raise IcebergServiceError(f"slice {slice_name!r} does not take {', '.join(unused)}")
     qctx = QueryContext(
         branch_id=branch,
         as_of_page=as_of_page,
         as_of_story=as_of_story,
         include_tentative=include_tentative,
         include_undated_reveals=include_undated_reveals,
+        max_content_rating=max_content_rating,
     )
     try:
-        if slice_name == "what_knows":
-            if not target_id:
-                raise IcebergServiceError("slice 'what_knows' requires a char_id argument")
-            res = slices.what_knows(store, target_id, qctx, limit=limit)
-        elif slice_name == "sightlines":
-            if not target_id:
-                raise IcebergServiceError("slice 'sightlines' requires a place_id argument")
-            res = slices.sightlines(
-                store, target_id, qctx, max_hops=2 if max_hops is None else max_hops, limit=limit
-            )
-        elif slice_name == "open_setups":
-            res = slices.open_setups(store, qctx, limit=limit)
-        elif slice_name == "reader_knows":
-            res = slices.reader_knows(store, qctx, limit=limit)
-        elif slice_name == "trace_back":
-            if not target_id:
-                raise IcebergServiceError("slice 'trace_back' requires a target_id argument")
-            res = slices.trace_back(
-                store,
-                target_id,
-                qctx,
-                max_hops=slices.MAX_HOPS_CAP if max_hops is None else max_hops,
-                limit=limit,
-            )
-        elif slice_name == "trace_forward":
-            if not target_id:
-                raise IcebergServiceError("slice 'trace_forward' requires a target_id argument")
-            res = slices.trace_forward(
-                store,
-                target_id,
-                qctx,
-                max_hops=slices.MAX_HOPS_CAP if max_hops is None else max_hops,
-                limit=limit,
-            )
-        elif slice_name == "relations":
-            if not target_id:
-                raise IcebergServiceError("slice 'relations' requires an entity_id argument")
-            res = slices.relations(store, target_id, qctx, kind=kind, limit=limit)
-        else:
-            raise IcebergServiceError(f"Unknown slice: {slice_name!r}")
+        res = run(store, *([] if target is None else [target_id]), qctx, limit=limit, **options)
     except ValueError as exc:
         raise IcebergServiceError(str(exc)) from exc
 
-    return {
+    counts = {
+        "nodes": len(res.nodes),
+        "edges": len(res.edges),
+        "deliveries": len(res.deliveries),
+        "beliefs": len(res.beliefs),
+        "reader_assertions": len(res.reader_assertions),
+        "signals": len(res.signals),
+    }
+    payload = {
         "slice": slice_name,
         "frontier": res.ctx.as_of_frontier,
         "truncated": res.truncated,
-        "counts": {
-            "nodes": len(res.nodes),
-            "edges": len(res.edges),
-            "deliveries": len(res.deliveries),
-            "beliefs": len(res.beliefs),
-            "reader_assertions": len(res.reader_assertions),
-            "signals": len(res.signals),
-        },
-        "dsl": res.to_dsl(),
+        "counts": counts,
+        **({"totals": res.totals} if res.totals else {}),
+        "notes": res.notes,
+        "dsl": res.to_dsl(detail),
+    }
+    return _with_budget(payload, returned=sum(counts.values()), truncated=res.truncated)
+
+
+_EVERY_STATUS = {
+    "include_tentative": True,
+    "include_hypothetical": True,
+    "include_superseded": True,
+    "include_shelved": True,
+    "include_rejected": True,
+}
+_SET_ASIDE = ("shelved", "rejected")
+
+
+def _kind(rec: Record) -> str:
+    return rec.kind if isinstance(rec, NODE_TYPES) else type(rec).__name__
+
+
+def _label(rec: Record) -> str:
+    return node_label(rec) if isinstance(rec, NODE_TYPES) else render_brief(rec, names_only=True)
+
+
+def _plants(snap: Snapshot, rec: Record) -> list[dict[str, Any]]:
+    """What sets a record up: a Thread's setup, and whatever foreshadows it or its payoff."""
+    via: dict[str, list[str]] = {}
+    ends = [rec.id]
+    if isinstance(rec, Thread):
+        if rec.setup_event_id is not None:
+            via.setdefault(rec.setup_event_id, []).append("setup_event_id")
+        if rec.payoff_event_id is not None:
+            ends.append(rec.payoff_event_id)
+    for e in sorted(snap.edges.values(), key=lambda e: e.id):
+        if e.rel == "foreshadows" and e.dst in ends:
+            via.setdefault(e.src, []).append(e.id)
+    records = snap.records
+    replaced = {r.supersedes for r in records.values() if r.canon_status == "committed"}
+
+    def current(rid: str) -> bool:
+        # An idea that was set aside was often set aside with its plants.
+        found = records.get(rid)
+        return found is not None and rid not in replaced and (
+            found.canon_status not in _SET_ASIDE or rec.canon_status in _SET_ASIDE
+        )
+
+    out = []
+    for rid, links in via.items():
+        links = [x for x in links if x == "setup_event_id" or current(x)]
+        if not links or not current(rid):
+            continue
+        plant = records[rid]
+        quoted = [plant, *(records[x] for x in links if x in records)]
+        out.append(
+            {
+                "id": rid,
+                "kind": _kind(plant),
+                "label": _label(plant),
+                "canon_status": plant.canon_status,
+                "page": getattr(plant, "t_page", None),
+                "via": links,
+                "spans": [span for r in quoted for span in r.spans],
+            }
+        )
+    return sorted(out, key=lambda p: (p["page"] is None, p["page"] or 0, p["id"]))
+
+
+def recall_record(
+    store: KBStore,
+    record_id: str,
+    *,
+    root: str | Path | None = None,
+    texts: Mapping[str, str] | None = None,
+    **scope: Unpack[ScopeArgs],
+) -> dict[str, Any]:
+    """One record with its source quotes, and the quotes that planted it.
+
+    The author view finds records of every status, the cutting-room floor included. `root` or
+    `texts` also looks each quote up in the live prose.
+    """
+    rid = validate_any_id(record_id)
+    key = _projection(store, **scope)
+    try:
+        if key.projection_mode == "author":
+            snap = store.snapshot(
+                QueryContext(
+                    branch_id=key.branch_id,
+                    as_of_frontier=key.frontier,
+                    as_of_page=key.as_of_syuzhet_page,
+                    as_of_story=key.as_of_fabula_story,
+                    include_undated_reveals=key.include_undated_reveals,
+                    max_content_rating=key.max_content_rating,
+                    **_EVERY_STATUS,
+                )
+            )
+        else:
+            snap = project_snapshot(store, key)
+        source = None if root is None and texts is None else spans.ProseSource(root=root, texts=texts)
+    except (LookupError, spans.SpanError) as exc:
+        raise IcebergServiceError(str(exc)) from exc
+    rec = snap.records.get(rid)
+    if rec is None:
+        raise IcebergServiceError(f"{NOT_FOUND_OR_HIDDEN}: {rid}")
+
+    def shown(span: SourceSpan) -> dict[str, Any]:
+        out = span.model_dump(mode="json", exclude_none=True)
+        return out if source is None else {**out, "live": spans.locate(source, span)}
+
+    plants = [{**p, "spans": [shown(s) for s in p["spans"]]} for p in _plants(snap, rec)]
+    return {
+        "id": rid,
+        "kind": _kind(rec),
+        "label": _label(rec),
+        "canon_status": rec.canon_status,
+        "rendered": render_record(rec),
+        "spans": [shown(s) for s in rec.spans],
+        "plants": plants,
     }
 
 
@@ -1017,22 +1336,9 @@ def get_ach(
     hypotheses: Sequence[str],
     *,
     diagnostic_only: bool = False,
-    branch: str = "main",
-    mode: ProjectionMode = "author",
-    pov: str | None = None,
-    page: int | None = None,
-    include_tentative: bool = False,
-    include_undated_reveals: bool = False,
+    **scope: Unpack[ScopeArgs],
 ) -> ACHMatrixDTO:
-    key = _make_projection_key(
-        store,
-        branch=branch,
-        mode=mode,
-        pov=pov,
-        page=page,
-        include_tentative=include_tentative,
-        include_undated_reveals=include_undated_reveals,
-    )
+    key = _projection(store, **scope)
     try:
         return get_ach_matrix(store, ViewQuery(projection=key), hypotheses, diagnostic_only=diagnostic_only)
     except (ClusterError, ValueError) as exc:
@@ -1083,10 +1389,13 @@ def diff_branches(
     *,
     curves: bool = False,
     epistemic: bool = False,
+    max_content_rating: ContentRating | None = None,
 ) -> dict[str, Any]:
     try:
-        key_a = _make_projection_key(store, branch=branch_a, include_tentative=True)
-        key_b = _make_projection_key(store, branch=branch_b, include_tentative=True)
+        key_a, key_b = (
+            _projection(store, branch=b, include_tentative=True, max_content_rating=max_content_rating)
+            for b in (branch_a, branch_b)
+        )
         diff_dto = diff_projections(store, key_a, key_b)
     except (ValueError, KeyError, ClusterError) as exc:
         raise IcebergServiceError(str(exc)) from exc
@@ -1206,22 +1515,9 @@ def export_mermaid(
     hops: int = 2,
     max_nodes: int = 35,
     direction: Literal["LR", "TD"] = "LR",
-    branch: str = "main",
-    mode: ProjectionMode = "author",
-    pov: str | None = None,
-    page: int | None = None,
-    include_tentative: bool = False,
-    include_undated_reveals: bool = False,
+    **scope: Unpack[ScopeArgs],
 ) -> str:
-    key = _make_projection_key(
-        store,
-        branch=branch,
-        mode=mode,
-        pov=pov,
-        page=page,
-        include_tentative=include_tentative,
-        include_undated_reveals=include_undated_reveals,
-    )
+    key = _projection(store, **scope)
     try:
         return to_mermaid(
             store,

@@ -106,6 +106,7 @@ GROUNDED_PROVENANCE: frozenset[str] = frozenset({"author_stated", "text_explicit
 
 VALID_DOOR_STATES: frozenset[str] = frozenset({"open", "closed", "locked"})
 
+OPEN_THREAD_STATUSES: frozenset[str] = frozenset({"planted", "open", "advanced", "blocked"})
 REOPENABLE_THREAD_STATUSES: frozenset[str] = frozenset({"blocked", "refuted"})
 
 
@@ -745,6 +746,17 @@ class Snapshot(_StrictModel):
     beliefs: dict[str, BeliefAssertion] = Field(default_factory=dict)
     reader_assertions: dict[str, ReaderAssertion] = Field(default_factory=dict)
     signals: dict[str, SignalAssertion] = Field(default_factory=dict)
+
+    @property
+    def records(self) -> dict[str, Record]:
+        return {
+            **self.nodes,
+            **self.edges,
+            **self.deliveries,
+            **self.beliefs,
+            **self.reader_assertions,
+            **self.signals,
+        }
 
 
 class ValidationSnapshot(Snapshot):

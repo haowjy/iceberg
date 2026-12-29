@@ -53,6 +53,7 @@ from ..schema import (
     TruthMode,
     _StrictModel,
 )
+from ..slices import last_touched_pages
 from ..store import KBStore
 
 MAX_TIMELINE = 200
@@ -72,7 +73,7 @@ class ThreadLane(_StrictModel):
     status: ThreadStatus
     # Closed by something that is no longer canon.
     reopenable: bool
-    # Pages since an open thread last had an event. None when it is closed or never had one.
+    # Pages since a promised, unresolved thread was last touched. None for every other thread.
     stalled_chapters: int | None
 
 
@@ -219,14 +220,10 @@ def get_timeline_projection(
         for nid in graph.anchors(d.subject_id):
             alert_ids[nid].append(f"{d.rule_id}:{d.subject_id}")
     reopenable = {d.subject_id for d in graph.diagnostics.warnings if d.rule_id == "R7_REOPENABLE_BRANCH"}
-    last_page: dict[str, int] = {}
-    for e in events:
-        if e.t_page is not None:
-            for tid in by_node[e.id]:
-                last_page[tid] = max(e.t_page, last_page.get(tid, e.t_page))
     now = query.projection.as_of_syuzhet_page
     if now is None:
         now = max((e.t_page for e in events if e.t_page is not None), default=0)
+    touched = last_touched_pages(graph.snap, now)
 
     arcs = _paradox_arcs(graph)
     if query.conflicts_only:
@@ -244,7 +241,7 @@ def get_timeline_projection(
                 parent_id=t.parent_id,
                 status=t.status,
                 reopenable=t.id in reopenable,
-                stalled_chapters=now - last_page[t.id] if is_open_thread(t) and t.id in last_page else None,
+                stalled_chapters=now - touched[t.id] if is_open_thread(t) and t.id in touched else None,
             )
             for t in pager.slice(threads)
         ),
