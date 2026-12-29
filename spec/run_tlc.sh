@@ -13,35 +13,43 @@ fi
 TMP_META="$(mktemp -d /tmp/iceberg-tlc-XXXXXX)"
 trap 'rm -rf "$TMP_META"' EXIT
 
-echo "=== [1/2] TLC model check: LoroKBStore.tla ==="
-java -XX:+UseParallelGC -cp "$TLA_JAR" tlc2.TLC \
-    -workers auto \
-    -noGenerateSpecTE \
-    -metadir "$TMP_META/main" \
-    -config "$SPEC_DIR/LoroKBStore.cfg" \
-    "$SPEC_DIR/LoroKBStore.tla"
+run_tlc() {
+    local dir=$1 module=$2 meta=$3
+    java -XX:+UseParallelGC -cp "$TLA_JAR" tlc2.TLC \
+        -workers auto -noGenerateSpecTE -metadir "$TMP_META/$meta" \
+        -config "$dir/$module.cfg" "$dir/$module.tla"
+}
+
+check_mutation() {
+    local dir=$1 module=$2 meta=$3 invariant=$4 out
+    if out=$(run_tlc "$dir" "$module" "$meta" 2>&1); then
+        echo "ERROR: Expected $invariant to fail, but TLC passed!" >&2
+        exit 1
+    fi
+    if ! grep -Fxq "Error: Invariant $invariant is violated." <<<"$out"; then
+        echo "ERROR: TLC failed, but did not report $invariant violation:" >&2
+        echo "$out" >&2
+        exit 1
+    fi
+    grep -E '^Error: Invariant |^State [0-9]+:|states generated,|^Finished in ' <<<"$out"
+}
+
+echo "=== [1/3] TLC model check: LoroKBStore.tla ==="
+run_tlc "$SPEC_DIR" LoroKBStore main
 
 echo ""
-echo "=== [2/2] TLC mutation check: LoroKBStoreBuggy.tla (expected to FAIL with NoSilentClobber) ==="
-set +e
-MUT_OUT=$(java -XX:+UseParallelGC -cp "$TLA_JAR" tlc2.TLC \
-    -workers auto \
-    -noGenerateSpecTE \
-    -metadir "$TMP_META/buggy" \
-    -config "$SPEC_DIR/LoroKBStoreBuggy.cfg" \
-    "$SPEC_DIR/LoroKBStoreBuggy.tla" 2>&1)
-MUT_RC=$?
-set -e
+echo "=== [2/3] TLC mutation check: omit expected-frontier CAS ==="
+check_mutation "$SPEC_DIR" LoroKBStoreBuggy buggy NoSilentClobber
 
-if [[ $MUT_RC -eq 0 ]]; then
-    echo "ERROR: Expected LoroKBStoreBuggy.tla to fail invariant check, but TLC passed!" >&2
+echo ""
+echo "=== [3/3] TLC mutation check: omit the invariant-record guard ==="
+MUTANT="$TMP_META/without-invariant-guard"
+mkdir "$MUTANT"
+cp "$SPEC_DIR/LoroKBStore.cfg" "$MUTANT/"
+# Remove only the transition guard, not the independent postcondition.
+sed '/^    ELSE IF (oldRec\.invariant /d' "$SPEC_DIR/LoroKBStore.tla" > "$MUTANT/LoroKBStore.tla"
+if cmp -s "$SPEC_DIR/LoroKBStore.tla" "$MUTANT/LoroKBStore.tla"; then
+    echo "ERROR: invariant-record mutation did not remove the guard" >&2
     exit 1
 fi
-
-if ! grep -q "Invariant NoSilentClobber is violated" <<<"$MUT_OUT"; then
-    echo "ERROR: TLC failed, but did not report NoSilentClobber violation:" >&2
-    echo "$MUT_OUT" >&2
-    exit 1
-fi
-
-echo "PASS: TLC caught intentional CAS bug (Invariant NoSilentClobber is violated)."
+check_mutation "$MUTANT" LoroKBStore trust TrustBoundaryPreserved

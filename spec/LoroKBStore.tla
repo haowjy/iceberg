@@ -1,6 +1,6 @@
 --------------------------- MODULE LoroKBStore ---------------------------
 (*
-  Formal TLA+ protocol specification for Iceberg v0.5's LoroKBStore
+  Formal TLA+ protocol specification for Iceberg v0.6's LoroKBStore
   concurrency, branching/merge, and CommitContext trust-boundary layer.
 
   Maps directly to:
@@ -19,9 +19,10 @@
     1. TypeOK                   -- state well-formedness
     2. NoSilentClobber          -- stale expected_frontier CAS always rejects without mutation
     3. NoDroppedOneSidedEdits   -- successful 3-way merge preserves all one-sided edits
-    4. TrustBoundaryPreserved   -- untrusted agent cannot escalate provenance, write
-                                   FormalRuleSpec, bypass anachrony, overwrite higher
-                                   provenance, or execute binary .loro import
+    4. TrustBoundaryPreserved   -- untrusted agent cannot escalate provenance, edit
+                                   formal specs, locked hashes or committed invariants,
+                                   bypass anachrony, overwrite higher provenance,
+                                   or execute binary .loro import
     5. MonotonicFrontier        -- branch heads never regress
     6. MergedFromTrackingValid  -- merged_from_frontiers points to valid source frontiers
 *)
@@ -40,15 +41,17 @@ None == "NONE"
 \*   NoRecord   -- absent / deleted
 \*   RecAgent   -- model_inferred (prov=0), no formal spec, no anachrony
 \*   RecAuthor  -- author_stated (prov=1), no formal spec, no anachrony
-\*   RecFormal  -- author_stated (prov=1) + FormalRuleSpec
+\*   RecFormal  -- author_stated (prov=1) + FormalRuleSpec or locked hashes
 \*   RecAnach   -- author_stated (prov=1) + anachrony exemption
-NoRecord  == [present |-> FALSE, prov |-> 0, formal |-> FALSE, anachrony |-> FALSE]
-RecAgent  == [present |-> TRUE,  prov |-> 0, formal |-> FALSE, anachrony |-> FALSE]
-RecAuthor == [present |-> TRUE,  prov |-> 1, formal |-> FALSE, anachrony |-> FALSE]
-RecFormal == [present |-> TRUE,  prov |-> 1, formal |-> TRUE,  anachrony |-> FALSE]
-RecAnach  == [present |-> TRUE,  prov |-> 1, formal |-> FALSE, anachrony |-> TRUE]
+\*   RecInvariant -- committed invariant with model_inferred provenance (prov=0)
+NoRecord     == [present |-> FALSE, prov |-> 0, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE]
+RecAgent     == [present |-> TRUE,  prov |-> 0, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE]
+RecAuthor    == [present |-> TRUE,  prov |-> 1, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE]
+RecFormal    == [present |-> TRUE,  prov |-> 1, formal |-> TRUE,  anachrony |-> FALSE, invariant |-> FALSE]
+RecAnach     == [present |-> TRUE,  prov |-> 1, formal |-> FALSE, anachrony |-> TRUE,  invariant |-> FALSE]
+RecInvariant == [present |-> TRUE,  prov |-> 0, formal |-> FALSE, anachrony |-> FALSE, invariant |-> TRUE]
 
-PresentRecords == {RecAgent, RecAuthor, RecFormal, RecAnach}
+PresentRecords == {RecAgent, RecAuthor, RecFormal, RecAnach, RecInvariant}
 MaybeRecord == PresentRecords \cup {NoRecord}
 MapState == [Keys -> MaybeRecord]
 
@@ -85,6 +88,7 @@ vars == <<
 
 RecordTrustOk(oldRec, newRec, trust) ==
     IF newRec = oldRec THEN TRUE
+    ELSE IF (oldRec.invariant \/ newRec.invariant) /\ ~AllowOverride(trust) THEN FALSE
     ELSE IF ~newRec.present THEN
         /\ (oldRec.prov <= MaxProv(trust) \/ AllowOverride(trust))
         /\ (~oldRec.formal \/ AllowFormal(trust))
@@ -103,6 +107,8 @@ MapTrustOk(beforeMap, afterMap, trust) ==
 \* Independent post-condition check for untrusted agent transitions
 AgentPostconditionOk(kind, beforeMap, afterMap) ==
     /\ kind # "import"
+    /\ \A k \in Keys:
+           (beforeMap[k].invariant \/ afterMap[k].invariant) => afterMap[k] = beforeMap[k]
     /\ \A k \in Keys:
            IF afterMap[k] = beforeMap[k] THEN TRUE
            ELSE IF ~afterMap[k].present THEN
