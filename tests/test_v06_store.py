@@ -420,6 +420,65 @@ def test_import_service_refuses_a_stale_frontier(tmp_path) -> None:
     assert set(store.snapshot().nodes) == {"f:here"}
 
 
+@pytest.mark.parametrize("fmt", ["loro", "jsonl", "dsl"])
+def test_import_refuses_a_context_for_another_branch(tmp_path, fmt) -> None:
+    from iceberg import service
+
+    store = LoroKBStore(tmp_path / "main.loro")
+    store.create_branch("draft")
+    (tmp_path / "copy.loro").write_bytes(store.export_loro_bytes())
+    copy = LoroKBStore(tmp_path / "copy.loro")
+    _put(copy, Fact(id="f:new", text="New"))
+    data = service.export_kb(copy, fmt=fmt)
+    file = tmp_path / f"in.{fmt}"
+    file.write_bytes(data if isinstance(data, bytes) else data.encode())
+    heads = [store.head_frontier(b) for b in ("main", "draft")]
+    with pytest.raises(service.IcebergServiceError, match="main.*draft"):
+        service.import_kb(store, file, branch="draft", commit_ctx=AUTHOR)
+    assert [store.head_frontier(b) for b in ("main", "draft")] == heads
+    ctx = AUTHOR.model_copy(update={"branch_id": "draft"})
+    assert service.import_kb(store, file, branch="draft", commit_ctx=ctx)["branch_id"] == "draft"
+    assert store.head_frontier() == heads[0] and "f:new" in store.raw_maps("draft")["nodes"]
+
+
+def test_no_service_write_takes_a_context_for_another_branch(store) -> None:
+    import inspect
+
+    from iceberg import service
+
+    _put(store, Fact(id="f:k", text="t", scaffolding=True), Char(id="c:a", name="Ann"))
+    store.create_branch("draft")
+    args = {
+        "import_kb": (__file__,),
+        "merge_kb_branch": ("draft",),
+        "upsert_node": ("f:k",),
+        "assert_edge": ("f:k", "about", "c:a"),
+        "assert_belief": ("c:a", "knows_true", "f:k"),
+        "record_delivery": ("c:a", "audible_speech"),
+        "assert_reader": ("f:k",),
+        "assert_signal": ("dread", 0.5),
+        "retract_record": ("f:k",),
+        "shelve_record": ("f:k",),
+        "revive_record": ("f:k",),
+        "dismantle_scaffolding": ("f:k",),
+        "supersede_record": ("f:k",),
+        "apply_batch": (":: f:new [Fact committed] {\"text\":\"t\"}",),
+    }
+    takes_both = {
+        name for name, f in inspect.getmembers(service, inspect.isfunction)
+        if not name.startswith("_") and "commit_ctx" in inspect.signature(f).parameters
+    }
+    assert takes_both == args.keys()
+    more = {"assert_belief": {"acquisition": "observed"}, "record_delivery": {"summary": "s"}}
+    heads = [store.head_frontier(b) for b in ("main", "draft")]
+    for name, given in args.items():
+        write = getattr(service, name)
+        branch = "into_branch" if name == "merge_kb_branch" else "branch"
+        with pytest.raises(service.IcebergServiceError, match="main.*draft"):
+            write(store, *given, **more.get(name, {}), **{branch: "draft"}, commit_ctx=AUTHOR)
+    assert [store.head_frontier(b) for b in ("main", "draft")] == heads
+
+
 def test_store_files_must_be_named_loro(tmp_path) -> None:
     from iceberg import service
     from iceberg.errors import describe

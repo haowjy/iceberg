@@ -55,12 +55,12 @@ from ._common import (
     _bad_dsl,
     _build_span,
     _commit_or_raise,
+    _context,
     _find_in_maps,
     _kind,
     _label,
     _no_record,
     _pinned,
-    build_commit_context,
 )
 
 
@@ -161,7 +161,7 @@ def assert_edge(
     except ValidationError as exc:
         raise invalid("edge", exc) from exc
 
-    ctx = commit_ctx or build_commit_context(branch)
+    ctx = _context(branch, commit_ctx)
     return _commit_or_raise(
         store,
         WriteOpBatch(ops=(AssertEdgeOp(edge=edge),)),
@@ -214,7 +214,7 @@ def assert_belief(
     except ValidationError as exc:
         raise invalid("belief", exc) from exc
 
-    ctx = commit_ctx or build_commit_context(branch)
+    ctx = _context(branch, commit_ctx)
     return _commit_or_raise(
         store,
         WriteOpBatch(ops=(AssertBeliefOp(belief=belief),)),
@@ -267,7 +267,7 @@ def record_delivery(
     except ValidationError as exc:
         raise invalid("delivery", exc) from exc
 
-    ctx = commit_ctx or build_commit_context(branch)
+    ctx = _context(branch, commit_ctx)
     return _commit_or_raise(
         store,
         WriteOpBatch(ops=(RecordDeliveryOp(delivery=delivery),)),
@@ -316,7 +316,7 @@ def assert_reader(
     except ValidationError as exc:
         raise invalid("reader assertion", exc) from exc
 
-    ctx = commit_ctx or build_commit_context(branch)
+    ctx = _context(branch, commit_ctx)
     return _commit_or_raise(
         store,
         WriteOpBatch(ops=(AssertReaderKnowledgeOp(assertion=assertion),)),
@@ -371,7 +371,7 @@ def assert_signal(
     except ValidationError as exc:
         raise invalid("signal", exc) from exc
 
-    ctx = commit_ctx or build_commit_context(branch)
+    ctx = _context(branch, commit_ctx)
     return _commit_or_raise(
         store,
         WriteOpBatch(ops=(AssertSignalOp(signal=signal),)),
@@ -393,7 +393,7 @@ def _set_aside(
     commit_ctx: CommitContext | None,
 ) -> dict[str, Any]:
     rid = validate_any_id(record_id)
-    ctx = commit_ctx or build_commit_context(branch)
+    ctx = _context(branch, commit_ctx)
     op = SetCanonStatusOp(target_id=rid, canon_status=status, provenance=ctx.max_provenance, reason=reason)
     res = _commit_or_raise(store, WriteOpBatch(ops=(op,)), ctx)
     return {
@@ -678,7 +678,7 @@ def apply_batch(
     except DSLParseError as exc:
         raise _bad_dsl(exc) from exc
 
-    ctx = commit_ctx or build_commit_context(branch)
+    ctx = _context(branch, commit_ctx)
     return _commit_or_raise(
         store,
         batch,

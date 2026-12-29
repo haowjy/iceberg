@@ -39,9 +39,9 @@ from ..viz_api import diff_projections, get_dynamics_curves
 from ._common import (
     _bad_dsl,
     _commit_or_raise,
+    _context,
     _projection,
     _result_or_raise,
-    build_commit_context,
 )
 
 
@@ -153,7 +153,7 @@ def merge_kb_branch(
     dry_run: bool = False,
     commit_ctx: CommitContext | None = None,
 ) -> dict[str, Any]:
-    ctx = commit_ctx or build_commit_context(into_branch)
+    ctx = _context(into_branch, commit_ctx)
     try:
         res = store.merge_branch(source_branch, into_branch=into_branch, commit_ctx=ctx, dry_run=dry_run)
     except ValueError as exc:
@@ -247,6 +247,7 @@ def import_kb(
     branch: str = "main",
     commit_ctx: CommitContext | None = None,
 ) -> dict[str, Any]:
+    ctx = _context(branch, commit_ctx)
     path = Path(file_path)
     if not path.exists():
         raise IcebergServiceError(f"Import file not found: {path}")
@@ -264,7 +265,6 @@ def import_kb(
             else:
                 resolved_fmt = "jsonl" if decoded.startswith("{") else "dsl"
 
-    ctx = commit_ctx or build_commit_context(branch)
     if resolved_fmt == "loro":
         try:
             res = store.commit_loro_bytes(raw_bytes, ctx)

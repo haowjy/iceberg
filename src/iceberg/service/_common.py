@@ -278,9 +278,21 @@ def _find_in_maps(maps: Maps, record_id: str) -> tuple[str, str] | None:
     return None
 
 
+def _context(branch: str, commit_ctx: CommitContext | None) -> CommitContext:
+    """The caller's context, which must be for the branch the caller named, or a new one."""
+    if commit_ctx is None:
+        return build_commit_context(branch)
+    if commit_ctx.branch_id != branch:
+        raise IcebergServiceError(
+            f"The commit context is for branch {commit_ctx.branch_id!r}, not {branch!r}",
+            advice="Pass the same branch in both",
+        )
+    return commit_ctx
+
+
 def _pinned(store: KBStore, branch: str, commit_ctx: CommitContext | None) -> tuple[CommitContext, str]:
     """A context that refuses the write if the branch moves after it was read at the returned head."""
-    ctx = commit_ctx or build_commit_context(branch)
+    ctx = _context(branch, commit_ctx)
     head = store.head_frontier(ctx.branch_id)
     if ctx.expected_frontier is None:
         ctx = ctx.model_copy(update={"expected_frontier": head})
