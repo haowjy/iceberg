@@ -272,55 +272,68 @@ def reader_knows(
     return _bounded(q, limit, reveals())
 
 
-def _trace(
-    store: KBStore, target_id: str, ctx: QueryContext | None, max_hops: int, limit: int,
-    *, forward: bool,
+type Links = dict[str, list[tuple[str, EdgeAssertion | None]]]
+
+
+def dependency_links(snap: Snapshot, *, forward: bool) -> Links:
+    """Each record's direct dependents (`forward`) or dependencies."""
+    links: Links = defaultdict(list)
+
+    def link(parent: str | None, child: str, edge: EdgeAssertion | None = None) -> None:
+        if parent is not None:
+            src, dst = (parent, child) if forward else (child, parent)
+            links[src].append((dst, edge))
+
+    for e in sorted(snap.edges.values(), key=lambda e: e.id):
+        if e.rel in ("caused_by", "depends_on", "payoff_for"):
+            link(e.dst, e.src, e)
+        elif e.rel in ("enables", "foreshadows"):
+            link(e.src, e.dst, e)
+    for b in sorted(snap.beliefs.values(), key=lambda b: b.id):
+        for ref in (b.target, b.source_event, b.delivery_id):
+            link(ref, b.id)
+    for d in sorted(snap.deliveries.values(), key=lambda d: d.id):
+        link(d.event_id, d.id)
+        link(d.fact_id, d.id)
+    for r in sorted(snap.reader_assertions.values(), key=lambda r: r.id):
+        link(r.target, r.id)
+    for s in sorted(snap.signals.values(), key=lambda s: s.id):
+        link(s.target, s.id)
+    for n in sorted(snap.nodes.values(), key=lambda n: n.id):
+        if isinstance(n, Thread):
+            link(n.setup_event_id, n.id)
+            link(n.payoff_event_id, n.id)
+            link(n.parent_id, n.id)
+            for ref in n.closed_by:
+                link(ref, n.id)
+    return links
+
+
+def trace_snapshot(
+    snap: Snapshot,
+    target_id: str,
+    links: Links,
+    ctx: QueryContext | None = None,
+    *,
+    max_hops: int = MAX_HOPS_CAP,
+    limit: int = DEFAULT_LIMIT,
 ) -> SliceResult:
+    """Follow `links` from one record of a snapshot that is already loaded."""
     _validate_bounds(limit, max_hops)
-    q, snap = _snap_ctx(store, ctx)
+    q = ctx or QueryContext(branch_id=snap.branch_id, as_of_frontier=snap.frontier)
     root = _lookup(snap, normalize_id(target_id))
     if root is None:
         return SliceResult(q)
 
     def walk() -> Iterator[Record]:
         yield root
-        links: dict[str, list[tuple[str, EdgeAssertion | None]]] = defaultdict(list)
-
-        def link(parent: str | None, child: str, edge: EdgeAssertion | None = None) -> None:
-            if parent is not None:
-                src, dst = (parent, child) if forward else (child, parent)
-                links[src].append((dst, edge))
-
-        for e in sorted(snap.edges.values(), key=lambda e: e.id):
-            if e.rel in ("caused_by", "depends_on", "payoff_for"):
-                link(e.dst, e.src, e)
-            elif e.rel in ("enables", "foreshadows"):
-                link(e.src, e.dst, e)
-        for b in sorted(snap.beliefs.values(), key=lambda b: b.id):
-            for ref in (b.target, b.source_event, b.delivery_id):
-                link(ref, b.id)
-        for d in sorted(snap.deliveries.values(), key=lambda d: d.id):
-            link(d.event_id, d.id)
-            link(d.fact_id, d.id)
-        for r in sorted(snap.reader_assertions.values(), key=lambda r: r.id):
-            link(r.target, r.id)
-        for s in sorted(snap.signals.values(), key=lambda s: s.id):
-            link(s.target, s.id)
-        for n in sorted(snap.nodes.values(), key=lambda n: n.id):
-            if isinstance(n, Thread):
-                link(n.setup_event_id, n.id)
-                link(n.payoff_event_id, n.id)
-                link(n.parent_id, n.id)
-                for ref in n.closed_by:
-                    link(ref, n.id)
-
         seen = {root.id}
         queue = deque([(root.id, 0)])
         while queue:
             cur, depth = queue.popleft()
             if depth >= max_hops:
                 continue
-            for dst, edge in links[cur]:
+            for dst, edge in links.get(cur, ()):
                 target = _lookup(snap, dst)
                 if target is None:
                     continue
@@ -342,7 +355,9 @@ def trace_back(
     max_hops: int = MAX_HOPS_CAP,
     limit: int = DEFAULT_LIMIT,
 ) -> SliceResult:
-    return _trace(store, target_id, ctx, max_hops, limit, forward=False)
+    q, snap = _snap_ctx(store, ctx)
+    links = dependency_links(snap, forward=False)
+    return trace_snapshot(snap, target_id, links, q, max_hops=max_hops, limit=limit)
 
 
 def trace_forward(
@@ -353,7 +368,9 @@ def trace_forward(
     max_hops: int = MAX_HOPS_CAP,
     limit: int = DEFAULT_LIMIT,
 ) -> SliceResult:
-    return _trace(store, target_id, ctx, max_hops, limit, forward=True)
+    q, snap = _snap_ctx(store, ctx)
+    links = dependency_links(snap, forward=True)
+    return trace_snapshot(snap, target_id, links, q, max_hops=max_hops, limit=limit)
 
 
 def relations(
