@@ -12,7 +12,15 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-import z3
+try:
+    import z3
+except ModuleNotFoundError as exc:
+    if exc.name == "z3":
+        raise ImportError(
+            "iceberg formal arithmetic checks require the optional [formal] extra: "
+            "install with `pip install 'iceberg[formal]'`"
+        ) from exc
+    raise
 
 from ..schema import Constraint, Event, Object, Place, Snapshot
 from .asp_compiler import exempt_ids

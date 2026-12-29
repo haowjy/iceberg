@@ -6,7 +6,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
-from fastmcp import FastMCP
+try:
+    from fastmcp import FastMCP
+except ModuleNotFoundError as exc:
+    if exc.name == "fastmcp":
+        raise ImportError(
+            "iceberg MCP server requires the optional [mcp] extra: install with `pip install 'iceberg[mcp]'`"
+        ) from exc
+    raise
 
 from . import service
 

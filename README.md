@@ -52,6 +52,11 @@ ikb check --kb story.loro
 ikb pov c:alice --kb story.loro
 ```
 
+## Platform Notes
+
+- Requires Python `>=3.12` (the bundled `iceberg_core` Rust extension targets `abi3-py310`).
+- `LoroKBStore` file locking uses POSIX `fcntl`; bounded `clingo` execution in `iceberg.formal.runner` uses Linux `resource.prlimit`.
+
 ## Rust & WASM
 
 The Rust workspace lives under `rust/` (`iceberg-core` + `iceberg-py`):

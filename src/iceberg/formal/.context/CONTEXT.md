@@ -17,7 +17,7 @@ with its own family; the answer's caveat names the rules it left out.
   An edge that points at the passage disappears with the key in a restricted projection; an object
   ID in the passage's `props` would leak.
 - **Start state** comes from the projected snapshot via `project_graph` (mapping `ClusterError` to
-  `manifest_error` so invalid revision pins never leak `head_revision`). `ScenarioSpec.initial_fluents`
+  `manifest_error` so invalid frontier pins never leak `head_frontier()`). `ScenarioSpec.initial_fluents`
   holds only what a question assumes instead, and any such assumption makes the answer conditional.
 - **Directed passages vs. symmetric doors.** `connected_to` edges are directional (matching
   downstream `character_sim` ledgers), while `door` and `unlocks` fluents are symmetric (`canon_pair`).

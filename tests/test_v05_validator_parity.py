@@ -486,12 +486,14 @@ def test_export_write_op_schema_v05() -> None:
 
 
 def test_runtime_core_dependency():
+    import tomllib
     from importlib.metadata import files, requires
 
     import iceberg
     import iceberg_core
     from packaging.requirements import Requirement
 
+    assert iceberg.ABI_VERSION == 3
     assert iceberg_core.abi_version() == iceberg.ABI_VERSION
 
     dist_files = [str(f) for f in (files("iceberg") or ())]
@@ -515,6 +517,12 @@ def test_runtime_core_dependency():
     }
     dep_names = {Requirement(r).name.lower() for r in (requires("iceberg") or ())}
     assert dep_names.isdisjoint(forbidden_ml), f"Unexpected ML deps: {dep_names & forbidden_ml}"
+
+    lock_path = Path(__file__).resolve().parents[1] / "uv.lock"
+    if lock_path.is_file():
+        lock_data = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+        lock_names = {pkg["name"].lower() for pkg in lock_data.get("package", [])}
+        assert lock_names.isdisjoint(forbidden_ml), f"Unexpected ML deps in uv.lock: {lock_names & forbidden_ml}"
 
 
 def test_strict_native_context():
