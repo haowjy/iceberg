@@ -5,6 +5,11 @@ edition = "2021"
 license = "Apache-2.0"
 description = "Pure-Rust/WASM validator, transaction gate, and 3-way merge planner for Meridian Iceberg"
 repository = "https://github.com/haowjy/iceberg"
+readme = "README.md"
+keywords = ["story", "knowledge-graph", "validator", "fiction", "wasm"]
+categories = ["data-structures", "wasm"]
+# The parity test reads a fixture outside the crate.
+exclude = ["tests/"]
 
 [lib]
 name = "iceberg_core"

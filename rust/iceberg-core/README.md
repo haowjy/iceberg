@@ -1,0 +1,32 @@
+# meridian-iceberg-core
+
+The validator behind [Meridian Iceberg](https://github.com/haowjy/iceberg), which keeps a long story consistent. It
+takes characters, places, events, facts and who knows what as small linked JSON records, and reports the ones that
+contradict each other.
+
+- `validate_raw_maps` checks a whole knowledge base.
+- `validate_transaction` compares two versions and says which errors the change introduced.
+- `plan_merge` merges two branches from a common base and lists the conflicts.
+
+It is pure Rust, does no I/O and compiles to `wasm32-unknown-unknown`. The storage layer, command line and MCP server are
+in the Python package, `meridian-iceberg`.
+
+```rust
+use iceberg_core::{validate_raw_maps, Pack, RawKbMaps};
+
+let mut kb = RawKbMaps::default();
+kb.nodes.insert(
+    "e:meet".into(),
+    r#"{"id": "e:meet", "kind": "Event", "summary": "They meet", "location_id": "p:hall"}"#.into(),
+);
+
+let report = validate_raw_maps(&kb, Pack::Fiction, None, None, None);
+assert_eq!(report.diagnostics[0].rule_id, "R1_DANGLING_REF"); // there is no p:hall
+```
+
+Every rule and how to repair it is in
+[errors.md](https://github.com/haowjy/iceberg/blob/main/src/iceberg/skills/references/errors.md).
+
+## License
+
+Apache-2.0
