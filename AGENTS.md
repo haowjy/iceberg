@@ -57,3 +57,33 @@ uv run pytest
 # Release wheel (bundles iceberg + iceberg_core)
 uv run maturin build --release
 ```
+
+## Roadmap (Planned Additions)
+
+All planned features preserve the zero-ML and WASM-clean invariants above:
+
+- **3-tier foreshadowing & planning ledger (calm author UX, full LLM recall):**
+  - Add a commitment tier on `Thread` (`promised | ambient | dropped`, defaulting to `ambient`).
+  - Author-facing `open_setups` surfaces only explicitly `promised` setups (with optional `target_payoff_page` / arc and staleness/aging checks) so loose texture never nags the writer.
+  - `ambient` details stay quietly indexed with `SourceSpan`s and queryable on demand by agents for retroactive planting and callbacks; `dropped` dismisses pure flavor without payoff.
+  - Add plant-quote (`SourceSpan`) auto-recall for payoff planning and a planning-readiness query listing planned beats that still depend on `tentative` facts or missing knowledge channels.
+- **Authorial workshop & "cutting-room floor" (shelved/rejected ideas):**
+  - Support lightweight `shelved` / `rejected` ideas with an explicit `reason` and tags/links — suppressed from default canon/nag views (so agents stop re-pitching a killed idea in the same spot) while staying queryable on demand during later brainstorming/salvage so a shelved idea can be revived when it fits a later puzzle piece.
+- **Drafting-strategy agnosticism (supporting how real novelists actually write):**
+  - Never force a single "macro-outline first" workflow; support all major drafting strategies cleanly:
+    - *Discovery / cycling (zero-outline-first):* allow prose-first drafting with quiet `ambient` capture and session-edge "hot notes" for the next session's on-ramp.
+    - *Non-linear / index-card drafting:* allow drafting scenes out of order (floating/partial `fabula` and `syuzhet` positions) without blocking on unwritten earlier chapters.
+    - *Retroactive planting:* first-class `needs_plant_before(page)` queue linking a late-discovered payoff back to earlier chapters, verified once patched.
+    - *Temporary scaffolding:* mark structural schemes/placeholder beats as removable scaffolding so dismantling them later does not break committed canon.
+    - *Blind reader-mode passes:* pair `--mode reader --page <n>` with `SourceSpan`-grounded evidence to separate what is literally on the page from author-head intention.
+- **Prose ↔ KB link verification & selective recompilation (`verify-spans` + stamps):**
+  - Leverage `SourceSpan` (`doc_id`, `block_id`, `cursor_start`/`cursor_end` LoroText cursors, `start`/`end`, `quote`, `sha256`) to add deterministic `iceberg verify-spans` classifying linked Markdown / Meridian Flow paragraphs as `clean`, `drifted` (with diff + dependent KB records to update), or `orphaned`/`untracked`.
+  - Upgrade `R7_STALE_DEPENDENCY` warnings with content-addressed prose-shard stamps, fail-closed coverage-gap checks, and exact Unicode code-point splice patching with preserved-scene SHA-256 proofs.
+- **Richer deterministic IR rules:**
+  - Fact mutability scopes (`invariant | evolving | conditional`) to separate accidental invariant retcons from expected state evolution.
+  - `characters` vs. `mentions` participation split to avoid false-positive `R5_DEAD_ACTOR_ACTING` on memories or dialogue references.
+  - Paid-cost world-exception waiver contracts (declared scope, foreshadowing requirement, and paid cost) beyond bare `exempt=True`.
+  - Optional 3rd timeline axis (`staging_pos`) alongside `fabula` / `syuzhet` for framing devices, dreams, and montages.
+- **Agent & MCP ergonomics:**
+  - Bundled progressive-disclosure `SKILL.md` + `references/errors.md` so agents can drive `iceberg` / `ikb` directly.
+  - Focused MCP tool profiles (compact default vs. full surface), hash-bound `speakFor` agency gates, and per-scene content-rating boundary gates (summary-only crossing).
