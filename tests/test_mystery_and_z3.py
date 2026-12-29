@@ -282,6 +282,17 @@ def test_a_journey_that_is_too_fast_names_its_rule(road):
     assert _sums(road, "k:road").inconclusive_reason == "stale_or_missing_formal_spec"
 
 
+@pytest.mark.parametrize("mode,status", [("flashback", "UNSAT"), ("dream", "PASS"), ("frame", "PASS")])
+def test_dreaming_of_a_place_is_not_travelling_there(road, mode, status):
+    arrive = road.snapshot().nodes["e:arrive"]
+    _commit(road, _node(arrive.model_copy(update={"staging_mode": mode})))
+    _travel(road, "k:road", 5)
+    if status == "PASS":
+        assert _sums(road, "k:road").inconclusive_reason == "not_exercised"
+    _commit(road, _node(Event(id="e:slow", summary="Finn arrives", t_story=9, location_id="p:cafe", actors=("c:finn",))))
+    assert _sums(road, "k:road").status == status
+
+
 def test_a_rule_that_contradicts_itself_is_blamed_alone(road):
     """Tracked clause by clause, a core can pair one bad clause with an innocent rule."""
     _spend(road, "k:a_fair", 3, 1, "o:coins")

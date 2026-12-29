@@ -410,12 +410,17 @@ def exempt_ids(constraint_id: str, snapshot: Snapshot) -> list[str]:
 
 
 def closure_threads(slots: Mapping[str, Any], snapshot: Snapshot) -> list[Thread]:
-    """The linear, settled threads a closure rule covers: the bound one, or all of them."""
+    """The linear, settled threads a closure rule covers: the bound one, or all of them. A thread
+    the author dropped owes nothing."""
     named = slots.get("thread")
     return [
         n
         for n in snapshot.nodes.values()
-        if isinstance(n, Thread) and n.mode == "linear" and n.truth_mode == "settled" and named in (None, n.id)
+        if isinstance(n, Thread)
+        and n.mode == "linear"
+        and n.truth_mode == "settled"
+        and n.commitment != "dropped"
+        and named in (None, n.id)
     ]
 
 

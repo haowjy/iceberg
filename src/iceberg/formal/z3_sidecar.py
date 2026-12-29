@@ -123,6 +123,8 @@ def _travel_time_bound(
     exempt = set(exempt_ids(c.id, snapshot))
 
     def travelers(e: Event) -> set[str]:
+        if e.staging_mode in ("dream", "frame"):
+            return set()
         there = {*e.actors, *e.participants} - {*e.posthumous_actors} - exempt
         return there & {slots["traveler"]} if "traveler" in slots else there
 

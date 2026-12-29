@@ -322,6 +322,8 @@ def test_formal_rule_is_neither_stale_nor_quoted_under_a_ceiling(store) -> None:
     full, capped = check(None), check("general")
     assert (full.status, capped.status) == ("FAIL", "FAIL"), (full, capped)
     assert PROSE in full.model_dump_json() and PROSE not in capped.model_dump_json()
+    _commit(store, snap.nodes["t:gun"].model_copy(update={"commitment": "dropped"}))
+    assert check(None).inconclusive_reason == "not_exercised"
 
 
 def test_restricted_views_hide_planning_and_hidden_references(store) -> None:
