@@ -67,7 +67,8 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
   (`iceberg_core.diagnostic_codes()` lists them); `store.py` and `service.py` add their own.
   Each `rule_id` needs a section in `skills/references/errors.md` that names all its codes and repairs one.
 - **Restricted views reveal nothing by omission.** They never hold a `hot_note` Fact, and nothing they return may vary
-  with hidden records, `budget` and `truncated` included. With `include_quotes`, a reader sees only the first span's
+  with hidden records, `budget` and `truncated` included. A field that can hold a record ID, inside a tag too, goes
+  through `ref` in `projections.py`, never into `_PUBLIC_FIELDS`. `speak_for:` tags are left out whole. With `include_quotes`, a reader sees only the first span's
   quote of a record that is itself dated by the page: later spans may come from later chapters.
 - **A `pov-read` server's callers are the ones it hides things from.** No tool, parameter, schema or error may name the
   lock, take a view, page or branch, or differ because of a hidden record. Frontiers and change cursors are dropped,

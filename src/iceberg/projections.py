@@ -14,7 +14,7 @@ from typing import Any
 from pydantic import Field
 
 from .dsl import Detail, render_brief, render_record
-from .ids import normalize_id
+from .ids import locked_speaker, normalize_id
 from .projection_types import ProjectionKey
 from .schema import (
     BeliefAssertion,
@@ -275,7 +275,7 @@ def _redacted(
         # Later spans are appended when the record comes up again, perhaps chapters further on.
         kept = 1 if quote_page is not None and _quotable(rec, quote_page) else 0
         spans = tuple(sp if i < kept else sp.model_copy(update={"quote": None}) for i, sp in enumerate(rec.spans))
-        return _only_public(rec, **{"spans": spans, **changes})
+        return _only_public(rec, **{"spans": spans, "frame_id": ref(rec.frame_id), **changes})
 
     def clean_edge(e: EdgeAssertion) -> EdgeAssertion:
         hide = () if e.props.get("waiver_ref") in ids else _WAIVER_PROPS
@@ -346,7 +346,6 @@ def _redacted(
 _PUBLIC_BASE = frozenset(
     {
         "id",
-        "frame_id",
         "canon_status",
         "content_rating",
         "provenance",
@@ -407,7 +406,6 @@ _PUBLIC_FIELDS: dict[type, frozenset[str]] = {
         "cost_or_consequence",
         "observable_sign",
         "exception_or_dissent",
-        "forbids_tags",
     },
     EdgeAssertion: _PUBLIC_BASE | {"src", "rel", "dst"},
     DeliveryRecord: _PUBLIC_BASE
@@ -454,9 +452,12 @@ def _node_changes(
     if isinstance(n, Char) and n.id == own_char:
         return {f: getattr(n, f) for f in ("wants", "motive", "wound", "blind_spots")}
     if isinstance(n, Group):
-        return {"spans": ()}
+        return {"spans": (), "frame_id": None}
     if isinstance(n, Constraint):
-        return {"enforced_by": ref(n.enforced_by)}
+        return {
+            "enforced_by": ref(n.enforced_by),
+            "forbids_tags": tuple(t for t in n.forbids_tags if locked_speaker(t) is None),
+        }
     if isinstance(n, Place):
         return {"parent_place_id": ref(n.parent_place_id)}
     if isinstance(n, Event):

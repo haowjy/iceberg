@@ -44,6 +44,12 @@ def validate_node_id(raw: str) -> str:
     return nfc
 
 
+def locked_speaker(tag: str) -> str | None:
+    """The character a `speak_for:<char>` tag names, or None for a plain tag."""
+    char = tag.removeprefix("speak_for:")
+    return None if char == tag else normalize_id(char)
+
+
 def validate_assertion_id(raw: str) -> str:
     """NFC-normalize and validate an assertion/delivery ID (single leading `^` + node ID body)."""
     nfc = normalize_id(raw)

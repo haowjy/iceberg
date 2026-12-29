@@ -108,11 +108,13 @@ HIDDEN = {
     **dict.fromkeys(RECORD_TYPES[8:], _HIDDEN_BASE),
 }
 FILTERED = {
-    **dict.fromkeys(RECORD_TYPES, {"spans"}),
-    Char: {"spans", "wants", "motive", "wound", "blind_spots"},
-    Place: {"spans", "parent_place_id"},
+    **dict.fromkeys(RECORD_TYPES, {"spans", "frame_id"}),
+    Group: {"spans"},
+    Char: {"spans", "frame_id", "wants", "motive", "wound", "blind_spots"},
+    Place: {"spans", "frame_id", "parent_place_id"},
     Event: {
         "spans",
+        "frame_id",
         "location_id",
         "referenced_event_id",
         "actors",
@@ -122,12 +124,12 @@ FILTERED = {
         "posthumous_actors",
         "mentions",
     },
-    Thread: {"spans", "parent_id", "setup_event_id", "payoff_event_id", "closed_by"},
-    Constraint: {"spans", "enforced_by"},
-    EdgeAssertion: {"spans", "props"},
-    DeliveryRecord: {"spans", "event_id", "addressed_to"},
-    BeliefAssertion: {"spans", "source_event", "origin_event_id", "delivery_id"},
-    ReaderAssertion: {"spans", "narrator_id"},
+    Thread: {"spans", "frame_id", "parent_id", "setup_event_id", "payoff_event_id", "closed_by"},
+    Constraint: {"spans", "frame_id", "enforced_by", "forbids_tags"},
+    EdgeAssertion: {"spans", "frame_id", "props"},
+    DeliveryRecord: {"spans", "frame_id", "event_id", "addressed_to"},
+    BeliefAssertion: {"spans", "frame_id", "source_event", "origin_event_id", "delivery_id"},
+    ReaderAssertion: {"spans", "frame_id", "narrator_id"},
 }
 
 
@@ -364,6 +366,33 @@ def test_restricted_views_hide_planning_and_hidden_references(store) -> None:
     # Nobody told Ann's view what the reader knows, so it cannot say a waiver was unforeshadowed.
     assert not project_graph(store, _key(store, "pov", pov_char_id="c:a")).alerts
     assert project_graph(store, _key(store)).alerts
+
+
+@pytest.mark.parametrize("mode", [{"mode": "pov", "pov_char_id": "c:a"}, {"mode": "reader", "as_of_syuzhet_page": 9}])
+def test_tags_and_frames_name_no_hidden_record(store, mode) -> None:
+    shown = {"t_story": 1, "t_page": 2, "actors": ("c:a",)}
+    law = Constraint(id="k:1", name="Law", statement="No", layer="contract", rigor="soft",
+                     forbids_tags=("gore", "speak_for:c:twist", "speak_for:c:a"))
+    _commit(
+        store,
+        Char(id="c:a", name="Ann"),
+        Char(id="c:twist", name="Twist"),
+        Event(id="e:unseen", summary="s", t_story=3, t_page=30, actors=("c:twist",)),
+        law,
+        Event(id="e:tale", summary="s", **shown),
+        Event(id="e:in_tale", summary="s", frame_id="e:tale", **shown),
+        Event(id="e:in_unseen", summary="s", frame_id="e:unseen", **shown),
+        Event(id="e:in_person", summary="s", frame_id="c:twist", **shown),
+        EdgeAssertion(id="^v", src="e:tale", rel="violates", dst="k:1", frame_id="c:twist", props={"public": True}),
+    )
+    view = project_snapshot(store, _key(store, **mode))
+    text = view.model_dump_json()
+    assert "twist" not in text and "e:unseen" not in text
+    # A lock on speech is the author's business even when its character is in view.
+    assert view.nodes["k:1"].forbids_tags == ("gore",)
+    assert view.nodes["e:in_tale"].frame_id == "e:tale"
+    assert view.nodes["e:in_unseen"].frame_id is None and view.edges["^v"].frame_id is None
+    assert project_snapshot(store, _key(store)).nodes["k:1"].forbids_tags == law.forbids_tags
 
 
 def test_mentions_and_dreams_witness_nothing(store) -> None:

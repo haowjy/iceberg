@@ -28,13 +28,12 @@ import regex
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
 from . import slices
-from .ids import normalize_id
+from .ids import locked_speaker
 from .schema import Constraint, DeliveryRecord, Event, QueryContext, Record, Snapshot, SourceSpan
 from .store import KBStore, LoroKBStore, deserialize_record, serialize_record
 
 SpanStatus = Literal["clean", "drifted", "orphaned", "unverifiable"]
 MARKDOWN_SUFFIXES = frozenset({".md", ".markdown"})
-SPEAK_FOR = "speak_for:"
 MAX_CANDIDATES = 5
 _MAX_DIFF_CHARS = 2000
 # Share of a quote's words a passage must keep, in order, to count as the edited version of it.
@@ -804,7 +803,7 @@ def verify_agency(store: KBStore, source: ProseSource, *, branch: str = "main") 
     locks: list[dict[str, Any]] = []
     ignored: list[dict[str, Any]] = []
     for c in (n for n in snap.nodes.values() if isinstance(n, Constraint)):
-        chars = sorted({normalize_id(t.removeprefix(SPEAK_FOR)) for t in c.forbids_tags if t.startswith(SPEAK_FOR)})
+        chars = sorted({char for t in c.forbids_tags if (char := locked_speaker(t)) is not None})
         if not chars:
             continue
         if c.canon_status != "committed" or c.layer != "contract" or c.rigor != "hard":
@@ -877,7 +876,7 @@ def _speech_records(
 ) -> Iterable[tuple[Record, bool]]:
     """Records whose spans speak for a character, and whether each must have one itself."""
     for e, speech in events:
-        tagged = SPEAK_FOR + char in map(normalize_id, e.tags)
+        tagged = char in map(locked_speaker, e.tags)
         if tagged or (char in e.actors and speech):
             if e.id in snap.nodes:
                 yield e, tagged
