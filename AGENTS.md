@@ -9,6 +9,9 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
   Must remain `wasm32-unknown-unknown` clean (no OS filesystem/threading dependencies).
 - `rust/iceberg-py/` — PyO3 `abi3-py310` bindings (`meridian-iceberg-py`) exposing `iceberg_core` (built by root
   `pyproject.toml` (`meridian-iceberg`) via `maturin`; do not add a separate `rust/iceberg-py/pyproject.toml`).
+- `rust/iceberg-wasm/` — `wasm-bindgen` bindings, published to npm as `meridian-iceberg` (the crate itself is not
+  published). `build.mjs` embeds the WASM in `dist/`, so one import works in Node and the browser with no loading step.
+  `src/types.d.ts` is written by hand: change it with the Rust types it describes.
 - `src/iceberg/` — Python package:
   - `schema.py`, `ids.py`, `ops.py`, `dsl.py` — 4-layer IR models, ID grammar, write ops, DSL.
   - `validator.py` — Python wrapper over `iceberg_core` (`ABI_VERSION` must match Rust).
@@ -89,6 +92,9 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
 cargo test --manifest-path rust/Cargo.toml
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 cargo check --manifest-path rust/Cargo.toml -p meridian-iceberg-core --target wasm32-unknown-unknown
+
+# npm package
+(cd rust/iceberg-wasm && npm ci && npm run build && npm test)
 
 # TLA+ / TLC protocol model checking
 ./spec/run_tlc.sh
