@@ -573,10 +573,11 @@ def _locked(folder: Path) -> Iterator[None]:
         os.close(fd)
 
 
-def _write_all(files: Mapping[Path, bytes], originals: Mapping[Path, bytes] | None = None) -> None:
+def _write_all(files: Mapping[Path, bytes], originals: Mapping[Path, bytes] | None = None) -> list[str]:
     """Stage every file beside its target, then swap them in. A failure puts back what was swapped.
 
     `originals` holds what each file must still contain when it is swapped, and is what is put back.
+    Returns a warning for each temporary copy that could not be deleted.
     """
     originals = originals or {}
     temps: list[Path] = []
@@ -612,8 +613,14 @@ def _write_all(files: Mapping[Path, bytes], originals: Mapping[Path, bytes] | No
             temps = [t for t in temps if t not in kept.values()]
             raise PartialSpliceError(kept, exc) from exc
     finally:
+        # Whether the files were written is settled by now, so a failure here must not replace that answer.
+        leftover = []
         for tmp in temps:
-            tmp.unlink(missing_ok=True)
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError as exc:
+                leftover.append(f"Could not delete the temporary copy {tmp}: {exc}")
+    return leftover
 
 
 def _put_back(path: Path, copy: Path, new: bytes, old: bytes) -> bool:
@@ -667,10 +674,11 @@ def apply_splices(
             before = source.load(doc).text
             patched[doc] = text = _patch(before, [edit for _, edit in doc_edits])
             report[doc] = {"edits": len(doc_edits), "sha256_before": _sha(before), "sha256_after": _sha(text)}
+        warnings: list[str] = []
         if writes:
             paths = {source.path(doc): doc for doc in patched}
             try:
-                _write_all(
+                warnings = _write_all(
                     {path: patched[doc].encode() for path, doc in paths.items()},
                     {path: source.load(doc).text.encode() for path, doc in paths.items()},
                 )
@@ -686,6 +694,7 @@ def apply_splices(
             "ok": True,
             "dry_run": dry_run,
             "patched_docs": report,
+            "warnings": warnings,
             "preserved_hashes": {
                 d: _sha(p.text)
                 for d in source.documents()

@@ -33,7 +33,8 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
   - `viz_api/` — visualization/export API (including Mermaid & ACH projections).
   - `service/` (`_common.py`, `writes.py`, `reads.py`, `branches.py`, `prose.py`, re-exported from `service/__init__.py`)
     and `cli.py` (one handler per command, attached via `set_defaults(handler=...)`) — service layer and the
-    `ikb`/`iceberg` CLI. Reads through a projection share `ScopeArgs`. `dismantle_scaffolding` asks the validator
+    `ikb`/`iceberg` CLI. Reads through a projection share `ScopeArgs`; writes that take
+    `branch` and `commit_ctx` go through `_context` or `_pinned`, which refuse a mismatch. `dismantle_scaffolding` asks the validator
     what a teardown leaves dangling, so a new checked reference needs no change there.
   - `errors.py` — every failure as an exit code and a payload that leads with `advice`. Raise
     `IcebergServiceError(..., advice=, valid_options=)`; the CLI and the open MCP profiles both render it with `describe`.

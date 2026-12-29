@@ -411,6 +411,39 @@ def test_a_file_that_cannot_be_put_back_is_named_with_its_old_text(book, monkeyp
     assert str(book / "ch1.md") in str(err.value) and str(saved) in str(err.value) and err.value.advice
 
 
+def _fail_unlink(monkeypatch):
+    def unlink(path, missing_ok=False):
+        if path.exists():
+            raise OSError("cleanup failed")
+
+    monkeypatch.setattr(spans.Path, "unlink", unlink)
+
+
+def test_a_copy_that_cannot_be_deleted_is_a_warning_on_a_splice_that_worked(book, monkeypatch, capsys):
+    _fail_unlink(monkeypatch)
+    res = service.splice_prose([GOOD], root=book)
+    assert res["ok"] and (book / "ch2.md").read_text() == "Eve waited.\n"
+    (saved,) = (p for p in book.iterdir() if p.name.startswith("."))
+    (warning,) = res["warnings"]
+    assert str(saved) in warning and "cleanup failed" in warning
+    (book / "edits.json").write_text(json.dumps([_edit(CH1, "bell", "gong")]))
+    with pytest.raises(SystemExit) as done:
+        cli.main(["splice", "--root", str(book), "--edits", str(book / "edits.json")])
+    assert done.value.code == 0
+    out = capsys.readouterr()
+    assert "Patched ch1.md" in out.out and "cleanup failed" in out.err
+
+
+@pytest.mark.parametrize("failing", [(2,), (2, 3)], ids=["put back", "not put back"])
+def test_failed_cleanup_does_not_hide_why_a_splice_failed(book, monkeypatch, failing):
+    _fail_replace(monkeypatch, *failing)
+    _fail_unlink(monkeypatch)
+    with pytest.raises(service.IcebergServiceError, match="disk error") as err:
+        service.splice_prose([GOOD, _edit(CH1, "bell", "gong")], root=book)
+    kept = [p for p in book.iterdir() if p.name.startswith(".") and str(p) in str(err.value)]
+    assert [p.read_text() for p in kept] == ([CH1] if len(failing) == 2 else [])
+
+
 def test_splice_refuses_other_file_types_and_serves_texts(book):
     (book / "run.py").write_text("bell")
     with pytest.raises(service.IcebergValidationError) as err:

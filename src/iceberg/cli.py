@@ -816,6 +816,8 @@ def _cmd_splice(args: argparse.Namespace) -> int:
         tag = "Would patch" if result["dry_run"] else "Patched"
         for doc, info in result["patched_docs"].items():
             print(f"{tag} {doc}: {info['edits']} edit(s)")
+        for warning in result["warnings"]:
+            print(f"Warning: {warning}", file=sys.stderr)
     return 0
 
 
