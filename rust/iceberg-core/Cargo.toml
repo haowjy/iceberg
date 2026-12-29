@@ -2,7 +2,7 @@
 name = "meridian-iceberg-core"
 version = "0.6.0"
 edition = "2021"
-license = "MIT"
+license = "Apache-2.0"
 description = "Pure-Rust/WASM validator, transaction gate, and 3-way merge planner for Meridian Iceberg"
 repository = "https://github.com/haowjy/iceberg"
 

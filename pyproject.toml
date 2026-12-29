@@ -7,7 +7,7 @@ name = "meridian-iceberg"
 version = "0.6.0"
 description = "4-layer multilingual story-graph IR, Loro CRDT store, Rust/WASM validator, and CLI/MCP server"
 readme = "README.md"
-license = "MIT"
+license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
     "loro==1.21.3",

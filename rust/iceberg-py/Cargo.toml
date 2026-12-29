@@ -2,7 +2,7 @@
 name = "meridian-iceberg-py"
 version = "0.6.0"
 edition = "2021"
-license = "MIT"
+license = "Apache-2.0"
 description = "PyO3 bindings for meridian-iceberg-core"
 repository = "https://github.com/haowjy/iceberg"
 

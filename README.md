@@ -161,4 +161,4 @@ Run the TLA+/TLC protocol model checker (`spec/LoroKBStore.tla` + intentional-bu
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+Apache-2.0 — see [LICENSE](LICENSE).
