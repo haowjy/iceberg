@@ -17,7 +17,7 @@ from .schema import (
     ReaderAssertion,
     SignalAssertion,
 )
-from .store import UnknownBranchError
+from .store import StoreNameError, UnknownBranchError
 
 _MODELS = {
     **{t.__name__: t for t in NODE_TYPES},
@@ -127,6 +127,8 @@ def describe(exc: Exception) -> tuple[int, dict[str, Any]]:
             advice="Name an existing branch, or create this one with 'ikb branch create'",
             valid_options=exc.known,
         )
+    elif isinstance(exc, StoreNameError):
+        exc = IcebergServiceError(f"A store file must be named *.loro, not {exc.path.name}", advice=exc.advice)
     elif not isinstance(exc, IcebergServiceError):
         # The models raise ValueError with a finished sentence; anything else needs its type to make sense.
         exc = IcebergServiceError(str(exc) if type(exc) is ValueError else f"{type(exc).__name__}: {exc}")

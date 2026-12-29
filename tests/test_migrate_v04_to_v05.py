@@ -324,3 +324,47 @@ def test_no_silent_reauthorization(tmp_path, edit, reason):
     result = LoroKBStore(tmp_path / "main.loro").snapshot().nodes["door"].formal_spec
     assert result.state == "suspended" and result.confirmed_at_frontier is None
     assert report.formal_spec_audit[0]["reason"] == reason
+
+
+@pytest.mark.parametrize(
+    "layer,provenance,counts",
+    [("contract", "model_inferred", False), ("contract", "author_stated", True), ("norm", "model_inferred", True)],
+)
+def test_a_confirmed_exemption_that_no_longer_counts(tmp_path, layer, provenance, counts):
+    from iceberg.formal.runner import is_formal_spec_stale
+    from iceberg.migrate_v04_to_v05 import _OWN, _VALIDITY, _sha
+
+    spec = _SPEC.copy()
+    history = _rule_history(spec)
+    door = history[0][0]
+    door.update(layer=layer, rigor="hard")
+    exempt = _v04_payload(
+        EdgeAssertion(
+            id="^exempt", rel="bound_by", src="ann", dst="door", props={"exempt": True}, provenance=provenance
+        )
+    )
+    history[1].extend([_node("Char", "ann"), dict(exempt, view="W")])
+    own = {k: v for k, v in door.items() if k in _OWN}
+    who = ["ann", {"exempt": True}, {k: v for k, v in exempt.items() if k in _VALIDITY}]
+    deps = {**spec["confirmed_dep_hashes"], "door": _sha([own, [who]])}
+    spec["confirmed_dep_hashes"] = deps
+    spec["confirmed_rule_sha256"] = _sha(
+        [spec["template_id"], spec["template_version"], spec["slot_bindings"], sorted(deps.items())]
+    )
+    history[2] = [dict(door, formal_spec=spec)]
+    history.append([_node("Char", "bystander")])
+    _source(tmp_path / "db", history)
+    report = migrate_sqlite_to_loro(tmp_path / "db", tmp_path / "main.loro")
+    assert report.ok, report.validation
+    snap = LoroKBStore(tmp_path / "main.loro").snapshot()
+    rule = snap.nodes["door"]
+    assert rule.formal_spec.state == ("active" if counts else "suspended")
+    assert is_formal_spec_stale(rule, snap) is not counts
+    assert [a["reason"] for a in report.formal_spec_audit] == ["verified" if counts else "exemption_not_counted"]
+
+
+def test_destination_must_be_named_loro(tmp_path):
+    _source(tmp_path / "db", [[_node("Char", "ann")]])
+    with pytest.raises(ValueError, match="must be named"):
+        migrate_sqlite_to_loro(tmp_path / "db", tmp_path / "out" / "new.kb")
+    assert [p.name for p in tmp_path.iterdir()] == ["db"]

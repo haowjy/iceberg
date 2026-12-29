@@ -602,7 +602,7 @@ def test_r6_secret_knowledge_needs_a_disclosing_delivery(belief, delivery, leaks
 
 
 def test_r7_reopenable_branch_survives_reload(tmp_path):
-    path = tmp_path / "kb"
+    path = tmp_path / "kb.loro"
     thread = Thread(id="t:1", summary="q", status="refuted",
                     closed_by=("e:proof",))
 

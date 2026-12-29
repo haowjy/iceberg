@@ -14,7 +14,7 @@ Iceberg stores a story as small linked records and refuses writes that contradic
 
 ## Start
 
-The store is `./.iceberg/main.loro` unless you pass `--kb FILE` or set `IKB_PATH`. Add `--json` to any command for structured output.
+The store is `./.iceberg/main.loro` unless you pass `--kb FILE.loro` or set `IKB_PATH`. Add `--json` to any command for structured output.
 
 ```bash
 ikb init

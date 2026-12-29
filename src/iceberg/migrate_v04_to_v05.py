@@ -34,6 +34,7 @@ from .store import (
     deserialize_record,
     format_frontiers,
     serialize_record,
+    store_path,
 )
 from .validator import Pack, validate_raw_maps
 
@@ -261,6 +262,7 @@ _VALIDITY = {
 
 
 def _verify_old(state: _State, snap: Snapshot, cid: str, spec: Payload) -> str | None:
+    from .formal.asp_compiler import exemptions
     from .formal.runner import RULE_TEMPLATES, _slot_nodes, _slot_problem
 
     tid, slots = spec["template_id"], spec["slot_bindings"]
@@ -281,12 +283,13 @@ def _verify_old(state: _State, snap: Snapshot, cid: str, spec: Payload) -> str |
     def semantic(p: Payload) -> Payload:
         return {k: v for k, v in p.items() if k not in _BOOKKEEPING}
 
+    excused = [
+        e
+        for e in edges
+        if e["rel"] == "bound_by" and e["dst"] == cid and e.get("props", {}).get("exempt") is True
+    ]
     exempt = sorted(
-        (
-            [e["src"], e["props"], {k: v for k, v in e.items() if k in _VALIDITY}]
-            for e in edges
-            if e["rel"] == "bound_by" and e["dst"] == cid and e.get("props", {}).get("exempt") is True
-        ),
+        ([e["src"], e["props"], {k: v for k, v in e.items() if k in _VALIDITY}] for e in excused),
         key=_sha,
     )
     own = {k: v for k, v in active[cid].items() if k in _OWN}
@@ -312,6 +315,11 @@ def _verify_old(state: _State, snap: Snapshot, cid: str, spec: Payload) -> str |
         e["id"] in state.altered and bound.intersection((e["src"], e["dst"])) for e in edges
     ):
         return "altered_dependency"
+    constraint = snap.nodes[cid]
+    assert isinstance(constraint, Constraint)
+    # The author confirmed a rule that excused these. It now holds them to it.
+    if {e["id"] for e in excused} != {e.id for e in exemptions(constraint, snap)}:
+        return "exemption_not_counted"
     return None
 
 
@@ -463,7 +471,7 @@ def _migrate(
     validate_result: bool,
 ) -> MigrationReport:
     path = report_path or out.with_name("migration_report.json")
-    branch_dir = _branch_directory(out)
+    branch_dir = _branch_directory(store_path(out))
     if out.exists() or (len(branches) > 1 and branch_dir.exists()):
         raise FileExistsError("Use a fresh destination for the migrated project")
     if path.resolve() == out.resolve() or (

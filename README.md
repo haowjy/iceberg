@@ -120,6 +120,9 @@ iceberg migrate --from-v05 OLD.loro NEW.loro [--default-commitment promised|ambi
 python -m iceberg.migrate_v04_to_v05 OLD.sqlite NEW.loro
 ```
 
+A store file must be named `*.loro`. An older one with another name can be migrated as it is; the new path needs the
+extension.
+
 The v0.5 migration brings every branch. Threads now say whether the reader is owed an answer: old ones become
 `promised` unless you choose `ambient`, and parked ones are always `ambient`. It prints what the new rules find in
 the story, and those findings do not fail the migration. Repair them in the new store.

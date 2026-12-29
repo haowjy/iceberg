@@ -25,7 +25,7 @@ from ..schema import (
     SourceSpan,
     TransactionValidationResult,
 )
-from ..store import MAP_NAMES, KBStore, LoroKBStore, Maps, _branch_directory, decoding
+from ..store import MAP_NAMES, CommitResult, KBStore, LoroKBStore, Maps, _branch_directory, decoding, store_path
 from ..validator import Pack
 
 McpProfile = Literal["compact", "pov-read", "author", "full"]
@@ -47,10 +47,10 @@ _SET_ASIDE = ("shelved", "rejected")
 def resolve_kb_path(kb_path: str | Path | None = None) -> Path:
     """Resolve the `.loro` KB path: explicit arg -> `IKB_PATH` env var -> `./.iceberg/main.loro`."""
     if kb_path is not None and str(kb_path).strip():
-        return Path(kb_path)
+        return store_path(kb_path)
     env_path = os.environ.get("IKB_PATH")
     if env_path and env_path.strip():
-        return Path(env_path)
+        return store_path(env_path)
     return Path.cwd() / DEFAULT_KB_REL_PATH
 
 
@@ -271,7 +271,10 @@ def _commit_or_raise(
     dry_run: bool = False,
     extra: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    res = store.commit(batch, ctx, dry_run=dry_run)
+    return _result_or_raise(store.commit(batch, ctx, dry_run=dry_run), extra)
+
+
+def _result_or_raise(res: CommitResult, extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
     if not res.ok:
         raise IcebergValidationError(
             _validation_error_payload(

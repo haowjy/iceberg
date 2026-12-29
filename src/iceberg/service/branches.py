@@ -29,12 +29,10 @@ from ..schema import (
     CommitContext,
     ContentRating,
     DeliveryRecord,
-    Diagnostic,
     EdgeAssertion,
     QueryContext,
     ReaderAssertion,
     SignalAssertion,
-    TransactionValidationResult,
 )
 from ..store import KBStore
 from ..viz_api import diff_projections, get_dynamics_curves
@@ -42,7 +40,7 @@ from ._common import (
     _bad_dsl,
     _commit_or_raise,
     _projection,
-    _validation_error_payload,
+    _result_or_raise,
     build_commit_context,
 )
 
@@ -268,31 +266,11 @@ def import_kb(
 
     ctx = commit_ctx or build_commit_context(branch)
     if resolved_fmt == "loro":
-        if not ctx.allow_trust_override:
-            diag = Diagnostic(
-                rule_id="E1_TRUST_VIOLATION",
-                code="binary-import-untrusted",
-                severity="error",
-                subject_id=branch,
-                message="Binary .loro import requires author trust mode (IKB_TRUST_MODE=author)",
-                advice=f"Import into {branch} as JSONL or DSL, or have the author run the import "
-                "with IKB_TRUST_MODE=author",
-            )
-            val = TransactionValidationResult(ok=False, new_errors=(diag,), all_diagnostics=(diag,))
-            raise IcebergValidationError(
-                _validation_error_payload(
-                    val,
-                    branch_id=branch,
-                    frontier=store.head_frontier(branch),
-                    extra={"format": "loro"},
-                ),
-                diag.message,
-            )
         try:
-            frontier = store.import_loro_bytes(branch, raw_bytes)
+            res = store.commit_loro_bytes(raw_bytes, ctx)
         except ValueError as exc:
             raise IcebergServiceError(f"Loro import failed: {exc}") from exc
-        return {"ok": True, "format": "loro", "branch_id": branch, "frontier": frontier}
+        return _result_or_raise(res, {"format": "loro"})
 
     text = raw_bytes.decode("utf-8")
     if resolved_fmt == "jsonl":

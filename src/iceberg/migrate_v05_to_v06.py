@@ -12,7 +12,7 @@ import loro
 from ._store_format import V05_SCHEMA_VERSION, LegacyCommitment
 from .errors import IcebergServiceError
 from .schema import ValidationResult
-from .store import _branch_directory, _registry, _upgrade_v05_doc, decoding
+from .store import _branch_directory, _registry, _upgrade_v05_doc, decoding, store_path
 from .validator import validate_raw_maps
 
 
@@ -59,7 +59,7 @@ def migrate_v05_to_v06(
     """Copy a quiescent project to a fresh path. Report rule findings without rejecting the copy."""
     if default_commitment not in ("promised", "ambient"):
         raise ValueError("Default commitment must be promised or ambient")
-    branch_dir = _branch_directory(destination)
+    branch_dir = _branch_directory(store_path(destination))
     if os.path.lexists(destination) or os.path.lexists(branch_dir):
         raise FileExistsError("Use a fresh destination for the migrated project")
     destination.parent.mkdir(parents=True, exist_ok=True)

@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Iterator, Mapping
@@ -18,6 +19,7 @@ from uuid import uuid4
 import loro
 
 from . import validator
+from ._ancestry import Ancestry
 from ._store_format import (
     MAP_NAMES,
     V05_COMMITMENT_KEY,
@@ -26,6 +28,8 @@ from ._store_format import (
     Maps,
     _json,
     deserialize_record,
+    format_frontiers,
+    parse_frontiers,
     serialize_record,
     upgrade_v05_maps,
 )
@@ -68,28 +72,6 @@ STORE_SCHEMA_VERSION = "0.6.0"
 BRANCH_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
-def format_frontiers(frontiers: loro.Frontiers) -> str:
-    # 1.21.3 has no iterator or ID accessor. Verify the entire native representation
-    # so a binding change cannot turn a pinned read into an empty checkout.
-    value = str(frontiers)
-    if not re.fullmatch(r"Frontiers\(\[(?:\d+@\d+(?:, \d+@\d+)*)?\]\)", value):
-        raise ValueError(f"Unknown Loro frontier representation: {value}")
-    pairs = sorted((int(p), int(c)) for c, p in re.findall(r"(\d+)@(\d+)", value))
-    return ",".join(f"{p}:{c}" for p, c in pairs)
-
-
-def parse_frontiers(frontier: str) -> loro.Frontiers:
-    if frontier and not re.fullmatch(r"[0-9]+:[0-9]+(?:,[0-9]+:[0-9]+)*", frontier):
-        raise ValueError(f"Invalid frontier: {frontier!r}")
-    try:
-        ids = [loro.ID(int(p), int(c)) for p, c in re.findall(r"(\d+):(\d+)", frontier)]
-    except OverflowError as exc:
-        raise ValueError("Frontier out of range") from exc
-    if len({i.peer for i in ids}) != len(ids):
-        raise ValueError("Duplicate frontier peer")
-    return loro.Frontiers.from_ids(ids)
-
-
 def _branch(branch_id: str) -> str:
     if not BRANCH_ID_RE.fullmatch(branch_id):
         raise ValueError(f"Invalid branch ID: {branch_id!r}")
@@ -98,6 +80,34 @@ def _branch(branch_id: str) -> str:
 
 def _branch_directory(path: Path) -> Path:
     return path.with_name("branches" if path.name == "main.loro" else f"{path.stem}.branches")
+
+
+class StoreNameError(ValueError):
+    def __init__(self, path: Path, advice: str) -> None:
+        super().__init__(f"A store file must be named *.loro, not {path.name}. {advice}")
+        self.path = path
+        self.advice = advice
+
+
+def store_path(path: str | Path) -> Path:
+    """Require `.loro`: a branch folder is named from the stem, so another extension could share it."""
+    path = Path(path)
+    if path.suffix == ".loro":
+        return path
+    renamed = path.with_suffix(".loro")
+    if not path.is_file():
+        raise StoreNameError(path, f"Use {renamed}")
+    moves = [(path, renamed)]
+    if (branches := _branch_directory(path)) != _branch_directory(renamed) and branches.exists():
+        moves.append((branches, _branch_directory(renamed)))
+    if any(new.exists() for _, new in moves):
+        raise StoreNameError(
+            path,
+            f"Move {path} to a folder of its own and name it {renamed.name} there; {branches} may hold "
+            f"branches of both stores, so copy it along instead of moving it",
+        )
+    commands = (f"mv {shlex.quote(str(old))} {shlex.quote(str(new))}" for old, new in moves)
+    raise StoreNameError(path, f"Rename it: {' && '.join(commands)}")
 
 
 @contextmanager
@@ -193,6 +203,7 @@ class KBStore(Protocol):
     def export_jsonl(self, branch_id: str = "main", *, as_of_frontier: str | None = None) -> str: ...
     def export_loro_bytes(self, branch_id: str = "main", *, shallow: bool = False) -> bytes: ...
     def import_loro_bytes(self, branch_id: str, data: bytes) -> str: ...
+    def commit_loro_bytes(self, data: bytes, commit_ctx: CommitContext) -> CommitResult: ...
     def close(self) -> None: ...
     def __enter__(self) -> Self: ...
     def __exit__(self, *args: object) -> None: ...
@@ -482,12 +493,21 @@ class _Store(ABC):
     @abstractmethod
     def _publish(self, branch: str, doc: loro.LoroDoc) -> str: ...
 
+    def _native(self, branch: str, frontier: str) -> str:
+        """The Loro frontier behind one this store handed out for `branch`."""
+        return frontier
+
+    def _name(self, branch: str, native: str) -> str:
+        """The reverse of `_native`."""
+        return native
+
     def _head(self, branch: str, doc: loro.LoroDoc) -> str:
-        return format_frontiers(doc.oplog_frontiers)
+        return self._name(branch, format_frontiers(doc.oplog_frontiers))
 
     def _at(self, branch: str, doc: loro.LoroDoc, frontier: str) -> loro.LoroDoc:
-        ids = parse_frontiers(frontier)
-        if format_frontiers(ids) != frontier or doc.frontiers_to_vv(ids) is None:
+        native = self._native(branch, frontier)
+        ids = parse_frontiers(native)
+        if format_frontiers(ids) != native or doc.frontiers_to_vv(ids) is None:
             raise ValueError(f"Unknown frontier on {branch}: {frontier}")
         checkout = doc.fork_at(ids)
         if checkout.get_map("meta").get_value().get("schema_version") == V05_SCHEMA_VERSION:
@@ -688,7 +708,6 @@ class _Store(ABC):
             cursor = source_branch
             visited = {cursor}
             while cursor in registry:
-                direct_child = cursor
                 cursor = registry[cursor]["parent_branch"]
                 if cursor in visited:
                     raise ValueError("Cycle in branch lineage")
@@ -703,8 +722,8 @@ class _Store(ABC):
             dst_head = self._head(into_branch, target)
             meta = target.get_map("meta")
             merged = json.loads(meta.get_value()["merged_from_frontiers"])
-            base = merged.get(
-                source_branch, merged.get(direct_child) or registry[direct_child]["fork_frontiers"]
+            base, base_maps = Ancestry(self, registry, source_branch, visited).merge_base(
+                (source_branch, src_head), (into_branch, dst_head)
             )
             result = MergeResult(
                 ok=False,
@@ -720,7 +739,7 @@ class _Store(ABC):
                 )
             before = _maps(target)
             plan = validator.plan_merge(
-                _maps(self._at(source_branch, source, base)),
+                base_maps,
                 before,
                 _maps(source),
                 ctx,
@@ -756,33 +775,63 @@ class _Store(ABC):
             return doc.export(mode)
 
     def import_loro_bytes(self, branch_id: str, data: bytes) -> str:
-        """Live room replication, not a strict agent write. Semantic errors remain repairable."""
+        """Live room replication between trusted peers, which has no author or expected frontier to check.
+        A person or agent importing a file goes through `commit_loro_bytes`."""
         with self._lock():
-            before = self._load(_branch(branch_id))
-            project_id = before.get_map("meta").get_value()["project_id"]
-            with decoding("The import"):
-                mode = before.decode_import_blob_meta(data, True).mode
-            if mode == loro.EncodedBlobMode.ShallowSnapshot:
-                raise ValueError("Shallow snapshots are archival only")
-            # A concurrent local meta write can win Loro's tie-break. Check
-            # independent snapshots before merging, not just the winning value.
-            incoming = loro.LoroDoc()
-            if not incoming.import_(data).pending and mode == loro.EncodedBlobMode.Snapshot:
-                _check_doc(incoming, self.pack, project_id)
-            elif incoming.get_map("meta").get_value().get("project_id", project_id) != project_id:
-                raise ValueError("Project ID mismatch")
-            doc = before.fork()
-            if doc.import_(data).pending:
-                raise ValueError("Missing dependencies for peer updates")
-            _check_doc(doc, self.pack, project_id)
-            maps = _maps(doc)
-            for name, records in maps.items():
-                if set(before.get_map(name).keys()).difference(records):
-                    raise ValueError("Cannot delete records; reject or supersede them")
-                for rid, raw in records.items():
-                    if deserialize_record(name, raw).id != rid:
-                        raise ValueError(f"Record ID mismatch at {name}/{rid}")
-            return self._publish(branch_id, doc)
+            return self._import(_branch(branch_id), data)
+
+    def commit_loro_bytes(self, data: bytes, commit_ctx: CommitContext) -> CommitResult:
+        """Import a file as a write. No rule is checked per record, so only the author may; rule errors
+        stay repairable."""
+        branch = _branch(commit_ctx.branch_id)
+        with self._lock():
+            head = self._head(branch, self._load(branch))
+            conflict = False
+            validation = TransactionValidationResult(ok=True)
+            if not commit_ctx.allow_trust_override:
+                validation = _failure(
+                    "E1_TRUST_VIOLATION",
+                    "binary-import-untrusted",
+                    branch,
+                    "Binary .loro import requires author trust mode (IKB_TRUST_MODE=author)",
+                    f"Import into {branch} as JSONL or DSL, or have the author run the import "
+                    "with IKB_TRUST_MODE=author",
+                )
+            elif commit_ctx.expected_frontier not in (None, head):
+                conflict = True
+                validation = _frontier_conflict(branch, commit_ctx.expected_frontier, head)
+            else:
+                head = self._import(branch, data)
+            return CommitResult(
+                ok=validation.ok, branch_id=branch, frontier=head, conflict=conflict, validation=validation
+            )
+
+    def _import(self, branch_id: str, data: bytes) -> str:
+        before = self._load(branch_id)
+        project_id = before.get_map("meta").get_value()["project_id"]
+        with decoding("The import"):
+            mode = before.decode_import_blob_meta(data, True).mode
+        if mode == loro.EncodedBlobMode.ShallowSnapshot:
+            raise ValueError("Shallow snapshots are archival only")
+        # A concurrent local meta write can win Loro's tie-break. Check
+        # independent snapshots before merging, not just the winning value.
+        incoming = loro.LoroDoc()
+        if not incoming.import_(data).pending and mode == loro.EncodedBlobMode.Snapshot:
+            _check_doc(incoming, self.pack, project_id)
+        elif incoming.get_map("meta").get_value().get("project_id", project_id) != project_id:
+            raise ValueError("Project ID mismatch")
+        doc = before.fork()
+        if doc.import_(data).pending:
+            raise ValueError("Missing dependencies for peer updates")
+        _check_doc(doc, self.pack, project_id)
+        maps = _maps(doc)
+        for name, records in maps.items():
+            if set(before.get_map(name).keys()).difference(records):
+                raise ValueError("Cannot delete records; reject or supersede them")
+            for rid, raw in records.items():
+                if deserialize_record(name, raw).id != rid:
+                    raise ValueError(f"Record ID mismatch at {name}/{rid}")
+        return self._publish(branch_id, doc)
 
     def close(self) -> None:
         """No persistent file handles."""
@@ -814,7 +863,7 @@ class LoroKBStore(_Store):
     def __init__(
         self, path: str | Path, *, pack: Pack = "fiction", project_id: str | None = None, actor: str = "local"
     ) -> None:
-        self.path = Path(path)
+        self.path = store_path(path)
         self.pack = pack
         self.actor = actor
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -890,14 +939,14 @@ class MemoryKBStore(_Store):
             raise UnknownBranchError(branch, sorted(self._docs))
         return self._docs[branch]
 
-    def _head(self, branch: str, doc: loro.LoroDoc) -> str:
-        return f"0:{len(self._history[branch]) - 1}"
+    def _name(self, branch: str, native: str) -> str:
+        return f"0:{self._history[branch].index(native)}"
 
-    def _at(self, branch: str, doc: loro.LoroDoc, frontier: str) -> loro.LoroDoc:
+    def _native(self, branch: str, frontier: str) -> str:
         history = self._history[branch]
         if not re.fullmatch(r"0:(?:0|[1-9][0-9]*)", frontier) or (i := int(frontier[2:])) >= len(history):
             raise ValueError(f"Unknown frontier on {branch}: {frontier}")
-        return super()._at(branch, doc, history[i])
+        return history[i]
 
     def _publish(self, branch: str, doc: loro.LoroDoc) -> str:
         if branch not in self._history:

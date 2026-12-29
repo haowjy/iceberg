@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 
 import loro
 import pytest
@@ -380,3 +381,55 @@ def test_advice_does_not_loop_under_agent_trust_ceiling(store) -> None:
     assert "Set provenance on the set_canon_status op for f:mem to text_explicit or author_stated" in (
         commit_mem_author.validation.new_errors[0].advice
     )
+
+
+def test_import_service_refuses_a_stale_frontier(tmp_path) -> None:
+    from iceberg import service
+    from iceberg.errors import IcebergValidationError
+
+    store = LoroKBStore(tmp_path / "main.loro")
+    seen = store.head_frontier()
+    (tmp_path / "copy.loro").write_bytes(store.export_loro_bytes())
+    copy = LoroKBStore(tmp_path / "copy.loro")
+    _put(copy, Fact(id="f:copy", text="From the copy"))
+    _put(store, Fact(id="f:here", text="Written since"))
+    ctx = AUTHOR.model_copy(update={"expected_frontier": seen})
+    with pytest.raises(IcebergValidationError) as refused:
+        service.import_kb(store, copy.path, commit_ctx=ctx)
+    assert refused.value.payload["conflict"] and refused.value.payload["format"] == "loro"
+    assert set(store.snapshot().nodes) == {"f:here"}
+
+
+def test_store_files_must_be_named_loro(tmp_path) -> None:
+    from iceberg import service
+    from iceberg.errors import describe
+    from iceberg.store import StoreNameError
+
+    def refusal(path):
+        for use in (LoroKBStore, service.open_store, lambda p: service.init_kb(p, force=True)):
+            with pytest.raises(StoreNameError) as exc:
+                use(path)
+        code, payload = describe(exc.value)
+        assert code == 1 and payload["advice"] in str(exc.value)
+        return payload["advice"]
+
+    assert refusal(tmp_path / "new") == f"Use {tmp_path / 'new.loro'}"
+    assert list(tmp_path.iterdir()) == []
+
+    # A store and branch from before the extension was required.
+    made = LoroKBStore(tmp_path / "main-old.loro")
+    made.create_branch("draft")
+    old = tmp_path / "main.kb"
+    made.path.rename(old)
+    (tmp_path / "main-old.branches").rename(tmp_path / "main.branches")
+    before = old.read_bytes()
+    advice = refusal(old)
+    assert old.read_bytes() == before and (tmp_path / "main.branches/draft.loro").is_file()
+    subprocess.run(advice.removeprefix("Rename it: "), shell=True, check=True)
+    renamed = service.open_store(tmp_path / "main.loro")
+    assert renamed.head_frontier("draft")
+
+    # `foo.kb` shares `foo.branches` with `foo.loro`, so a rename would replace one of them.
+    LoroKBStore(tmp_path / "foo.loro")
+    (tmp_path / "foo.kb").write_bytes(before)
+    assert "folder of its own" in refusal(tmp_path / "foo.kb") and "mv" not in refusal(tmp_path / "foo.kb")

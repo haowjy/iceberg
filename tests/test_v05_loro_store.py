@@ -307,6 +307,121 @@ def test_incremental_merge(store):
     assert store.snapshot().nodes["f:d"].text == "v2" and "f:m" in store.snapshot().nodes
 
 
+def _family(store):
+    """main -> a -> b, all holding f:k."""
+    assert write(store, fact("f:k", "x")).ok
+    store.create_branch("a")
+    return store.create_branch("b", from_branch="a")
+
+
+def _merge(store, source, into="main"):
+    result = store.merge_branch(source, into_branch=into)
+    assert result.ok, result
+    return result
+
+
+def test_nested_merge_after_its_parent_moved_on(store):
+    fork = _family(store)
+    assert write(store, fact("f:a1"), branch_id="a").ok
+    assert write(store, fact("f:k", "a's"), branch_id="a").ok
+    assert write(store, fact("f:b"), branch_id="b").ok
+    _merge(store, "a")
+    assert _merge(store, "b").base_frontier == fork
+    nodes = store.snapshot().nodes
+    assert set(nodes) == {"f:k", "f:a1", "f:b"} and nodes["f:k"].text == "a's"
+
+
+def test_nested_merge_after_its_parent_merged_before_the_fork(store):
+    assert write(store, fact("f:k", "x")).ok
+    store.create_branch("a")
+    taken = write(store, fact("f:k", "y"), branch_id="a").frontier
+    _merge(store, "a")
+    assert write(store, fact("f:k", "x"), branch_id="a").ok
+    store.create_branch("b", from_branch="a")
+    assert _merge(store, "b").base_frontier == taken
+    assert store.snapshot().nodes["f:k"].text == "x"
+
+
+def test_nested_merge_conflicts_with_a_parent_edit_after_the_fork(store):
+    _family(store)
+    for branch in ("a", "b"):
+        assert write(store, fact("f:k", branch), branch_id=branch).ok
+    _merge(store, "a")
+    result = store.merge_branch("b")
+    assert not result.ok and [c.record_id for c in result.conflicts] == ["f:k"]
+    assert store.snapshot().nodes["f:k"].text == "a"
+
+
+@pytest.mark.parametrize("route", ["nested through its parent", "parent through its nested branch"])
+def test_a_revert_survives_when_the_edit_arrived_through_another_branch(store, route):
+    if route == "nested through its parent":
+        _family(store)
+        assert write(store, fact("f:k", "y"), branch_id="b").ok
+        _merge(store, "b", "a")
+        _merge(store, "a")
+        reverted = "b"
+    else:
+        assert write(store, fact("f:k", "x")).ok
+        store.create_branch("a")
+        assert write(store, fact("f:k", "y"), branch_id="a").ok
+        store.create_branch("b", from_branch="a")
+        _merge(store, "b")
+        reverted = "a"
+    assert store.snapshot().nodes["f:k"].text == "y"
+    assert write(store, fact("f:k", "x"), branch_id=reverted).ok
+    _merge(store, reverted)
+    assert store.snapshot().nodes["f:k"].text == "x"
+
+
+def test_a_revert_the_source_merged_reaches_the_target(store):
+    """main took y from b. a never held y, but it took in b's return to x."""
+    _family(store)
+    assert write(store, fact("f:k", "y"), branch_id="b").ok
+    _merge(store, "b")
+    assert write(store, fact("f:k", "x"), branch_id="b").ok
+    _merge(store, "b", "a")
+    _merge(store, "a")
+    assert store.snapshot().nodes["f:k"].text == "x"
+
+
+def test_no_base_where_the_shared_versions_disagree(store):
+    """The same, after main also took in an unrelated edit of a's: neither shared version includes the other."""
+    _family(store)
+    assert write(store, fact("f:a"), branch_id="a").ok
+    _merge(store, "a")
+    assert write(store, fact("f:k", "y"), branch_id="b").ok
+    _merge(store, "b")
+    assert write(store, fact("f:k", "x"), branch_id="b").ok
+    _merge(store, "b", "a")
+    result = store.merge_branch("a")
+    assert not result.ok and [c.record_id for c in result.conflicts] == ["f:k"]
+
+
+@pytest.mark.parametrize("nested_forked", ["before", "after"])
+def test_merge_without_the_file_of_a_merged_parent(tmp_path, nested_forked):
+    path = tmp_path / "main.loro"
+    with LoroKBStore(path) as store:
+        assert write(store, fact("f:k")).ok
+        store.create_branch("a")
+        store.create_branch("other")
+        if nested_forked == "before":
+            store.create_branch("b", from_branch="a")
+        assert write(store, fact("f:a"), branch_id="a").ok
+        _merge(store, "a")
+        if nested_forked == "after":
+            store.create_branch("b", from_branch="a")
+        for branch in ("b", "other"):
+            assert write(store, fact(f"f:{branch}"), branch_id=branch).ok
+        (tmp_path / "branches/a.loro").unlink()
+        _merge(store, "other")
+        if nested_forked == "after":
+            _merge(store, "b")
+            assert set(store.snapshot().nodes) == {"f:k", "f:a", "f:b", "f:other"}
+        else:
+            with pytest.raises(ValueError, match="needs the file of branch a"):
+                store.merge_branch("b")
+
+
 @pytest.mark.parametrize("kind", ["key_conflict", "lineage_conflict", "trust"])
 def test_merge_rejection(store, kind):
     assert write(store, fact("f:a")).ok
@@ -504,6 +619,28 @@ def test_import_rejects_other_project(store):
     with pytest.raises(ValueError, match="Project ID"):
         store.import_loro_bytes("main", other.export_loro_bytes())
     assert store.head_frontier() == head
+
+
+def test_import_as_a_write_checks_the_context(store):
+    author = CommitContext(max_provenance="author_stated", allow_trust_override=True)
+    assert write(store, fact("f:law", "old")).ok
+    seen = store.head_frontier()
+    doc = peer(store)
+    doc.get_map("nodes").insert("f:law", serialize_record(fact("f:law", "new").node))
+    doc.commit()
+    data = doc.export(loro.ExportMode.Snapshot())
+    head = write(store, fact("f:later")).frontier
+
+    refused = store.commit_loro_bytes(data, CommitContext(expected_frontier=head))
+    assert not refused.ok and not refused.conflict
+    assert [d.code for d in refused.validation.new_errors] == ["binary-import-untrusted"]
+    stale = store.commit_loro_bytes(data, author.model_copy(update={"expected_frontier": seen}))
+    assert not stale.ok and stale.conflict and stale.frontier == head == store.head_frontier()
+    assert store.snapshot().nodes["f:law"].text == "old"
+
+    done = store.commit_loro_bytes(data, author.model_copy(update={"expected_frontier": head}))
+    assert done.ok and done.frontier == store.head_frontier() != head
+    assert store.snapshot().nodes["f:law"].text == "new"
 
 
 def test_commit_dry_run(tmp_path):

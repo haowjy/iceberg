@@ -12,7 +12,12 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
 - `src/iceberg/` — Python package:
   - `schema.py`, `ids.py`, `ops.py`, `dsl.py` — 4-layer IR models, ID grammar, write ops, DSL.
   - `validator.py` — Python wrapper over `iceberg_core` (`ABI_VERSION` must match Rust).
-  - `store.py` — `LoroKBStore` (pinned `loro==1.21.3`) and `MemoryKBStore`.
+  - `store.py` — `LoroKBStore` (pinned `loro==1.21.3`) and `MemoryKBStore`. Two ways in for `.loro` bytes:
+    `commit_loro_bytes` is a write and checks the author and `expected_frontier` under the lock; `import_loro_bytes` is
+    live replication between peers already trusted, and checks neither. A store file must be named `*.loro`
+    (`store_path`), because its branch folder is named from the stem.
+  - `_ancestry.py` — the merge base, from which versions each side has taken in. Compare versions of different branches
+    only as Loro version vectors, never by ordinal or by which branch was merged last.
   - `projections.py`, `projection_types.py`, `slices.py` — author/POV/reader projections and
     bounded slices (zero-leak guarantees). A Thread nags (`open_setups`, `is_open_thread`, `stalled_chapters`)
     only when its `commitment` is `promised`. `needs_plant` and `readiness` read the whole plan: a page or story
@@ -38,12 +43,14 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
     `asp_compiler.py`, `z3_sidecar.py`, `runner.py` require `[formal]` extra). See
     `src/iceberg/formal/.context/CONTEXT.md`.
   - `migrate_v04_to_v05.py` — one-way migration from v0.4.1 SQLite/JSONL stores; despite its name it writes the
-    current `.loro` schema.
+    current `.loro` schema. It re-hashes a formal rule only when the rule still means what the author confirmed;
+    otherwise it suspends it.
   - `migrate_v05_to_v06.py`, `_store_format.py` — `iceberg migrate --from-v05 OLD.loro NEW.loro
     [--default-commitment promised|ambient]` copies a store nothing is writing to onto a new path. History stays in the
     v0.5 encoding, and the store converts an old checkout in memory. Rule findings are reported and do not fail it; a
     record v0.6 cannot represent does.
-- `spec/` — TLA+/TLC formal protocol specification (`LoroKBStore.tla`, `LoroKBStoreBuggy.tla`, `run_tlc.sh`).
+- `spec/` — TLA+/TLC formal protocol specification (`LoroKBStore.tla`, `LoroKBStoreNested.tla`, `run_tlc.sh`, and
+  mutations that must fail). A change to merging or to the trust gate goes in the model too..
 - `tests/` — pytest suite and fixtures (`fixtures/familiar_media_pd/`, validator parity fixtures).
 
 ## Invariants

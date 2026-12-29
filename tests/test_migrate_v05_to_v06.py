@@ -175,3 +175,63 @@ def test_failure_leaves_destination_empty(tmp_path):
     with pytest.raises(FileExistsError, match="fresh destination"):
         migrate_v05_to_v06(FIXTURE / "main.loro", out)
     assert _read_bytes(output) == {Path("main.loro"): b"existing"}
+
+
+def test_nested_branch_merges_after_its_parent(tmp_path):
+    out = tmp_path / "new.loro"
+    migrate_v05_to_v06(FIXTURE / "main.loro", out)
+    with LoroKBStore(out) as store:
+        for branch in ("later", "nested"):
+            assert store.merge_branch(branch).ok
+        nodes = store.snapshot().nodes
+        assert nodes["f:main"].text == "Later's second reading" and "f:nested" in nodes
+
+
+def test_source_may_have_any_name_but_the_destination_may_not(tmp_path):
+    source = tmp_path / "story.kb"
+    shutil.copy(FIXTURE / "main.loro", source)
+    shutil.copytree(FIXTURE / "branches", tmp_path / "story.branches")
+    refused = _cli("migrate", "--from-v05", source, tmp_path / "new.kb", "--json")
+    assert refused.returncode == 1 and json.loads(refused.stdout)["advice"] == f"Use {tmp_path / 'new.loro'}"
+    assert not list(tmp_path.glob("new*"))
+    assert _cli("migrate", "--from-v05", source, tmp_path / "new.loro").returncode == 0
+    assert "f:nested" in LoroKBStore(tmp_path / "new.loro").snapshot(QueryContext(branch_id="nested")).nodes
+
+
+def test_an_exemption_that_no_longer_counts_leaves_the_rule_unconfirmed(tmp_path, monkeypatch):
+    """v0.5 let anyone excuse someone from a contract, and its hash covered that. The copy keeps the hash."""
+    from iceberg.formal import asp_compiler, runner
+
+    doc = _doc((FIXTURE / "main.loro").read_bytes())
+    nodes, edges = doc.get_map("nodes"), doc.get_map("edges")
+    law = json.loads(nodes.get_value()["k:door"]) | {"layer": "contract", "rigor": "hard"}
+    exempt = json.loads(edges.get_value()["^door"]) | {
+        "id": "^excused", "rel": "bound_by", "src": "c:ada", "dst": "k:door", "props": {"exempt": True},
+    }
+    assert exempt["provenance"] == "model_inferred"
+    edges.insert("^excused", json.dumps(exempt))
+
+    def migrated(name):
+        nodes.insert("k:door", json.dumps(law))
+        doc.commit()
+        source = tmp_path / f"{name}.kb"
+        source.write_bytes(doc.export(loro.ExportMode.Snapshot()))
+        shutil.copytree(FIXTURE / "branches", tmp_path / f"{name}.branches")
+        migrate_v05_to_v06(source, tmp_path / f"{name}-new.loro")
+        return LoroKBStore(tmp_path / f"{name}-new.loro").snapshot()
+
+    snapshot = migrated("draft")
+    with monkeypatch.context() as v05:
+        v05.setattr(asp_compiler, "exemptions", lambda c, snap: [snap.edges["^excused"]])
+        spec = law["formal_spec"]
+        confirmed = runner.build_confirmed_formal_spec(
+            snapshot.nodes["k:door"], snapshot, spec["template_id"], spec["slot_bindings"]
+        )
+    law["formal_spec"] = spec | confirmed.model_dump(
+        mode="json", include={"confirmed_dep_hashes", "confirmed_rule_sha256"}
+    )
+    snapshot = migrated("confirmed")
+    with monkeypatch.context() as v05:
+        v05.setattr(asp_compiler, "exemptions", lambda c, snap: [snap.edges["^excused"]])
+        assert not is_formal_spec_stale(snapshot.nodes["k:door"], snapshot)
+    assert is_formal_spec_stale(snapshot.nodes["k:door"], snapshot)
