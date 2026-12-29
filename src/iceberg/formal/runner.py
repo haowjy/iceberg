@@ -103,8 +103,16 @@ def _sha(value: Any) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+# Planning notes about a record, and v0.6 fields that count only once someone sets them: a rule
+# confirmed before they existed stays confirmed.
+_PLANNING = {"commitment", "target_payoff_page", "last_touched_page", "needs_plant_before_page"}
+_OPTIONAL = {"mentions", "staging_pos", "staging_mode", "mutability", "decay_after_story"}
+
+
 def _semantic(rec: BaseModel) -> dict[str, Any]:
-    return rec.model_dump(mode="json", exclude=_NOT_SEMANTIC)
+    unset = {f for f in _OPTIONAL & type(rec).model_fields.keys()
+             if getattr(rec, f) == type(rec).model_fields[f].get_default()}
+    return rec.model_dump(mode="json", exclude=_NOT_SEMANTIC | _PLANNING | unset)
 
 
 def _incident_edges(snapshot: Snapshot, node_id: str) -> list[EdgeAssertion]:
@@ -234,6 +242,18 @@ def _label(snapshot: Snapshot, ref: str) -> str:
     return ref if node is None else node_label(node)
 
 
+def _gloss(template_id: str, slots: Mapping[str, Any], snapshot: Snapshot) -> str:
+    template = RULE_TEMPLATES[template_id]
+    unbound = {"thread": "every linear thread", "deadline": "its own deadline", "traveler": "anyone"}
+    names = {
+        s.name: ", ".join(_label(snapshot, str(x)) for x in (slots[s.name] if s.many else [slots[s.name]]))
+        if s.name in slots
+        else unbound[s.name]
+        for s in template.slots
+    }
+    return template.gloss.format(**names)
+
+
 def build_confirmed_formal_spec(
     constraint: Constraint,
     snapshot: Snapshot,
@@ -249,20 +269,13 @@ def build_confirmed_formal_spec(
         raise ValueError(problem)
     template = RULE_TEMPLATES[template_id]
     deps = _dependency_hashes(constraint, template_id, slots, snapshot)
-    unbound = {"thread": "every linear thread", "deadline": "its own deadline", "traveler": "anyone"}
-    names = {
-        s.name: ", ".join(_label(snapshot, str(x)) for x in (slots[s.name] if s.many else [slots[s.name]]))
-        if s.name in slots
-        else unbound[s.name]
-        for s in template.slots
-    }
     return FormalRuleSpec(
         template_id=template_id,
         template_version=template.version,
         slot_bindings=slots,
         confirmed_dep_hashes=deps,
         confirmed_rule_sha256=_rule_sha(template_id, template.version, slots, deps),
-        plain_english_gloss=template.gloss.format(**names),
+        plain_english_gloss=_gloss(template_id, slots, snapshot),
         state="active",
         proposed_by=proposed_by,
         confirmed_at_frontier=snapshot.frontier,
@@ -356,6 +369,17 @@ def _constraints(run: _Run) -> list[Constraint]:
         full = run.authoritative.nodes.get(node.id)
         if isinstance(full, Constraint) and _rule_inputs(full, run.authoritative) <= run.projected.nodes.keys():
             node = full
+            spec = full.formal_spec
+            if (
+                spec is not None
+                and run.graph.projection.max_content_rating is not None
+                and _slot_problem(spec.template_id, spec.slot_bindings, run.authoritative) is None
+            ):
+                # The stored gloss quotes the bound records in full; retell it from what this route may read.
+                gloss = _gloss(spec.template_id, spec.slot_bindings, run.projected)
+                node = full.model_copy(
+                    update={"formal_spec": spec.model_copy(update={"plain_english_gloss": gloss})}
+                )
         out.append(node)
     return out
 
@@ -839,6 +863,7 @@ def verify(
             projection.projection_mode == "author"
             and projection.as_of_fabula_story is None
             and projection.as_of_syuzhet_page is None
+            and projection.max_content_rating is None
         ):
             authoritative = graph.snap
         else:
@@ -1184,9 +1209,11 @@ def preview_rule_change(
     if ctx.expected_frontier not in (None, base_frontier):
         err = Diagnostic(
             rule_id="FRONTIER_CONFLICT",
+            code="frontier-conflict",
             severity="error",
             subject_id=branch_id,
             message="Branch head changed",
+            advice=f"Read {branch_id} again at {base_frontier!r} and rebuild the preview",
         )
         return RuleChangePreview(
             branch_id=branch_id,

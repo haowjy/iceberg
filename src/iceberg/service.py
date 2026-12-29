@@ -1,4 +1,4 @@
-"""Shared Iceberg v0.5 service layer backing the `iceberg`/`ikb` CLI, `ikb apply`, and `fastmcp`."""
+"""Shared Iceberg v0.6 service layer backing the `iceberg`/`ikb` CLI, `ikb apply`, and `fastmcp`."""
 
 from __future__ import annotations
 
@@ -1129,10 +1129,20 @@ def diff_branches(
 
     if epistemic:
         snap_a = store.snapshot(
-            QueryContext(branch_id=branch_a, as_of_frontier=key_a.frontier, include_tentative=True)
+            QueryContext(
+                branch_id=branch_a,
+                as_of_frontier=key_a.frontier,
+                include_tentative=True,
+                max_content_rating=key_a.max_content_rating,
+            )
         )
         snap_b = store.snapshot(
-            QueryContext(branch_id=branch_b, as_of_frontier=key_b.frontier, include_tentative=True)
+            QueryContext(
+                branch_id=branch_b,
+                as_of_frontier=key_b.frontier,
+                include_tentative=True,
+                max_content_rating=key_b.max_content_rating,
+            )
         )
         all_bids = sorted(snap_a.beliefs.keys() | snap_b.beliefs.keys())
         belief_diffs: list[dict[str, Any]] = []
@@ -1308,9 +1318,12 @@ def import_kb(
         if not ctx.allow_trust_override:
             diag = Diagnostic(
                 rule_id="E1_TRUST_VIOLATION",
+                code="binary-import-untrusted",
                 severity="error",
                 subject_id=branch,
                 message="Binary .loro import requires author trust mode (IKB_TRUST_MODE=author)",
+                advice=f"Import into {branch} as JSONL or DSL, or have the author run the import "
+                "with IKB_TRUST_MODE=author",
             )
             val = TransactionValidationResult(ok=False, new_errors=(diag,), all_diagnostics=(diag,))
             raise IcebergValidationError(

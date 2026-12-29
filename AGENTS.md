@@ -1,6 +1,6 @@
 # Iceberg
 
-Standalone 4-layer multilingual story-graph IR (`v0.5`), Loro CRDT store, Rust/WASM validator,
+Standalone 4-layer multilingual story-graph IR (`v0.6`), Loro CRDT store, Rust/WASM validator,
 PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP server.
 
 ## Layout
@@ -15,6 +15,8 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
   - `store.py` — `LoroKBStore` (pinned `loro==1.21.3`) and `MemoryKBStore`.
   - `projections.py`, `projection_types.py`, `slices.py` — author/POV/reader projections and
     bounded slices (zero-leak guarantees).
+  - `redaction.py` — what a content-rating ceiling keeps. A new persisted field must be classified
+    here (`RATING_RULES`) and in `projections._PUBLIC_FIELDS`, or restricted views drop it.
   - `clusters/` — cluster indexing and bounded retrieval tools.
   - `viz_api/` — visualization/export API (including Mermaid & ACH projections).
   - `service.py`, `cli.py`, `mcp_server.py` — service layer, `ikb`/`iceberg` CLI, optional FastMCP
@@ -34,7 +36,9 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
   `writing-assistant`).
 - **Rust/Python ABI parity.** `iceberg.ABI_VERSION` and `iceberg_core.abi_version()` must match;
   schema or rule changes in `rust/iceberg-core` require matching updates in `src/iceberg/` and
-  `tests/fixtures/v05_validator_parity_fixtures.json`.
+  `tests/fixtures/v06_validator_parity_fixtures.json`, which both the Rust and the Python tests read.
+- **Diagnostic codes.** Every rule emits a code from `rust/iceberg-core/src/codes.rs`
+  (`iceberg_core.diagnostic_codes()` lists them); `store.py` and `service.py` add their own.
 - **WASM cleanliness.** `iceberg-core` must compile cleanly for `--target wasm32-unknown-unknown`.
 - **Optional extras stay optional.** Importing `iceberg` or running core CLI/store/validator paths
   must not require `clingo`, `z3-solver`, or `fastmcp`.

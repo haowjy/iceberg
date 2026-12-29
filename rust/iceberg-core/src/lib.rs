@@ -1,8 +1,11 @@
+mod codes;
 mod graph;
 mod merge;
 mod schema;
 mod transaction;
 
+use codes::*;
+pub use codes::{Code, CODES};
 pub use merge::*;
 use schema::{Body, Record, Status};
 pub use schema::{Provenance, RawKbMaps};
@@ -10,11 +13,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub use transaction::*;
 
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 pub type Strings = BTreeMap<String, String>;
 type Records = BTreeMap<String, Record>;
 type History = BTreeMap<String, Historical>;
-/// Fiction adds R4, R5, R6, R8 and F1–F3 to the common envelope and graph rules.
+/// Fiction adds R4, R5, R6, R8, R10 decay and F1–F4 to the common envelope and graph rules.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Pack {
@@ -27,7 +30,18 @@ pub enum Pack {
 #[serde(rename_all = "lowercase")]
 pub enum Historical {
     Rejected,
+    Shelved,
     Superseded,
+}
+
+impl Historical {
+    fn name(self) -> &'static str {
+        match self {
+            Historical::Rejected => "rejected",
+            Historical::Shelved => "shelved",
+            Historical::Superseded => "superseded",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
@@ -39,6 +53,7 @@ pub struct ValidationResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Diagnostic {
     pub rule_id: String,
+    pub code: String,
     pub severity: String,
     pub subject_id: String,
     pub op_index: Option<usize>,
@@ -47,25 +62,9 @@ pub struct Diagnostic {
     pub expected_kinds: Vec<String>,
     pub witness_ids: Vec<String>,
     pub message: String,
+    /// One imperative clause that names the records and fields to change.
+    pub advice: Option<String>,
 }
-const R1: &str = "R1_DANGLING_REF";
-const R2: &str = "R2_CAUSAL_CYCLE";
-const R3: &str = "R3_TEMPORAL_PARADOX";
-const R4: &str = "R4_SPATIAL_CYCLE_AND_MULTI_LOC";
-const R5: &str = "R5_DEAD_ACTOR_ACTING";
-const R6: &str = "R6_EPISTEMIC_LEAK";
-const R7: &str = "R7_STALE_DEPENDENCY";
-const REOPENABLE: &str = "R7_REOPENABLE_BRANCH";
-const F1: &str = "F1_HARD_CONSTRAINT_BREACH";
-const F2: &str = "F2_EXCLUSIVE_CONTROL_CONFLICT";
-const F3: &str = "F3_DEAD_LEADER_OR_DISSOLVED_GROUP";
-const R8: &str = "R8_DUPLICATE_UNIQUE_CUSTODY";
-const E3: &str = "E3_INVALID_INTERVAL";
-const E1: &str = "E1_TRUST_VIOLATION";
-const E2: &str = "E2_INVALID_SPAN";
-const E4: &str = "E4_KIND_IMMUTABILITY";
-const DUP: &str = "R9_DUPLICATE_SUCCESSOR";
-const CYCLE: &str = "R9_SUPERSESSION_CYCLE";
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Pass {
@@ -84,24 +83,21 @@ struct Report {
 impl Report {
     fn emit(
         &mut self,
-        rule: &str,
+        code: Code,
         id: &str,
         field: &str,
         witnesses: &[&str],
         message: impl Into<String>,
+        advice: impl Into<String>,
     ) -> &mut Diagnostic {
         let mut witness_ids: Vec<_> = witnesses.iter().map(|s| s.to_string()).collect();
         witness_ids.sort_unstable();
         self.items.push((
             self.pass,
             Diagnostic {
-                rule_id: rule.into(),
-                severity: if matches!(rule, R7 | REOPENABLE) {
-                    "warning"
-                } else {
-                    "error"
-                }
-                .into(),
+                rule_id: code.rule.into(),
+                code: code.code.into(),
+                severity: code.severity.into(),
                 subject_id: id.into(),
                 op_index: None,
                 field: Some(field.into()),
@@ -109,6 +105,7 @@ impl Report {
                 expected_kinds: vec![],
                 witness_ids,
                 message: message.into(),
+                advice: Some(advice.into()),
             },
         ));
         &mut self.items.last_mut().unwrap().1
@@ -145,11 +142,12 @@ fn ingest(maps: &RawKbMaps, texts: Option<&Strings>, report: &mut Report) -> Rec
             if let Some(previous) = seen.insert(id, map) {
                 report
                     .emit(
-                        E4,
+                        ID_DUPLICATED,
                         id,
                         "id",
                         &[previous, map],
                         "ID must be unique across maps",
+                        format!("Give the {map} record {id} an ID that {previous} does not use"),
                     )
                     .kinds(map, &[previous]);
                 continue;
@@ -159,11 +157,20 @@ fn ingest(maps: &RawKbMaps, texts: Option<&Strings>, report: &mut Report) -> Rec
                 Err(e) => {
                     let field = Record::invalid_field(map, json);
                     report.emit(
-                        if field == "spans" { E2 } else { R1 },
+                        if field == "spans" {
+                            SPAN_INVALID
+                        } else {
+                            RECORD_INVALID
+                        },
                         id,
                         field,
                         &[],
                         format!("Invalid {map} record: {e}"),
+                        if field == map {
+                            format!("Rewrite {id} to match the {map} record schema")
+                        } else {
+                            format!("Correct {field} on {id}")
+                        },
                     );
                     continue;
                 }
@@ -209,20 +216,40 @@ fn ingest(maps: &RawKbMaps, texts: Option<&Strings>, report: &mut Report) -> Rec
                         && s.quote.as_deref().is_none_or(str::is_empty))
                 {
                     report.emit(
-                        E2,
+                        SPAN_INVALID,
                         id,
                         &format!("spans[{i}]"),
                         &[&s.doc_id],
-                        "Provide paired in-bounds offsets, paired nonempty cursors or a quote",
+                        "Span has no usable anchor",
+                        format!("Set spans[{i}] on {id} to paired in-bounds start/end offsets, paired cursor_start/cursor_end or a quote from {}", s.doc_id),
                     );
                 }
             }
-            for (field, a, b) in [
-                ("valid_until_story", r.valid_from_story, r.valid_until_story),
-                ("valid_until_page", r.valid_from_page, r.valid_until_page),
+            for (from, field, a, b) in [
+                (
+                    "valid_from_story",
+                    "valid_until_story",
+                    r.valid_from_story,
+                    r.valid_until_story,
+                ),
+                (
+                    "valid_from_page",
+                    "valid_until_page",
+                    r.valid_from_page,
+                    r.valid_until_page,
+                ),
             ] {
-                if matches!((a,b),(Some(a),Some(b)) if a>=b) {
-                    report.emit(E3, id, field, &[], "Interval start must precede end");
+                if let (Some(a), Some(b)) = (a, b) {
+                    if a >= b {
+                        report.emit(
+                            INTERVAL_INVERTED,
+                            id,
+                            field,
+                            &[],
+                            "Interval start must precede end",
+                            format!("Set {field} on {id} later than {from} ({a})"),
+                        );
+                    }
                 }
             }
             records.insert(id.clone(), r);
@@ -238,22 +265,38 @@ fn lineage(records: &Records, history: &History, report: &mut Report) {
         let Some(old) = r.supersedes.as_deref() else {
             continue;
         };
-        if r.canon_status != Status::Rejected {
+        if r.canon_status.retired().is_none() {
             successors.entry(old).or_default().push(&r.id);
-            let rejected = records
+            let retired = records
                 .get(old)
-                .is_some_and(|r| r.canon_status == Status::Rejected)
-                || history.get(old) == Some(&Historical::Rejected);
-            if rejected || (!records.contains_key(old) && !history.contains_key(old)) {
+                .and_then(|r| r.canon_status.retired())
+                .or(history.get(old).copied())
+                .filter(|h| *h != Historical::Superseded);
+            if retired.is_some() || (!records.contains_key(old) && !history.contains_key(old)) {
+                let (state, advice) = match retired {
+                    Some(h) => (
+                        "inactive",
+                        format!(
+                            "Restore {old} from {} before superseding it, or clear supersedes on {}",
+                            h.name(),
+                            r.id
+                        ),
+                    ),
+                    None => (
+                        "missing",
+                        format!("Point supersedes on {} at an existing record", r.id),
+                    ),
+                };
                 report
                     .emit(
-                        R1,
+                        PREDECESSOR_UNUSABLE,
                         &r.id,
                         "supersedes",
                         &[old],
-                        "Unknown or rejected predecessor",
+                        "Unknown, shelved or rejected predecessor",
+                        advice,
                     )
-                    .kinds(if rejected { "inactive" } else { "missing" }, &[]);
+                    .kinds(state, &[]);
             }
         }
         let mut path = Vec::new();
@@ -269,12 +312,14 @@ fn lineage(records: &Records, history: &History, report: &mut Report) {
         if let Some(start) = path.iter().position(|&id| id == cur) {
             let cycle = &path[start..];
             for (i, id) in cycle.iter().enumerate() {
+                let next = cycle[(i + 1) % cycle.len()];
                 report.emit(
-                    CYCLE,
+                    SUPERSESSION_CYCLE,
                     id,
                     "supersedes",
-                    &[cycle[(i + 1) % cycle.len()]],
+                    &[next],
                     "Supersession cycle",
+                    format!("Clear supersedes on {id} or on {next}"),
                 );
             }
         }
@@ -284,11 +329,12 @@ fn lineage(records: &Records, history: &History, report: &mut Report) {
             for &id in &ids {
                 let rival = if id == ids[0] { ids[1] } else { ids[0] };
                 report.emit(
-                    DUP,
+                    TWO_SUCCESSORS,
                     id,
                     "supersedes",
                     &[old, rival],
                     format!("{rival} also supersedes {old}"),
+                    format!("Shelve or reject {id} or {rival} so one record supersedes {old}"),
                 );
             }
         }

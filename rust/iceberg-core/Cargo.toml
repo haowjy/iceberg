@@ -1,6 +1,6 @@
 [package]
 name = "meridian-iceberg-core"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 license = "MIT"
 description = "Pure-Rust/WASM validator, transaction gate, and 3-way merge planner for Meridian Iceberg"

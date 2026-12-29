@@ -39,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
     common = _common_flags()
     parser = argparse.ArgumentParser(
         prog="ikb",
-        description="Iceberg v0.5 CLI (story & evidence knowledge base)",
+        description="Iceberg v0.6 CLI (story & evidence knowledge base)",
     )
     parser.add_argument("--kb", default=None, help="Path to .loro KB file (or IKB_PATH)")
     parser.add_argument("--branch", default="main", help="Branch ID (default: main)")

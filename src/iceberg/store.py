@@ -1,4 +1,4 @@
-"""Iceberg v0.5: strict local transactions and live peer synchronization."""
+"""Iceberg v0.6: strict local transactions and live peer synchronization."""
 
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ from .ops import (
     WriteOp,
     WriteOpBatch,
 )
+from .redaction import redact_for_rating
 from .schema import (
     GROUNDED_PROVENANCE,
     BeliefAssertion,
@@ -54,7 +55,7 @@ from .schema import (
 )
 from .validator import Pack
 
-STORE_SCHEMA_VERSION = "0.5.0"
+STORE_SCHEMA_VERSION = "0.6.0"
 BRANCH_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _ADAPTERS = {
     "nodes": TypeAdapter(Node),
@@ -197,23 +198,78 @@ def _lookup(maps: Maps, rid: str) -> Record | None:
     return None
 
 
-def _failure(rule: str, rid: str, message: str, index: int | None = None) -> TransactionValidationResult:
-    error = Diagnostic(rule_id=rule, severity="error", subject_id=rid, message=message, op_index=index)
+def _failure(
+    rule: str,
+    code: str,
+    rid: str,
+    message: str,
+    advice: str,
+    index: int | None = None,
+    field: str | None = None,
+) -> TransactionValidationResult:
+    error = Diagnostic(
+        rule_id=rule,
+        code=code,
+        severity="error",
+        subject_id=rid,
+        op_index=index,
+        field=field,
+        message=message,
+        advice=advice,
+    )
     return TransactionValidationResult(ok=False, new_errors=(error,), all_diagnostics=(error,))
+
+
+def _frontier_conflict(branch: str, expected: str | None, head: str) -> TransactionValidationResult:
+    return _failure(
+        "FRONTIER_CONFLICT",
+        "frontier-conflict",
+        branch,
+        "Branch head changed",
+        f"Read {branch} again at {head!r} and rebuild the write, which was based on {expected!r}",
+        field="expected_frontier",
+    )
+
+
+def _stage_constraint(
+    rec: Constraint, prev: Record | None, ctx: CommitContext, index: int
+) -> Record | TransactionValidationResult:
+    """Carry over what an author confirmed, unless this write may and does change it."""
+    old = prev if isinstance(prev, Constraint) else None
+    spec = None if old is None else old.formal_spec
+    if rec.formal_spec is not None and rec.formal_spec != spec:
+        return _failure(
+            "E1_TRUST_VIOLATION",
+            "author-only-field-changed",
+            rec.id,
+            "Use SetFormalSpecOp to change formal_spec",
+            f"Leave formal_spec out of the upsert of {rec.id}, and have the author use set_formal_spec",
+            index,
+            "formal_spec",
+        )
+    locks = {} if old is None else old.locked_hashes
+    if ctx.allow_trust_override:
+        # A write that never mentioned the hashes (DSL, a model's batch) is no request to clear them.
+        if "locked_hashes" in rec.model_fields_set:
+            locks = rec.locked_hashes
+    elif rec.locked_hashes and rec.locked_hashes != locks:
+        return _failure(
+            "E1_TRUST_VIOLATION",
+            "author-only-field-changed",
+            rec.id,
+            "Changing locked_hashes requires author permission",
+            f"Leave locked_hashes out of the upsert of {rec.id}, and have the author confirm the text",
+            index,
+            "locked_hashes",
+        )
+    return rec.model_copy(update={"formal_spec": spec, "locked_hashes": locks})
 
 
 def _stage(op: WriteOp, maps: Maps, ctx: CommitContext, index: int) -> Record | TransactionValidationResult:
     match op:
         case UpsertNodeOp(node=rec):
             if isinstance(rec, Constraint):
-                prev = _lookup(maps, rec.id)
-                spec = prev.formal_spec if isinstance(prev, Constraint) else None
-                if rec.formal_spec is not None and rec.formal_spec != spec:
-                    return _failure(
-                        "E1_TRUST_VIOLATION", rec.id, "Use SetFormalSpecOp to change formal_spec", index
-                    )
-                if spec is not None:
-                    return rec.model_copy(update={"formal_spec": spec})
+                return _stage_constraint(rec, _lookup(maps, rec.id), ctx, index)
             return rec
         case (
             AssertEdgeOp(edge=rec)
@@ -226,14 +282,38 @@ def _stage(op: WriteOp, maps: Maps, ctx: CommitContext, index: int) -> Record | 
 
     target = _lookup(maps, op.target_id)
     if target is None:
-        return _failure("R1_DANGLING_REF", op.target_id, "Target does not exist", index)
+        return _failure(
+            "R1_DANGLING_REF",
+            "ref-missing",
+            op.target_id,
+            "Target does not exist",
+            f"Create {op.target_id} first, or correct target_id on the {op.op} op",
+            index,
+            "target_id",
+        )
     if isinstance(op, SupersedeOp):
         return op.replacement.model_copy(update={"supersedes": target.id})
     if isinstance(op, SetFormalSpecOp):
         if not ctx.allow_formal_spec_write:
-            return _failure("E1_TRUST_VIOLATION", target.id, "Formal spec write not authorized", index)
+            return _failure(
+                "E1_TRUST_VIOLATION",
+                "author-only-field-changed",
+                target.id,
+                "Formal spec write not authorized",
+                f"Have the author commit the formal_spec of {target.id} with allow_formal_spec_write",
+                index,
+                "formal_spec",
+            )
         if not isinstance(target, Constraint):
-            return _failure("R1_DANGLING_REF", target.id, "Target must be a Constraint", index)
+            return _failure(
+                "R1_DANGLING_REF",
+                "ref-wrong-kind",
+                target.id,
+                "Target must be a Constraint",
+                f"Point target_id on the set_formal_spec op at a Constraint instead of {target.id}",
+                index,
+                "target_id",
+            )
         return target.model_copy(update={"formal_spec": op.formal_spec})
     assert isinstance(op, SetCanonStatusOp)
     provenance = op.provenance
@@ -241,9 +321,22 @@ def _stage(op: WriteOp, maps: Maps, ctx: CommitContext, index: int) -> Record | 
         provenance = "from_memory"
     if provenance == "from_memory" and op.canon_status == "committed":
         return _failure(
-            "E1_TRUST_VIOLATION", target.id, "Committing memory requires grounded provenance", index
+            "E1_TRUST_VIOLATION",
+            "memory-committed",
+            target.id,
+            "Committing memory requires grounded provenance",
+            f"Set provenance on the set_canon_status op for {target.id} to text_explicit or author_stated",
+            index,
+            "provenance",
         )
-    return target.model_copy(update={"canon_status": op.canon_status, "provenance": provenance})
+    reason = target.disposition_reason
+    if op.reason is not None:
+        reason = op.reason
+    elif op.canon_status != target.canon_status and op.canon_status not in ("shelved", "rejected"):
+        reason = ""
+    return target.model_copy(
+        update={"canon_status": op.canon_status, "provenance": provenance, "disposition_reason": reason}
+    )
 
 
 def _future(rec: Record | None, q: QueryContext) -> bool:
@@ -282,6 +375,9 @@ def _snapshot(frontier: str, maps: Maps, q: QueryContext) -> Snapshot:
         if q.include_superseded
         else {r.supersedes for r in records.values() if r.canon_status in statuses}
     )
+    # Added after `hidden`: a replacement that was set aside hides nothing.
+    if q.include_shelved:
+        statuses.add("shelved")
     if q.include_rejected:
         statuses.add("rejected")
 
@@ -310,8 +406,11 @@ def _snapshot(frontier: str, maps: Maps, q: QueryContext) -> Snapshot:
                     return isinstance(delivery, DeliveryRecord) and visible(delivery)
         return True
 
+    def shown(r: Record) -> Record:
+        return r if q.max_content_rating is None else redact_for_rating(r, q.max_content_rating)
+
     fields = {
-        name: {rid: records[rid] for rid in sorted(entries) if visible(records[rid])}
+        name: {rid: shown(records[rid]) for rid in sorted(entries) if visible(records[rid])}
         for name, entries in maps.items()
     }
     fields["reader_assertions"] = fields.pop("reader")
@@ -501,7 +600,7 @@ class _Store(ABC):
                     branch_id=branch,
                     frontier=head,
                     conflict=True,
-                    validation=_failure("FRONTIER_CONFLICT", branch, "Branch head changed"),
+                    validation=_frontier_conflict(branch, commit_ctx.expected_frontier, head),
                 )
             before = _maps(doc)
             after = {k: v.copy() for k, v in before.items()}
@@ -512,7 +611,14 @@ class _Store(ABC):
                     validation = rec
                     break
                 if rec.id in indices:
-                    validation = _failure("DUPLICATE_ID", rec.id, "Duplicate record ID in batch", index)
+                    validation = _failure(
+                        "DUPLICATE_ID",
+                        "duplicate-id",
+                        rec.id,
+                        "Duplicate record ID in batch",
+                        f"Merge ops {indices[rec.id]} and {index} into one write of {rec.id}",
+                        index,
+                    )
                     break
                 indices[rec.id] = index
                 after[_record_map(rec)][rec.id] = serialize_record(rec)
@@ -577,7 +683,7 @@ class _Store(ABC):
             )
             if ctx.expected_frontier not in (None, dst_head):
                 return result.model_copy(
-                    update={"validation": _failure("FRONTIER_CONFLICT", into_branch, "Branch head changed")}
+                    update={"validation": _frontier_conflict(into_branch, ctx.expected_frontier, dst_head)}
                 )
             before = _maps(target)
             plan = validator.plan_merge(
@@ -658,8 +764,10 @@ def _check_doc(doc: loro.LoroDoc, pack: Pack, project_id: str | None = None) -> 
     meta = doc.get_map("meta").get_value()
     if not meta.get("project_id") or (project_id is not None and meta["project_id"] != project_id):
         raise ValueError("Project ID mismatch")
-    if doc.is_shallow() or meta.get("schema_version") != STORE_SCHEMA_VERSION or meta.get("pack") != pack:
-        raise ValueError("Expected a full Iceberg v0.5 document with matching pack")
+    if (found := meta.get("schema_version")) != STORE_SCHEMA_VERSION:
+        raise ValueError(f"Store schema is {found}; this build reads {STORE_SCHEMA_VERSION}. Migrate it first")
+    if doc.is_shallow() or meta.get("pack") != pack:
+        raise ValueError(f"Expected a full Iceberg document with pack {pack!r}")
 
 
 class LoroKBStore(_Store):

@@ -51,6 +51,9 @@ class ParsedDSL:
 _NODE_ADAPTER: TypeAdapter[Node] = TypeAdapter(Node)
 _NODE_KIND_ORDER = {t.__name__: i for i, t in enumerate(NODE_TYPES)}
 
+# What an author confirmed about a Constraint. Reading a DSL line back leaves the stored values alone.
+_AUTHOR_ONLY = {"formal_spec", "locked_hashes"}
+
 _NODE_LINE_RE = re.compile(r"^::\s+(\S+)\s+\[(\S+)\s+(\S+)\]\s+(\{.*\})$")
 _EDGE_LINE_RE = re.compile(r"^(\S+)\s+-([A-Za-z_][A-Za-z0-9_]*)->\s+(\S+)\s+(\^\S+)\s+\[(\S+)\]\s+(\{.*\})$")
 _DELIVERY_LINE_RE = re.compile(r"^delivery\(\s*([^,\s]+)\s*,\s*([^)\s]+)\s*\)\s+(\^\S+)\s+\[(\S+)\]\s+(\{.*\})$")
@@ -137,9 +140,10 @@ def parse_dsl(text: str) -> ParsedDSL:
                     raw_json,
                     line_no,
                 )
-                if "formal_spec" in merged:
+                if hidden := sorted(_AUTHOR_ONLY & merged.keys()):
                     raise DSLParseError(
-                        f"Line {line_no}: 'formal_spec' is not permitted in Line-DSL (use SetFormalSpecOp)"
+                        f"Line {line_no}: {hidden[0]!r} is not permitted in Line-DSL; only an author's "
+                        "WriteOpBatch can change it"
                     )
                 rec = _NODE_ADAPTER.validate_json(json.dumps(merged, allow_nan=False))
                 nodes[rec.id] = rec
@@ -258,10 +262,11 @@ def _dump_tail(rec: Record, exclude_keys: set[str]) -> str:
 def render_record(rec: Record) -> str:
     """Render a single GraphKB record as a canonical Layer 1 DSL line.
 
-    Lossless except for `Constraint.formal_spec`, which only the store and JSONL carry.
+    Lossless except for `Constraint.formal_spec` and `Constraint.locked_hashes`, which only the
+    store and JSONL carry.
     """
     if isinstance(rec, NODE_TYPES):
-        tail = _dump_tail(rec, {"id", "kind", "canon_status", "formal_spec"})
+        tail = _dump_tail(rec, {"id", "kind", "canon_status", *_AUTHOR_ONLY})
         return f":: {rec.id} [{rec.kind} {rec.canon_status}] {tail}"
     if isinstance(rec, EdgeAssertion):
         tail = _dump_tail(rec, {"id", "src", "rel", "dst", "canon_status"})

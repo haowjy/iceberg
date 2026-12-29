@@ -1,4 +1,4 @@
-"""Layer 4: Deterministic Iceberg v0.5 validator and merge planner backed by `iceberg_core`."""
+"""Layer 4: Deterministic Iceberg v0.6 validator and merge planner backed by `iceberg_core`."""
 
 from __future__ import annotations
 

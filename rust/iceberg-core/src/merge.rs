@@ -68,7 +68,7 @@ fn links(maps: &RawKbMaps) -> BTreeMap<String, Vec<(&str, &str, &String)>> {
                 canon_status,
             }) = serde_json::from_str(json)
             {
-                if canon_status != Status::Rejected {
+                if canon_status.retired().is_none() {
                     result
                         .entry(old)
                         .or_default()

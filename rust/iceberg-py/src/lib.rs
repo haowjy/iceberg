@@ -1,4 +1,4 @@
-use core_lib::{Historical, Pack, RawKbMaps, Strings, ABI_VERSION};
+use core_lib::{Historical, Pack, RawKbMaps, Strings, ABI_VERSION, CODES};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use serde_json::{from_str, from_value, to_string, Value};
 use std::collections::BTreeMap;
@@ -39,6 +39,12 @@ fn unpack(mut maps: Maps) -> PyResult<RawKbMaps> {
 #[pyfunction]
 fn abi_version() -> u32 {
     ABI_VERSION
+}
+
+/// Every (rule_id, code, default severity) the validator can emit.
+#[pyfunction]
+fn diagnostic_codes() -> Vec<(&'static str, &'static str, &'static str)> {
+    CODES.iter().map(|c| (c.rule, c.code, c.severity)).collect()
 }
 
 #[pyfunction(signature=(maps_json,pack="fiction",source_texts_json=None,historical_status_json=None,changed_seeds=None))]
@@ -142,6 +148,7 @@ fn plan_merge(
 #[pymodule]
 fn iceberg_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(abi_version, m)?)?;
+    m.add_function(wrap_pyfunction!(diagnostic_codes, m)?)?;
     m.add_function(wrap_pyfunction!(validate_raw_maps_json, m)?)?;
     m.add_function(wrap_pyfunction!(validate_raw_maps, m)?)?;
     m.add_function(wrap_pyfunction!(validate_transaction, m)?)?;

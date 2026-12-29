@@ -29,6 +29,7 @@ from ..schema import (
     Event,
     Fact,
     Group,
+    HistoricalStatus,
     Node,
     NodeKind,
     Object,
@@ -167,12 +168,12 @@ class ProjectedGraph:
     snap: Snapshot
     pack: Pack = "fiction"
     # Lazily loaded for author views when `diagnostics` runs; never populated for restricted views.
-    _history_loader: Callable[[], dict[str, Literal["rejected", "superseded"]]] | None = field(
+    _history_loader: Callable[[], dict[str, HistoricalStatus]] | None = field(
         default=None, repr=False, compare=False
     )
 
     @cached_property
-    def history(self) -> dict[str, Literal["rejected", "superseded"]]:
+    def history(self) -> dict[str, HistoricalStatus]:
         """Why each ID that left canon did so. Author views only: it names records no one else may see."""
         if self._history_loader is None:
             return {}
@@ -257,7 +258,12 @@ class ProjectedGraph:
             signals=self.snap.signals,
             historical_status=self.history,
         )
-        return validate(val_snap, pack=self.pack, changed_seeds=sorted(replaced | self.history.keys()))
+        result = validate(val_snap, pack=self.pack, changed_seeds=sorted(replaced | self.history.keys()))
+        if self.projection.projection_mode != "pov":
+            return result
+        # A character's view holds no reader assertions, so every waiver would look unforeshadowed.
+        kept = tuple(d for d in result.diagnostics if d.rule_id != "F4_UNFORESHADOWED_WAIVER")
+        return result.model_copy(update={"diagnostics": kept})
 
     @cached_property
     def alerts(self) -> tuple[tuple[str, frozenset[str]], ...]:
@@ -277,17 +283,17 @@ def is_open_thread(n: Node) -> bool:
     return isinstance(n, Thread) and n.status in OPEN_THREAD_STATUSES
 
 
-def _load_history(
-    store: KBStore, branch_id: str, frontier: str
-) -> dict[str, Literal["rejected", "superseded"]]:
+def _load_history(store: KBStore, projection: ProjectionKey) -> dict[str, HistoricalStatus]:
     full = store.snapshot(
         QueryContext(
-            branch_id=branch_id,
-            as_of_frontier=frontier,
+            branch_id=projection.branch_id,
+            as_of_frontier=projection.frontier,
             include_tentative=True,
             include_hypothetical=True,
             include_superseded=True,
             include_rejected=True,
+            include_shelved=True,
+            max_content_rating=projection.max_content_rating,
         )
     )
     all_records = (
@@ -298,12 +304,12 @@ def _load_history(
         *full.reader_assertions.values(),
         *full.signals.values(),
     )
-    out: dict[str, Literal["rejected", "superseded"]] = {}
+    out: dict[str, HistoricalStatus] = {}
     for r in all_records:
-        if r.canon_status == "rejected":
-            out[r.id] = "rejected"
+        if r.canon_status in ("rejected", "shelved"):
+            out[r.id] = r.canon_status
     for r in all_records:
-        if r.supersedes is not None and r.canon_status != "rejected" and r.supersedes not in out:
+        if r.supersedes is not None and r.canon_status not in ("rejected", "shelved") and r.supersedes not in out:
             out[r.supersedes] = "superseded"
     return out
 
@@ -322,7 +328,7 @@ def project_graph(store: KBStore, projection: ProjectionKey) -> ProjectedGraph:
         projection,
         snap,
         pack=pack,
-        _history_loader=lambda: _load_history(store, projection.branch_id, projection.frontier),
+        _history_loader=lambda: _load_history(store, projection),
     )
 
 

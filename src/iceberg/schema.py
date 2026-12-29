@@ -1,25 +1,42 @@
-"""Strict Pydantic v2 core data models for Iceberg v0.5 (8 node kinds, ABI v3)."""
+"""Strict Pydantic v2 core data models for Iceberg v0.6 (8 node kinds, ABI v4)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from .ids import validate_any_id, validate_assertion_id, validate_node_id
 
 STRICT_CONFIG = ConfigDict(strict=True, frozen=True, extra="forbid", allow_inf_nan=False)
 
 ViewKind = Literal["W", "B", "D", "H", "R"]
-CanonStatus = Literal["committed", "tentative", "hypothetical", "rejected"]
+CanonStatus = Literal["committed", "tentative", "hypothetical", "shelved", "rejected"]
+# Why an ID is no longer part of any active graph.
+HistoricalStatus = Literal["rejected", "shelved", "superseded"]
+ContentRating = Literal["general", "teen", "mature", "explicit"]
 Provenance = Literal["author_stated", "text_explicit", "model_inferred", "reader_assumed", "from_memory"]
 VarianceKind = Literal["canonical", "perspectival"]
 NodeKind = Literal["Char", "Place", "Object", "Event", "Thread", "Fact", "Group", "Constraint"]
 Lifecycle = Literal["alive", "dead", "incapacitated", "absent", "unborn"]
 ObjectCondition = Literal["intact", "damaged", "consumed", "lost"]
 EventRole = Literal["turning_point", "texture"]
-FactRole = Literal["background", "clue", "red_herring", "secret", "alibi", "anomaly", "claim", "evidence"]
+FactRole = Literal[
+    "background",
+    "clue",
+    "red_herring",
+    "secret",
+    "alibi",
+    "anomaly",
+    "claim",
+    "evidence",
+    "hot_note",
+    "tombstone",
+]
+Mutability = Literal["invariant", "evolving", "conditional"]
+StagingMode = Literal["diegetic", "flashback", "dream", "montage", "frame"]
+CommitmentTier = Literal["promised", "ambient", "dropped"]
 TrackKind = Literal["external", "internal", "relational", "thematic", "ritual"]
 TruthMode = Literal["settled", "open_slot", "unknowable_by_design", "superposed"]
 Attestation = Literal["attested", "disputed", "archival_silence", "invented", "deliberately_bent"]
@@ -83,6 +100,7 @@ PROVENANCE_RANK: dict[str, int] = {
     "reader_assumed": 2,
     "from_memory": 1,
 }
+CONTENT_RATING_RANK: dict[str, int] = {"general": 0, "teen": 1, "mature": 2, "explicit": 3}
 # Provenances that can promote a `from_memory` record to canon.
 GROUNDED_PROVENANCE: frozenset[str] = frozenset({"author_stated", "text_explicit"})
 
@@ -149,12 +167,24 @@ class QueryContext(_StrictModel):
     include_hypothetical: bool = False
     include_superseded: bool = False
     include_rejected: bool = False
+    include_shelved: bool = False
     include_undated_reveals: bool = False
+    max_content_rating: ContentRating | None = Field(
+        default=None,
+        description="Records rated above this keep their structure and lose their prose.",
+    )
 
 
 class _RecordBase(_StrictModel):
     frame_id: str | None = None
     canon_status: CanonStatus = "committed"
+    disposition_reason: str = Field(
+        default="", description="Why this record was shelved, rejected or superseded."
+    )
+    scaffolding: bool = Field(
+        default=False, description="A temporary structure to be dismantled before the final draft."
+    )
+    content_rating: ContentRating = "general"
     provenance: Provenance = "model_inferred"
     variance: VarianceKind = "canonical"
     attestation: Attestation | None = None
@@ -188,7 +218,7 @@ class _RecordBase(_StrictModel):
         if self.provenance == "from_memory" and self.canon_status == "committed":
             raise ValueError(
                 "from_memory records are unverified and cannot be committed; "
-                "use canon_status tentative, hypothetical or rejected"
+                "use canon_status tentative, hypothetical, shelved or rejected"
             )
         return self
 
@@ -266,6 +296,18 @@ class Event(_NodeBase):
     observers: tuple[str, ...] = ()
     kills: tuple[str, ...] = ()
     posthumous_actors: tuple[str, ...] = ()
+    mentions: tuple[str, ...] = Field(
+        default=(),
+        description="Node IDs discussed or remembered here without being present.",
+    )
+    staging_pos: int | None = Field(
+        default=None, description="Position on the staging axis, apart from t_story and t_page."
+    )
+    staging_mode: StagingMode = Field(
+        default="diegetic",
+        description="In a dream nobody acts, dies or witnesses; record a delivery to whoever dreamed it. "
+        "In a frame nobody acts or dies.",
+    )
     referenced_event_id: str | None = None
     temporal_rel: str | None = None
     duration_mode: str | None = None
@@ -276,7 +318,7 @@ class Event(_NodeBase):
     def _check_opt_node_ref(cls, v: str | None) -> str | None:
         return _opt_node_id(v)
 
-    @field_validator("actors", "participants", "observers", "kills", "posthumous_actors")
+    @field_validator("actors", "participants", "observers", "kills", "posthumous_actors", "mentions")
     @classmethod
     def _check_node_ref_tuple(cls, v: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(validate_node_id(x) for x in v)
@@ -323,6 +365,15 @@ class Thread(_NodeBase):
     closed_by: tuple[str, ...] = ()
     closure_note: str = ""
     stakes: ThreadStakes | None = None
+    commitment: CommitmentTier = Field(
+        default="ambient",
+        description="promised: owed a payoff; ambient: loose detail; dropped: on the page as pure flavor.",
+    )
+    target_payoff_page: int | None = None
+    last_touched_page: int | None = None
+    needs_plant_before_page: int | None = Field(
+        default=None, description="A payoff found late needs its setup planted before this page."
+    )
 
     @field_validator("parent_id", "setup_event_id", "payoff_event_id")
     @classmethod
@@ -342,6 +393,12 @@ class Fact(_NodeBase):
     truth_mode: TruthMode = "settled"
     observable_sign: str = ""
     role: FactRole | None = None
+    mutability: Mutability = "evolving"
+    decay_after_story: int | None = Field(
+        default=None,
+        ge=0,
+        description="Story time after valid_from_story at which an evolving fact is due for a check.",
+    )
 
 
 class Group(_NodeBase):
@@ -435,6 +492,7 @@ def _one_of(*values: str) -> tuple[Callable[[Any], bool], str]:
 
 _BOOL: tuple[Callable[[Any], bool], str] = (lambda v: isinstance(v, bool)), "a bool"
 _STR: tuple[Callable[[Any], bool], str] = (lambda v: isinstance(v, str)), "a string"
+_NODE_ID: tuple[Callable[[Any], bool], str] = (lambda v: isinstance(v, str)), "a node ID"
 _SCALE: tuple[Callable[[Any], bool], str] = (
     lambda v: type(v) is int and -2 <= v <= 2
 ), "an integer in [-2, 2]"
@@ -460,11 +518,29 @@ _EDGE_PROPS: dict[str, dict[str, tuple[Callable[[Any], bool], str]]] = {
         "frame": _STR,
     },
     "bound_by": {"exempt": _BOOL},
-    "violates": {"detected": _BOOL, "cost_paid": _BOOL, "public": _BOOL},
+    "violates": {
+        "detected": _BOOL,
+        "cost_paid": _BOOL,
+        "public": _BOOL,
+        "waiver_ref": _NODE_ID,
+        "waiver_scope": _STR,
+        "cost_note": _STR,
+    },
     "member_of": {"role": _STR, "covert": _BOOL},
     "controls": {"exclusive": _BOOL},
     "disposed_by": {"decision": _one_of("adopt", "reject"), "reason": _STR},
 }
+
+
+# Free text among the known props; everything else known is an enum, a number, a flag or an ID.
+EDGE_PROSE_PROPS: frozenset[str] = frozenset(
+    key for props in _EDGE_PROPS.values() for key, spec in props.items() if spec is _STR
+)
+
+
+def known_edge_props(rel: str) -> frozenset[str]:
+    """The props a view may pass on. `anachrony` exempts an edge of any relation."""
+    return frozenset(_EDGE_PROPS.get(rel, ())) | {"anachrony"}
 
 
 class EdgeAssertion(_AssertionBase):
@@ -477,6 +553,13 @@ class EdgeAssertion(_AssertionBase):
     @classmethod
     def _check_endpoint(cls, v: str) -> str:
         return validate_any_id(v)
+
+    @field_validator("props")
+    @classmethod
+    def _normalize_waiver(cls, v: dict[str, Any], info: ValidationInfo) -> dict[str, Any]:
+        if info.data.get("rel") == "violates" and isinstance(v.get("waiver_ref"), str):
+            return {**v, "waiver_ref": validate_node_id(v["waiver_ref"])}
+        return v
 
     @model_validator(mode="after")
     def _check_props(self) -> EdgeAssertion:
@@ -594,6 +677,7 @@ Record = Node | EdgeAssertion | DeliveryRecord | BeliefAssertion | ReaderAsserti
 
 class Diagnostic(_StrictModel):
     rule_id: str = Field(min_length=1)
+    code: str = Field(min_length=1, description="Permanent slug for this way of breaking the rule.")
     severity: Severity
     subject_id: str
     op_index: int | None = None
@@ -602,10 +686,13 @@ class Diagnostic(_StrictModel):
     expected_kinds: tuple[str, ...] = ()
     witness_ids: tuple[str, ...] = ()
     message: str
+    advice: str | None = Field(
+        default=None, description="One imperative clause naming the records and fields to change."
+    )
 
 
 class ValidationResult(_StrictModel):
-    abi_version: int = 3
+    abi_version: int = 4
     diagnostics: tuple[Diagnostic, ...] = ()
 
     @property
@@ -667,4 +754,4 @@ class ValidationSnapshot(Snapshot):
     `closed_by` references resolve the same way at commit time and after a reload.
     """
 
-    historical_status: dict[str, Literal["rejected", "superseded"]] = Field(default_factory=dict)
+    historical_status: dict[str, HistoricalStatus] = Field(default_factory=dict)

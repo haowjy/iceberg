@@ -85,6 +85,11 @@ class SetCanonStatusOp(_StrictModel):
     target_id: str
     canon_status: CanonStatus
     provenance: Provenance = "model_inferred"
+    reason: str | None = Field(
+        default=None,
+        description="Saved as disposition_reason. Without one, a record that returns to an active status "
+        "loses the reason it was set aside for.",
+    )
 
     @field_validator("target_id")
     @classmethod
@@ -131,12 +136,13 @@ class WriteOpBatch(_StrictModel):
 def export_write_op_schema() -> dict[str, Any]:
     """Export the model-facing JSON Schema for `WriteOpBatch` (structured decoding / tool contracts).
 
-    Formal specs are written only by trusted callers, so the schema never offers them.
+    Formal specs and locked hashes are written only by trusted callers, so the schema never offers them.
     """
     schema = WriteOpBatch.model_json_schema()
     defs = schema["$defs"]
     del defs["SetFormalSpecOp"], defs["FormalRuleSpec"]
-    del defs["Constraint"]["properties"]["formal_spec"]
+    for name in ("formal_spec", "locked_hashes"):
+        del defs["Constraint"]["properties"][name]
     ops = schema["properties"]["ops"]["items"]
     ops["oneOf"] = [o for o in ops["oneOf"] if o["$ref"] != "#/$defs/SetFormalSpecOp"]
     del ops["discriminator"]["mapping"]["set_formal_spec"]

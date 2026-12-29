@@ -35,6 +35,7 @@ from .schema import (
     Snapshot,
     Thread,
     _StrictModel,
+    known_edge_props,
 )
 from .slices import DEFAULT_LIMIT, _validate_bounds
 from .store import KBStore
@@ -55,6 +56,7 @@ def project_snapshot(store: KBStore, projection: ProjectionKey) -> Snapshot:
             as_of_page=projection.as_of_syuzhet_page,
             include_tentative=projection.include_tentative,
             include_undated_reveals=projection.include_undated_reveals,
+            max_content_rating=projection.max_content_rating,
         )
     )
     if projection.projection_mode == "pov":
@@ -94,7 +96,8 @@ def _project_pov(snap: Snapshot, pov: str, scene: Iterable[str] = ()) -> Snapsho
         if isinstance(n, Object):
             return not n.concealed or n.id in held or n.id in known
         if isinstance(n, Event):
-            return n.id in witnessed or pov in _event_chars(n)
+            # Turning up in someone's dream is not being there.
+            return n.id in witnessed or (n.staging_mode != "dream" and pov in _event_chars(n))
         return True
 
     def edge_permitted(e: EdgeAssertion) -> bool:
@@ -192,6 +195,7 @@ def _project_reader(snap: Snapshot, page: int, *, include_undated_reveals: bool 
 
 
 def _event_chars(e: Event) -> set[str]:
+    """Everyone present. `mentions` are only talked about, so they witness nothing."""
     return {*e.actors, *e.participants, *e.observers, *e.kills, *e.posthumous_actors}
 
 
@@ -236,18 +240,27 @@ def _redacted(
 
     def clean(rec: Any, **changes: Any) -> Any:
         spans = tuple(sp.model_copy(update={"quote": None}) for sp in rec.spans)
-        return rec.model_copy(update={"meta": {}, "supersedes": None, "spans": spans, **changes})
+        return _only_public(rec, **{"spans": spans, **changes})
 
-    out_nodes = {nid: clean(_public_node(snap.nodes[nid], ref, refs, own_char)) for nid in sorted(visible)}
+    def clean_edge(e: EdgeAssertion) -> EdgeAssertion:
+        hide = () if e.props.get("waiver_ref") in ids else _WAIVER_PROPS
+        known = known_edge_props(e.rel)
+        return clean(e, props={k: v for k, v in e.props.items() if k in known and k not in hide})
+
+    out_nodes = {
+        nid: clean(n, **_node_changes(n, ref, refs, own_char))
+        for nid in sorted(visible)
+        for n in (snap.nodes[nid],)
+    }
     edge_list = list(edges)
     out_edges: dict[str, EdgeAssertion] = {
-        e.id: clean(e) for e in edge_list if e.src in ids and e.dst in ids
+        e.id: clean_edge(e) for e in edge_list if e.src in ids and e.dst in ids
     }
     while True:
         added = False
         for e in edge_list:
             if e.id not in out_edges and e.rel == "implies" and e.src in ids and e.dst in out_edges:
-                out_edges[e.id] = clean(e)
+                out_edges[e.id] = clean_edge(e)
                 added = True
         if not added:
             break
@@ -292,68 +305,146 @@ def _redacted(
     )
 
 
-def _public_node(
+# What a restricted view may show of each record. A field that is not listed is reset to its
+# default, so a new one stays hidden until someone decides who may see it. References, spans
+# and props go through `_node_changes` and `_redacted`, which drop what names a hidden record.
+_PUBLIC_BASE = frozenset(
+    {
+        "id",
+        "frame_id",
+        "canon_status",
+        "content_rating",
+        "provenance",
+        "variance",
+        "attestation",
+        "valid_from_story",
+        "valid_until_story",
+        "valid_from_page",
+        "valid_until_page",
+    }
+)
+_PUBLIC_NAMED = _PUBLIC_BASE | {"kind", "name", "aliases", "lang"}
+_PUBLIC_FIELDS: dict[type, frozenset[str]] = {
+    Char: _PUBLIC_NAMED
+    | {"lifecycle", "skills_and_limits", "boundaries", "voice_notes", "social_role", "external_id"},
+    Place: _PUBLIC_NAMED | {"description", "external_id"},
+    Object: _PUBLIC_NAMED | {"description", "unique", "concealed", "condition", "quantity", "external_id"},
+    Event: _PUBLIC_BASE
+    | {
+        "kind",
+        "summary",
+        "t_story",
+        "t_page",
+        "role",
+        "track",
+        "turn_type",
+        "staging_pos",
+        "staging_mode",
+        "temporal_rel",
+        "duration_mode",
+        "external_id",
+    },
+    Thread: _PUBLIC_BASE
+    | {
+        "kind",
+        "summary",
+        "status",
+        "affect_type",
+        "mode",
+        "truth_mode",
+        "track",
+        "deadline",
+        "visible_sign",
+        "secret",
+    },
+    Fact: _PUBLIC_BASE | {"kind", "text", "secret", "truth_mode", "observable_sign"},
+    Group: frozenset(
+        {"id", "kind", "canon_status", "content_rating", "provenance", "name", "group_kind", "public_face"}
+    ),
+    Constraint: _PUBLIC_BASE
+    | {
+        "kind",
+        "name",
+        "description",
+        "layer",
+        "rigor",
+        "statement",
+        "cost_or_consequence",
+        "observable_sign",
+        "exception_or_dissent",
+        "forbids_tags",
+    },
+    EdgeAssertion: _PUBLIC_BASE | {"src", "rel", "dst"},
+    DeliveryRecord: _PUBLIC_BASE
+    | {"recipient_id", "fact_id", "channel", "summary", "speech", "t_story", "seq"},
+    BeliefAssertion: _PUBLIC_BASE
+    | {"holder", "target", "epistemic_state", "value", "acquisition", "modality"},
+    ReaderAssertion: _PUBLIC_BASE
+    | {"target", "revealed_at_page", "reliability", "exposure", "framing", "omitted_by_narrator"},
+    SignalAssertion: _PUBLIC_BASE
+    | {
+        "concept",
+        "target",
+        "t_page",
+        "t_story",
+        "value",
+        "phase",
+        "phase_label",
+        "cycle",
+        "note",
+        "secret",
+    },
+}
+# These describe the waiver, so they go wherever it goes.
+_WAIVER_PROPS = ("waiver_ref", "waiver_scope", "cost_note")
+
+
+def _only_public(rec: Any, **changes: Any) -> Any:
+    public = _PUBLIC_FIELDS[type(rec)]
+    hidden = {
+        name: info.get_default(call_default_factory=True)
+        for name, info in type(rec).model_fields.items()
+        if name not in public
+    }
+    return rec.model_copy(update={**hidden, **changes})
+
+
+def _node_changes(
     n: Node,
     ref: Callable[[str | None], str | None],
     refs: Callable[[tuple[str, ...]], tuple[str, ...]],
     own_char: str | None,
-) -> Node:
-    """Strip author-only fields and references to hidden nodes from one visible node."""
-    # Default-clear author annotations (`description`, `tags`) across all node kinds;
-    # only public Place, Object and Constraint retain `description` in restricted views.
-    base: dict[str, Any] = {"tags": ()}
-    if not isinstance(n, (Place, Object, Constraint)):
-        base["description"] = ""
-    if isinstance(n, Char):
-        if n.id == own_char:
-            return n.model_copy(update=base)
-        return n.model_copy(update={**base, "wants": (), "motive": "", "wound": "", "blind_spots": ()})
+) -> dict[str, Any]:
+    """The fields of a visible node that depend on who is looking and what else they see."""
+    if isinstance(n, Char) and n.id == own_char:
+        return {f: getattr(n, f) for f in ("wants", "motive", "wound", "blind_spots")}
     if isinstance(n, Group):
-        return Group(
-            id=n.id,
-            canon_status=n.canon_status,
-            provenance=n.provenance,
-            name=n.name,
-            group_kind=n.group_kind,
-            public_face=n.public_face,
-        )
+        return {"spans": ()}
     if isinstance(n, Constraint):
-        return n.model_copy(update={**base, "formal_spec": None, "enforced_by": ref(n.enforced_by)})
+        return {"enforced_by": ref(n.enforced_by)}
     if isinstance(n, Place):
-        return n.model_copy(update={**base, "parent_place_id": ref(n.parent_place_id)})
-    if isinstance(n, Fact):
-        # The role names the author's intent, e.g. `red_herring`.
-        return n.model_copy(update={**base, "role": None})
+        return {"parent_place_id": ref(n.parent_place_id)}
     if isinstance(n, Event):
-        return n.model_copy(
-            update={
-                **base,
-                "location_id": ref(n.location_id),
-                "referenced_event_id": ref(n.referenced_event_id),
-                **{
-                    f: refs(getattr(n, f))
-                    for f in ("actors", "participants", "observers", "kills", "posthumous_actors")
-                },
-            }
-        )
+        return {
+            "location_id": ref(n.location_id),
+            "referenced_event_id": ref(n.referenced_event_id),
+            **{
+                f: refs(getattr(n, f))
+                for f in ("actors", "participants", "observers", "kills", "posthumous_actors", "mentions")
+            },
+        }
     if isinstance(n, Thread):
         # A thread still looks open to anyone who has not seen what ended it.
         endings = (n.payoff_event_id, *n.closed_by)
         unseen = any(x is not None and ref(x) is None for x in endings)
-        return n.model_copy(
-            update={
-                **base,
-                "parent_id": ref(n.parent_id),
-                "setup_event_id": ref(n.setup_event_id),
-                "payoff_event_id": ref(n.payoff_event_id),
-                "projected_outcome": "",
-                "stakes": None,
-                "closure_note": "",
-                "closed_by": () if unseen else refs(n.closed_by),
-                **({"status": "open"} if unseen else {}),
-            }
-        )
-    return n.model_copy(update=base)
+        return {
+            "parent_id": ref(n.parent_id),
+            "setup_event_id": ref(n.setup_event_id),
+            "payoff_event_id": ref(n.payoff_event_id),
+            "closed_by": () if unseen else refs(n.closed_by),
+            **({"status": "open"} if unseen else {}),
+        }
+    return {}
 
 
 class ObservableTrace(_StrictModel):

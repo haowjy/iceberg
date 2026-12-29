@@ -1,4 +1,4 @@
-"""Parity, transaction, merge-plan, and v0.5 schema tests for Iceberg v0.5."""
+"""Parity, transaction, merge-plan, and schema tests for Iceberg v0.6."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import iceberg_core
 import pytest
 from pydantic import ValidationError
 
@@ -32,8 +33,9 @@ from iceberg.schema import (
     Thread,
     ValidationSnapshot,
 )
+from iceberg.store import deserialize_record, serialize_record
 
-_FIXTURES_PATH = Path(__file__).parent / "fixtures" / "v05_validator_parity_fixtures.json"
+_FIXTURES_PATH = Path(__file__).parent / "fixtures" / "v06_validator_parity_fixtures.json"
 _FIXTURES_DATA: dict[str, Any] = json.loads(_FIXTURES_PATH.read_text(encoding="utf-8"))
 _PARITY_CASES: list[dict[str, Any]] = _FIXTURES_DATA["cases"]
 
@@ -53,27 +55,69 @@ def _char_json(
 
 
 # ---------------------------------------------------------------------------
-# 1. Golden 42-case parity suite via validator.validate_raw_maps
+# 1. Golden parity suite; rust/iceberg-core/tests/parity.rs runs the same fixtures
 # ---------------------------------------------------------------------------
 
 
 def test_parity_fixture_count() -> None:
-    assert _FIXTURES_DATA["version"] == "0.5.0"
-    assert len(_PARITY_CASES) == 42
+    assert _FIXTURES_DATA["version"] == "0.6.0"
+    assert len(_PARITY_CASES) == 97
+    assert len(_FIXTURES_DATA["transactions"]) == 57
+    assert len(_FIXTURES_DATA["wire"]) == 42
 
 
 @pytest.mark.parametrize("case", _PARITY_CASES, ids=[c["name"] for c in _PARITY_CASES])
-def test_v05_golden_parity_case(case: dict[str, Any]) -> None:
+def test_golden_parity_case(case: dict[str, Any]) -> None:
     result = validator.validate_raw_maps(
         case["maps"],
         pack=case["pack"],
         source_texts=case.get("source_texts"),
         historical_status=case.get("historical_status"),
     )
-    assert result.abi_version == validator.ABI_VERSION == 3
+    assert result.abi_version == validator.ABI_VERSION == 4
     got = sorted((d.rule_id, d.severity, d.subject_id) for d in result.diagnostics)
     expected = sorted((r, s, subj) for r, s, subj in case["expected_rule_ids"])
     assert got == expected, f"{case['name']}: got {got}, expected {expected}"
+
+
+    _check_repairable(result.diagnostics)
+
+
+def _check_repairable(diagnostics: tuple[schema.Diagnostic, ...]) -> None:
+    """Every diagnostic carries a published code and advice that names a record it is about."""
+    published = {(rule, code) for rule, code, _ in iceberg_core.diagnostic_codes()}
+    for d in diagnostics:
+        assert (d.rule_id, d.code) in published
+        assert d.advice and any(rid in d.advice for rid in (d.subject_id, *d.witness_ids)), d
+
+
+@pytest.mark.parametrize("case", _FIXTURES_DATA["transactions"], ids=lambda c: c["name"])
+def test_golden_transaction(case: dict[str, Any]) -> None:
+    ctx = CommitContext(**case["ctx"])
+    result = validator.validate_transaction(case["before"], case["after"], ctx)
+    got = sorted([d.rule_id, d.code, d.severity, d.subject_id, d.field] for d in result.all_diagnostics)
+    assert got == sorted(case["expected"])
+    assert result.ok == all(e[2] == "warning" for e in case["expected"])
+    _check_repairable(result.all_diagnostics)
+    # The same change arriving by merge meets the same gate.
+    plan = validator.plan_merge(case["before"], case["before"], case["after"], ctx)
+    assert plan.conflicts == ()
+    assert plan.ok == result.ok
+    assert plan.validation.new_errors == result.new_errors
+
+
+@pytest.mark.parametrize("wire", _FIXTURES_DATA["wire"], ids=lambda w: w["record"][:90])
+def test_python_and_rust_accept_the_same_records(wire: dict[str, Any]) -> None:
+    rid = json.loads(wire["record"])["id"]
+    result = validator.validate_raw_maps({wire["map"]: {rid: wire["record"]}}, pack="core")
+    assert wire["valid"] == all(d.code != "record-invalid" for d in result.diagnostics)
+    if wire["valid"]:
+        full = serialize_record(deserialize_record(wire["map"], wire["record"]))
+        again = validator.validate_raw_maps({wire["map"]: {rid: full}}, pack="core")
+        assert again.diagnostics == result.diagnostics
+    else:
+        with pytest.raises(ValidationError):
+            deserialize_record(wire["map"], wire["record"])
 
 
 def test_validate_raw_maps_rejects_unknown_map() -> None:
@@ -342,7 +386,7 @@ def test_plan_merge_dual_successor_lineage_conflict() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 5. v0.5 schema invariants & WriteOpBatch JSON schema export
+# 5. Schema invariants & WriteOpBatch JSON schema export
 # ---------------------------------------------------------------------------
 
 
@@ -493,7 +537,7 @@ def test_runtime_core_dependency():
     import iceberg_core
     from packaging.requirements import Requirement
 
-    assert iceberg.ABI_VERSION == 3
+    assert iceberg.ABI_VERSION == 4
     assert iceberg_core.abi_version() == iceberg.ABI_VERSION
 
     dist_files = [str(f) for f in (files("meridian-iceberg") or ())]

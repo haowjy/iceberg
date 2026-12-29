@@ -133,7 +133,7 @@ def test_cli_entrypoints_init_and_pack_core(tmp_path: Path) -> None:
     # Both `iceberg` and `ikb` entrypoints work
     p_help = _run_ikb("--help", prog="iceberg")
     assert p_help.returncode == 0
-    assert "Iceberg v0.5 CLI" in p_help.stdout
+    assert "Iceberg v0.6 CLI" in p_help.stdout
 
     p_init = _run_ikb("init", "--pack", "core", "--json", kb=kb)
     assert p_init.returncode == 0

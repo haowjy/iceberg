@@ -12,6 +12,18 @@ pub enum Provenance {
     AuthorStated,
 }
 
+impl Provenance {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Provenance::FromMemory => "from_memory",
+            Provenance::ReaderAssumed => "reader_assumed",
+            Provenance::ModelInferred => "model_inferred",
+            Provenance::TextExplicit => "text_explicit",
+            Provenance::AuthorStated => "author_stated",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Status {
@@ -19,7 +31,19 @@ pub(crate) enum Status {
     Committed,
     Tentative,
     Hypothetical,
+    Shelved,
     Rejected,
+}
+
+impl Status {
+    /// Kept in the store but out of every graph: it hides, supersedes and authorizes nothing.
+    pub fn retired(self) -> Option<Historical> {
+        match self {
+            Status::Shelved => Some(Historical::Shelved),
+            Status::Rejected => Some(Historical::Rejected),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -78,6 +102,12 @@ pub(crate) struct Record {
     pub id: String,
     #[serde(default)]
     pub canon_status: Status,
+    #[serde(default, rename = "disposition_reason")]
+    _disposition_reason: String,
+    #[serde(default)]
+    pub scaffolding: bool,
+    #[serde(default, rename = "content_rating")]
+    _content_rating: ContentRating,
     #[serde(default)]
     pub provenance: Provenance,
     pub frame_id: Option<String>,
@@ -104,6 +134,16 @@ enum Variance {
     #[default]
     Canonical,
     Perspectival,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+enum ContentRating {
+    #[default]
+    General,
+    Teen,
+    Mature,
+    Explicit,
 }
 
 #[derive(Deserialize)]
@@ -176,6 +216,37 @@ pub(crate) enum FactRole {
     Anomaly,
     Claim,
     Evidence,
+    HotNote,
+    Tombstone,
+}
+
+#[derive(Deserialize, Default, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Mutability {
+    Invariant,
+    #[default]
+    Evolving,
+    Conditional,
+}
+
+#[derive(Deserialize, Default, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum StagingMode {
+    #[default]
+    Diegetic,
+    Flashback,
+    Dream,
+    Montage,
+    Frame,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Commitment {
+    Promised,
+    #[default]
+    Ambient,
+    Dropped,
 }
 
 #[derive(Deserialize)]
@@ -249,7 +320,7 @@ pub(crate) enum Reliability {
     Ambiguous,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Exposure {
     Withheld,
@@ -340,6 +411,11 @@ pub(crate) struct Edge {
 }
 
 impl Edge {
+    pub fn waiver(&self) -> Option<&str> {
+        (self.rel == Rel::Violates)
+            .then(|| self.props.get("waiver_ref")?.as_str())
+            .flatten()
+    }
     pub fn flag(&self, key: &str) -> bool {
         self.props.get(key).and_then(Value::as_bool) == Some(true)
     }
@@ -365,7 +441,9 @@ impl Edge {
                 }
                 (RelatesTo, "status_label" | "frame")
                 | (MemberOf, "role")
-                | (DisposedBy, "reason") => v.is_string(),
+                | (DisposedBy, "reason")
+                | (Violates, "waiver_scope" | "cost_note") => v.is_string(),
+                (Violates, "waiver_ref") => v.as_str().is_some_and(|s| valid_id(s, false)),
                 (DisposedBy, "decision") => matches!(v.as_str(), Some("adopt" | "reject")),
                 _ => true,
             };
@@ -493,6 +571,11 @@ pub(crate) enum Body {
         kills: Vec<String>,
         #[serde(default)]
         posthumous_actors: Vec<String>,
+        #[serde(default)]
+        mentions: Vec<String>,
+        staging_pos: Option<i64>,
+        #[serde(default)]
+        staging_mode: StagingMode,
         referenced_event_id: Option<String>,
         temporal_rel: Option<String>,
         duration_mode: Option<String>,
@@ -531,6 +614,11 @@ pub(crate) enum Body {
         closure_note: String,
         #[serde(default)]
         closed_by: Vec<String>,
+        #[serde(default)]
+        commitment: Commitment,
+        target_payoff_page: Option<i64>,
+        last_touched_page: Option<i64>,
+        needs_plant_before_page: Option<i64>,
     },
     Fact {
         text: String,
@@ -541,6 +629,9 @@ pub(crate) enum Body {
         #[serde(default)]
         observable_sign: String,
         role: Option<FactRole>,
+        #[serde(default)]
+        mutability: Mutability,
+        decay_after_story: Option<u64>,
         #[serde(default)]
         tags: Vec<String>,
         #[serde(default)]
@@ -638,6 +729,26 @@ pub(crate) struct FormalSpec {
     confirmed_at_frontier: Option<String>,
 }
 
+fn valid_id(id: &str, assertion: bool) -> bool {
+    let body = if assertion {
+        let Some(body) = id.strip_prefix('^') else {
+            return false;
+        };
+        body
+    } else {
+        id
+    };
+    !body.is_empty()
+        && id.chars().count() <= 128
+        && !body.starts_with(|c: char| c.is_ascii_digit() || matches!(c, ':' | '-' | '/'))
+        && !body.chars().any(|c| {
+            c.is_whitespace()
+                || (c.is_ascii()
+                    && !c.is_ascii_alphanumeric()
+                    && !matches!(c, ':' | '_' | '-' | '/'))
+        })
+}
+
 impl Record {
     pub fn kind(&self) -> &'static str {
         use Body::*;
@@ -674,6 +785,25 @@ impl Record {
         } else {
             None
         }
+    }
+    /// Text hashes an author signed; an empty map locks nothing.
+    pub fn locks(&self) -> Option<&Strings> {
+        match &self.body {
+            Body::Constraint { locked_hashes, .. } if !locked_hashes.is_empty() => {
+                Some(locked_hashes)
+            }
+            _ => None,
+        }
+    }
+    pub fn invariant(&self) -> bool {
+        self.canon_status == Status::Committed
+            && matches!(
+                self.body,
+                Body::Fact {
+                    mutability: Mutability::Invariant,
+                    ..
+                }
+            )
     }
     pub fn invalid_field<'a>(map: &'a str, json: &str) -> &'a str {
         let Ok(raw) = serde_json::from_str::<Value>(json) else {
@@ -729,19 +859,7 @@ impl Record {
         }
         let r: Record = serde_json::from_value(value).map_err(|e| e.to_string())?;
         if id != r.id
-            || id.is_empty()
-            || id.chars().count() > 128
-            || id.starts_with('^') != kind.is_some()
-            || id == "^"
-            || id
-                .trim_start_matches('^')
-                .starts_with(|c: char| c.is_ascii_digit() || matches!(c, ':' | '-' | '/'))
-            || id.chars().skip(usize::from(kind.is_some())).any(|c| {
-                c.is_whitespace()
-                    || (c.is_ascii()
-                        && !c.is_ascii_alphanumeric()
-                        && !matches!(c, ':' | '_' | '-' | '/'))
-            })
+            || !valid_id(id, kind.is_some())
             || r.supersedes
                 .as_ref()
                 .is_some_and(|s| s.starts_with('^') != kind.is_some())

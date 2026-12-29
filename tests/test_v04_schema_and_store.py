@@ -173,6 +173,7 @@ def test_dsl_roundtrips_new_kinds_and_withheld_page():
     withheld = ReaderAssertion(id="^r", target="f:a", exposure="withheld")
     text = render_dsl([*records, withheld])
     assert "reader_knows(f:a, -, reliable) ^r" in text
+    records[1] = records[1].model_copy(update={"locked_hashes": {}})
     assert parse_dsl(text) == ParsedDSL({r.id: r for r in records}, {}, {}, {}, {"^r": withheld})
 
 

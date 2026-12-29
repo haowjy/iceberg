@@ -1,4 +1,4 @@
-"""Iceberg v0.5 — 4-layer multilingual story-graph IR.
+"""Iceberg v0.6 — 4-layer multilingual story-graph IR.
 
 Core exports only: never eagerly imports adapters, eval harnesses, or LLM clients.
 """
@@ -75,7 +75,7 @@ from .validator import (
 )
 
 # Downstream modules migrated in Phases 2–3 are loaded lazily so importing core
-# v0.5 modules (`schema`, `ops`, `validator`) never eagerly imports unmigrated code.
+# Core modules (`schema`, `ops`, `validator`) never eagerly imports unmigrated code.
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "CommitResult": (".store", "CommitResult"),
     "KBStore": (".store", "KBStore"),

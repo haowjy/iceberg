@@ -247,14 +247,17 @@ _SPEC = {
 }
 
 
+def _v04_payload(record):
+    return record.model_dump(mode="json", exclude={"disposition_reason", "scaffolding", "content_rating"})
+
+
 def _rule_history(spec):
-    door = Constraint(id="door", name="Door", statement="Lock it").model_dump(mode="json")
+    door = _v04_payload(Constraint(id="door", name="Door", statement="Lock it"))
     del door["description"]
     door["view"] = "W"
-    places = [dict(Place(id=x, name=x).model_dump(mode="json"), view="W") for x in ("hall", "room")]
+    places = [dict(_v04_payload(Place(id=x, name=x)), view="W") for x in ("hall", "room")]
     passage = dict(
-        EdgeAssertion(id="^link", src="hall", dst="room", rel="connected_to").model_dump(mode="json"),
-        view="W",
+        _v04_payload(EdgeAssertion(id="^link", src="hall", dst="room", rel="connected_to")), view="W"
     )
     return [[door, *places], [passage], [dict(door, formal_spec=spec)]]
 

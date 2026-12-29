@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import Field, field_validator, model_validator
 
 from .ids import validate_any_id, validate_node_id
-from .schema import _StrictModel
+from .schema import ContentRating, _StrictModel
 
 ProjectionMode = Literal["author", "pov", "reader"]
 _UNGROUNDED_STATUSES = frozenset({"inferred_no_quote", "hypothetical_witness"})
@@ -29,6 +29,7 @@ class ProjectionKey(_StrictModel):
     as_of_fabula_story: int | None = None
     include_tentative: bool = False
     include_undated_reveals: bool = False
+    max_content_rating: ContentRating | None = None
 
     @field_validator("pov_char_id")
     @classmethod

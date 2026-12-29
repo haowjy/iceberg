@@ -451,7 +451,7 @@ def test_source_text_and_pack(tmp_path):
     assert not rejected.ok and rejected.diagnostics[0].rule_id == "E2_INVALID_SPAN"
     assert store.commit(batch, CommitContext(), source_texts={"doc": "雨雪"}).ok
     meta = peer(store).get_map("meta").get_value()
-    assert (meta["pack"], meta["project_id"], meta["schema_version"]) == ("core", "test", "0.5.0")
+    assert (meta["pack"], meta["project_id"], meta["schema_version"]) == ("core", "test", "0.6.0")
     with pytest.raises(ValueError, match="pack"):
         LoroKBStore(path, pack="fiction")
 

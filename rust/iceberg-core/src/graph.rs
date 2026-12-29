@@ -3,6 +3,17 @@ use ascent::ascent;
 use schema::*;
 use std::{cmp::Reverse, collections::BinaryHeap};
 type Interval = (Option<i64>, Option<i64>);
+const NODES: &[&str] = &[
+    "Char",
+    "Place",
+    "Object",
+    "Event",
+    "Thread",
+    "Fact",
+    "Group",
+    "Constraint",
+];
+const WAIVERS: &[&str] = &["Fact", "Constraint"];
 
 type Scope<'a> = (&'a str, Option<&'a str>);
 type Claim<'a> = (&'a str, bool, Scope<'a>, &'a str, &'a str, Interval);
@@ -33,11 +44,19 @@ fn conflicts(mut claims: Vec<Claim<'_>>, report: &mut Report) {
                     continue;
                 }
                 for prior in ids {
-                    if custody {
-                        report.emit(R8, x, "holds", &[prior, id], "Overlapping custody");
+                    let (code, field, message) = if custody {
+                        (TWO_HOLDERS, "holds", "Overlapping custody")
                     } else {
-                        report.emit(R4, x, "located_at", &[prior, id], "Overlapping locations");
-                    }
+                        (TWO_LOCATIONS, "located_at", "Overlapping locations")
+                    };
+                    report.emit(
+                        code,
+                        x,
+                        field,
+                        &[prior, id],
+                        message,
+                        format!("Set valid_until_story on {prior} no later than {id} begins, or reject one of them"),
+                    );
                 }
             }
             open.entry(owner).or_default().insert(id);
@@ -71,7 +90,7 @@ impl<'a> Dag<'a> {
 
     fn check(
         mut self,
-        rule: &'static str,
+        cycle: Code,
         field: &str,
         nodes: &HashMap<&str, &Record>,
         report: &mut Report,
@@ -84,16 +103,17 @@ impl<'a> Dag<'a> {
         while let Some(id) = ready.pop() {
             let v = self.0.remove(id).unwrap();
             let mut rank = v.ancestor;
-            if rule == R2 {
+            if cycle == CAUSAL_CYCLE {
                 if let Some(time) = nodes.get(id).and_then(|n| n.event_time()) {
                     if let Some((t, Reverse(ancestor))) = rank {
                         if t >= time {
                             report.emit(
-                                R3,
+                                CAUSE_AFTER_EFFECT,
                                 id,
                                 "t_story",
                                 &[ancestor],
                                 "Cause must precede effect",
+                                format!("Set t_story on {id} later than {t}, when its cause {ancestor} happens"),
                             );
                         }
                     }
@@ -110,7 +130,19 @@ impl<'a> Dag<'a> {
             }
         }
         for id in self.0.keys() {
-            report.emit(rule, id, field, &[], "Cycle blocks topological ordering");
+            let link = match field {
+                "rel" => "a causal edge touching",
+                "dst" => "dst on",
+                _ => "the parent of",
+            };
+            report.emit(
+                cycle,
+                id,
+                field,
+                &[],
+                "Cycle blocks topological ordering",
+                format!("Remove or redirect {link} {id} to break the cycle"),
+            );
         }
     }
 }
@@ -145,13 +177,16 @@ ascent! {
     authorized(b) <-- candidate(b,h,l,t), path(h,l,a,p), if current(*p,*t), !blocked(h,l,a,t);
     leak(b) <-- observed(b), !authorized(b);
 
-    relation changed(&'a str);
+    // The flag marks a change that started in scaffolding.
+    relation changed(&'a str,bool);
+    relation built(&'a str);
     relation dependent(&'a str,&'a str);
-    relation reached(&'a str);
+    relation reached(&'a str,bool);
     relation stale(&'a str);
-    reached(y) <-- changed(x), dependent(x,y);
-    reached(y) <-- reached(x), dependent(x,y);
-    stale(y) <-- reached(y), live(y);
+    reached(y,s) <-- changed(x,s), dependent(x,y);
+    reached(y,s) <-- reached(x,s), dependent(x,y);
+    stale(y) <-- reached(y,false), live(y);
+    stale(y) <-- reached(y,true), built(y);
 }
 
 fn overlaps(a: Interval, b: Interval) -> bool {
@@ -228,12 +263,12 @@ impl<'a> Graph<'a> {
     fn new(records: &'a Records, history: &'a History, pass: Pass) -> Self {
         let included = |r: &Record| {
             r.canon_status == Status::Committed
-                || (pass == Pass::Full && r.canon_status != Status::Rejected)
+                || (pass == Pass::Full && r.canon_status.retired().is_none())
         };
         let mut history: HashMap<_, _> = history.iter().map(|(id, h)| (id.as_str(), *h)).collect();
         for r in records.values() {
-            if r.canon_status == Status::Rejected {
-                history.insert(&r.id, Historical::Rejected);
+            if let Some(why) = r.canon_status.retired() {
+                history.insert(&r.id, why);
             } else if included(r) {
                 if let Some(old) = r.supersedes.as_deref() {
                     if records.get(old).is_some_and(&included) {
@@ -268,18 +303,42 @@ impl<'a> Graph<'a> {
         if known && (expected.is_empty() || kind.is_none_or(|k| expected.contains(&k))) {
             return;
         }
-        let actual = if !known && (kind.is_some() || self.history.contains_key(target)) {
-            "inactive"
+        let (code, actual, advice) = if known {
+            (
+                REF_WRONG_KIND,
+                kind.unwrap_or("missing"),
+                format!("Point {field} on {id} at a {}", expected.join(" or ")),
+            )
+        } else if let Some(why) = self.history.get(target) {
+            (
+                REF_INACTIVE,
+                "inactive",
+                format!(
+                    "Point {field} on {id} at a live record, or restore {target}, which is {}",
+                    why.name()
+                ),
+            )
+        } else if kind.is_some() {
+            (
+                REF_INACTIVE,
+                "inactive",
+                format!("Commit {target}, or point {field} on {id} at a committed record"),
+            )
         } else {
-            kind.unwrap_or("missing")
+            (
+                REF_MISSING,
+                "missing",
+                format!("Create {target}, or correct {field} on {id}"),
+            )
         };
         report
             .emit(
-                R1,
+                code,
                 id,
                 field,
                 &[target],
                 format!("{field} references {target} ({actual})"),
+                advice,
             )
             .kinds(actual, expected);
     }
@@ -405,10 +464,19 @@ pub(super) fn validate(
         }
         deaths.push((id, frame, t));
     };
-    rules.changed.extend(seeds.iter().map(|s| (s.as_str(),)));
-    rules.changed.extend(graph.history.keys().map(|&k| (k,)));
+    for id in seeds
+        .iter()
+        .map(String::as_str)
+        .chain(graph.history.keys().copied())
+    {
+        let scaffolding = records.get(id).is_some_and(|r| r.scaffolding);
+        rules.changed.push((id, scaffolding));
+    }
     for (&id, &r) in live {
         rules.live.push((id,));
+        if r.canon_status == Status::Committed && !r.scaffolding {
+            rules.built.push((id,));
+        }
         let frame = r.frame_id.as_deref();
         let mut check = |field: &str, target: &str, expected: &[&str]| {
             graph.reference(report, id, field, target, expected, false)
@@ -428,6 +496,7 @@ pub(super) fn validate(
                 stakes,
                 closed_by,
                 status,
+                target_payoff_page,
                 ..
             } => {
                 for (field, target) in [
@@ -438,6 +507,25 @@ pub(super) fn validate(
                         check(field, t, &["Event"]);
                     }
                 }
+                let setup = setup_event_id.as_deref().and_then(|t| live.get(t));
+                if let (Some(target), Some((setup, page))) = (
+                    *target_payoff_page,
+                    setup.and_then(|s| Some((s.id.as_str(), s.page()?))),
+                ) {
+                    if page >= target {
+                        report.emit(
+                            PAYOFF_TARGET_EARLY,
+                            id,
+                            "target_payoff_page",
+                            &[setup],
+                            "Setup must precede the planned payoff",
+                            format!("Set target_payoff_page on {id} later than page {page}, where {setup} plants it"),
+                        );
+                    }
+                }
+                let mut check = |field: &str, target: &str, expected: &[&str]| {
+                    graph.reference(report, id, field, target, expected, false)
+                };
                 if let Some(p) = parent_id {
                     check("parent_id", p, &["Thread"]);
                     parents.add(p, id);
@@ -467,6 +555,10 @@ pub(super) fn validate(
                         "closed_by",
                         &gone,
                         "Thread was closed by lost canon",
+                        format!(
+                            "Set status on {id} to open, or replace {} in closed_by",
+                            gone.join(", ")
+                        ),
                     );
                 }
             }
@@ -499,8 +591,10 @@ pub(super) fn validate(
                 observers,
                 kills,
                 posthumous_actors,
+                mentions,
                 location_id,
                 t_story,
+                staging_mode,
                 ..
             } => {
                 for (field, chars) in [
@@ -514,11 +608,18 @@ pub(super) fn validate(
                         check(field, c, &["Char"]);
                     }
                 }
+                for m in mentions {
+                    check("mentions", m, NODES);
+                }
                 if let Some(loc) = location_id {
                     check("location_id", loc, &["Place"]);
-                    rules.scene.push((id, loc, *t_story));
+                    // Nobody is really there to see a dream.
+                    if *staging_mode != StagingMode::Dream {
+                        rules.scene.push((id, loc, *t_story));
+                    }
                 }
-                if let Some(t) = *t_story {
+                let staged = matches!(staging_mode, StagingMode::Dream | StagingMode::Frame);
+                if let (Some(t), false) = (*t_story, staged) {
                     for c in kills {
                         death(c, frame, t, r.canon_status);
                     }
@@ -578,19 +679,28 @@ pub(super) fn validate(
                 check("src", a, from);
                 let exempt = e.flag("anachrony");
                 if exempt {
-                    report
-                        .emit(
-                            R3,
-                            id,
-                            "props.anachrony",
-                            &[a, b],
-                            "Author-confirmed anachrony",
-                        )
-                        .severity = "warning".into();
+                    report.emit(
+                        ANACHRONY_CONFIRMED,
+                        id,
+                        "props.anachrony",
+                        &[a, b],
+                        "Author-confirmed anachrony",
+                        format!("Remove props.anachrony from {id} if {a} and {b} should follow story order"),
+                    );
+                }
+                if let Some(w) = e.waiver() {
+                    graph.reference(report, id, "props.waiver_ref", w, WAIVERS, false);
                 }
                 if e.rel == Implies && b.starts_with('^') {
                     if graph.history.get(b) == Some(&Historical::Superseded) {
-                        report.emit(R7, id, "dst", &[b], "Warrant targets a superseded edge");
+                        report.emit(
+                            STALE_WARRANT,
+                            id,
+                            "dst",
+                            &[b],
+                            "Warrant targets a superseded edge",
+                            format!("Point dst on {id} at the edge that superseded {b}"),
+                        );
                     } else if let Some(target) = live.get(b) {
                         if matches!(&target.body,Body::Edge(edge) if matches!(edge.rel,Implies|Refutes))
                         {
@@ -598,11 +708,12 @@ pub(super) fn validate(
                         } else {
                             report
                                 .emit(
-                                    R1,
+                                    REF_WRONG_KIND,
                                     id,
                                     "dst",
                                     &[b],
                                     "Warrant target must be an implies or refutes edge",
+                                    format!("Point dst on {id} at an implies or refutes edge instead of {b}"),
                                 )
                                 .kinds(target.kind(), &["Edge"]);
                         }
@@ -630,8 +741,20 @@ pub(super) fn validate(
                         } else {
                             (dst, src)
                         };
-                        if matches!((setup.page(),payoff.page()),(Some(s),Some(p)) if s>=p) {
-                            report.emit(R3, id, "dst", &[a, b], "Setup must precede payoff");
+                        if let (Some(s), Some(p)) = (setup.page(), payoff.page()) {
+                            if s >= p {
+                                report.emit(
+                                    SETUP_AFTER_PAYOFF,
+                                    id,
+                                    "dst",
+                                    &[a, b],
+                                    "Setup must precede payoff",
+                                    format!(
+                                        "Set t_page on {} earlier than page {p}, where {} pays it off",
+                                        setup.id, payoff.id
+                                    ),
+                                );
+                            }
                         }
                     }
                     _ => {}
@@ -640,12 +763,12 @@ pub(super) fn validate(
             _ => {}
         }
     }
-    causal.check(R2, "rel", live, report);
-    parents.check(R2, "parent_id", live, report);
-    warrants.check(R2, "dst", live, report);
+    causal.check(CAUSAL_CYCLE, "rel", live, report);
+    parents.check(THREAD_CYCLE, "parent_id", live, report);
+    warrants.check(WARRANT_CYCLE, "dst", live, report);
     if pack == Pack::Fiction {
         for dag in places.into_values() {
-            dag.check(R4, "parent_place_id", live, report);
+            dag.check(PLACE_CYCLE, "parent_place_id", live, report);
         }
         fiction(live, &canon_deaths, report);
     }
@@ -654,30 +777,199 @@ pub(super) fn validate(
     if pack == Pack::Fiction {
         conflicts(rules.constrained, report);
         for (e, c) in rules.dead_actor {
-            report.emit(R5, e, "actors", &[c], "Actor acts after death");
+            report.emit(
+                DEAD_ACTOR,
+                e,
+                "actors",
+                &[c],
+                "Actor acts after death",
+                format!("Move {c} from actors to mentions on {e}, or add {c} to posthumous_actors"),
+            );
         }
         for (id,) in rules.leak {
             if let Belief(b) = &live[id].body {
-                let message = if b.epistemic_state == Epistemic::KnowsTrue
+                let (holder, target) = (&b.holder, &b.target);
+                let (code, message, advice) = if b.epistemic_state == Epistemic::KnowsTrue
                     && live
                         .get(b.target.as_str())
                         .is_some_and(|r| matches!(r.body, Body::Fact { secret: true, .. }))
                 {
-                    "Secret fact requires a DeliveryRecord (fact_id) via channel 'initial_fact' or 'private_speech'/'audible_speech' with non-empty speech"
+                    (
+                        LEAK_SECRET,
+                        "Secret fact requires a DeliveryRecord (fact_id) via channel 'initial_fact' or 'private_speech'/'audible_speech' with non-empty speech",
+                        format!("Record a delivery to {holder} with fact_id {target} via 'initial_fact', or 'private_speech' with its speech, and set delivery_id on {id}"),
+                    )
                 } else {
-                    "Observation lacks authorized delivery or perception"
+                    (
+                        LEAK_UNOBSERVED,
+                        "Observation lacks authorized delivery or perception",
+                        format!("Set delivery_id on {id} to a delivery that tells {holder} about {target}, or place {holder} where source_event can be seen"),
+                    )
                 };
-                report.emit(R6, id, "delivery_id", &[&b.holder, &b.target], message);
+                report.emit(code, id, "delivery_id", &[holder, target], message, advice);
             }
         }
     }
+    let mut causes: HashMap<&str, &str> = HashMap::new();
+    if !rules.stale.is_empty() {
+        let moved: HashSet<&str> = rules
+            .changed
+            .iter()
+            .chain(&rules.reached)
+            .map(|&(id, _)| id)
+            .collect();
+        for &(x, y) in rules.dependent.iter().filter(|(x, _)| moved.contains(x)) {
+            let cause = causes.entry(y).or_insert(x);
+            *cause = (*cause).min(x);
+        }
+    }
     for (id,) in rules.stale {
-        let (field, message) = if matches!(live[id].body, Belief(_)) {
-            ("target", "REMEMBERED_SUPERSEDED_FACT: check belief")
+        let cause = causes[id];
+        let (code, message, advice) = if let Belief(b) = &live[id].body {
+            (
+                STALE_BELIEF,
+                "REMEMBERED_SUPERSEDED_FACT: check belief",
+                format!(
+                    "Supersede {id} if {} no longer believes it now that {cause} changed",
+                    b.holder
+                ),
+            )
         } else {
-            ("target", "STALE_WORLD_DEPENDENCY: check dependent")
+            (
+                STALE_DEPENDENT,
+                "STALE_WORLD_DEPENDENCY: check dependent",
+                format!("Supersede {id} if it no longer holds now that {cause} changed"),
+            )
         };
-        report.emit(R7, id, field, &[], message);
+        report.emit(code, id, "target", &[], message, advice);
+    }
+}
+
+type Frame<'a> = Option<&'a str>;
+
+/// What a later rule needs to know about the committed graph as a whole.
+#[derive(Default)]
+struct Canon<'a> {
+    bound: HashSet<(&'a str, &'a str)>,
+    exempt: HashSet<(&'a str, &'a str)>,
+    tagged: HashMap<&'a str, Vec<&'a str>>,
+    /// The first page on which the reader is openly told of each record.
+    shown: HashMap<&'a str, i64>,
+    about: Vec<(&'a str, &'a str)>,
+    /// When a diegetic Event last involved each record, by frame.
+    involved: HashMap<(&'a str, Frame<'a>), Vec<(i64, &'a str)>>,
+}
+
+impl<'a> Canon<'a> {
+    fn new(canon: &[&'a Record]) -> Self {
+        use Body::*;
+        let mut c = Self::default();
+        for &r in canon {
+            let tags = match &r.body {
+                Edge(e) => {
+                    let pair = (e.src.as_str(), e.dst.as_str());
+                    match e.rel {
+                        Rel::BoundBy if e.flag("exempt") => {
+                            c.exempt.insert(pair);
+                        }
+                        Rel::BoundBy => {
+                            c.bound.insert(pair);
+                        }
+                        Rel::About => c.about.push(pair),
+                        _ => {}
+                    }
+                    continue;
+                }
+                Reader {
+                    target,
+                    revealed_at_page: Some(page),
+                    exposure,
+                    omitted_by_narrator: false,
+                    ..
+                } if *exposure != Exposure::Withheld => {
+                    let first = c.shown.entry(target).or_insert(*page);
+                    *first = (*first).min(*page);
+                    continue;
+                }
+                Fact {
+                    truth_mode: Truth::UnknowableByDesign,
+                    ..
+                }
+                | Thread {
+                    truth_mode: Truth::UnknowableByDesign,
+                    ..
+                } => continue,
+                Fact { tags, .. }
+                | Thread { tags, .. }
+                | Char { tags, .. }
+                | Object { tags, .. }
+                | Event { tags, .. }
+                | Group { tags, .. }
+                | Place { tags, .. } => tags,
+                _ => continue,
+            };
+            for tag in tags {
+                c.tagged.entry(tag).or_default().push(&r.id);
+            }
+            if let Event {
+                t_story: Some(t),
+                staging_mode: StagingMode::Diegetic,
+                actors,
+                participants,
+                observers,
+                kills,
+                posthumous_actors,
+                location_id,
+                referenced_event_id,
+                ..
+            } = &r.body
+            {
+                let refs = [actors, participants, observers, kills, posthumous_actors]
+                    .into_iter()
+                    .flatten()
+                    .chain(location_id)
+                    .chain(referenced_event_id);
+                for x in refs {
+                    c.involved
+                        .entry((x, r.frame_id.as_deref()))
+                        .or_default()
+                        .push((*t, &r.id));
+                }
+            }
+        }
+        c
+    }
+
+    /// An evolving fact that a later scene relies on past its shelf life.
+    fn decayed(&self, live: &HashMap<&str, &Record>, report: &mut Report) {
+        for &(id, target) in &self.about {
+            let Some(fact) = live.get(id).filter(|r| r.canon_status == Status::Committed) else {
+                continue;
+            };
+            let (
+                Body::Fact {
+                    mutability: Mutability::Evolving,
+                    decay_after_story: Some(decay),
+                    ..
+                },
+                (Some(from), None),
+            ) = (&fact.body, fact.span())
+            else {
+                continue;
+            };
+            let limit = from.saturating_add_unsigned(*decay);
+            let uses = self.involved.get(&(target, fact.frame_id.as_deref()));
+            if let Some((t, event)) = uses.into_iter().flatten().filter(|(t, _)| *t > limit).min() {
+                report.emit(
+                    FACT_DECAYED,
+                    id,
+                    "valid_until_story",
+                    &[target, event],
+                    format!("Fact was good until {limit} but {target} appears again at {t}"),
+                    format!("Set valid_until_story on {id}, or supersede it with what is true of {target} by {event}"),
+                );
+            }
+        }
     }
 }
 
@@ -688,44 +980,11 @@ fn fiction(
 ) {
     use Body::*;
     use Rel::*;
-    let mut bound = HashSet::new();
-    let mut exempt = HashSet::new();
     let mut claims = Vec::new();
-    let mut tagged: HashMap<&str, Vec<&str>> = HashMap::new();
     let committed = |r: &&Record| r.canon_status == Status::Committed;
     let canon: Vec<_> = live.values().copied().filter(committed).collect();
-    for r in &canon {
-        let tags = match &r.body {
-            Edge(e) if e.rel == BoundBy => {
-                let set = if e.flag("exempt") {
-                    &mut exempt
-                } else {
-                    &mut bound
-                };
-                set.insert((e.src.as_str(), e.dst.as_str()));
-                continue;
-            }
-            Fact {
-                truth_mode: Truth::UnknowableByDesign,
-                ..
-            }
-            | Thread {
-                truth_mode: Truth::UnknowableByDesign,
-                ..
-            } => continue,
-            Fact { tags, .. }
-            | Thread { tags, .. }
-            | Char { tags, .. }
-            | Object { tags, .. }
-            | Event { tags, .. }
-            | Group { tags, .. }
-            | Place { tags, .. } => tags,
-            _ => continue,
-        };
-        for tag in tags {
-            tagged.entry(tag).or_default().push(&r.id);
-        }
-    }
+    let index = Canon::new(&canon);
+    index.decayed(live, report);
     for r in canon {
         let id = r.id.as_str();
         match &r.body {
@@ -737,14 +996,23 @@ fn fiction(
             } => {
                 for &carrier in forbids_tags
                     .iter()
-                    .filter_map(|tag| tagged.get(tag.as_str()))
+                    .filter_map(|tag| index.tagged.get(tag.as_str()))
                     .flatten()
                 {
                     let pair = (carrier, id);
-                    if !exempt.contains(&pair)
-                        && (*layer == Layer::Contract || bound.contains(&pair))
+                    if !index.exempt.contains(&pair)
+                        && (*layer == Layer::Contract || index.bound.contains(&pair))
                     {
-                        report.emit(F1, carrier, "tags", &[id], "Node carries a forbidden tag");
+                        report.emit(
+                            FORBIDDEN_TAG,
+                            carrier,
+                            "tags",
+                            &[id],
+                            "Node carries a forbidden tag",
+                            format!(
+                                "Remove from {carrier} the tags that forbids_tags on {id} lists"
+                            ),
+                        );
                     }
                 }
             }
@@ -760,7 +1028,14 @@ fn fiction(
                             .is_none_or(|until| until > t.saturating_add(1))
                     })
                 {
-                    report.emit(F3, id, "leader_id", &[leader], "Group outlives its leader");
+                    report.emit(
+                        LEADER_DEAD,
+                        id,
+                        "leader_id",
+                        &[leader],
+                        "Group outlives its leader",
+                        format!("Set leader_id on {id} to someone other than {leader}, or end it with valid_until_story"),
+                    );
                 }
             }
             Edge(e) => {
@@ -772,27 +1047,8 @@ fn fiction(
                     continue;
                 };
                 let time = r.span();
-                if e.rel == Violates && !exempt.contains(&(a, b)) {
-                    if let Constraint {
-                        rigor: Rigor::Hard,
-                        layer,
-                        cost_or_consequence,
-                        ..
-                    } = &dst.body
-                    {
-                        let hint = match layer {
-                            Layer::Contract => {
-                                "Hard contract violation: remove violation or document an exemption"
-                            }
-                            Layer::Diegetic
-                                if !cost_or_consequence.is_empty() && !e.flag("cost_paid") =>
-                            {
-                                "Hard diegetic violation: record cost_paid=true when paid"
-                            }
-                            _ => continue,
-                        };
-                        report.emit(F1, a, "violates", &[b, id], hint);
-                    }
+                if e.rel == Violates && !index.exempt.contains(&(a, b)) {
+                    breach(live, &index, r, e, src, dst, report);
                 }
                 if e.rel == Controls && e.flag("exclusive") && overlaps(time, time) {
                     claims.push(((b, r.view(), &r.frame_id), time, id, a));
@@ -812,11 +1068,15 @@ fn fiction(
                     && overlaps(time, group.span())
                 {
                     report.emit(
-                        F3,
+                        GROUP_DISSOLVED,
                         id,
                         if e.rel == Controls { "src" } else { "dst" },
                         &[&group.id],
                         "Relation overlaps group dissolution",
+                        format!(
+                            "Set valid_until_story on {id} to before {} dissolves",
+                            group.id
+                        ),
                     );
                 }
             }
@@ -831,14 +1091,100 @@ fn fiction(
             open.retain(|&(prior, _, _)| overlaps(prior, time));
             if let Some((_, rival, _)) = open.iter().find(|(_, _, other)| *other != owner) {
                 report.emit(
-                    F2,
+                    TWO_CONTROLLERS,
                     asset,
                     "controls",
                     &[rival, id],
                     "Exclusive control overlaps",
+                    format!("End {rival} or {id} with valid_until_story, or drop props.exclusive from one"),
                 );
             }
             open.push((time, id, owner));
+        }
+    }
+}
+
+/// F1 and F4 for one committed `violates` edge on a hard constraint.
+fn breach(
+    live: &HashMap<&str, &Record>,
+    index: &Canon,
+    edge: &Record,
+    e: &Edge,
+    src: &Record,
+    dst: &Record,
+    report: &mut Report,
+) {
+    let Body::Constraint {
+        rigor: Rigor::Hard,
+        layer,
+        cost_or_consequence,
+        ..
+    } = &dst.body
+    else {
+        return;
+    };
+    let contract = match layer {
+        Layer::Contract => true,
+        Layer::Diegetic => false,
+        Layer::Norm => return,
+    };
+    let (rule, id) = (dst.id.as_str(), edge.id.as_str());
+    let waiver = e
+        .waiver()
+        .and_then(|w| live.get(w))
+        .filter(|w| w.canon_status == Status::Committed && WAIVERS.contains(&w.kind()));
+    // Citing some authored record is not the author's consent: the edge that cites it
+    // must be authored as well.
+    let authored = waiver.is_some_and(|w| {
+        w.provenance == Provenance::AuthorStated && edge.provenance == Provenance::AuthorStated
+    });
+    let mut f1 = |code, message, advice| {
+        report.emit(code, &src.id, "violates", &[rule, id], message, advice);
+    };
+    match waiver {
+        None if contract => {
+            return f1(
+                CONTRACT_BREACH,
+                "Hard contract violation: remove violation or document an exemption",
+                format!("Remove {id}, or have the author set props.waiver_ref on it to an author_stated exception to {rule}"),
+            );
+        }
+        Some(w) if contract && !authored => {
+            return f1(
+                WAIVER_UNAUTHORED,
+                "Hard contract violation: only the author can waive a contract",
+                format!(
+                    "Remove {id}, or have the author restate both {id} and {} as author_stated",
+                    w.id
+                ),
+            );
+        }
+        _ => {}
+    }
+    if !cost_or_consequence.is_empty() && !e.flag("cost_paid") {
+        f1(
+            COST_UNPAID,
+            "Hard constraint violation: record cost_paid=true when paid",
+            format!("Set props.cost_paid to true on {id} once the story shows the cost of breaking {rule}"),
+        );
+    }
+    let (Some(w), Some(page)) = (waiver, src.page()) else {
+        return;
+    };
+    if index.shown.get(w.id.as_str()).is_none_or(|&p| p >= page) {
+        let d = report.emit(
+            WAIVER_UNFORESHADOWED,
+            id,
+            "props.waiver_ref",
+            &[&src.id, rule, &w.id],
+            "The reader has not been shown this exception before it is used",
+            format!(
+                "Assert reader knowledge of {} revealed before page {page}, where {} uses it",
+                w.id, src.id
+            ),
+        );
+        if contract {
+            d.severity = "error".into();
         }
     }
 }

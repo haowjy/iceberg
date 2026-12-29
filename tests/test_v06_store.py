@@ -1,0 +1,258 @@
+"""Schema 0.6.0 behaviour driven through real `.loro` files: commits, merges, reloads and reads."""
+
+from __future__ import annotations
+
+import json
+
+import loro
+import pytest
+
+from iceberg import (
+    AssertEdgeOp,
+    CommitContext,
+    Constraint,
+    LoroKBStore,
+    QueryContext,
+    RecordDeliveryOp,
+    SetCanonStatusOp,
+    SupersedeOp,
+    UpsertNodeOp,
+    WriteOpBatch,
+    export_write_op_schema,
+)
+from iceberg.clusters.index import project_graph
+from iceberg.dsl import DSLParseError, dsl_to_op_batch, parse_dsl, render_dsl, render_record
+from iceberg.projection_types import ProjectionKey
+from iceberg.schema import Char, DeliveryRecord, EdgeAssertion, Event, Fact, Thread
+from iceberg.store import STORE_SCHEMA_VERSION
+
+AUTHOR = CommitContext(
+    max_provenance="author_stated",
+    allow_trust_override=True,
+    allow_formal_spec_write=True,
+    allow_anachrony_exemption=True,
+)
+EXTRACTOR = CommitContext(max_provenance="text_explicit")
+AGENT = CommitContext()
+LOCK = {"ch1:0:3": "aa"}
+
+
+@pytest.fixture
+def path(tmp_path):
+    return tmp_path / "main.loro"
+
+
+@pytest.fixture
+def store(path):
+    with LoroKBStore(path) as kb:
+        yield kb
+
+
+def _commit(store, *ops, ctx=AUTHOR):
+    return store.commit(WriteOpBatch(ops=ops), ctx)
+
+
+def _put(store, *nodes, ctx=AUTHOR):
+    result = _commit(store, *(UpsertNodeOp(node=n) for n in nodes), ctx=ctx)
+    assert result.ok, result.diagnostics
+
+
+def _codes(result):
+    return {d.code for d in result.validation.new_errors}
+
+
+def _everything(**kw):
+    return QueryContext(include_shelved=True, include_rejected=True, include_superseded=True, **kw)
+
+
+def test_shelving_keeps_the_reason_and_revival_drops_it(store, path) -> None:
+    _put(store, Fact(id="f:idea", text="A twin"), ctx=AGENT)
+    assert _commit(store, SetCanonStatusOp(target_id="f:idea", canon_status="shelved", reason="too early"), ctx=AGENT).ok
+    with LoroKBStore(path) as reopened:
+        assert "f:idea" not in reopened.snapshot().nodes
+        assert "f:idea" not in reopened.snapshot(QueryContext(include_rejected=True)).nodes
+        shelved = reopened.snapshot(QueryContext(include_shelved=True)).nodes["f:idea"]
+    assert (shelved.canon_status, shelved.disposition_reason) == ("shelved", "too early")
+    assert _commit(store, SetCanonStatusOp(target_id="f:idea", canon_status="rejected"), ctx=AGENT).ok
+    assert store.get_record("f:idea", _everything()).disposition_reason == "too early"
+    assert _commit(store, SetCanonStatusOp(target_id="f:idea", canon_status="tentative"), ctx=AGENT).ok
+    assert store.get_record("f:idea", QueryContext(include_tentative=True)).disposition_reason == ""
+
+
+def test_memory_and_deliveries_can_be_shelved_with_a_reason(store) -> None:
+    _put(store, Char(id="c:a", name="Ann"), Fact(id="f:m", text="x", provenance="from_memory", canon_status="tentative"))
+    assert _commit(store, RecordDeliveryOp(delivery=DeliveryRecord(
+        id="^d", recipient_id="c:a", channel="system_notice", summary="s"))).ok
+    for target in ("f:m", "^d"):
+        result = _commit(store, SetCanonStatusOp(target_id=target, canon_status="shelved", reason="later"), ctx=AGENT)
+        assert result.ok, result.diagnostics
+    memory = store.get_record("f:m", _everything())
+    assert (memory.provenance, memory.disposition_reason) == ("from_memory", "later")
+    refused = _commit(store, SetCanonStatusOp(target_id="f:m", canon_status="committed"), ctx=AGENT)
+    assert _codes(refused) == {"memory-committed"} and "f:m" in refused.diagnostics[0].advice
+
+
+def test_shelved_replacement_hides_nothing_and_frees_the_slot(store) -> None:
+    _put(store, Fact(id="f:1", text="one"))
+    assert _commit(store, SupersedeOp(target_id="f:1", replacement=Fact(id="f:2", text="two"))).ok
+    assert set(store.snapshot().nodes) == {"f:2"}
+    assert _commit(store, SetCanonStatusOp(target_id="f:2", canon_status="shelved")).ok
+    for q in (QueryContext(), QueryContext(include_shelved=True)):
+        assert "f:1" in store.snapshot(q).nodes
+    assert _commit(store, SupersedeOp(target_id="f:1", replacement=Fact(id="f:3", text="three"))).ok
+    revived = _commit(store, SetCanonStatusOp(target_id="f:2", canon_status="committed"))
+    assert _codes(revived) == {"duplicate-successor"}
+    key = ProjectionKey(branch_id="main", frontier=store.head_frontier(), projection_mode="author")
+    assert project_graph(store, key).history == {"f:1": "superseded", "f:2": "shelved"}
+
+
+@pytest.mark.parametrize(
+    ("op", "code"),
+    [
+        (UpsertNodeOp(node=Fact(id="f:1", text="other", mutability="invariant", provenance="text_explicit")),
+         "invariant-retcon"),
+        (UpsertNodeOp(node=Fact(id="f:1", text="one", provenance="text_explicit")), "invariant-retcon"),
+        *((SetCanonStatusOp(target_id="f:1", canon_status=s, provenance="text_explicit"), "invariant-retcon")
+          for s in ("shelved", "rejected", "tentative")),
+        (SupersedeOp(target_id="f:1", replacement=Fact(id="f:2", text="two", provenance="text_explicit")),
+         "invariant-retcon"),
+    ],
+)
+def test_invariant_routes_by_commit_and_by_merge(store, op, code) -> None:
+    _put(store, Fact(id="f:1", text="one", mutability="invariant", provenance="text_explicit"), ctx=EXTRACTOR)
+    refused = _commit(store, op, ctx=EXTRACTOR)
+    assert _codes(refused) == {code}
+    # An author drafts it on a branch; an extractor may not merge that branch, the author may.
+    store.create_branch("draft")
+    drafted = _commit(store, op, ctx=AUTHOR.model_copy(update={"branch_id": "draft"}))
+    assert drafted.ok and [d.code for d in drafted.validation.warnings if d.rule_id.startswith("R10")] == [code]
+    merged = store.merge_branch("draft", commit_ctx=EXTRACTOR)
+    assert not merged.ok and code in {d.code for d in merged.validation.new_errors}
+    assert store.snapshot().nodes["f:1"].text == "one"
+    assert store.merge_branch("draft", commit_ctx=AUTHOR).ok
+
+
+def test_invariant_needs_grounding_at_promotion(store) -> None:
+    draft = Fact(id="f:1", text="one", mutability="invariant", canon_status="tentative")
+    _put(store, draft, ctx=AGENT)
+    promote = SetCanonStatusOp(target_id="f:1", canon_status="committed")
+    assert _codes(_commit(store, promote, ctx=AGENT)) == {"invariant-ungrounded"}
+    grounded = promote.model_copy(update={"provenance": "text_explicit"})
+    assert _commit(store, grounded, ctx=EXTRACTOR).ok
+
+
+def _lock(**kw):
+    # model_inferred: only the lock, not provenance, stands between an agent and this record.
+    return Constraint(**{"id": "k:1", "name": "Ann speaks for herself", "statement": "s", "layer": "contract",
+                         "forbids_tags": ("speak_for:c:a",), **kw})
+
+
+def test_locked_hashes_are_the_authors_alone(store) -> None:
+    assert _codes(_commit(store, UpsertNodeOp(node=_lock(locked_hashes=LOCK)), ctx=AGENT)) == {"author-only-field-changed"}
+    _put(store, _lock(locked_hashes=LOCK))
+
+    def locks():
+        return store.snapshot().nodes["k:1"].locked_hashes
+
+    # Leaving the hashes out never clears them, whoever writes.
+    for ctx in (AGENT, AUTHOR):
+        _put(store, _lock(description="edited"), ctx=ctx)
+        assert locks() == LOCK
+    _put(store, _lock(locked_hashes={}), ctx=AGENT)
+    assert locks() == LOCK
+    for op in (
+        UpsertNodeOp(node=_lock(locked_hashes={"ch1:0:3": "bb"})),
+        UpsertNodeOp(node=_lock(forbids_tags=())),
+        UpsertNodeOp(node=_lock(layer="norm")),
+        UpsertNodeOp(node=_lock(rigor="soft")),
+        SetCanonStatusOp(target_id="k:1", canon_status="shelved"),
+        SupersedeOp(target_id="k:1", replacement=_lock(id="k:2")),
+    ):
+        refused = _commit(store, op, ctx=AGENT)
+        assert _codes(refused) & {"author-only-field-changed", "author-only-status-changed", "author-only-superseded"}
+        assert all(d.advice for d in refused.diagnostics)
+    store.create_branch("draft")
+    draft = AUTHOR.model_copy(update={"branch_id": "draft"})
+    assert _commit(store, UpsertNodeOp(node=_lock(locked_hashes={"ch1:0:3": "cc"})), ctx=draft).ok
+    assert not store.merge_branch("draft", commit_ctx=AGENT).ok
+    assert store.merge_branch("draft", commit_ctx=AUTHOR).ok
+    assert locks() == {"ch1:0:3": "cc"}
+    _put(store, _lock(locked_hashes={}))
+    assert locks() == {}
+
+
+def test_dsl_round_trips_new_fields_but_never_locks(store) -> None:
+    records = (
+        Char(id="c:a", name="Ann", content_rating="mature"),
+        Fact(id="f:1", text="t", role="tombstone", mutability="conditional", scaffolding=True),
+        Fact(id="f:2", text="t", decay_after_story=3, canon_status="shelved", disposition_reason="too \"loud\""),
+        Event(id="e:1", summary="s", mentions=("c:a",), staging_pos=0, staging_mode="montage"),
+        Thread(id="t:1", summary="t", commitment="promised", target_payoff_page=0, last_touched_page=1,
+               needs_plant_before_page=2),
+        _lock(),
+        EdgeAssertion(id="^v", src="c:a", rel="violates", dst="k:1",
+                      props={"waiver_ref": "f:1", "waiver_scope": "once", "cost_note": "an arm"}),
+    )
+    text = render_dsl(records)
+    parsed = parse_dsl(text)
+    assert {**parsed.nodes, **parsed.edges} == {r.id: r for r in records}
+    assert render_dsl(parsed) == text
+    assert "locked_hashes" not in render_record(_lock(locked_hashes=LOCK))
+    with pytest.raises(DSLParseError, match="locked_hashes"):
+        parse_dsl(':: k:1 [Constraint committed] {"name":"K","statement":"s","locked_hashes":{}}')
+    # An author who exports DSL, edits and applies it keeps the locks.
+    _put(store, _lock(locked_hashes=LOCK))
+    assert store.commit(dsl_to_op_batch(render_dsl(store.snapshot())), AUTHOR).ok
+    assert store.snapshot().nodes["k:1"].locked_hashes == LOCK
+
+
+def test_model_schema_offers_new_fields_but_not_author_only_ones() -> None:
+    schema = export_write_op_schema()
+    assert "locked_hashes" not in json.dumps(schema) and "formal_spec" not in json.dumps(schema)
+    defs = schema["$defs"]
+    assert "reason" in defs["SetCanonStatusOp"]["properties"]
+    assert "shelved" in defs["SetCanonStatusOp"]["properties"]["canon_status"]["enum"]
+    assert {"commitment", "needs_plant_before_page"} <= defs["Thread"]["properties"].keys()
+
+
+def test_waiver_ref_is_normalized_like_every_reference(store) -> None:
+    decomposed = "f:cafe\u0301"
+    _put(store, Char(id="c:a", name="Ann"), Fact(id="f:café", text="t"),
+         Constraint(id="k:1", name="K", statement="s"))
+    edge = EdgeAssertion(id="^v", src="c:a", rel="violates", dst="k:1", props={"waiver_ref": decomposed})
+    assert edge.props["waiver_ref"] == "f:café"
+    assert _commit(store, AssertEdgeOp(edge=edge), ctx=AGENT).ok
+
+
+def test_committed_and_draft_passes_are_judged_apart(store) -> None:
+    """A tentative waiver does not serve a committed breach, whatever drafts say."""
+    _put(store, Char(id="c:a", name="Ann"), Constraint(id="k:1", name="K", statement="s"),
+         Fact(id="f:w", text="w", canon_status="tentative"))
+    edge = EdgeAssertion(id="^v", src="c:a", rel="violates", dst="k:1", props={"waiver_ref": "f:w"})
+    refused = _commit(store, AssertEdgeOp(edge=edge))
+    assert _codes(refused) == {"ref-inactive"} and "Commit f:w" in refused.diagnostics[0].advice
+    assert _commit(store, AssertEdgeOp(edge=edge.model_copy(update={"canon_status": "tentative"}))).ok
+
+
+def test_store_failures_carry_code_and_advice(store) -> None:
+    fact = UpsertNodeOp(node=Fact(id="f:1", text="t"))
+    stale = AGENT.model_copy(update={"expected_frontier": "1:1"})
+    for result, code in (
+        (_commit(store, fact, fact, ctx=AGENT), "duplicate-id"),
+        (_commit(store, fact, ctx=stale), "frontier-conflict"),
+        (_commit(store, SetCanonStatusOp(target_id="f:no", canon_status="shelved"), ctx=AGENT), "ref-missing"),
+    ):
+        assert not result.ok
+        assert [d.code for d in result.diagnostics] == [code] and result.diagnostics[0].advice
+
+
+def test_older_store_is_refused_by_version(path) -> None:
+    LoroKBStore(path)
+    doc = loro.LoroDoc()
+    doc.import_(path.read_bytes())
+    assert doc.get_map("meta").get_value()["schema_version"] == STORE_SCHEMA_VERSION == "0.6.0"
+    doc.get_map("meta").insert("schema_version", "0.5.0")
+    doc.commit()
+    path.write_bytes(doc.export(loro.ExportMode.Snapshot()))
+    with pytest.raises(ValueError, match="0.5.0.*0.6.0"):
+        LoroKBStore(path)
