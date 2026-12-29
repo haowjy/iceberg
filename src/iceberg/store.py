@@ -775,9 +775,11 @@ def _check_doc(doc: loro.LoroDoc, pack: Pack, project_id: str | None = None) -> 
     if not meta.get("project_id") or (project_id is not None and meta["project_id"] != project_id):
         raise ValueError("Project ID mismatch")
     if (found := meta.get("schema_version")) != STORE_SCHEMA_VERSION:
-        if found == V05_SCHEMA_VERSION:
-            raise ValueError("Store schema is 0.5.0; run 'iceberg migrate --from-v05 OLD.loro NEW.loro'")
-        raise ValueError(f"Store schema is {found}; this build reads {STORE_SCHEMA_VERSION}. Migrate it first")
+        hint = (
+            "Run 'iceberg migrate --from-v05 OLD.loro NEW.loro'"
+            if found == V05_SCHEMA_VERSION else "Migrate it first"
+        )
+        raise ValueError(f"Store schema is {found}; this build reads {STORE_SCHEMA_VERSION}. {hint}")
     if doc.is_shallow() or meta.get("pack") != pack:
         raise ValueError(f"Expected a full Iceberg document with pack {pack!r}")
 
