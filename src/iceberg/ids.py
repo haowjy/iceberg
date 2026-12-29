@@ -40,7 +40,7 @@ def validate_node_id(raw: str) -> str:
     if nfc.startswith("^"):
         raise ValueError(f"Node ID must not start with '^': {nfc!r}")
     if _NODE_ID_RE.fullmatch(nfc) is None:
-        raise ValueError(f"Invalid node ID {nfc!r}")
+        raise ValueError(f"Invalid node ID {nfc!r}: start with a letter, then use letters, digits and : _ - /")
     return nfc
 
 

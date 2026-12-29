@@ -1,0 +1,111 @@
+# Records, fields and relations
+
+## Line-DSL
+
+One record per line; `#` starts a comment line. The JSON at the end holds every field the front of the line does not. Write `-` for an unknown reader page or a signal with no target. A line replaces the whole record.
+
+```dsl
+:: c:ann [Char committed] {"name":"Ann","wants":["the truth"]}
+:: p:hall [Place committed] {"name":"Great Hall"}
+:: e:toast [Event committed] {"summary":"A toast","t_page":3,"t_story":3,"location_id":"p:hall","actors":["c:ann"]}
+:: f:poison [Fact committed] {"text":"The wine is poisoned","secret":true,"spans":[{"doc_id":"ch01.md","quote":"It smelled of almonds."}]}
+c:ann -located_at-> p:hall ^at1 [committed] {"valid_from_story":1}
+p:hall -connected_to-> p:hall ^door [tentative] {"props":{"door":"locked"}}
+delivery(c:ann, private_speech) ^d1 [committed] {"fact_id":"f:poison","speech":"Do not drink.","summary":"The cook warns Ann"}
+believes(c:ann, f:poison, knows_true) ^b1 [committed] {"acquisition":"told_by","delivery_id":"^d1"}
+reader_knows(f:poison, 12, reliable) ^r1 [committed] {"exposure":"prominent"}
+signal(tension, c:ann, 0.8) ^s1 [committed] {"t_page":3}
+```
+
+`ikb apply` also takes JSON: `{"ops":[...]}`. A batch may write each record once.
+
+| `op` | Holds |
+|---|---|
+| `upsert_node` | `node` |
+| `assert_edge` | `edge` |
+| `record_delivery` | `delivery` |
+| `assert_belief` | `belief` |
+| `assert_reader_knowledge` | `assertion` |
+| `assert_signal` | `signal` |
+| `supersede` | `target_id`, `replacement` |
+| `set_canon_status` | `target_id`, `canon_status`, `reason` |
+
+```json
+{"ops":[{"op":"upsert_node","node":{"kind":"Char","id":"c:cy","name":"Cy"}},{"op":"set_canon_status","target_id":"^door","canon_status":"shelved","reason":"The door stays open"}]}
+```
+
+## Every record
+
+| Field | Holds |
+|---|---|
+| `id` | A letter, then letters, digits and `:` `_` `-` `/`, in any script. Assertions put `^` in front |
+| `canon_status` | `committed`, `tentative`, `hypothetical`, `shelved` (good, wrong place), `rejected` |
+| `disposition_reason` | Why it was set aside. `--reason` writes it |
+| `provenance` | `author_stated`, `text_explicit`, `model_inferred` (yours), `reader_assumed`, `from_memory` (never committed) |
+| `scaffolding` | `true` for a placeholder that `dismantle` may take down |
+| `content_rating` | `general`, `teen`, `mature`, `explicit`. `--max-content-rating` blanks the prose of anything above it |
+| `valid_from_story`, `valid_until_story`, `valid_from_page`, `valid_until_page` | When it holds. The end is not included |
+| `supersedes` | The record this one replaces |
+| `spans` | Where the prose says it: `doc_id`, and `quote` or `start`/`end`. Also `block_id`, `cursor_start`, `cursor_end`, `sha256`, `uri` |
+| `frame_id` | The story within the story it belongs to |
+| `variance`, `attestation`, `meta` | `canonical` or `perspectival`; `attested`, `disputed`, `archival_silence`, `invented`, `deliberately_bent`; anything else |
+
+## Nodes
+
+All also take `description` and `tags`. **Bold** is required.
+
+| Kind | Fields |
+|---|---|
+| `Char` | **`name`**, `aliases`, `lang`, `lifecycle` (`alive`, `dead`, `incapacitated`, `absent`, `unborn`), `wants`, `motive`, `wound`, `boundaries`, `blind_spots`, `voice_notes`, `skills_and_limits`, `social_role`, `external_id` |
+| `Place` | **`name`**, `aliases`, `lang`, `parent_place_id`, `external_id` |
+| `Object` | **`name`**, `aliases`, `lang`, `unique` (one holder at a time), `concealed`, `condition` (`intact`, `damaged`, `consumed`, `lost`), `quantity`, `external_id` |
+| `Event` | **`summary`**, `t_story`, `t_page`, `location_id`, `actors` (they act), `participants`, `observers`, `kills`, `posthumous_actors`, `mentions` (talked about, not there), `role` (`turning_point`, `texture`), `turn_type` (`conflict`, `juxtaposition`, `revelation`, `decision`), `track`, `staging_mode` (`diegetic`, `flashback`, `dream`, `montage`, `frame`), `staging_pos`, `referenced_event_id`, `temporal_rel`, `duration_mode`, `external_id` |
+| `Fact` | **`text`**, `secret`, `role` (`background`, `clue`, `red_herring`, `secret`, `alibi`, `anomaly`, `claim`, `evidence`, `hot_note` a note to yourself, `tombstone` something that is not so), `truth_mode`, `observable_sign`, `mutability` (`invariant`, `evolving`, `conditional`), `decay_after_story` (how long after `valid_from_story` an `evolving` fact stays good) |
+| `Thread` | **`summary`**, `commitment` (`promised` nags until paid, `ambient`, `dropped`), `status` (`planted`, `open`, `advanced`, `resolved`, `blocked`, `refuted`, `parked`), `setup_event_id`, `payoff_event_id`, `target_payoff_page`, `needs_plant_before_page`, `last_touched_page`, `closed_by`, `closure_note`, `parent_id`, `secret`, `stakes` (`at_risk`, `for_char`, `cost_if_fail`, `gain_if_succeed`), `deadline`, `projected_outcome`, `visible_sign`, `truth_mode`, `track`, `affect_type` (`suspense`, `curiosity`, `surprise`, `promise`, `yearning`, `anticipation`, `comfort`), `mode` (`linear`, `recurring`, `ritual`) |
+| `Group` | **`name`**, `aliases`, `lang`, `group_kind`, `public_face`, `impulse`, `leader_id`, `home_place_id`, `dissolved` |
+| `Constraint` | **`name`**, **`statement`**, `layer` (`diegetic` a law of the world, `norm` a custom, `contract` a promise about the book), `rigor` (`hard`, `soft`, `opaque`), `cost_or_consequence`, `enforced_by`, `forbids_tags`, `observable_sign`, `exception_or_dissent`. Author only: `formal_spec`, `locked_hashes` |
+
+`track`: `external`, `internal`, `relational`, `thematic`, `ritual`. `truth_mode`: `settled`, `open_slot`, `unknowable_by_design`, `superposed`.
+
+## Assertions
+
+| Record | Fields |
+|---|---|
+| Edge | **`src`**, **`rel`**, **`dst`**, `props` |
+| Delivery | **`recipient_id`**, **`channel`** (`visual_action`, `audible_speech`, `private_speech`, `sensory_clue`, `initial_fact` known from the start, `system_notice`), **`summary`**, `speech` (the words; a secret needs them), `fact_id`, `event_id`, `t_story`, `seq`, `addressed_to` |
+| Belief | **`holder`**, **`target`**, **`epistemic_state`** (`knows_true`, `believes_false`, `suspects`, `unaware`, `uncertain`, `misremembers`), **`acquisition`** (`observed`, `told_by`, `inferred`, `assumed`, `lied_to`, `initial`), `delivery_id`, `source_event`, `origin_event_id`, `value`, `modality` (`factual`, `lens` how they see it, not what they know) |
+| Reader | **`target`**, `revealed_at_page`, `exposure` (`withheld`, `buried`, `prominent`, `flagged`), `reliability` (`reliable`, `misreport`, `underreport`, `ambiguous`), `framing`, `omitted_by_narrator`, `narrator_id` |
+| Signal | **`concept`**, **`value`**, `target`, `t_page`, `t_story`, `phase`, `phase_label`, `cycle`, `note`, `secret` |
+
+## Relations
+
+`any` takes every node kind and assertions too. Unlisted props are kept but not checked.
+
+| `rel` | `src` | `dst` | `props` |
+|---|---|---|---|
+| `located_at` | any | Place | |
+| `contains` | any | any | |
+| `connected_to` | Place | Place | `door` (`open`, `closed`, `locked`), `travel_time`, `distance_band` (`adjacent`, `local`, `regional`, `distant`) |
+| `sightline_to` | Place | Place | |
+| `sound_bleeds_to` | Place | Place | |
+| `holds` | Char | Object | |
+| `caused_by` | any | any | the effect is `src` |
+| `enables` | any | any | the cause is `src` |
+| `hinders` | Event, Fact, Constraint, Char, Group, Object | Event, Thread | `severity` (`partial`, `full`) |
+| `foreshadows` | any | any | the setup is `src` |
+| `payoff_for` | any | any | the payoff is `src` |
+| `depends_on` | any | any | what depends is `src` |
+| `simultaneous_with` | any | any | |
+| `relates_to` | Char, Group | Char, Group | `trust`, `power`, `warmth`, `intimacy`, `friction` (each -2 to 2), `public`, `status_label`, `frame` |
+| `about` | Fact | Char, Group, Constraint, Place, Object, Event | |
+| `disposed_by` | Thread | Event, Thread | `decision` (`adopt`, `reject`), `reason` |
+| `implies` | Constraint, Fact | Fact, Constraint, Group, Event, or an `implies` or `refutes` edge | |
+| `refutes` | Fact, Event, Object | Fact | |
+| `bound_by` | Char, Group, Place, Object, Event | Constraint | `exempt` |
+| `violates` | Event, Char, Group | Constraint | `cost_paid`, `cost_note`, `waiver_ref`, `waiver_scope`, `detected`, `public` |
+| `member_of` | Char | Group | `role`, `covert` |
+| `controls` | Char, Group | Place, Object | `exclusive` |
+| `shaped_by` | Char, Group | Event | |
+| `rationalizes` | Event, Fact | Event, Object, Place | |
+
+`anachrony` on any causal or setup edge exempts it from time order. Only the author sets it.

@@ -100,6 +100,17 @@ def _branch_directory(path: Path) -> Path:
     return path.with_name("branches" if path.name == "main.loro" else f"{path.stem}.branches")
 
 
+@contextmanager
+def decoding(source: str | Path) -> Iterator[None]:
+    """Loro reports bytes it cannot decode with a bare `BaseException`, which no caller would catch."""
+    try:
+        yield
+    except BaseException as exc:
+        if type(exc) is not BaseException:
+            raise
+        raise ValueError(f"{source} is not a readable Loro document: {exc}") from exc
+
+
 def _maps(doc: loro.LoroDoc) -> Maps:
     return {name: doc.get_map(name).get_value() for name in MAP_NAMES}
 
@@ -116,6 +127,13 @@ def _upgrade_v05_doc(doc: loro.LoroDoc, default_commitment: LegacyCommitment) ->
     meta.insert("schema_version", STORE_SCHEMA_VERSION)
     meta.insert(V05_COMMITMENT_KEY, default_commitment)
     return after
+
+
+class UnknownBranchError(KeyError):
+    def __init__(self, branch: str, known: list[str]) -> None:
+        super().__init__(f"Unknown branch: {branch}")
+        self.branch = branch
+        self.known = known
 
 
 class CommitResult(_StrictModel):
@@ -737,7 +755,8 @@ class _Store(ABC):
         with self._lock():
             before = self._load(_branch(branch_id))
             project_id = before.get_map("meta").get_value()["project_id"]
-            mode = before.decode_import_blob_meta(data, True).mode
+            with decoding("The import"):
+                mode = before.decode_import_blob_meta(data, True).mode
             if mode == loro.EncodedBlobMode.ShallowSnapshot:
                 raise ValueError("Shallow snapshots are archival only")
             # A concurrent local meta write can win Loro's tie-break. Check
@@ -821,10 +840,11 @@ class LoroKBStore(_Store):
         if branch != "main":
             main = self._load("main")
             if branch not in main.get_map("branches") or not self._exists(branch):
-                raise KeyError(f"Unknown branch: {branch}")
+                raise UnknownBranchError(branch, ["main", *(b for b in sorted(_registry(main)) if self._exists(b))])
             project_id = main.get_map("meta").get_value()["project_id"]
         doc = loro.LoroDoc()
-        doc.import_(self._path(branch).read_bytes())
+        with decoding(self._path(branch)):
+            doc.import_(self._path(branch).read_bytes())
         _check_doc(doc, self.pack, project_id)
         return doc
 
@@ -861,6 +881,8 @@ class MemoryKBStore(_Store):
         return branch in self._docs
 
     def _load(self, branch: str) -> loro.LoroDoc:
+        if branch not in self._docs:
+            raise UnknownBranchError(branch, sorted(self._docs))
         return self._docs[branch]
 
     def _head(self, branch: str, doc: loro.LoroDoc) -> str:

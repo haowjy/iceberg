@@ -639,7 +639,7 @@ async def test_mcp_server_tools_and_restricted_trust(tmp_path: Path, monkeypatch
     # Even if IKB_TRUST_MODE=author is set in env, MCP MUST enforce restricted agent CommitContext!
     monkeypatch.setenv("IKB_TRUST_MODE", "author")
 
-    srv = create_mcp_server(kb)
+    srv = create_mcp_server(kb, profile="full")
     async with Client(srv) as client:
         tools = await client.list_tools()
         tool_names = {t.name for t in tools}

@@ -534,15 +534,20 @@ def build_world_packet(
     ctx: QueryContext | None = None,
     pov_char_id: str | None = None,
     limit: int = DEFAULT_LIMIT,
+    *,
+    known_scene_only: bool = False,
 ) -> WorldViewPacket:
-    """Collect the records nearest to a scene, filtered to what `pov_char_id` may see."""
+    """Collect the records nearest to a scene, filtered to what `pov_char_id` may see.
+
+    The scene itself is shown to them, unless `known_scene_only` refuses one they do not know.
+    """
     _validate_bounds(limit)
     place = normalize_id(place_id)
     chars = tuple(normalize_id(c) for c in char_ids)
     pov = None if pov_char_id is None else normalize_id(pov_char_id)
     full = store.snapshot(ctx)
     scene = {place, *chars} | ({pov} if pov else set())
-    snap = full if pov is None else _project_pov(full, pov, scene)
+    snap = full if pov is None else _project_pov(full, pov, () if known_scene_only else scene)
     if not scene <= snap.nodes.keys():
         raise LookupError(NOT_FOUND_OR_HIDDEN)
 

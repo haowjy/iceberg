@@ -649,7 +649,7 @@ def test_an_authors_session_through_the_cli(ikb, tmp_path) -> None:
     ikb("edge", "e:gun", "foreshadows", "e:tmp", "--id", "^tmp", "--scaffolding")
     assert "# not_ready: 0, scaffolding: 2" in ikb("slice", "readiness", "--page", "3")
     ikb("node", "t:rain", "--set", "setup_event_id=e:tmp")
-    assert json.loads(ikb("dismantle", "e:tmp", code=2))["blocked_by"] == ["t:rain"]
+    assert json.loads(ikb("dismantle", "e:tmp", "--json", code=2))["blocked_by"] == ["t:rain"]
     ikb("node", "t:rain", "--set", "setup_event_id=e:gun")
     assert "Took down 2 record(s): ^tmp, e:tmp" in ikb("dismantle", "e:tmp")
     assert "scaffolding: 0" in ikb("slice", "readiness")

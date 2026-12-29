@@ -42,7 +42,7 @@ def test_migration_preserves_all_branches_maps_and_lineage(tmp_path):
     out = tmp_path / "copy.loro"
     result = _cli("migrate", "--from-v05", source / "main.loro", out)
     assert result.returncode == 0, result.stderr
-    assert "legacy-waiver: error" in result.stdout and "f:missing" in result.stdout
+    assert "legacy-waiver:\nerror: " in result.stdout and "f:missing" in result.stdout
     assert _read_bytes(source) == before
 
     with LoroKBStore(out) as store:

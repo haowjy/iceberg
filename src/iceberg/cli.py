@@ -6,10 +6,30 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn, TextIO, get_args
 
-from . import service
+from . import schema, service
+from .errors import IcebergServiceError, describe, dump_diagnostics
+
+SKILL_PAGES = {"main": "SKILL.md", "errors": "references/errors.md", "schema": "references/schema.md"}
+
+
+class _Parser(argparse.ArgumentParser):
+    """Reports a bad command line like any other usage error, where argparse would exit with 2."""
+
+    def error(self, message: str) -> NoReturn:
+        raise IcebergServiceError(message, advice=f"See '{self.prog} --help'")
+
+    def _check_value(self, action: argparse.Action, value: Any) -> None:
+        if action.choices is not None and value not in action.choices:
+            name = "/".join(action.option_strings) or action.metavar or action.dest
+            raise IcebergServiceError(
+                f"{self.prog}: {value!r} is not a valid {name}",
+                advice=f"Use one of the valid options for {name}",
+                valid_options=action.choices,
+            )
 
 
 def _common_flags() -> argparse.ArgumentParser:
@@ -30,10 +50,10 @@ def _add_read_flags(parser: argparse.ArgumentParser) -> None:
     _add_rating_flag(parser)
 
 
-def _add_rating_flag(parser: argparse.ArgumentParser) -> None:
+def _add_rating_flag(parser: argparse._ActionsContainer) -> None:
     parser.add_argument(
         "--max-content-rating",
-        choices=("general", "teen", "mature", "explicit"),
+        choices=get_args(schema.ContentRating),
         default=None,
         help="Redact the prose of records rated above this",
     )
@@ -101,7 +121,7 @@ def _split_csv(value: str | None) -> list[str] | None:
 
 def build_parser() -> argparse.ArgumentParser:
     common = _common_flags()
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="ikb",
         description="Iceberg v0.6 CLI (story & evidence knowledge base)",
     )
@@ -123,7 +143,7 @@ def build_parser() -> argparse.ArgumentParser:
     # 2. node
     p_node = sub.add_parser("node", parents=[common], help="Patch-style upsert of a node")
     p_node.add_argument("node_id", help="Node ID (e.g. c:alice, e:1, f:clue)")
-    p_node.add_argument("--kind", default=None, help="Node kind (required on create)")
+    p_node.add_argument("--kind", choices=get_args(schema.NodeKind), default=None, help="Node kind (required on create)")
     p_node.add_argument("--set", dest="sets", action="append", default=[], metavar="KEY=VAL")
     p_node.add_argument("--doc", default=None, help="Source document ID (required with --quote)")
     p_node.add_argument("--quote", default=None, help="Source text quote")
@@ -131,23 +151,24 @@ def build_parser() -> argparse.ArgumentParser:
     # 3. edge
     p_edge = sub.add_parser("edge", parents=[common], help="Assert an edge between records")
     p_edge.add_argument("src", help="Source ID")
-    p_edge.add_argument("rel", help="Relation name")
+    rels = get_args(schema.EdgeRel)
+    p_edge.add_argument("rel", choices=rels, metavar="rel", help=f"One of: {', '.join(rels)}")
     p_edge.add_argument("dst", help="Destination ID")
     p_edge.add_argument("--id", dest="edge_id", default=None, help="Explicit assertion ID (^...)")
     p_edge.add_argument("--props", default=None, help="JSON object of edge properties")
     p_edge.add_argument("--doc", default=None)
     p_edge.add_argument("--quote", default=None)
     p_edge.add_argument("--idempotency-key", default=None, help="Deterministic ID key for safe retries")
-    p_edge.add_argument("--canon-status", default="committed")
-    p_edge.add_argument("--provenance", default="model_inferred")
+    p_edge.add_argument("--canon-status", choices=get_args(schema.CanonStatus), default="committed")
+    p_edge.add_argument("--provenance", choices=get_args(schema.Provenance), default="model_inferred")
     p_edge.add_argument("--scaffolding", action="store_true", default=False, help="Temporary; see 'dismantle'")
 
     # 4. belief
     p_belief = sub.add_parser("belief", parents=[common], help="Assert a character belief")
     p_belief.add_argument("holder", help="Holder Char ID")
-    p_belief.add_argument("state", help="Epistemic state (knows_true, believes_false, ...)")
+    p_belief.add_argument("state", choices=get_args(schema.EpistemicState))
     p_belief.add_argument("target", help="Target node or assertion ID")
-    p_belief.add_argument("--via", required=True, help="Acquisition kind (observed, told_by, ...)")
+    p_belief.add_argument("--via", choices=get_args(schema.AcquisitionKind), required=True)
     p_belief.add_argument("--id", dest="belief_id", default=None)
     p_belief.add_argument("--source-event", default=None)
     p_belief.add_argument("--origin-event", default=None)
@@ -156,14 +177,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_belief.add_argument("--value", default=None, help="Optional belief value (JSON or string)")
     p_belief.add_argument("--doc", default=None)
     p_belief.add_argument("--quote", default=None)
-    p_belief.add_argument("--canon-status", default="committed")
-    p_belief.add_argument("--provenance", default="model_inferred")
+    p_belief.add_argument("--canon-status", choices=get_args(schema.CanonStatus), default="committed")
+    p_belief.add_argument("--provenance", choices=get_args(schema.Provenance), default="model_inferred")
     p_belief.add_argument("--scaffolding", action="store_true", default=False, help="Temporary; see 'dismantle'")
 
     # 5. delivery
     p_deliv = sub.add_parser("delivery", parents=[common], help="Record an information delivery")
     p_deliv.add_argument("recipient", help="Recipient Char ID")
-    p_deliv.add_argument("channel", help="Delivery channel")
+    p_deliv.add_argument("channel", choices=get_args(schema.DeliveryChannel))
     p_deliv.add_argument("--summary", required=True)
     p_deliv.add_argument("--id", dest="delivery_id", default=None)
     p_deliv.add_argument("--speech", default=None)
@@ -174,24 +195,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_deliv.add_argument("--addressed-to", default=None, help="Comma-separated Char IDs")
     p_deliv.add_argument("--doc", default=None)
     p_deliv.add_argument("--quote", default=None)
-    p_deliv.add_argument("--canon-status", default="committed")
-    p_deliv.add_argument("--provenance", default="model_inferred")
+    p_deliv.add_argument("--canon-status", choices=get_args(schema.CanonStatus), default="committed")
+    p_deliv.add_argument("--provenance", choices=get_args(schema.Provenance), default="model_inferred")
     p_deliv.add_argument("--scaffolding", action="store_true", default=False, help="Temporary; see 'dismantle'")
 
     # 6. reader
     p_reader = sub.add_parser("reader", parents=[common], help="Assert reader knowledge")
     p_reader.add_argument("target", help="Target node or assertion ID")
     p_reader.add_argument("--id", dest="reader_id", default=None)
-    p_reader.add_argument("--exposure", default="prominent")
+    p_reader.add_argument("--exposure", choices=get_args(schema.ExposureKind), default="prominent")
     p_reader.add_argument("--page", type=int, default=None)
     p_reader.add_argument("--narrator", default=None)
-    p_reader.add_argument("--reliability", default="reliable")
+    p_reader.add_argument("--reliability", choices=get_args(schema.ReliabilityKind), default="reliable")
     p_reader.add_argument("--framing", default="")
     p_reader.add_argument("--omitted", action="store_true", default=False)
     p_reader.add_argument("--doc", default=None)
     p_reader.add_argument("--quote", default=None)
-    p_reader.add_argument("--canon-status", default="committed")
-    p_reader.add_argument("--provenance", default="model_inferred")
+    p_reader.add_argument("--canon-status", choices=get_args(schema.CanonStatus), default="committed")
+    p_reader.add_argument("--provenance", choices=get_args(schema.Provenance), default="model_inferred")
     p_reader.add_argument("--scaffolding", action="store_true", default=False, help="Temporary; see 'dismantle'")
 
     # 7. signal
@@ -209,8 +230,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_sig.add_argument("--secret", action="store_true", default=False)
     p_sig.add_argument("--doc", default=None)
     p_sig.add_argument("--quote", default=None)
-    p_sig.add_argument("--canon-status", default="committed")
-    p_sig.add_argument("--provenance", default="model_inferred")
+    p_sig.add_argument("--canon-status", choices=get_args(schema.CanonStatus), default="committed")
+    p_sig.add_argument("--provenance", choices=get_args(schema.Provenance), default="model_inferred")
     p_sig.add_argument("--scaffolding", action="store_true", default=False, help="Temporary; see 'dismantle'")
 
     # 8. retract
@@ -366,7 +387,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_in.add_argument("--format", dest="fmt", choices=("auto", "loro", "jsonl", "dsl"), default="auto")
 
     # 21. mcp
-    sub.add_parser("mcp", parents=[common], help="Start the thin fastmcp stdio server")
+    p_mcp = sub.add_parser("mcp", parents=[common], help="Start an MCP server on stdio (needs the [mcp] extra)")
+    p_mcp.add_argument("--profile", choices=get_args(service.McpProfile), default="compact")
+    p_mcp.add_argument("--root", default=None, help="Manuscript folder ikb_verify_spans may read")
+    lock = p_mcp.add_argument_group("locks", "What a pov-read server shows. Its callers can neither see nor change these.")
+    lock.add_argument("--lock-mode", choices=("pov", "reader"), default=None)
+    lock.add_argument("--lock-pov", default=None, metavar="CHAR_ID", help="Whose view (--lock-mode pov)")
+    lock.add_argument("--lock-page", type=int, default=None, metavar="N", help="Last page the view may know of")
+    lock.add_argument("--include-quotes", action="store_true", default=False, help="Reader only: quote dated records")
+    _add_rating_flag(lock)
+
+    p_skill = sub.add_parser("skill", parents=[common], help="The bundled guide for agents")
+    skill_sub = p_skill.add_subparsers(dest="skill_cmd", required=True)
+    skill_sub.add_parser("path", parents=[common], help="Print the skill folder, to link into an agent's skills")
+    p_skill_show = skill_sub.add_parser("show", parents=[common], help="Print one page of the skill")
+    p_skill_show.add_argument("page", nargs="?", choices=tuple(SKILL_PAGES), default="main")
 
     _add_prose_commands(sub, common)
     return parser
@@ -374,6 +409,35 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _print_json(data: Any) -> None:
     print(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def _print_diagnostics(diagnostics: Sequence[dict[str, Any]], out: TextIO) -> None:
+    for d in diagnostics:
+        where = " ".join(x for x in (d["subject_id"], d["field"]) if x)
+        print(f"{d['severity']}: {d['advice'] or d['message']}", file=out)
+        print(f"  {d['rule_id']} [{d['code']}] {where}: {d['message']}", file=out)
+
+
+def _print_failure(payload: dict[str, Any]) -> None:
+    """What to do comes first, then why."""
+    out = sys.stderr
+    if "error" in payload:
+        print(f"error: {payload.get('advice') or payload['error']}", file=out)
+        if payload.get("advice"):
+            print(f"  {payload['error']}", file=out)
+        if options := payload.get("valid_options"):
+            print(f"  valid options: {', '.join(options)}", file=out)
+        for e in payload.get("errors", ()):
+            print(f"  edit {e['edit_index']} [{e['reason']}]: {e['message']}", file=out)
+        return
+    if conflicts := payload.get("conflicts"):
+        print(f"error: {payload['advice']}", file=out)
+        for c in conflicts:
+            print(f"  {c['kind']} {c['record_id']}: {c['message']}", file=out)
+    errors = payload.get("new_errors", [d for d in payload["diagnostics"] if d["severity"] == "error"])
+    _print_diagnostics(errors, out)
+    if errors:
+        print("Each rule and how to repair it: iceberg skill show errors", file=out)
 
 
 def _dispatch(args: argparse.Namespace) -> int:
@@ -393,10 +457,9 @@ def _dispatch(args: argparse.Namespace) -> int:
         else:
             print(f"Migrated {len(results)} branch(es) to {destination}")
             for branch, result in results.items():
-                for d in result.diagnostics:
-                    print(f"{branch}: {d.severity} [{d.code}] {d.subject_id}: {d.message}")
-                    if d.advice:
-                        print(f"  {d.advice}")
+                if result.diagnostics:
+                    print(f"{branch}:")
+                _print_diagnostics(dump_diagnostics(result.diagnostics), sys.stdout)
         return 0
 
     if cmd == "init":
@@ -410,8 +473,30 @@ def _dispatch(args: argparse.Namespace) -> int:
     if cmd == "mcp":
         from .mcp_server import create_mcp_server
 
-        server = create_mcp_server(service.resolve_kb_path(args.kb))
-        server.run(transport="stdio")
+        server = create_mcp_server(
+            service.resolve_kb_path(args.kb),
+            profile=args.profile,
+            branch=args.branch,
+            lock_mode=args.lock_mode,
+            lock_pov=args.lock_pov,
+            lock_page=args.lock_page,
+            include_quotes=args.include_quotes,
+            max_content_rating=args.max_content_rating,
+            root_dir=args.root,
+        )
+        server.run(transport="stdio", show_banner=False)
+        return 0
+
+    if cmd == "skill":
+        folder = files("iceberg") / "skills"
+        if args.skill_cmd == "path":
+            key, text = "path", str(folder)
+        else:
+            key, text = "content", (folder / SKILL_PAGES[args.page]).read_text(encoding="utf-8")
+        if as_json:
+            _print_json({"ok": True, key: text})
+        else:
+            print(text.rstrip("\n"))
         return 0
 
     if cmd in PROSE_COMMANDS:
@@ -444,9 +529,9 @@ def _dispatch(args: argparse.Namespace) -> int:
             try:
                 props = json.loads(args.props)
             except json.JSONDecodeError as exc:
-                raise service.IcebergServiceError(f"Invalid --props JSON: {exc}") from exc
+                raise IcebergServiceError(f"Invalid --props JSON: {exc}") from exc
             if not isinstance(props, dict):
-                raise service.IcebergServiceError("--props must be a JSON object")
+                raise IcebergServiceError("--props must be a JSON object")
         result = service.assert_edge(
             store,
             args.src,
@@ -581,6 +666,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         else:
             verb = "Retracted" if cmd == "retract" else "Shelved"
             print(f"{verb} {result['id']} ({len(result['affected_dependents'])} dependent warning(s))")
+            _print_diagnostics(result["affected_dependents"], sys.stdout)
         return 0
 
     if cmd == "workshop":
@@ -665,7 +751,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         if args.file_path is not None:
             p = Path(args.file_path)
             if not p.exists():
-                raise service.IcebergServiceError(f"Batch file not found: {p}")
+                raise IcebergServiceError(f"Batch file not found: {p}")
             text = p.read_text(encoding="utf-8")
         else:
             text = sys.stdin.read()
@@ -686,6 +772,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                 f"OK ({result['pack']}, branch={result['branch_id']}, "
                 f"warnings={result['warning_count']}, frontier={result['frontier']})"
             )
+            _print_diagnostics(result["diagnostics"], sys.stdout)
         return 0
 
     if cmd == "pov":
@@ -786,7 +873,7 @@ def _dispatch(args: argparse.Namespace) -> int:
     if cmd == "ach":
         hyps = _split_csv(args.hypotheses)
         if not hyps:
-            raise service.IcebergServiceError("--hypotheses must list at least one Fact ID")
+            raise IcebergServiceError("--hypotheses must list at least one Fact ID")
         dto = service.get_ach(
             store,
             hyps,
@@ -902,7 +989,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             print(f"Imported {result['format']} into {result['branch_id']} [frontier={result['frontier']}]")
         return 0
 
-    raise service.IcebergServiceError(f"Unhandled command: {cmd!r}")
+    raise IcebergServiceError(f"Unhandled command: {cmd!r}")
 
 
 # ---------------------------------------------------------------------------
@@ -924,7 +1011,7 @@ def _prose_source(args: argparse.Namespace) -> dict[str, Any]:
         return {"root": args.root}
     texts = _load_json(args.texts_json)
     if not isinstance(texts, dict):
-        raise service.IcebergServiceError("--texts-json must hold a JSON object")
+        raise IcebergServiceError("--texts-json must hold a JSON object")
     return {"texts": texts}
 
 
@@ -967,7 +1054,7 @@ def _load_json(path: str) -> Any:
     try:
         return json.loads(sys.stdin.read() if path == "-" else Path(path).read_bytes())
     except (OSError, ValueError) as exc:
-        raise service.IcebergServiceError(f"Cannot read JSON from {path}: {exc}") from exc
+        raise IcebergServiceError(f"Cannot read JSON from {path}: {exc}") from exc
 
 
 def _dispatch_prose(args: argparse.Namespace) -> int:
@@ -981,7 +1068,7 @@ def _dispatch_prose(args: argparse.Namespace) -> int:
         if isinstance(edits, dict):
             edits = edits.get("edits")
         if not isinstance(edits, list):
-            raise service.IcebergServiceError("--edits must hold a JSON list of edits")
+            raise IcebergServiceError("--edits must hold a JSON list of edits")
         result = service.splice_prose(edits, dry_run=args.dry_run, **where)
         if args.json or "texts" in result:
             _print_json(result)
@@ -1047,25 +1134,17 @@ def _dispatch_prose(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
     try:
-        code = _dispatch(args)
-    except service.IcebergValidationError as exc:
-        _print_json(exc.payload)
-        raise SystemExit(2) from None
-    except service.IcebergServiceError as exc:
-        if args.json:
-            _print_json({"ok": False, "error": str(exc)})
-        else:
-            print(f"error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from None
+        code = _dispatch(build_parser().parse_args(argv))
     except Exception as exc:
-        if args.json:
-            _print_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+        code, payload = describe(exc)
+        # A command line that does not parse still says how it wants its errors.
+        if "--json" in argv:
+            _print_json(payload)
         else:
-            print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
-        raise SystemExit(1) from None
+            _print_failure(payload)
+        raise SystemExit(code) from None
     raise SystemExit(code)
 
 

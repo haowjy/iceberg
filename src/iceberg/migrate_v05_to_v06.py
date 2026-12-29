@@ -11,13 +11,15 @@ import loro
 
 from ._store_format import V05_SCHEMA_VERSION, LegacyCommitment
 from .schema import ValidationResult
-from .store import _branch_directory, _registry, _upgrade_v05_doc
+from .store import _branch_directory, _registry, _upgrade_v05_doc, decoding
 from .validator import validate_raw_maps
 
 
 def _load(path: Path) -> loro.LoroDoc:
     doc = loro.LoroDoc()
-    if doc.import_(path.read_bytes()).pending or doc.is_shallow():
+    with decoding(path):
+        pending = doc.import_(path.read_bytes()).pending
+    if pending or doc.is_shallow():
         raise ValueError(f"Expected a full Loro document: {path}")
     if doc.get_map("meta").get_value().get("schema_version") != V05_SCHEMA_VERSION:
         raise ValueError(f"Expected a v0.5.0 Iceberg project: {path}")

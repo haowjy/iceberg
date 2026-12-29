@@ -464,7 +464,7 @@ def test_cli_round_trip(book, kb, capsys, monkeypatch):
     (book.parent / "edits.json").write_text(out)
     assert code == 0 and run("splice", "--edits", str(book.parent / "edits.json"))[0] == 0
     assert (book / "ch2.md").read_text() == "Eve waited.\n"
-    code, out = run("splice", "--edits", str(book.parent / "edits.json"))
+    code, out = run("splice", "--edits", str(book.parent / "edits.json"), "--json")
     assert code == 2 and json.loads(out)["errors"][0]["reason"] == "stale"
     (book / "ch1.md").write_text(CH1.replace("bell rang", "gong rang"))
     code, out = run("verify-spans", "--check-coverage")

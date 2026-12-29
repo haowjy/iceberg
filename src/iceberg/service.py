@@ -9,7 +9,7 @@ import os
 import shutil
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal, TypedDict, Unpack
+from typing import Any, Literal, TypedDict, Unpack, get_args
 from uuid import uuid4
 
 import loro
@@ -24,6 +24,7 @@ from .clusters.tools import (
     list_clusters,
 )
 from .dsl import Detail, DSLParseError, dsl_to_op_batch, node_label, render_brief, render_dsl, render_record
+from .errors import IcebergServiceError, IcebergValidationError, dump_diagnostics, invalid
 from .ids import validate_any_id, validate_assertion_id, validate_node_id
 from .ops import (
     AssertBeliefOp,
@@ -73,6 +74,7 @@ from .store import (
     KBStore,
     LoroKBStore,
     Maps,
+    decoding,
 )
 from .validator import Pack
 from .viz_api import (
@@ -83,6 +85,7 @@ from .viz_api import (
     to_mermaid,
 )
 
+McpProfile = Literal["compact", "pov-read", "author", "full"]
 DEFAULT_KB_REL_PATH = Path(".iceberg/main.loro")
 _NODE_ADAPTER: TypeAdapter[Node] = TypeAdapter(Node)
 _RECORD_ADAPTERS: dict[str, TypeAdapter[Any]] = {
@@ -93,18 +96,6 @@ _RECORD_ADAPTERS: dict[str, TypeAdapter[Any]] = {
     "reader": TypeAdapter(ReaderAssertion),
     "signals": TypeAdapter(SignalAssertion),
 }
-
-
-class IcebergServiceError(Exception):
-    """Usage, IO, or lookup error (CLI exit code 1)."""
-
-
-class IcebergValidationError(Exception):
-    """Validation or merge-conflict failure carrying structured repair JSON (CLI exit code 2)."""
-
-    def __init__(self, payload: dict[str, Any], message: str = "Validation failed") -> None:
-        super().__init__(message)
-        self.payload = payload
 
 
 def resolve_kb_path(kb_path: str | Path | None = None) -> Path:
@@ -119,7 +110,8 @@ def resolve_kb_path(kb_path: str | Path | None = None) -> Path:
 
 def _detect_pack(path: Path) -> Pack:
     doc = loro.LoroDoc()
-    doc.import_(path.read_bytes())
+    with decoding(path):
+        doc.import_(path.read_bytes())
     meta = doc.get_map("meta").get_value()
     pack = meta.get("pack", "fiction")
     if pack not in ("core", "fiction"):
@@ -131,7 +123,10 @@ def open_store(kb_path: str | Path | None = None, *, pack: Pack | None = None) -
     """Open an existing `LoroKBStore`; refuses to silently create a missing file."""
     path = resolve_kb_path(kb_path)
     if not path.exists():
-        raise IcebergServiceError(f"KB not found at {path}. Run 'ikb init --kb {path}' first.")
+        raise IcebergServiceError(
+            f"KB not found at {path}. Run 'ikb init --kb {path}' first.",
+            advice=f"Run 'ikb init --kb {path}', or pass --kb (or set IKB_PATH) to an existing KB",
+        )
     detected = pack or _detect_pack(path)
     return LoroKBStore(path, pack=detected)
 
@@ -188,10 +183,6 @@ def parse_set_pairs(pairs: Sequence[str]) -> dict[str, Any]:
     return out
 
 
-def _dump_diags(diags: Sequence[Diagnostic]) -> list[dict[str, Any]]:
-    return [d.model_dump(mode="json") for d in diags]
-
-
 def _validation_error_payload(
     validation: TransactionValidationResult,
     *,
@@ -202,13 +193,14 @@ def _validation_error_payload(
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "ok": False,
+        "advice": validation.new_errors[0].advice if validation.new_errors else None,
         "branch_id": branch_id,
         "frontier": frontier,
         "conflict": conflict,
-        "new_errors": _dump_diags(validation.new_errors),
-        "pre_existing_errors": _dump_diags(validation.pre_existing_errors),
-        "warnings": _dump_diags(validation.warnings),
-        "diagnostics": _dump_diags(validation.all_diagnostics),
+        "new_errors": dump_diagnostics(validation.new_errors),
+        "pre_existing_errors": dump_diagnostics(validation.pre_existing_errors),
+        "warnings": dump_diagnostics(validation.warnings),
+        "diagnostics": dump_diagnostics(validation.all_diagnostics),
     }
     if extra:
         payload.update(extra)
@@ -218,7 +210,10 @@ def _validation_error_payload(
 def _build_span(doc: str | None, quote: str | None) -> SourceSpan | None:
     if quote is not None:
         if not doc or not doc.strip():
-            raise IcebergServiceError("--doc is required whenever --quote is provided")
+            raise IcebergServiceError(
+                "--doc is required whenever --quote is provided",
+                advice="Add --doc with the file the quote is from, relative to the manuscript folder",
+            )
         return SourceSpan(doc_id=doc.strip(), quote=quote)
     return None
 
@@ -257,7 +252,7 @@ def _projection(store: KBStore, **scope: Unpack[ScopeArgs]) -> ProjectionKey:
 
 
 # These grow with the whole branch, so their size would say something about hidden records.
-_NOT_MEASURED = {"frontier", "pinned_frontier", "next_cursor"}
+BRANCH_POSITION = {"frontier", "pinned_frontier", "next_cursor"}
 
 
 def _with_budget(payload: dict[str, Any], *, returned: int, truncated: bool) -> dict[str, Any]:
@@ -265,7 +260,7 @@ def _with_budget(payload: dict[str, Any], *, returned: int, truncated: bool) -> 
 
     def content(value: Any) -> Any:
         if isinstance(value, dict):
-            return {k: content(v) for k, v in value.items() if k not in _NOT_MEASURED}
+            return {k: content(v) for k, v in value.items() if k not in BRANCH_POSITION}
         return value
 
     text = json.dumps(content(payload), ensure_ascii=False)
@@ -278,6 +273,13 @@ def _with_budget(payload: dict[str, Any], *, returned: int, truncated: bool) -> 
         "truncated": truncated,
     }
     return {**payload, "budget": budget}
+
+
+def _no_record(record_id: str, branch: str) -> IcebergServiceError:
+    return IcebergServiceError(
+        f"Record {record_id!r} not found on branch {branch!r}",
+        advice=f"Correct the ID (search with 'ikb find'), or name the branch that has {record_id}",
+    )
 
 
 def _find_in_maps(maps: Maps, record_id: str) -> tuple[str, str] | None:
@@ -319,8 +321,8 @@ def _commit_or_raise(
         "ok": True,
         "branch_id": res.branch_id,
         "frontier": res.frontier,
-        "warnings": _dump_diags(res.validation.warnings),
-        "pre_existing_errors": _dump_diags(res.validation.pre_existing_errors),
+        "warnings": dump_diagnostics(res.validation.warnings),
+        "pre_existing_errors": dump_diagnostics(res.validation.pre_existing_errors),
     }
     if extra:
         out.update(extra)
@@ -384,7 +386,11 @@ def upsert_node(
             data.update(updates)
     else:
         if kind is None:
-            raise IcebergServiceError(f"--kind is required when creating new node {nid!r}")
+            raise IcebergServiceError(
+                f"--kind is required when creating new node {nid!r}",
+                advice=f"Add --kind to create {nid}, or correct the ID if it should exist already",
+                valid_options=get_args(NodeKind),
+            )
         data = {"id": nid, "kind": kind}
         if updates:
             data.update(updates)
@@ -397,7 +403,7 @@ def upsert_node(
     try:
         node = _NODE_ADAPTER.validate_json(json.dumps(data, allow_nan=False))
     except ValidationError as exc:
-        raise IcebergServiceError(f"Invalid node payload for {nid!r}: {exc}") from exc
+        raise invalid(f"node {nid}", exc) from exc
 
     return _commit_or_raise(
         store,
@@ -447,7 +453,7 @@ def assert_edge(
     try:
         edge = EdgeAssertion.model_validate_json(json.dumps(payload, allow_nan=False))
     except ValidationError as exc:
-        raise IcebergServiceError(f"Invalid edge payload: {exc}") from exc
+        raise invalid("edge", exc) from exc
 
     ctx = commit_ctx or build_commit_context(branch)
     return _commit_or_raise(
@@ -500,7 +506,7 @@ def assert_belief(
     try:
         belief = BeliefAssertion.model_validate_json(json.dumps(payload, allow_nan=False))
     except ValidationError as exc:
-        raise IcebergServiceError(f"Invalid belief payload: {exc}") from exc
+        raise invalid("belief", exc) from exc
 
     ctx = commit_ctx or build_commit_context(branch)
     return _commit_or_raise(
@@ -553,7 +559,7 @@ def record_delivery(
     try:
         delivery = DeliveryRecord.model_validate_json(json.dumps(payload, allow_nan=False))
     except ValidationError as exc:
-        raise IcebergServiceError(f"Invalid delivery payload: {exc}") from exc
+        raise invalid("delivery", exc) from exc
 
     ctx = commit_ctx or build_commit_context(branch)
     return _commit_or_raise(
@@ -602,7 +608,7 @@ def assert_reader(
     try:
         assertion = ReaderAssertion.model_validate_json(json.dumps(payload, allow_nan=False))
     except ValidationError as exc:
-        raise IcebergServiceError(f"Invalid reader assertion payload: {exc}") from exc
+        raise invalid("reader assertion", exc) from exc
 
     ctx = commit_ctx or build_commit_context(branch)
     return _commit_or_raise(
@@ -657,7 +663,7 @@ def assert_signal(
     try:
         signal = SignalAssertion.model_validate_json(json.dumps(payload, allow_nan=False))
     except ValidationError as exc:
-        raise IcebergServiceError(f"Invalid signal payload: {exc}") from exc
+        raise invalid("signal", exc) from exc
 
     ctx = commit_ctx or build_commit_context(branch)
     return _commit_or_raise(
@@ -778,7 +784,7 @@ def revive_record(
     snap = store.snapshot(QueryContext(branch_id=ctx.branch_id, as_of_frontier=head, **_EVERY_STATUS))
     rec = snap.records.get(rid)
     if rec is None:
-        raise IcebergServiceError(f"Record {rid!r} not found on branch {ctx.branch_id!r}")
+        raise _no_record(rid, ctx.branch_id)
     if rec.canon_status not in _SET_ASIDE:
         raise IcebergServiceError(f"{rid} is {rec.canon_status}, not shelved or rejected")
     op = SetCanonStatusOp(target_id=rid, canon_status=status, provenance=ctx.max_provenance, reason=reason)
@@ -807,7 +813,7 @@ def dismantle_scaffolding(
     ).records
     root = records.get(rid)
     if root is None:
-        raise IcebergServiceError(f"Record {rid!r} not found on branch {ctx.branch_id!r}")
+        raise _no_record(rid, ctx.branch_id)
     if root.canon_status in _SET_ASIDE:
         raise IcebergServiceError(f"{rid} is already {root.canon_status}")
     if not root.scaffolding:
@@ -896,7 +902,7 @@ def supersede_record(
     maps = store.raw_maps(ctx.branch_id, as_of_frontier=head)
     found = _find_in_maps(maps, oid)
     if found is None:
-        raise IcebergServiceError(f"Record {oid!r} not found on branch {ctx.branch_id!r}")
+        raise _no_record(oid, ctx.branch_id)
     map_name, existing_raw = found
 
     if replacement_json is not None:
@@ -932,7 +938,7 @@ def supersede_record(
         replacement: Record = _RECORD_ADAPTERS[map_name].validate_json(json.dumps(data, allow_nan=False))
         op = SupersedeOp(target_id=oid, replacement=replacement)
     except ValidationError as exc:
-        raise IcebergServiceError(f"Invalid replacement record: {exc}") from exc
+        raise invalid(f"replacement for {oid}", exc) from exc
 
     return _commit_or_raise(
         store,
@@ -945,6 +951,15 @@ def supersede_record(
 # ---------------------------------------------------------------------------
 # Batch Apply & Check
 # ---------------------------------------------------------------------------
+def _bad_dsl(exc: DSLParseError) -> IcebergServiceError:
+    line = str(exc).partition(":")[0]
+    if isinstance(exc.__cause__, ValidationError):
+        return invalid(f"record on {line.lower()}", exc.__cause__)
+    return IcebergServiceError(
+        str(exc), advice=f"Correct {line.lower()}; 'iceberg skill show schema' has the form of every DSL line"
+    )
+
+
 def apply_batch(
     store: KBStore,
     text: str,
@@ -964,8 +979,10 @@ def apply_batch(
             if resolved_fmt == "json"
             else dsl_to_op_batch(text)
         )
-    except (ValidationError, DSLParseError, ValueError) as exc:
-        raise IcebergServiceError(f"Failed to parse {resolved_fmt} batch: {exc}") from exc
+    except ValidationError as exc:
+        raise invalid("batch", exc) from exc
+    except DSLParseError as exc:
+        raise _bad_dsl(exc) from exc
 
     ctx = commit_ctx or build_commit_context(branch)
     return _commit_or_raise(
@@ -994,9 +1011,10 @@ def check_kb(
         "frontier": frontier,
         "error_count": len(res.errors),
         "warning_count": len(res.warnings),
-        "diagnostics": _dump_diags(res.diagnostics),
+        "diagnostics": dump_diagnostics(res.diagnostics),
     }
     if not res.ok:
+        payload = {"ok": False, "advice": res.errors[0].advice, **payload}
         raise IcebergValidationError(payload, f"Validation failed with {len(res.errors)} error(s)")
     return payload
 
@@ -1018,8 +1036,13 @@ def get_pov(
     max_content_rating: ContentRating | None = None,
     detail: Detail = "full",
     limit: int = slices.DEFAULT_LIMIT,
+    known_scene_only: bool = False,
 ) -> dict[str, Any]:
-    """What one character may see. Below `full` detail only the rendered text comes back."""
+    """What one character may see. Below `full` detail only the rendered text comes back.
+
+    `place_id` and `char_ids` put the character in front of things they may never have met. Pass
+    `known_scene_only` when the caller is not trusted to choose those.
+    """
     cid = validate_node_id(char_id)
     if place_id is not None or char_ids:
         qctx = QueryContext(
@@ -1049,6 +1072,7 @@ def get_pov(
                 ctx=qctx,
                 pov_char_id=cid,
                 limit=limit,
+                known_scene_only=known_scene_only,
             )
         except (LookupError, ValueError) as exc:
             raise IcebergServiceError(str(exc)) from exc
@@ -1082,6 +1106,14 @@ def get_pov(
     return _with_budget(payload, returned=len(snap.records), truncated=False)
 
 
+def _check_kinds(kinds: Sequence[str] | None) -> None:
+    valid = get_args(NodeKind)
+    if unknown := [k for k in kinds or () if k not in valid]:
+        raise IcebergServiceError(
+            f"Unknown node kind: {', '.join(unknown)}", advice="Use the valid kinds only", valid_options=valid
+        )
+
+
 def find_in_kb(
     store: KBStore,
     query_text: str,
@@ -1091,6 +1123,7 @@ def find_in_kb(
     **scope: Unpack[ScopeArgs],
 ) -> dict[str, Any]:
     key = _projection(store, **scope)
+    _check_kinds(kinds)
     try:
         res = find_nodes(store, ViewQuery(projection=key), query_text, kinds=kinds, limit=limit)
     except (ClusterError, ValueError) as exc:
@@ -1123,6 +1156,7 @@ def expand_kb_cluster(
     **scope: Unpack[ScopeArgs],
 ) -> dict[str, Any]:
     key = _projection(store, **scope)
+    _check_kinds(kinds)
     try:
         res = expand_cluster(store, ViewQuery(projection=key), cluster_id, kinds=kinds, limit=limit)
     except (ClusterError, ValueError) as exc:
@@ -1173,10 +1207,15 @@ def run_slice(
 ) -> dict[str, Any]:
     """Run one author-side slice. For `readiness`, `as_of_page` is where the draft stands."""
     if slice_name not in _SLICES:
-        raise IcebergServiceError(f"Unknown slice: {slice_name!r}")
+        raise IcebergServiceError(
+            f"Unknown slice: {slice_name!r}", advice="Name one of the valid slices", valid_options=SLICE_NAMES
+        )
     run, target, takes = _SLICES[slice_name]
     if target is not None and not target_id:
-        raise IcebergServiceError(f"slice {slice_name!r} requires a {target} argument")
+        raise IcebergServiceError(
+            f"slice {slice_name!r} requires a {target} argument",
+            advice=f"Name the record to start from, as in 'ikb slice {slice_name} ID'",
+        )
     tiers = None
     if commitment is not None:
         tiers = ("promised", "ambient", "dropped") if commitment == "all" else (commitment,)
@@ -1313,7 +1352,10 @@ def recall_record(
         raise IcebergServiceError(str(exc)) from exc
     rec = snap.records.get(rid)
     if rec is None:
-        raise IcebergServiceError(f"{NOT_FOUND_OR_HIDDEN}: {rid}")
+        raise IcebergServiceError(
+            f"{NOT_FOUND_OR_HIDDEN}: {rid}",
+            advice=f"Correct the ID (search with 'ikb find'), or ask for a view that may show {rid}",
+        )
 
     def shown(span: SourceSpan) -> dict[str, Any]:
         out = span.model_dump(mode="json", exclude_none=True)
@@ -1377,7 +1419,7 @@ def list_kb_branches(store: KBStore) -> dict[str, Any]:
 def create_kb_branch(store: KBStore, name: str, *, from_branch: str = "main") -> dict[str, Any]:
     try:
         frontier = store.create_branch(name, from_branch=from_branch)
-    except (ValueError, KeyError) as exc:
+    except ValueError as exc:
         raise IcebergServiceError(str(exc)) from exc
     return {"ok": True, "branch_id": name, "from_branch": from_branch, "fork_frontier": frontier}
 
@@ -1397,7 +1439,7 @@ def diff_branches(
             for b in (branch_a, branch_b)
         )
         diff_dto = diff_projections(store, key_a, key_b)
-    except (ValueError, KeyError, ClusterError) as exc:
+    except (ValueError, ClusterError) as exc:
         raise IcebergServiceError(str(exc)) from exc
 
     out: dict[str, Any] = {
@@ -1481,7 +1523,7 @@ def merge_kb_branch(
     ctx = commit_ctx or build_commit_context(into_branch)
     try:
         res = store.merge_branch(source_branch, into_branch=into_branch, commit_ctx=ctx, dry_run=dry_run)
-    except (ValueError, KeyError) as exc:
+    except ValueError as exc:
         raise IcebergServiceError(str(exc)) from exc
 
     payload: dict[str, Any] = {
@@ -1493,12 +1535,22 @@ def merge_kb_branch(
         "source_frontier": res.source_frontier,
         "target_frontier": res.target_frontier,
         "conflicts": [c.model_dump(mode="json") for c in res.conflicts],
-        "new_errors": _dump_diags(res.validation.new_errors) if res.validation else [],
-        "pre_existing_errors": _dump_diags(res.validation.pre_existing_errors) if res.validation else [],
-        "warnings": _dump_diags(res.validation.warnings) if res.validation else [],
-        "diagnostics": _dump_diags(res.validation.all_diagnostics) if res.validation else [],
+        "new_errors": dump_diagnostics(res.validation.new_errors) if res.validation else [],
+        "pre_existing_errors": dump_diagnostics(res.validation.pre_existing_errors) if res.validation else [],
+        "warnings": dump_diagnostics(res.validation.warnings) if res.validation else [],
+        "diagnostics": dump_diagnostics(res.validation.all_diagnostics) if res.validation else [],
     }
     if not res.ok:
+        if res.conflicts:
+            first = res.conflicts[0]
+            fix = (
+                f"Edit {first.record_id} so it reads the same on {source_branch} and {into_branch}"
+                if first.kind == "key_conflict"
+                else f"Reject or shelve all but one of the records that supersede {first.record_id}"
+            )
+            payload = {"ok": False, "advice": f"{fix}, then merge again", **payload}
+        elif payload["new_errors"]:
+            payload = {"ok": False, "advice": payload["new_errors"][0]["advice"], **payload}
         raise IcebergValidationError(payload, f"Merge of {source_branch!r} into {into_branch!r} failed")
     return payload
 
@@ -1580,7 +1632,7 @@ def _jsonl_to_op_batch(text: str) -> WriteOpBatch:
             else:
                 raise IcebergServiceError(f"Line {line_no}: cannot infer record type from keys {sorted(obj)}")
         except ValidationError as exc:
-            raise IcebergServiceError(f"Line {line_no}: record validation failed: {exc}") from exc
+            raise invalid(f"record on line {line_no}", exc) from exc
     return WriteOpBatch(ops=tuple(ops))
 
 
@@ -1644,7 +1696,7 @@ def import_kb(
         try:
             batch = dsl_to_op_batch(text)
         except DSLParseError as exc:
-            raise IcebergServiceError(f"DSL import failed: {exc}") from exc
+            raise _bad_dsl(exc) from exc
     else:
         raise IcebergServiceError(f"Unsupported import format: {resolved_fmt!r}")
 
@@ -1683,7 +1735,7 @@ def verify_spans(
             check_coverage=check_coverage,
             stamps_path=stamps_path,
         )
-    except (spans.SpanError, KeyError) as exc:
+    except spans.SpanError as exc:
         raise IcebergServiceError(str(exc)) from exc
 
 
@@ -1697,7 +1749,7 @@ def verify_agency(
     """Check author confirmations of locked speech. A failed gate comes back as `ok: False`."""
     try:
         return spans.verify_agency(store, spans.ProseSource(root=root, texts=texts), branch=branch)
-    except (spans.SpanError, KeyError) as exc:
+    except spans.SpanError as exc:
         raise IcebergServiceError(str(exc)) from exc
 
 
@@ -1712,7 +1764,15 @@ def splice_prose(
     try:
         return spans.apply_splices(spans.ProseSource(root=root, texts=texts), edits, dry_run=dry_run)
     except spans.SpliceError as exc:
-        raise IcebergValidationError({"ok": False, "error": str(exc), "errors": exc.errors}, str(exc)) from exc
+        raise IcebergValidationError(
+            {
+                "ok": False,
+                "advice": "Read the prose again and rebuild the refused edits from its current text",
+                "error": str(exc),
+                "errors": exc.errors,
+            },
+            str(exc),
+        ) from exc
     except spans.SpanError as exc:
         raise IcebergServiceError(str(exc)) from exc
 
