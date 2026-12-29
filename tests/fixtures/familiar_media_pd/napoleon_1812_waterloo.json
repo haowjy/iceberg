@@ -1,0 +1,211 @@
+{
+  "ops": [
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:napoleon",
+        "kind": "Char",
+        "name": "Napoleon Bonaparte",
+        "description": "Emperor of the French leading the 1812 Russian campaign and Waterloo.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "napoleon_1812", "quote": "The Grande Armée crossed the Niemen in June 1812."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:wellington",
+        "kind": "Char",
+        "name": "Duke of Wellington",
+        "description": "Allied commander at Waterloo.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "napoleon_1812", "quote": "Hard pounding this, gentlemen."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "p:moscow",
+        "kind": "Place",
+        "name": "Moscow",
+        "description": "Abandoned Russian capital occupied and burned in September 1812.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "napoleon_1812", "quote": "Moscow stood empty and ablaze."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "p:berezina",
+        "kind": "Place",
+        "name": "Berezina River",
+        "description": "Icy river crossing during the catastrophic winter retreat from Russia.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "napoleon_1812", "quote": "The bridges over the Berezina broke beneath the crowd."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "p:waterloo",
+        "kind": "Place",
+        "name": "Waterloo",
+        "description": "Belgian battlefield where Napoleon's final campaign ended in June 1815.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "napoleon_1812", "quote": "The Old Guard recoiled down the ridge."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "e:enter_moscow",
+        "kind": "Event",
+        "summary": "Napoleon enters a burning, deserted Moscow with no Russian surrender.",
+        "t_story": 1,
+        "t_page": 10,
+        "location_id": "p:moscow",
+        "actors": ["c:napoleon"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "napoleon_1812", "quote": "He waited five weeks for an envoy from the Tsar."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "e:berezina_crossing",
+        "kind": "Event",
+        "summary": "Remnants of the Grande Armée fight across the freezing Berezina.",
+        "t_story": 2,
+        "t_page": 40,
+        "location_id": "p:berezina",
+        "actors": ["c:napoleon"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "napoleon_1812", "quote": "Sappers stood chest-deep in ice water to hold the trestles."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "e:waterloo_defeat",
+        "kind": "Event",
+        "summary": "Prussian arrival breaks Napoleon's flank against Wellington's line at Waterloo.",
+        "t_story": 10,
+        "t_page": 95,
+        "location_id": "p:waterloo",
+        "actors": ["c:napoleon", "c:wellington"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "napoleon_1812", "quote": "Blücher's guns opened on the right flank."}]
+      }
+    },
+    {
+      "op": "assert_edge",
+      "edge": {
+        "id": "^e_moscow_to_berezina",
+        "src": "p:moscow",
+        "rel": "connected_to",
+        "dst": "p:berezina",
+        "props": {"travel_time": 42, "distance_band": "distant"},
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "napoleon_1812", "quote": "Six weeks of retreat stretched westward toward the Berezina."}]
+      }
+    },
+    {
+      "op": "assert_edge",
+      "edge": {
+        "id": "^e_berezina_to_waterloo",
+        "src": "p:berezina",
+        "rel": "connected_to",
+        "dst": "p:waterloo",
+        "props": {"travel_time": 90, "distance_band": "distant"},
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "napoleon_1812", "quote": "From the eastern frontier back to Belgium lay another continent."}]
+      }
+    },
+    {
+      "op": "assert_edge",
+      "edge": {
+        "id": "^e_berezina_causes_waterloo",
+        "src": "e:waterloo_defeat",
+        "rel": "caused_by",
+        "dst": "e:berezina_crossing",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "napoleon_1812", "quote": "The lost veterans of 1812 never marched again."}]
+      }
+    },
+    {
+      "op": "assert_signal",
+      "signal": {
+        "id": "^s_fortune_moscow",
+        "concept": "fortune",
+        "target": "c:napoleon",
+        "t_page": 10,
+        "t_story": 1,
+        "value": 0.4,
+        "note": "Hollow triumph entering burning Moscow",
+        "provenance": "text_explicit"
+      }
+    },
+    {
+      "op": "assert_signal",
+      "signal": {
+        "id": "^s_fortune_berezina",
+        "concept": "fortune",
+        "target": "c:napoleon",
+        "t_page": 40,
+        "t_story": 2,
+        "value": -0.85,
+        "note": "Collapse at the Berezina crossing",
+        "provenance": "text_explicit"
+      }
+    },
+    {
+      "op": "assert_signal",
+      "signal": {
+        "id": "^s_fortune_waterloo",
+        "concept": "fortune",
+        "target": "c:napoleon",
+        "t_page": 95,
+        "t_story": 10,
+        "value": -1.0,
+        "note": "Final defeat at Waterloo",
+        "provenance": "text_explicit"
+      }
+    },
+    {
+      "op": "assert_signal",
+      "signal": {
+        "id": "^s_tension_moscow",
+        "concept": "tension",
+        "target": "c:napoleon",
+        "t_page": 10,
+        "t_story": 1,
+        "value": 0.6,
+        "provenance": "text_explicit"
+      }
+    },
+    {
+      "op": "assert_signal",
+      "signal": {
+        "id": "^s_tension_berezina",
+        "concept": "tension",
+        "target": "c:napoleon",
+        "t_page": 40,
+        "t_story": 2,
+        "value": 0.95,
+        "provenance": "text_explicit"
+      }
+    },
+    {
+      "op": "assert_signal",
+      "signal": {
+        "id": "^s_tension_waterloo",
+        "concept": "tension",
+        "target": "c:napoleon",
+        "t_page": 95,
+        "t_story": 10,
+        "value": 1.0,
+        "provenance": "text_explicit"
+      }
+    }
+  ]
+}

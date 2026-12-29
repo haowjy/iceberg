@@ -1,0 +1,49 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "iceberg"
+version = "0.5.0"
+description = "4-layer multilingual story-graph IR, Loro CRDT store, Rust/WASM validator, and CLI/MCP server"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "loro==1.21.3",
+    "pydantic>=2.12",
+    "regex>=2024.11",
+]
+
+[project.optional-dependencies]
+# Bounded formal checks (iceberg/formal/): only asp_compiler, z3_sidecar, and runner need the
+# solvers; schema and executor never import them.
+formal = [
+    "clingo>=5.7",
+    "z3-solver>=4.13",
+]
+mcp = [
+    "fastmcp>=4.2.6",
+]
+
+[project.scripts]
+ikb = "iceberg.cli:main"
+iceberg = "iceberg.cli:main"
+
+[dependency-groups]
+dev = [
+    "iceberg[formal,mcp]",
+    "maturin>=1.7",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+]
+
+[tool.maturin]
+manifest-path = "rust/iceberg-py/Cargo.toml"
+python-source = "src"
+python-packages = ["iceberg"]
+module-name = "iceberg_core"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

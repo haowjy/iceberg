@@ -1,0 +1,13 @@
+[package]
+name = "iceberg-py"
+version = "0.5.0"
+edition = "2021"
+
+[lib]
+name = "iceberg_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.23", features = ["extension-module", "abi3-py310"] }
+core-lib = { package = "iceberg-core", path = "../iceberg-core" }
+serde_json = "1"

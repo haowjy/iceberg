@@ -1,0 +1,478 @@
+"""Allowlisted read-only projections for writers and restricted views.
+
+`slices.py` serves full-access author reads. This module decides what a point-of-view
+character or a reader may see. The permission filter always runs before anything counts,
+ranks or truncates records, and no surviving record keeps a reference to a hidden one.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict, deque
+from collections.abc import Callable, Iterable
+from typing import Any
+
+from pydantic import Field
+
+from .dsl import render_record
+from .ids import normalize_id
+from .projection_types import ProjectionKey
+from .schema import (
+    BeliefAssertion,
+    Char,
+    Constraint,
+    DeliveryRecord,
+    EdgeAssertion,
+    Event,
+    Fact,
+    Group,
+    Node,
+    Object,
+    Place,
+    QueryContext,
+    ReaderAssertion,
+    Record,
+    SignalAssertion,
+    Snapshot,
+    Thread,
+    _StrictModel,
+)
+from .slices import DEFAULT_LIMIT, _validate_bounds
+from .store import KBStore
+
+NOT_FOUND_OR_HIDDEN = "NOT_FOUND_OR_HIDDEN"
+
+# Relations through which an Event names something the reader sees on the page.
+_EVENT_NAMES_RELS = ("violates", "bound_by", "rationalizes")
+
+
+def project_snapshot(store: KBStore, projection: ProjectionKey) -> Snapshot:
+    """Materialize exactly what `projection` may see at its pinned frontier."""
+    snap = store.snapshot(
+        QueryContext(
+            branch_id=projection.branch_id,
+            as_of_frontier=projection.frontier,
+            as_of_story=projection.as_of_fabula_story,
+            as_of_page=projection.as_of_syuzhet_page,
+            include_tentative=projection.include_tentative,
+            include_undated_reveals=projection.include_undated_reveals,
+        )
+    )
+    if projection.projection_mode == "pov":
+        assert projection.pov_char_id is not None
+        return _project_pov(snap, projection.pov_char_id)
+    if projection.projection_mode == "reader":
+        assert projection.as_of_syuzhet_page is not None
+        return _project_reader(
+            snap,
+            projection.as_of_syuzhet_page,
+            include_undated_reveals=projection.include_undated_reveals,
+        )
+    return snap
+
+
+def _project_pov(snap: Snapshot, pov: str, scene: Iterable[str] = ()) -> Snapshot:
+    """What character `pov` may see; `scene` adds the entities a caller places in front of them."""
+    if not isinstance(snap.nodes.get(pov), Char):
+        raise LookupError(NOT_FOUND_OR_HIDDEN)
+    beliefs = [b for b in snap.beliefs.values() if b.holder == pov]
+    factual = [b for b in beliefs if b.modality == "factual"]
+    known = {b.target for b in factual if b.epistemic_state == "knows_true"}
+    deliveries = [d for d in snap.deliveries.values() if d.recipient_id == pov]
+    received = {d.id for d in deliveries}
+    observed = [b for b in factual if b.acquisition == "observed"]
+    disclosed = {b.target for b in observed if b.delivery_id in received and b.epistemic_state == "knows_true"}
+    witnessed = {d.event_id for d in deliveries} | {
+        ref for b in observed for ref in (b.target, b.source_event)
+    }
+    held = {e.dst for e in snap.edges.values() if e.rel == "holds" and e.src == pov}
+
+    def permitted(n: Node) -> bool:
+        if isinstance(n, Fact):
+            return not n.secret or n.id in known
+        if isinstance(n, Thread):
+            return not n.secret
+        if isinstance(n, Object):
+            return not n.concealed or n.id in held or n.id in known
+        if isinstance(n, Event):
+            return n.id in witnessed or pov in _event_chars(n)
+        return True
+
+    def edge_permitted(e: EdgeAssertion) -> bool:
+        if e.rel == "member_of" and e.props.get("covert") is True:
+            return e.src == pov or e.id in disclosed
+        if e.rel == "violates":
+            return e.src == pov or _is_public_relation(e, snap) or e.id in disclosed
+        return e.rel != "relates_to" or pov in (e.src, e.dst) or _is_public_relation(e, snap) or e.id in disclosed
+
+    allowed = {nid for nid, n in snap.nodes.items() if permitted(n)}
+    node_edges = [
+        e for e in snap.edges.values() if e.src in allowed and e.dst in allowed and edge_permitted(e)
+    ]
+    warrant_edges = [
+        e
+        for e in snap.edges.values()
+        if e.rel == "implies" and e.src in allowed and e.dst in snap.edges and edge_permitted(e)
+    ]
+    edges = [*node_edges, *warrant_edges]
+
+    # An entity shows up only if something visible leads from `pov` to it, so an unlinked
+    # secret place or group leaves no trace. Everyone may know a rule, but sharing one with
+    # a hidden group must not reveal the group, so nothing is reached through a Constraint.
+    rules = {nid for nid in allowed if isinstance(snap.nodes[nid], Constraint)}
+    links: dict[str, set[str]] = defaultdict(set)
+    for e in node_edges:
+        if e.src not in rules and e.dst not in rules:
+            links[e.src].add(e.dst)
+            links[e.dst].add(e.src)
+    roots = {pov, *scene}
+    roots.update(e.src for e in node_edges if e.id in disclosed)
+    roots.update(nid for nid in known if isinstance(snap.nodes.get(nid), Object))
+    for nid in allowed:
+        n = snap.nodes[nid]
+        if isinstance(n, (Event, Fact, Thread)):
+            roots.add(nid)
+        if isinstance(n, Event):
+            links[nid].update(_event_chars(n))
+            links[nid].add(n.location_id)
+        elif isinstance(n, Place):
+            links[nid].add(n.parent_place_id)
+    visible = (_distances(roots & allowed, links).keys() & allowed) | rules
+    return _redacted(snap, visible, edges, deliveries, beliefs, [], signals=[], own_char=pov)
+
+
+def _project_reader(snap: Snapshot, page: int, *, include_undated_reveals: bool = False) -> Snapshot:
+    """What a reader who has finished `page` has been shown.
+
+    `snap` is already cut at `page`, so its reader assertions are disclosed and dated
+    (or undated when `include_undated_reveals` is enabled).
+    """
+    revealed = {r.target for r in snap.reader_assertions.values()}
+    events = {
+        nid
+        for nid, n in snap.nodes.items()
+        if isinstance(n, Event)
+        and ((n.t_page is not None and n.t_page <= page) or (include_undated_reveals and n.t_page is None))
+    }
+
+    def edge_permitted(e: EdgeAssertion) -> bool:
+        if e.rel == "member_of" and e.props.get("covert") is True:
+            return e.id in revealed
+        if e.rel in ("relates_to", "violates"):
+            return _is_public_relation(e, snap) or e.id in revealed
+        return True
+
+    edges = [e for e in snap.edges.values() if edge_permitted(e)]
+    named = set(revealed)
+    for eid in events:
+        named.update(_event_chars(snap.nodes[eid]))
+        named.add(snap.nodes[eid].location_id)
+    for e in edges:
+        if e.id in revealed:
+            named.update((e.src, e.dst))
+        elif e.rel in _EVENT_NAMES_RELS and e.src in events:
+            named.add(e.dst)
+
+    def permitted(n: Node) -> bool:
+        if isinstance(n, Event):
+            return n.id in events
+        if isinstance(n, Thread):
+            return not n.secret and (n.id in revealed or n.setup_event_id in events)
+        if (isinstance(n, Fact) and n.secret) or (isinstance(n, Object) and n.concealed):
+            return n.id in revealed
+        return n.id in named
+
+    visible = {nid for nid, n in snap.nodes.items() if permitted(n)}
+    signals = (
+        s
+        for s in snap.signals.values()
+        if not s.secret
+        and ((s.t_page is not None and s.t_page <= page) or (include_undated_reveals and s.t_page is None))
+    )
+    return _redacted(snap, visible, edges, [], [], snap.reader_assertions.values(), signals=signals)
+
+
+def _event_chars(e: Event) -> set[str]:
+    return {*e.actors, *e.participants, *e.observers, *e.kills, *e.posthumous_actors}
+
+
+def _is_public_relation(e: EdgeAssertion, snap: Snapshot) -> bool:
+    """A relation is public unless marked otherwise; one involving a Group must say so."""
+    if any(isinstance(snap.nodes.get(x), Group) for x in (e.src, e.dst)):
+        return e.props.get("public") is True
+    return e.props.get("public") is not False
+
+
+def _distances(roots: Iterable[str], links: dict[str, set[str]]) -> dict[str, int]:
+    dist = dict.fromkeys(roots, 0)
+    queue = deque(sorted(dist))
+    while queue:
+        cur = queue.popleft()
+        for nxt in links.get(cur, ()):
+            if nxt is not None and nxt not in dist:
+                dist[nxt] = dist[cur] + 1
+                queue.append(nxt)
+    return dist
+
+
+def _redacted(
+    snap: Snapshot,
+    visible: set[str],
+    edges: Iterable[EdgeAssertion],
+    deliveries: Iterable[DeliveryRecord],
+    beliefs: Iterable[BeliefAssertion],
+    readers: Iterable[ReaderAssertion],
+    signals: Iterable[SignalAssertion] = (),
+    *,
+    own_char: str | None = None,
+) -> Snapshot:
+    """Pack the permitted records with private fields and hidden references removed."""
+    ids = set(visible)
+
+    def ref(target: str | None) -> str | None:
+        return target if target in ids else None
+
+    def refs(targets: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(t for t in targets if t in ids)
+
+    def clean(rec: Any, **changes: Any) -> Any:
+        spans = tuple(sp.model_copy(update={"quote": None}) for sp in rec.spans)
+        return rec.model_copy(update={"meta": {}, "supersedes": None, "spans": spans, **changes})
+
+    out_nodes = {nid: clean(_public_node(snap.nodes[nid], ref, refs, own_char)) for nid in sorted(visible)}
+    edge_list = list(edges)
+    out_edges: dict[str, EdgeAssertion] = {
+        e.id: clean(e) for e in edge_list if e.src in ids and e.dst in ids
+    }
+    while True:
+        added = False
+        for e in edge_list:
+            if e.id not in out_edges and e.rel == "implies" and e.src in ids and e.dst in out_edges:
+                out_edges[e.id] = clean(e)
+                added = True
+        if not added:
+            break
+    out_edges = dict(sorted(out_edges.items()))
+    ids |= out_edges.keys()
+    # A delivery's summary can quote its fact, so the two are hidden together.
+    out_deliveries = {
+        d.id: clean(d, event_id=ref(d.event_id), addressed_to=refs(d.addressed_to))
+        for d in deliveries
+        if d.fact_id is None or d.fact_id in ids
+    }
+    ids |= out_deliveries.keys()
+
+    # Follow target -> assertion, never the reverse: cycles cannot make themselves visible.
+    dependents: dict[str, set[str]] = defaultdict(set)
+    readers = tuple(readers)
+    signals = tuple(signals)
+    for assertion in (*signals, *readers):
+        if assertion.target is None:
+            ids.add(assertion.id)
+        else:
+            dependents[assertion.target].add(assertion.id)
+    reachable = _distances(ids, dependents)
+    return Snapshot(
+        branch_id=snap.branch_id,
+        frontier=snap.frontier,
+        nodes=out_nodes,
+        edges=out_edges,
+        deliveries=out_deliveries,
+        beliefs={
+            b.id: clean(
+                b,
+                source_event=ref(b.source_event),
+                origin_event_id=ref(b.origin_event_id),
+                delivery_id=ref(b.delivery_id),
+            )
+            for b in beliefs
+            if b.target in ids
+        },
+        reader_assertions={r.id: clean(r, narrator_id=ref(r.narrator_id)) for r in readers if r.id in reachable},
+        signals={s.id: clean(s) for s in signals if s.id in reachable},
+    )
+
+
+def _public_node(
+    n: Node,
+    ref: Callable[[str | None], str | None],
+    refs: Callable[[tuple[str, ...]], tuple[str, ...]],
+    own_char: str | None,
+) -> Node:
+    """Strip author-only fields and references to hidden nodes from one visible node."""
+    # Default-clear author annotations (`description`, `tags`) across all node kinds;
+    # only public Place, Object and Constraint retain `description` in restricted views.
+    base: dict[str, Any] = {"tags": ()}
+    if not isinstance(n, (Place, Object, Constraint)):
+        base["description"] = ""
+    if isinstance(n, Char):
+        if n.id == own_char:
+            return n.model_copy(update=base)
+        return n.model_copy(update={**base, "wants": (), "motive": "", "wound": "", "blind_spots": ()})
+    if isinstance(n, Group):
+        return Group(
+            id=n.id,
+            canon_status=n.canon_status,
+            provenance=n.provenance,
+            name=n.name,
+            group_kind=n.group_kind,
+            public_face=n.public_face,
+        )
+    if isinstance(n, Constraint):
+        return n.model_copy(update={**base, "formal_spec": None, "enforced_by": ref(n.enforced_by)})
+    if isinstance(n, Place):
+        return n.model_copy(update={**base, "parent_place_id": ref(n.parent_place_id)})
+    if isinstance(n, Fact):
+        # The role names the author's intent, e.g. `red_herring`.
+        return n.model_copy(update={**base, "role": None})
+    if isinstance(n, Event):
+        return n.model_copy(
+            update={
+                **base,
+                "location_id": ref(n.location_id),
+                "referenced_event_id": ref(n.referenced_event_id),
+                **{
+                    f: refs(getattr(n, f))
+                    for f in ("actors", "participants", "observers", "kills", "posthumous_actors")
+                },
+            }
+        )
+    if isinstance(n, Thread):
+        # A thread still looks open to anyone who has not seen what ended it.
+        endings = (n.payoff_event_id, *n.closed_by)
+        unseen = any(x is not None and ref(x) is None for x in endings)
+        return n.model_copy(
+            update={
+                **base,
+                "parent_id": ref(n.parent_id),
+                "setup_event_id": ref(n.setup_event_id),
+                "payoff_event_id": ref(n.payoff_event_id),
+                "projected_outcome": "",
+                "stakes": None,
+                "closure_note": "",
+                "closed_by": () if unseen else refs(n.closed_by),
+                **({"status": "open"} if unseen else {}),
+            }
+        )
+    return n.model_copy(update=base)
+
+
+class ObservableTrace(_StrictModel):
+    """What a character could notice about a hidden record, with nothing that identifies it."""
+
+    text: str = Field(min_length=1)
+
+
+class WorldItem(_StrictModel):
+    record: Record
+    secret: bool = False
+
+
+class WorldViewPacket(_StrictModel):
+    """Bounded scene context for a writer, nearest records first.
+
+    With `pov_char_id=None` the packet is author-only and marks secret records. Never give
+    that packet to a drafter writing from one character's point of view.
+    """
+
+    place_id: str
+    char_ids: tuple[str, ...]
+    pov_char_id: str | None = None
+    items: tuple[WorldItem, ...] = ()
+    traces: tuple[ObservableTrace, ...] = ()
+    truncated: bool = False
+
+    def render(self) -> str:
+        lines = [("[SECRET] " if i.secret else "") + render_record(i.record) for i in self.items]
+        return "\n".join(lines + [f"observable: {t.text}" for t in self.traces])
+
+
+def _is_secret(rec: Record) -> bool:
+    if isinstance(rec, (Fact, Thread, SignalAssertion)):
+        return rec.secret
+    if isinstance(rec, Object):
+        return rec.concealed
+    if isinstance(rec, EdgeAssertion):
+        return (rec.rel == "member_of" and rec.props.get("covert") is True) or (
+            rec.rel in ("relates_to", "violates") and rec.props.get("public") is False
+        )
+    return False
+
+
+def build_world_packet(
+    store: KBStore,
+    place_id: str,
+    char_ids: Iterable[str],
+    ctx: QueryContext | None = None,
+    pov_char_id: str | None = None,
+    limit: int = DEFAULT_LIMIT,
+) -> WorldViewPacket:
+    """Collect the records nearest to a scene, filtered to what `pov_char_id` may see."""
+    _validate_bounds(limit)
+    place = normalize_id(place_id)
+    chars = tuple(normalize_id(c) for c in char_ids)
+    pov = None if pov_char_id is None else normalize_id(pov_char_id)
+    full = store.snapshot(ctx)
+    scene = {place, *chars} | ({pov} if pov else set())
+    snap = full if pov is None else _project_pov(full, pov, scene)
+    if not scene <= snap.nodes.keys():
+        raise LookupError(NOT_FOUND_OR_HIDDEN)
+
+    links: dict[str, set[str]] = defaultdict(set)
+
+    def link(a: str, *others: str | None) -> None:
+        for b in others:
+            if b is not None:
+                links[a].add(b)
+                links[b].add(a)
+
+    for e in snap.edges.values():
+        link(e.src, e.dst)
+    for n in snap.nodes.values():
+        if isinstance(n, Event):
+            link(n.id, n.location_id, *sorted(_event_chars(n)))
+        elif isinstance(n, Thread):
+            link(n.id, n.setup_event_id, n.payoff_event_id, n.parent_id)
+        elif isinstance(n, Group):
+            link(n.id, n.leader_id, n.home_place_id)
+        elif isinstance(n, Constraint):
+            link(n.id, n.enforced_by)
+        elif isinstance(n, Place):
+            link(n.id, n.parent_place_id)
+    hops = _distances(scene, links)
+    far = len(snap.nodes) + 1
+
+    # Sort by hop. Within a hop, nodes come first, then traces, then records that mention nodes.
+    ranked: list[tuple[int, int, str, WorldItem | ObservableTrace]] = []
+    for order, records, ends in (
+        (0, snap.nodes, lambda n: (n.id,)),
+        (2, snap.edges, lambda e: (e.src, e.dst)),
+        (3, snap.deliveries, lambda d: (d.recipient_id, d.event_id or d.fact_id or d.recipient_id)),
+        (4, snap.beliefs, lambda b: (b.holder, b.target)),
+        (5, snap.reader_assertions, lambda r: (r.target,)),
+        (6, snap.signals, lambda s: (s.target,)),
+    ):
+        for rid, rec in records.items():
+            if isinstance(rec, ReaderAssertion) and rec.exposure == "withheld":
+                continue
+            hop = max(hops.get(x, far) for x in ends(rec))
+            ranked.append((hop, order, rid, WorldItem(record=rec, secret=pov is None and _is_secret(rec))))
+    if pov is not None:
+        touching: dict[str, list[int]] = defaultdict(list)
+        for e in full.edges.values():
+            for hidden, seen in ((e.src, e.dst), (e.dst, e.src)):
+                if hidden not in snap.nodes and seen in snap.nodes:
+                    touching[hidden].append(hops.get(seen, far) + 1)
+        for nid, n in full.nodes.items():
+            sign = n.observable_sign if isinstance(n, Fact) else n.visible_sign if isinstance(n, Thread) else ""
+            if sign and nid not in snap.nodes:
+                ranked.append((min(touching[nid], default=far), 1, sign, ObservableTrace(text=sign)))
+    ranked.sort(key=lambda r: r[:3])
+    kept = [r[3] for r in ranked[:limit]]
+    return WorldViewPacket(
+        place_id=place,
+        char_ids=chars,
+        pov_char_id=pov,
+        items=tuple(k for k in kept if isinstance(k, WorldItem)),
+        traces=tuple(k for k in kept if isinstance(k, ObservableTrace)),
+        truncated=len(ranked) > limit,
+    )

@@ -1,0 +1,263 @@
+{
+  "ops": [
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:dantes",
+        "kind": "Char",
+        "name": "Edmond Dantès",
+        "aliases": ["Count of Monte Cristo", "Abbé Busoni"],
+        "description": "Wrongfully imprisoned sailor who returns under covert identities to execute revenge.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "On the 24th of February, 1815, the look-out at Notre-Dame de la Garde signalled the three-master, the Pharaon."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:villefort",
+        "kind": "Char",
+        "name": "Gérard de Villefort",
+        "description": "Deputy crown prosecutor who buries Dantès at the Château d'If to hide his own father's Bonapartist tie.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "This letter compromises my father; you must disappear."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:fernand",
+        "kind": "Char",
+        "name": "Fernand Mondego",
+        "aliases": ["Count de Morcerf"],
+        "description": "Rival who helps denounce Dantès to marry Mercédès.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "It is only necessary to throw it into the post-box."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:danglars",
+        "kind": "Char",
+        "name": "Baron Danglars",
+        "description": "Jealous purser who drafts the denunciation letter against Dantès.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "A letter written with the left hand, posted to the prosecutor."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "g:conspiracy",
+        "kind": "Group",
+        "name": "Marseille Denunciation Cabal",
+        "group_kind": "secret_conspiracy",
+        "public_face": "Respectable citizens of Marseille and Paris",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "Three men ruined Edmond Dantès."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "p:chateau_dif",
+        "kind": "Place",
+        "name": "Château d'If",
+        "description": "Island prison off Marseille holding Dantès for fourteen years.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "A dark, gloomy fortress rising out of the sea."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "p:paris_salon",
+        "kind": "Place",
+        "name": "Paris High Society",
+        "description": "Salons where the wealthy Count of Monte Cristo dismantles his enemies.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "All Paris spoke of the mysterious stranger."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "f:count_is_dantes",
+        "kind": "Fact",
+        "text": "The wealthy Count of Monte Cristo is actually Edmond Dantès escaped from the Château d'If.",
+        "role": "secret",
+        "secret": true,
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "I am Edmond Dantès."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "e:imprisonment",
+        "kind": "Event",
+        "summary": "Villefort secretly condemns Dantès to the Château d'If without trial.",
+        "t_story": 1,
+        "t_page": 50,
+        "location_id": "p:chateau_dif",
+        "actors": ["c:villefort"],
+        "participants": ["c:dantes"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "Silence! Take him away to the Château d'If."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "e:paris_arrival",
+        "kind": "Event",
+        "summary": "Dantès enters Paris society as the Count of Monte Cristo.",
+        "t_story": 14,
+        "t_page": 400,
+        "location_id": "p:paris_salon",
+        "actors": ["c:dantes"],
+        "observers": ["c:villefort", "c:fernand", "c:danglars"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "I am here to keep my word."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "e:morcerf_ruin",
+        "kind": "Event",
+        "summary": "Fernand's betrayal of Ali Pasha is exposed before the Chamber of Peers.",
+        "t_story": 23,
+        "t_page": 850,
+        "location_id": "p:paris_salon",
+        "actors": ["c:dantes"],
+        "participants": ["c:fernand"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "One!"}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "t:revenge_master",
+        "kind": "Thread",
+        "summary": "Decade-long vengeance against Villefort, Fernand, and Danglars.",
+        "status": "open",
+        "affect_type": "anticipation",
+        "setup_event_id": "e:imprisonment",
+        "stakes": {
+          "at_risk": ["c:villefort", "c:fernand", "c:danglars"],
+          "for_char": ["c:dantes"],
+          "cost_if_fail": "The betrayal goes unanswered and Dantès's years in prison mean nothing.",
+          "gain_if_succeed": "Each conspirator falls by the exact vice that ruined Dantès."
+        },
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "Wait and hope."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "t:ruin_fernand",
+        "kind": "Thread",
+        "summary": "Expose Fernand Mondego's treachery in Yanina.",
+        "status": "resolved",
+        "parent_id": "t:revenge_master",
+        "setup_event_id": "e:paris_arrival",
+        "payoff_event_id": "e:morcerf_ruin",
+        "closed_by": ["e:morcerf_ruin"],
+        "closure_note": "Exposed in the Chamber of Peers; Fernand takes his own life.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "I sold him for a fortune and a title."}]
+      }
+    },
+    {
+      "op": "assert_edge",
+      "edge": {
+        "id": "^e_fernand_member",
+        "src": "c:fernand",
+        "rel": "member_of",
+        "dst": "g:conspiracy",
+        "props": {"role": "courier", "covert": true},
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "Fernand carried the anonymous letter to the post."}]
+      }
+    },
+    {
+      "op": "assert_edge",
+      "edge": {
+        "id": "^e_danglars_member",
+        "src": "c:danglars",
+        "rel": "member_of",
+        "dst": "g:conspiracy",
+        "props": {"role": "author", "covert": true},
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "Danglars composed the accusation."}]
+      }
+    },
+    {
+      "op": "assert_edge",
+      "edge": {
+        "id": "^e_villefort_member",
+        "src": "c:villefort",
+        "rel": "member_of",
+        "dst": "g:conspiracy",
+        "props": {"role": "judge", "covert": true},
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "Villefort burned the letter and jailed the messenger."}]
+      }
+    },
+    {
+      "op": "assert_edge",
+      "edge": {
+        "id": "^e_arrival_causes_ruin",
+        "src": "e:morcerf_ruin",
+        "rel": "caused_by",
+        "dst": "e:paris_arrival",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "The Count cultivated every thread of Morcerf's past."}]
+      }
+    },
+    {
+      "op": "assert_belief",
+      "belief": {
+        "id": "^b_villefort_false_id",
+        "holder": "c:villefort",
+        "target": "f:count_is_dantes",
+        "epistemic_state": "believes_false",
+        "value": "Edmond Dantès died years ago in the Château d'If.",
+        "acquisition": "assumed",
+        "source_event": "e:paris_arrival",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "That sailor died in the island fortress long ago."}]
+      }
+    },
+    {
+      "op": "assert_belief",
+      "belief": {
+        "id": "^b_fernand_false_id",
+        "holder": "c:fernand",
+        "target": "f:count_is_dantes",
+        "epistemic_state": "believes_false",
+        "value": "The Count is merely an exotic foreign aristocrat.",
+        "acquisition": "assumed",
+        "source_event": "e:paris_arrival",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "He had no notion of the stranger's true face."}]
+      }
+    },
+    {
+      "op": "assert_reader_knowledge",
+      "assertion": {
+        "id": "^r_count_is_dantes",
+        "target": "f:count_is_dantes",
+        "revealed_at_page": 350,
+        "reliability": "reliable",
+        "exposure": "prominent",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "monte_cristo_1844", "quote": "The reader alone knows who steps beneath the portico."}]
+      }
+    }
+  ]
+}

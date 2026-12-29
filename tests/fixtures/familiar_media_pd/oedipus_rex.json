@@ -1,0 +1,211 @@
+{
+  "ops": [
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:oedipus",
+        "kind": "Char",
+        "name": "Oedipus",
+        "description": "King of Thebes investigating the murder of Laius.",
+        "motive": "Save Thebes from plague by exposing the killer of Laius",
+        "blind_spots": ["Does not recognize his own parentage or his crime at the crossroads"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "I will bring it all to light myself."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:jocasta",
+        "kind": "Char",
+        "name": "Jocasta",
+        "description": "Queen of Thebes, widow of Laius and wife of Oedipus.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "No mortal creature shares in the art of prophecy."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:tiresias",
+        "kind": "Char",
+        "name": "Tiresias",
+        "description": "Blind prophet who knows Oedipus killed Laius.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "You are the murderer whom you seek."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:laius",
+        "kind": "Char",
+        "name": "Laius",
+        "description": "Former King of Thebes slain at the three-way crossroads.",
+        "lifecycle": "dead",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "Where three roads meet, he fell."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "p:thebes",
+        "kind": "Place",
+        "name": "Thebes",
+        "description": "Plague-stricken city ruled by Oedipus.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "The city reeks with the smoke of incense and lamentation."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "p:crossroads",
+        "kind": "Place",
+        "name": "Phocis Crossroads",
+        "description": "Place where three roads meet and Oedipus killed Laius.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "In Phocis, where the roads from Delphi and Daulia split."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "f:oedipus_killed_laius",
+        "kind": "Fact",
+        "text": "Oedipus himself killed King Laius at the three-way crossroads and married his own mother.",
+        "role": "secret",
+        "secret": true,
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "I say that you yourself are the killer you hunt."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "e:murder_at_crossroads",
+        "kind": "Event",
+        "summary": "Oedipus kills an unknown traveler who is actually his father, King Laius.",
+        "t_story": 1,
+        "t_page": 1,
+        "location_id": "p:crossroads",
+        "actors": ["c:oedipus"],
+        "kills": ["c:laius"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "I struck him in anger, and I killed them all."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "e:oedipus_curse",
+        "kind": "Event",
+        "summary": "Oedipus curses the unknown murderer of Laius to exile.",
+        "t_story": 20,
+        "t_page": 10,
+        "location_id": "p:thebes",
+        "actors": ["c:oedipus"],
+        "observers": ["c:jocasta", "c:tiresias"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "I pray that that man's life be consumed in evil."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "e:tiresias_accusation",
+        "kind": "Event",
+        "summary": "Tiresias names Oedipus as the polluter of Thebes.",
+        "t_story": 21,
+        "t_page": 18,
+        "location_id": "p:thebes",
+        "actors": ["c:tiresias"],
+        "participants": ["c:oedipus"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "You have your sight, yet do not see what misery you live in."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "t:find_killer",
+        "kind": "Thread",
+        "summary": "Identify the killer of Laius to lift the plague from Thebes.",
+        "status": "open",
+        "affect_type": "suspense",
+        "setup_event_id": "e:oedipus_curse",
+        "projected_outcome": "The investigator discovers he is the culprit.",
+        "stakes": {
+          "at_risk": ["c:oedipus", "p:thebes"],
+          "for_char": ["c:oedipus"],
+          "cost_if_fail": "The plague destroys Thebes; if solved, Oedipus destroys himself.",
+          "gain_if_succeed": "The plague ends at the price of Oedipus's kingdom and sight."
+        },
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "The killer must be driven from the land."}]
+      }
+    },
+    {
+      "op": "assert_edge",
+      "edge": {
+        "id": "^e_curse_caused_by_murder",
+        "src": "e:oedipus_curse",
+        "rel": "caused_by",
+        "dst": "e:murder_at_crossroads",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "Because Laius was slain, the city suffers plague."}]
+      }
+    },
+    {
+      "op": "assert_edge",
+      "edge": {
+        "id": "^e_tiresias_foreshadow",
+        "src": "e:tiresias_accusation",
+        "rel": "foreshadows",
+        "dst": "t:find_killer",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "This day shall be your parent and your ruin."}]
+      }
+    },
+    {
+      "op": "assert_belief",
+      "belief": {
+        "id": "^b_oedipus_denies_guilt",
+        "holder": "c:oedipus",
+        "target": "f:oedipus_killed_laius",
+        "epistemic_state": "believes_false",
+        "value": "Oedipus believes Tiresias and Creon conspired to frame him.",
+        "acquisition": "assumed",
+        "source_event": "e:tiresias_accusation",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "It is Creon's plot to seize my throne."}]
+      }
+    },
+    {
+      "op": "assert_belief",
+      "belief": {
+        "id": "^b_jocasta_unaware",
+        "holder": "c:jocasta",
+        "target": "f:oedipus_killed_laius",
+        "epistemic_state": "unaware",
+        "acquisition": "initial",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "Laius was killed by foreign robbers where three roads meet."}]
+      }
+    },
+    {
+      "op": "assert_reader_knowledge",
+      "assertion": {
+        "id": "^r_oedipus_irony",
+        "target": "f:oedipus_killed_laius",
+        "revealed_at_page": 1,
+        "reliability": "reliable",
+        "exposure": "prominent",
+        "framing": "Sophocles's Athenian audience knows the myth from the opening line.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "oedipus_rex", "quote": "You curse the killer who stands in your own shoes."}]
+      }
+    }
+  ]
+}

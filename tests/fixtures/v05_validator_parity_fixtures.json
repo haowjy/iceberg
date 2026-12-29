@@ -1,0 +1,1220 @@
+{
+  "version": "0.5.0",
+  "cases": [
+    {
+      "name": "clean_valid_fiction_unicode_and_large_ints",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:林黛玉": "{\"aliases\":[\"黛玉\"],\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:林黛玉\",\"kind\":\"Char\",\"name\":\"林黛玉\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "p:大观园": "{\"canon_status\":\"committed\",\"description\":\"贾府花园\",\"id\":\"p:大观园\",\"kind\":\"Place\",\"name\":\"大观园\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "o:玉佩": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"o:玉佩\",\"kind\":\"Object\",\"name\":\"通灵宝玉\",\"provenance\":\"author_stated\",\"tags\":[],\"unique\":true}",
+          "f:藏玉": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:藏玉\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"role\":\"clue\",\"secret\":true,\"tags\":[],\"text\":\"黛玉知晓宝玉来历\"}",
+          "e:初见": "{\"actors\":[\"c:林黛玉\"],\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:初见\",\"kind\":\"Event\",\"location_id\":\"p:大观园\",\"provenance\":\"author_stated\",\"summary\":\"宝黛初见\",\"t_page\":1000,\"t_story\":1000000000000,\"tags\":[]}",
+          "e:题诗": "{\"actors\":[\"c:林黛玉\"],\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:题诗\",\"kind\":\"Event\",\"location_id\":\"p:大观园\",\"provenance\":\"author_stated\",\"summary\":\"葬花吟\",\"t_page\":2000,\"t_story\":9007199254740993,\"tags\":[]}",
+          "t:木石前盟": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"t:木石前盟\",\"kind\":\"Thread\",\"payoff_event_id\":\"e:题诗\",\"provenance\":\"author_stated\",\"setup_event_id\":\"e:初见\",\"status\":\"open\",\"summary\":\"情感主线\",\"tags\":[]}",
+          "g:海棠诗社": "{\"canon_status\":\"committed\",\"description\":\"吟诗社团\",\"home_place_id\":\"p:大观园\",\"id\":\"g:海棠诗社\",\"kind\":\"Group\",\"leader_id\":\"c:林黛玉\",\"name\":\"海棠诗社\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "k:礼法": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"k:礼法\",\"kind\":\"Constraint\",\"layer\":\"norm\",\"name\":\"家族礼法\",\"provenance\":\"author_stated\",\"rigor\":\"soft\",\"statement\":\"须守礼法\",\"tags\":[\"礼法\"]}"
+        },
+        "edges": {
+          "^loc1": "{\"canon_status\":\"committed\",\"dst\":\"p:大观园\",\"id\":\"^loc1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:林黛玉\",\"valid_from_story\":1000000000000}",
+          "^hold1": "{\"canon_status\":\"committed\",\"dst\":\"o:玉佩\",\"id\":\"^hold1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"holds\",\"src\":\"c:林黛玉\",\"valid_from_story\":1000000000000}",
+          "^c1": "{\"canon_status\":\"committed\",\"dst\":\"e:初见\",\"id\":\"^c1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"caused_by\",\"src\":\"e:题诗\"}",
+          "^fs1": "{\"canon_status\":\"committed\",\"dst\":\"e:题诗\",\"id\":\"^fs1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"foreshadows\",\"src\":\"e:初见\"}",
+          "^h1": "{\"canon_status\":\"committed\",\"dst\":\"t:木石前盟\",\"id\":\"^h1\",\"props\":{\"severity\":\"partial\"},\"provenance\":\"author_stated\",\"rel\":\"hinders\",\"src\":\"k:礼法\"}",
+          "^ctrl1": "{\"canon_status\":\"committed\",\"dst\":\"p:大观园\",\"id\":\"^ctrl1\",\"props\":{\"exclusive\":true},\"provenance\":\"author_stated\",\"rel\":\"controls\",\"src\":\"g:海棠诗社\"}"
+        },
+        "deliveries": {
+          "^d1": "{\"canon_status\":\"committed\",\"channel\":\"private_speech\",\"event_id\":\"e:初见\",\"fact_id\":\"f:藏玉\",\"id\":\"^d1\",\"provenance\":\"author_stated\",\"recipient_id\":\"c:林黛玉\",\"speech\":\"此玉非凡物\",\"summary\":\"告知来历\",\"t_story\":1000000000000}"
+        },
+        "beliefs": {
+          "^b1": "{\"acquisition\":\"observed\",\"canon_status\":\"committed\",\"delivery_id\":\"^d1\",\"epistemic_state\":\"knows_true\",\"holder\":\"c:林黛玉\",\"id\":\"^b1\",\"modality\":\"factual\",\"provenance\":\"author_stated\",\"source_event\":\"e:初见\",\"target\":\"f:藏玉\",\"valid_from_story\":1000000000000}"
+        },
+        "reader": {
+          "^r1": "{\"canon_status\":\"committed\",\"exposure\":\"prominent\",\"id\":\"^r1\",\"narrator_id\":\"c:林黛玉\",\"provenance\":\"author_stated\",\"reliability\":\"reliable\",\"revealed_at_page\":null,\"target\":\"e:初见\"}"
+        },
+        "signals": {
+          "^s1": "{\"canon_status\":\"committed\",\"concept\":\"tension\",\"cycle\":0,\"id\":\"^s1\",\"phase\":0.25,\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:hlm\",\"quote\":\"黛玉初入贾府\"}],\"t_page\":1000,\"t_story\":1000000000000,\"target\":\"t:木石前盟\",\"value\":0.75}"
+        }
+      },
+      "expected_rule_ids": [],
+      "notes": "Clean fiction graph with Unicode IDs, large i64 timestamps, and v0.5 schema shapes yields 0 diagnostics."
+    },
+    {
+      "name": "clean_valid_core_pack_ach",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "f:ev1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ev1\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"role\":\"evidence\",\"tags\":[],\"text\":\"Sensor log shows spike\"}",
+          "f:h1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:h1\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"role\":\"claim\",\"tags\":[],\"text\":\"Reactor valve failed\"}",
+          "f:w1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:w1\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"role\":\"claim\",\"tags\":[],\"text\":\"Pressure spikes indicate valve failure\"}",
+          "o:log": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"o:log\",\"kind\":\"Object\",\"name\":\"Shift Log\",\"provenance\":\"author_stated\",\"tags\":[]}"
+        },
+        "edges": {
+          "^imp1": "{\"canon_status\":\"committed\",\"dst\":\"f:h1\",\"id\":\"^imp1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"implies\",\"src\":\"f:ev1\"}",
+          "^ref1": "{\"canon_status\":\"committed\",\"dst\":\"f:h1\",\"id\":\"^ref1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"refutes\",\"src\":\"o:log\"}",
+          "^war1": "{\"canon_status\":\"committed\",\"dst\":\"^imp1\",\"id\":\"^war1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"implies\",\"src\":\"f:w1\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "Valid core-pack evidence graph with Object->Fact refutes and Warrant-on-Edge implies."
+    },
+    {
+      "name": "r1_dangling_missing_node_on_event_location",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "e:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:1\",\"kind\":\"Event\",\"location_id\":\"p:missing\",\"provenance\":\"author_stated\",\"summary\":\"Meet\",\"tags\":[]}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "e:1"
+        ]
+      ],
+      "notes": "Event.location_id pointing to nonexistent Place fires R1_DANGLING_REF."
+    },
+    {
+      "name": "r1_dangling_wrong_endpoint_kind_on_edge",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "p:keep": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:keep\",\"kind\":\"Place\",\"name\":\"Keep\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "g:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"g:1\",\"kind\":\"Group\",\"name\":\"Guild\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "c:bob": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:bob\",\"kind\":\"Char\",\"name\":\"Bob\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "e:repro": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:repro\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Repro\",\"t_story\":1,\"tags\":[]}"
+        },
+        "edges": {
+          "^m": "{\"canon_status\":\"committed\",\"dst\":\"g:1\",\"id\":\"^m\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"member_of\",\"src\":\"p:keep\"}",
+          "^r": "{\"canon_status\":\"committed\",\"dst\":\"e:repro\",\"id\":\"^r\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"refutes\",\"src\":\"c:bob\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "^m"
+        ],
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "^r"
+        ],
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "^r"
+        ]
+      ],
+      "notes": "Wrong endpoint kinds on member_of and refutes edges fire R1_DANGLING_REF."
+    },
+    {
+      "name": "r1_dangling_inactive_target",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "e:s": "{\"canon_status\":\"rejected\",\"description\":\"\",\"id\":\"e:s\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Setup\",\"t_page\":3,\"tags\":[]}",
+          "e:p": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:p\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Payoff\",\"t_page\":2,\"tags\":[]}"
+        },
+        "edges": {
+          "^f": "{\"canon_status\":\"committed\",\"dst\":\"e:p\",\"id\":\"^f\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"foreshadows\",\"src\":\"e:s\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "^f"
+        ]
+      ],
+      "notes": "Rejected endpoint triggers R1_DANGLING_REF and skips R3 page-order check."
+    },
+    {
+      "name": "r1_dangling_node_and_assertion_fields",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "p:room": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:room\",\"kind\":\"Place\",\"name\":\"Room\",\"parent_place_id\":\"p:gone\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "g:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"g:1\",\"kind\":\"Group\",\"leader_id\":\"c:gone\",\"name\":\"Order\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "f:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:1\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"tags\":[],\"text\":\"Fact\"}",
+          "t:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"t:1\",\"kind\":\"Thread\",\"provenance\":\"author_stated\",\"stakes\":{\"at_risk\":[\"e:gone\"],\"for_char\":[\"c:missing\"]},\"summary\":\"Goal\",\"tags\":[]}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {
+          "^b1": "{\"acquisition\":\"observed\",\"canon_status\":\"committed\",\"delivery_id\":\"^d_gone\",\"epistemic_state\":\"knows_true\",\"holder\":\"c:a\",\"id\":\"^b1\",\"modality\":\"factual\",\"provenance\":\"author_stated\",\"target\":\"f:1\"}"
+        },
+        "reader": {
+          "^r1": "{\"canon_status\":\"committed\",\"exposure\":\"prominent\",\"id\":\"^r1\",\"narrator_id\":\"c:narr_gone\",\"provenance\":\"author_stated\",\"reliability\":\"reliable\",\"revealed_at_page\":null,\"target\":\"f:1\"}"
+        },
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "^b1"
+        ],
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "^r1"
+        ],
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "g:1"
+        ],
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "p:room"
+        ],
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "t:1"
+        ],
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "t:1"
+        ],
+        [
+          "R6_EPISTEMIC_LEAK",
+          "error",
+          "^b1"
+        ]
+      ],
+      "notes": "Dangling parent_place_id, leader_id, delivery_id, narrator_id, and Thread.stakes refs all fire R1."
+    },
+    {
+      "name": "r2_causal_cycle_caused_by_and_enables",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "e:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:1\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"A\",\"tags\":[]}",
+          "e:2": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:2\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"B\",\"tags\":[]}",
+          "e:3": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:3\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"C\",\"tags\":[]}"
+        },
+        "edges": {
+          "^c1": "{\"canon_status\":\"committed\",\"dst\":\"e:1\",\"id\":\"^c1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"caused_by\",\"src\":\"e:2\"}",
+          "^c2": "{\"canon_status\":\"committed\",\"dst\":\"e:1\",\"id\":\"^c2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"enables\",\"src\":\"e:2\"}",
+          "^c3": "{\"canon_status\":\"committed\",\"dst\":\"e:3\",\"id\":\"^c3\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"enables\",\"src\":\"e:2\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R2_CAUSAL_CYCLE",
+          "error",
+          "e:1"
+        ],
+        [
+          "R2_CAUSAL_CYCLE",
+          "error",
+          "e:2"
+        ],
+        [
+          "R2_CAUSAL_CYCLE",
+          "error",
+          "e:3"
+        ]
+      ],
+      "notes": "Kahn residual catches causal cycle through caused_by/enables plus downstream blocked node."
+    },
+    {
+      "name": "r2_thread_parent_cycle",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "t:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"t:1\",\"kind\":\"Thread\",\"parent_id\":\"t:2\",\"provenance\":\"author_stated\",\"summary\":\"T1\",\"tags\":[]}",
+          "t:2": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"t:2\",\"kind\":\"Thread\",\"parent_id\":\"t:1\",\"provenance\":\"author_stated\",\"summary\":\"T2\",\"tags\":[]}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R2_CAUSAL_CYCLE",
+          "error",
+          "t:1"
+        ],
+        [
+          "R2_CAUSAL_CYCLE",
+          "error",
+          "t:2"
+        ]
+      ],
+      "notes": "Thread parent_id cycle fires R2_CAUSAL_CYCLE on both threads."
+    },
+    {
+      "name": "r3_temporal_paradox_story_time_null_bridge",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "e:0": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:0\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Start\",\"t_page\":0,\"t_story\":0,\"tags\":[]}",
+          "e:mid": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:mid\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Unranked\",\"t_page\":1,\"t_story\":null,\"tags\":[]}",
+          "e:end": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:end\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"End\",\"t_page\":2,\"t_story\":0,\"tags\":[]}"
+        },
+        "edges": {
+          "^c1": "{\"canon_status\":\"committed\",\"dst\":\"e:0\",\"id\":\"^c1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"caused_by\",\"src\":\"e:mid\"}",
+          "^c2": "{\"canon_status\":\"committed\",\"dst\":\"e:mid\",\"id\":\"^c2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"caused_by\",\"src\":\"e:end\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R3_TEMPORAL_PARADOX",
+          "error",
+          "e:end"
+        ]
+      ],
+      "notes": "Propagating ancestor t_story across nullable bridge detects 0 -> None -> 0 inversion."
+    },
+    {
+      "name": "r3_temporal_paradox_page_time_foreshadow",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "e:s": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:s\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Setup\",\"t_page\":5,\"tags\":[]}",
+          "e:p": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:p\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Payoff\",\"t_page\":5,\"tags\":[]}"
+        },
+        "edges": {
+          "^fs1": "{\"canon_status\":\"committed\",\"dst\":\"e:p\",\"id\":\"^fs1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"foreshadows\",\"src\":\"e:s\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R3_TEMPORAL_PARADOX",
+          "error",
+          "^fs1"
+        ]
+      ],
+      "notes": "foreshadows requires setup.t_page < payoff.t_page."
+    },
+    {
+      "name": "r3_anachrony_non_exempt_vs_author_exempt",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "e:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:a\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Later cause\",\"t_story\":10,\"tags\":[]}",
+          "e:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:b\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Earlier effect\",\"t_story\":5,\"tags\":[]}",
+          "e:c": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:c\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Later cause exempt\",\"t_story\":10,\"tags\":[]}",
+          "e:d": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:d\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Earlier effect exempt\",\"t_story\":5,\"tags\":[]}"
+        },
+        "edges": {
+          "^c_normal": "{\"canon_status\":\"committed\",\"dst\":\"e:a\",\"id\":\"^c_normal\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"caused_by\",\"src\":\"e:b\"}",
+          "^c_exempt": "{\"canon_status\":\"committed\",\"dst\":\"e:c\",\"id\":\"^c_exempt\",\"props\":{\"anachrony\":true},\"provenance\":\"author_stated\",\"rel\":\"caused_by\",\"src\":\"e:d\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R3_TEMPORAL_PARADOX",
+          "error",
+          "e:b"
+        ],
+        [
+          "R3_TEMPORAL_PARADOX",
+          "warning",
+          "^c_exempt"
+        ]
+      ],
+      "notes": "Non-exempt inverted causal edge errors; author-confirmed anachrony edge downgrades to per-edge warning."
+    },
+    {
+      "name": "r4_spatial_containment_cycle",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "p:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:a\",\"kind\":\"Place\",\"name\":\"A\",\"parent_place_id\":\"p:b\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "p:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:b\",\"kind\":\"Place\",\"name\":\"B\",\"provenance\":\"author_stated\",\"tags\":[]}"
+        },
+        "edges": {
+          "^cnt1": "{\"canon_status\":\"committed\",\"dst\":\"p:b\",\"id\":\"^cnt1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"contains\",\"src\":\"p:a\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R4_SPATIAL_CYCLE_AND_MULTI_LOC",
+          "error",
+          "p:a"
+        ],
+        [
+          "R4_SPATIAL_CYCLE_AND_MULTI_LOC",
+          "error",
+          "p:b"
+        ]
+      ],
+      "notes": "Place containment cycle via parent_place_id + contains edge fires R4."
+    },
+    {
+      "name": "r4_multi_loc_overlap_same_frame",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:lin": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:lin\",\"kind\":\"Char\",\"name\":\"Lin\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "p:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:a\",\"kind\":\"Place\",\"name\":\"A\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "p:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:b\",\"kind\":\"Place\",\"name\":\"B\",\"provenance\":\"author_stated\",\"tags\":[]}"
+        },
+        "edges": {
+          "^l1": "{\"canon_status\":\"committed\",\"dst\":\"p:a\",\"frame_id\":\"inner\",\"id\":\"^l1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:lin\",\"valid_from_story\":1,\"valid_until_story\":5}",
+          "^l2": "{\"canon_status\":\"committed\",\"dst\":\"p:b\",\"frame_id\":\"inner\",\"id\":\"^l2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:lin\",\"valid_from_story\":4,\"valid_until_story\":8}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R4_SPATIAL_CYCLE_AND_MULTI_LOC",
+          "error",
+          "c:lin"
+        ]
+      ],
+      "notes": "Character located at two disjoint places with overlapping story time in same frame fires R4."
+    },
+    {
+      "name": "r4_multi_loc_distinct_frames_allowed",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:lin": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:lin\",\"kind\":\"Char\",\"name\":\"Lin\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "p:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:a\",\"kind\":\"Place\",\"name\":\"A\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "p:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:b\",\"kind\":\"Place\",\"name\":\"B\",\"provenance\":\"author_stated\",\"tags\":[]}"
+        },
+        "edges": {
+          "^l1": "{\"canon_status\":\"committed\",\"dst\":\"p:a\",\"frame_id\":\"frame_a\",\"id\":\"^l1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:lin\",\"valid_from_story\":1,\"valid_until_story\":5}",
+          "^l2": "{\"canon_status\":\"committed\",\"dst\":\"p:b\",\"frame_id\":\"frame_b\",\"id\":\"^l2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:lin\",\"valid_from_story\":4,\"valid_until_story\":8}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "Overlapping located_at claims in distinct frame_ids are isolated and allowed."
+    },
+    {
+      "name": "r4_multi_loc_adjacent_half_open_allowed",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:lin": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:lin\",\"kind\":\"Char\",\"name\":\"Lin\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "p:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:a\",\"kind\":\"Place\",\"name\":\"A\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "p:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:b\",\"kind\":\"Place\",\"name\":\"B\",\"provenance\":\"author_stated\",\"tags\":[]}"
+        },
+        "edges": {
+          "^l1": "{\"canon_status\":\"committed\",\"dst\":\"p:a\",\"id\":\"^l1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:lin\",\"valid_from_story\":1,\"valid_until_story\":5}",
+          "^l2": "{\"canon_status\":\"committed\",\"dst\":\"p:b\",\"id\":\"^l2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:lin\",\"valid_from_story\":5,\"valid_until_story\":8}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "Half-open adjacent intervals [1, 5) and [5, 8) do not overlap."
+    },
+    {
+      "name": "r5_dead_actor_acting_error",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:v": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:v\",\"kind\":\"Char\",\"name\":\"Victim\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "e:die": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:die\",\"kills\":[\"c:v\"],\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Dies\",\"t_story\":3,\"tags\":[]}",
+          "e:act": "{\"actors\":[\"c:v\"],\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:act\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Speaks\",\"t_story\":4,\"tags\":[]}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R5_DEAD_ACTOR_ACTING",
+          "error",
+          "e:act"
+        ]
+      ],
+      "notes": "Character acting after death event fires R5_DEAD_ACTOR_ACTING."
+    },
+    {
+      "name": "r5_posthumous_actor_allowed",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:v": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:v\",\"kind\":\"Char\",\"name\":\"Victim\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "e:die": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:die\",\"kills\":[\"c:v\"],\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Dies\",\"t_story\":3,\"tags\":[]}",
+          "e:ghost": "{\"actors\":[\"c:v\"],\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:ghost\",\"kind\":\"Event\",\"posthumous_actors\":[\"c:v\"],\"provenance\":\"author_stated\",\"summary\":\"Ghost speaks\",\"t_story\":4,\"tags\":[]}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "Listing the dead char in posthumous_actors exempts the event from R5."
+    },
+    {
+      "name": "r6_epistemic_leak_secret_without_delivery",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "f:secret": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"secret\":true,\"tags\":[],\"text\":\"Code is 42\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {
+          "^b1": "{\"acquisition\":\"observed\",\"canon_status\":\"committed\",\"epistemic_state\":\"knows_true\",\"holder\":\"c:a\",\"id\":\"^b1\",\"modality\":\"factual\",\"provenance\":\"author_stated\",\"target\":\"f:secret\"}"
+        },
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R6_EPISTEMIC_LEAK",
+          "error",
+          "^b1"
+        ]
+      ],
+      "notes": "knows_true on secret Fact without source_event or DeliveryRecord fires R6."
+    },
+    {
+      "name": "r6_epistemic_leak_sensory_clue_on_secret",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "f:secret": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"secret\":true,\"tags\":[],\"text\":\"Code is 42\"}",
+          "e:wh": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:wh\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Whisper\",\"t_story\":1,\"tags\":[]}"
+        },
+        "edges": {},
+        "deliveries": {
+          "^d1": "{\"canon_status\":\"committed\",\"channel\":\"sensory_clue\",\"event_id\":\"e:wh\",\"id\":\"^d1\",\"provenance\":\"author_stated\",\"recipient_id\":\"c:b\",\"speech\":null,\"summary\":\"Muffled voice\",\"t_story\":1}"
+        },
+        "beliefs": {
+          "^b1": "{\"acquisition\":\"observed\",\"canon_status\":\"committed\",\"delivery_id\":\"^d1\",\"epistemic_state\":\"knows_true\",\"holder\":\"c:b\",\"id\":\"^b1\",\"modality\":\"factual\",\"provenance\":\"author_stated\",\"source_event\":\"e:wh\",\"target\":\"f:secret\"}"
+        },
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R6_EPISTEMIC_LEAK",
+          "error",
+          "^b1"
+        ]
+      ],
+      "notes": "sensory_clue without speech cannot authorize knows_true on a secret Fact."
+    },
+    {
+      "name": "r6_valid_audible_speech_delivery_with_speech",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "f:secret": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"secret\":true,\"tags\":[],\"text\":\"Code is 42\"}",
+          "e:say": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:say\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Says code\",\"t_story\":1,\"tags\":[]}"
+        },
+        "edges": {},
+        "deliveries": {
+          "^d1": "{\"canon_status\":\"committed\",\"channel\":\"audible_speech\",\"event_id\":\"e:say\",\"fact_id\":\"f:secret\",\"id\":\"^d1\",\"provenance\":\"author_stated\",\"recipient_id\":\"c:a\",\"speech\":\"Code is 42\",\"summary\":\"Alice hears code\",\"t_story\":1}"
+        },
+        "beliefs": {
+          "^b1": "{\"acquisition\":\"observed\",\"canon_status\":\"committed\",\"delivery_id\":\"^d1\",\"epistemic_state\":\"knows_true\",\"holder\":\"c:a\",\"id\":\"^b1\",\"modality\":\"factual\",\"provenance\":\"author_stated\",\"source_event\":\"e:say\",\"target\":\"f:secret\",\"valid_from_story\":1}"
+        },
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "audible_speech DeliveryRecord with non-empty speech authorizes knows_true on secret Fact."
+    },
+    {
+      "name": "r6_tentative_delivery_cannot_authorize_committed_belief",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "f:secret": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"secret\":true,\"tags\":[],\"text\":\"Code is 42\"}",
+          "e:say": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:say\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Says code\",\"t_story\":1,\"tags\":[]}"
+        },
+        "edges": {},
+        "deliveries": {
+          "^d_draft": "{\"canon_status\":\"tentative\",\"channel\":\"private_speech\",\"event_id\":\"e:say\",\"fact_id\":\"f:secret\",\"id\":\"^d_draft\",\"provenance\":\"author_stated\",\"recipient_id\":\"c:a\",\"speech\":\"Code is 42\",\"summary\":\"Draft whisper\",\"t_story\":1}"
+        },
+        "beliefs": {
+          "^b1": "{\"acquisition\":\"observed\",\"canon_status\":\"committed\",\"delivery_id\":\"^d_draft\",\"epistemic_state\":\"knows_true\",\"holder\":\"c:a\",\"id\":\"^b1\",\"modality\":\"factual\",\"provenance\":\"author_stated\",\"source_event\":\"e:say\",\"target\":\"f:secret\",\"valid_from_story\":1}"
+        },
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "^b1"
+        ],
+        [
+          "R6_EPISTEMIC_LEAK",
+          "error",
+          "^b1"
+        ]
+      ],
+      "notes": "Two-pass committed isolation: tentative DeliveryRecord cannot authorize a committed BeliefAssertion."
+    },
+    {
+      "name": "r6_closed_door_blocks_direct_observation",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "p:study": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:study\",\"kind\":\"Place\",\"name\":\"Study\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "p:hall": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:hall\",\"kind\":\"Place\",\"name\":\"Hall\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "c:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "e:wh": "{\"actors\":[\"c:a\"],\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:wh\",\"kind\":\"Event\",\"location_id\":\"p:study\",\"provenance\":\"author_stated\",\"summary\":\"Whisper\",\"t_story\":1,\"tags\":[]}"
+        },
+        "edges": {
+          "^conn": "{\"canon_status\":\"committed\",\"dst\":\"p:hall\",\"id\":\"^conn\",\"props\":{\"door\":\"locked\"},\"provenance\":\"author_stated\",\"rel\":\"connected_to\",\"src\":\"p:study\"}",
+          "^sight": "{\"canon_status\":\"committed\",\"dst\":\"p:study\",\"id\":\"^sight\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"sightline_to\",\"src\":\"p:hall\"}",
+          "^sound": "{\"canon_status\":\"committed\",\"dst\":\"p:hall\",\"id\":\"^sound\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"sound_bleeds_to\",\"src\":\"p:study\"}",
+          "^loc_b": "{\"canon_status\":\"committed\",\"dst\":\"p:hall\",\"id\":\"^loc_b\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:b\"}"
+        },
+        "deliveries": {},
+        "beliefs": {
+          "^b1": "{\"acquisition\":\"observed\",\"canon_status\":\"committed\",\"epistemic_state\":\"knows_true\",\"holder\":\"c:b\",\"id\":\"^b1\",\"modality\":\"factual\",\"provenance\":\"author_stated\",\"source_event\":\"e:wh\",\"target\":\"e:wh\"}"
+        },
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R6_EPISTEMIC_LEAK",
+          "error",
+          "^b1"
+        ]
+      ],
+      "notes": "Locked door blocks both sightline and sound_bleed for direct observation without delivery."
+    },
+    {
+      "name": "r7_stale_dependency_on_superseded_and_rejected",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "f:base": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:base\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"tags\":[],\"text\":\"Old\"}",
+          "f:base_v2": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:base_v2\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"supersedes\":\"f:base\",\"tags\":[],\"text\":\"New\"}",
+          "f:dep": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:dep\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"tags\":[],\"text\":\"Depends on base\"}",
+          "f:rej": "{\"canon_status\":\"rejected\",\"description\":\"\",\"id\":\"f:rej\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"tags\":[],\"text\":\"Rejected\"}"
+        },
+        "edges": {
+          "^d1": "{\"canon_status\":\"committed\",\"dst\":\"f:base\",\"id\":\"^d1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"depends_on\",\"src\":\"f:dep\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {
+          "^r1": "{\"canon_status\":\"committed\",\"exposure\":\"prominent\",\"id\":\"^r1\",\"provenance\":\"author_stated\",\"reliability\":\"reliable\",\"revealed_at_page\":1,\"target\":\"f:rej\"}"
+        },
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "^r1"
+        ],
+        [
+          "R7_STALE_DEPENDENCY",
+          "warning",
+          "^r1"
+        ],
+        [
+          "R7_STALE_DEPENDENCY",
+          "warning",
+          "f:dep"
+        ]
+      ],
+      "notes": "Active records depending on superseded or rejected records emit R7_STALE_DEPENDENCY warnings."
+    },
+    {
+      "name": "r7_stale_dependency_on_superseded_warrant_target_edge",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "f:ev": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ev\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"role\":\"evidence\",\"tags\":[],\"text\":\"Evidence\"}",
+          "f:cl": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:cl\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"role\":\"claim\",\"tags\":[],\"text\":\"Claim\"}",
+          "f:w": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:w\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"role\":\"claim\",\"tags\":[],\"text\":\"Warrant\"}"
+        },
+        "edges": {
+          "^e1": "{\"canon_status\":\"committed\",\"dst\":\"f:cl\",\"id\":\"^e1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"implies\",\"src\":\"f:ev\"}",
+          "^e2": "{\"canon_status\":\"committed\",\"dst\":\"f:cl\",\"id\":\"^e2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"implies\",\"src\":\"f:ev\",\"supersedes\":\"^e1\"}",
+          "^w1": "{\"canon_status\":\"committed\",\"dst\":\"^e1\",\"id\":\"^w1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"implies\",\"src\":\"f:w\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R7_STALE_DEPENDENCY",
+          "warning",
+          "^w1"
+        ]
+      ],
+      "notes": "Warrant-on-Edge targeting a superseded implies edge emits R7_STALE_DEPENDENCY warning, not R1 error."
+    },
+    {
+      "name": "r7_reopenable_branch_blocked_and_refuted",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "t:1": "{\"canon_status\":\"committed\",\"closed_by\":[\"f:1\"],\"closure_note\":\"blocked by f:1\",\"description\":\"\",\"id\":\"t:1\",\"kind\":\"Thread\",\"provenance\":\"author_stated\",\"status\":\"blocked\",\"summary\":\"Blocked thread\",\"tags\":[]}",
+          "t:2": "{\"canon_status\":\"committed\",\"closed_by\":[\"e:proof\"],\"closure_note\":\"refuted by proof\",\"description\":\"\",\"id\":\"t:2\",\"kind\":\"Thread\",\"provenance\":\"author_stated\",\"status\":\"refuted\",\"summary\":\"Refuted thread\",\"tags\":[]}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R7_REOPENABLE_BRANCH",
+          "warning",
+          "t:1"
+        ],
+        [
+          "R7_REOPENABLE_BRANCH",
+          "warning",
+          "t:2"
+        ]
+      ],
+      "notes": "Flat v0.5 Thread(status=blocked|refuted) with closed_by in historical_status emits R7_REOPENABLE_BRANCH.",
+      "historical_status": {
+        "f:1": "superseded",
+        "e:proof": "rejected"
+      }
+    },
+    {
+      "name": "r8_duplicate_unique_custody_overlap",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"A\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "c:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"B\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "o:crown": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"o:crown\",\"kind\":\"Object\",\"name\":\"Crown\",\"provenance\":\"author_stated\",\"tags\":[],\"unique\":true}"
+        },
+        "edges": {
+          "^h1": "{\"canon_status\":\"committed\",\"dst\":\"o:crown\",\"id\":\"^h1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"holds\",\"src\":\"c:a\",\"valid_from_story\":1,\"valid_until_story\":5}",
+          "^h2": "{\"canon_status\":\"committed\",\"dst\":\"o:crown\",\"id\":\"^h2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"holds\",\"src\":\"c:b\",\"valid_from_story\":3,\"valid_until_story\":7}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R8_DUPLICATE_UNIQUE_CUSTODY",
+          "error",
+          "o:crown"
+        ]
+      ],
+      "notes": "Two chars holding same unique=True object over overlapping story times fires R8."
+    },
+    {
+      "name": "r8_unique_custody_adjacent_handoff_allowed",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"A\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "c:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"B\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "o:crown": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"o:crown\",\"kind\":\"Object\",\"name\":\"Crown\",\"provenance\":\"author_stated\",\"tags\":[],\"unique\":true}"
+        },
+        "edges": {
+          "^h1": "{\"canon_status\":\"committed\",\"dst\":\"o:crown\",\"id\":\"^h1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"holds\",\"src\":\"c:a\",\"valid_from_story\":1,\"valid_until_story\":5}",
+          "^h2": "{\"canon_status\":\"committed\",\"dst\":\"o:crown\",\"id\":\"^h2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"holds\",\"src\":\"c:b\",\"valid_from_story\":5,\"valid_until_story\":7}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "Adjacent half-open custody handoff [1,5) -> [5,7) is valid."
+    },
+    {
+      "name": "r9_duplicate_successor",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "f:v1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:v1\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"tags\":[],\"text\":\"Original\"}",
+          "f:v2a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:v2a\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"supersedes\":\"f:v1\",\"tags\":[],\"text\":\"Branch A\"}",
+          "f:v2b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:v2b\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"supersedes\":\"f:v1\",\"tags\":[],\"text\":\"Branch B\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R9_DUPLICATE_SUCCESSOR",
+          "error",
+          "f:v2a"
+        ],
+        [
+          "R9_DUPLICATE_SUCCESSOR",
+          "error",
+          "f:v2b"
+        ]
+      ],
+      "notes": "Two active records superseding the same record ID fire R9_DUPLICATE_SUCCESSOR."
+    },
+    {
+      "name": "r9_supersession_cycle",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "f:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:a\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"supersedes\":\"f:b\",\"tags\":[],\"text\":\"A\"}",
+          "f:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:b\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"supersedes\":\"f:a\",\"tags\":[],\"text\":\"B\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R9_SUPERSESSION_CYCLE",
+          "error",
+          "f:a"
+        ],
+        [
+          "R9_SUPERSESSION_CYCLE",
+          "error",
+          "f:b"
+        ]
+      ],
+      "notes": "Supersession cycle fires R9_SUPERSESSION_CYCLE on all cycle members."
+    },
+    {
+      "name": "f1_hard_constraint_violates_event_char_group",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "e:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:1\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Cast\",\"tags\":[]}",
+          "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "g:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"g:1\",\"kind\":\"Group\",\"name\":\"Cabal\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "k:law": "{\"canon_status\":\"committed\",\"cost_or_consequence\":\"blood\",\"description\":\"\",\"id\":\"k:law\",\"kind\":\"Constraint\",\"layer\":\"diegetic\",\"name\":\"Law\",\"provenance\":\"author_stated\",\"rigor\":\"hard\",\"statement\":\"Blood price\",\"tags\":[]}"
+        },
+        "edges": {
+          "^ve": "{\"canon_status\":\"committed\",\"dst\":\"k:law\",\"id\":\"^ve\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"violates\",\"src\":\"e:1\"}",
+          "^vc": "{\"canon_status\":\"committed\",\"dst\":\"k:law\",\"id\":\"^vc\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"violates\",\"src\":\"c:a\"}",
+          "^vg": "{\"canon_status\":\"committed\",\"dst\":\"k:law\",\"id\":\"^vg\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"violates\",\"src\":\"g:1\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "F1_HARD_CONSTRAINT_BREACH",
+          "error",
+          "c:a"
+        ],
+        [
+          "F1_HARD_CONSTRAINT_BREACH",
+          "error",
+          "e:1"
+        ],
+        [
+          "F1_HARD_CONSTRAINT_BREACH",
+          "error",
+          "g:1"
+        ]
+      ],
+      "notes": "Broadened v0.5 violates (Event|Char|Group -> Constraint) fires F1 for each violating record."
+    },
+    {
+      "name": "f1_bound_by_exempt_clears_violation",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "k:law": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"k:law\",\"kind\":\"Constraint\",\"layer\":\"contract\",\"name\":\"Law\",\"provenance\":\"author_stated\",\"rigor\":\"hard\",\"statement\":\"No violence\",\"tags\":[]}"
+        },
+        "edges": {
+          "^v": "{\"canon_status\":\"committed\",\"dst\":\"k:law\",\"id\":\"^v\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"violates\",\"src\":\"c:a\"}",
+          "^bb": "{\"canon_status\":\"committed\",\"dst\":\"k:law\",\"id\":\"^bb\",\"props\":{\"exempt\":true},\"provenance\":\"author_stated\",\"rel\":\"bound_by\",\"src\":\"c:a\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "bound_by(exempt=True) clears F1_HARD_CONSTRAINT_BREACH for the exempt entity."
+    },
+    {
+      "name": "f1_cost_paid_clears_diegetic_not_contract",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "e:d": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:d\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Diegetic ritual\",\"tags\":[]}",
+          "e:c": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:c\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Contract break\",\"tags\":[]}",
+          "k:diegetic": "{\"canon_status\":\"committed\",\"cost_or_consequence\":\"blood\",\"description\":\"\",\"id\":\"k:diegetic\",\"kind\":\"Constraint\",\"layer\":\"diegetic\",\"name\":\"Magic law\",\"provenance\":\"author_stated\",\"rigor\":\"hard\",\"statement\":\"Costs blood\",\"tags\":[]}",
+          "k:contract": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"k:contract\",\"kind\":\"Constraint\",\"layer\":\"contract\",\"name\":\"Genre promise\",\"provenance\":\"author_stated\",\"rigor\":\"hard\",\"statement\":\"No deus ex machina\",\"tags\":[]}"
+        },
+        "edges": {
+          "^vd": "{\"canon_status\":\"committed\",\"dst\":\"k:diegetic\",\"id\":\"^vd\",\"props\":{\"cost_paid\":true},\"provenance\":\"author_stated\",\"rel\":\"violates\",\"src\":\"e:d\"}",
+          "^vc": "{\"canon_status\":\"committed\",\"dst\":\"k:contract\",\"id\":\"^vc\",\"props\":{\"cost_paid\":true},\"provenance\":\"author_stated\",\"rel\":\"violates\",\"src\":\"e:c\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "F1_HARD_CONSTRAINT_BREACH",
+          "error",
+          "e:c"
+        ]
+      ],
+      "notes": "cost_paid=True clears diegetic F1 breaches but never contract-layer hard constraints."
+    },
+    {
+      "name": "f1_forbids_tags_non_constraint_vs_no_self_match",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "k:law": "{\"canon_status\":\"committed\",\"description\":\"\",\"forbids_tags\":[\"blood\"],\"id\":\"k:law\",\"kind\":\"Constraint\",\"layer\":\"contract\",\"name\":\"No blood\",\"provenance\":\"author_stated\",\"rigor\":\"hard\",\"statement\":\"No blood tag\",\"tags\":[\"blood\"]}",
+          "o:blade": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"o:blade\",\"kind\":\"Object\",\"name\":\"Blade\",\"provenance\":\"author_stated\",\"tags\":[\"blood\"]}",
+          "f:unk": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:unk\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"tags\":[\"blood\"],\"text\":\"Mystery\",\"truth_mode\":\"unknowable_by_design\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "F1_HARD_CONSTRAINT_BREACH",
+          "error",
+          "o:blade"
+        ]
+      ],
+      "notes": "forbids_tags flags non-Constraint carriers, never self-matches Constraint nodes, and skips unknowable_by_design."
+    },
+    {
+      "name": "f2_exclusive_control_conflict",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "c:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "p:keep": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:keep\",\"kind\":\"Place\",\"name\":\"Keep\",\"provenance\":\"author_stated\",\"tags\":[]}"
+        },
+        "edges": {
+          "^x1": "{\"canon_status\":\"committed\",\"dst\":\"p:keep\",\"id\":\"^x1\",\"props\":{\"exclusive\":true},\"provenance\":\"author_stated\",\"rel\":\"controls\",\"src\":\"c:a\",\"valid_from_story\":1,\"valid_until_story\":5}",
+          "^x2": "{\"canon_status\":\"committed\",\"dst\":\"p:keep\",\"id\":\"^x2\",\"props\":{\"exclusive\":true},\"provenance\":\"author_stated\",\"rel\":\"controls\",\"src\":\"c:b\",\"valid_from_story\":3,\"valid_until_story\":7}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "F2_EXCLUSIVE_CONTROL_CONFLICT",
+          "error",
+          "p:keep"
+        ]
+      ],
+      "notes": "Overlapping controls(exclusive=True) claims on the same asset fire F2."
+    },
+    {
+      "name": "f2_non_exclusive_control_allowed",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "c:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "p:keep": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:keep\",\"kind\":\"Place\",\"name\":\"Keep\",\"provenance\":\"author_stated\",\"tags\":[]}"
+        },
+        "edges": {
+          "^x1": "{\"canon_status\":\"committed\",\"dst\":\"p:keep\",\"id\":\"^x1\",\"props\":{\"exclusive\":true},\"provenance\":\"author_stated\",\"rel\":\"controls\",\"src\":\"c:a\",\"valid_from_story\":1,\"valid_until_story\":5}",
+          "^x2": "{\"canon_status\":\"committed\",\"dst\":\"p:keep\",\"id\":\"^x2\",\"props\":{\"exclusive\":false},\"provenance\":\"author_stated\",\"rel\":\"controls\",\"src\":\"c:b\",\"valid_from_story\":3,\"valid_until_story\":7}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "Non-exclusive controls edge does not conflict with exclusive control."
+    },
+    {
+      "name": "f3_dead_leader_on_active_group",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "e:die": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:die\",\"kills\":[\"c:a\"],\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Alice dies\",\"t_story\":4,\"tags\":[]}",
+          "g:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"g:1\",\"kind\":\"Group\",\"leader_id\":\"c:a\",\"name\":\"Guild\",\"provenance\":\"author_stated\",\"tags\":[],\"valid_until_story\":6}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "F3_DEAD_LEADER_OR_DISSOLVED_GROUP",
+          "error",
+          "g:1"
+        ]
+      ],
+      "notes": "Active group outliving its dead leader (valid_until_story > death + 1) fires F3."
+    },
+    {
+      "name": "f3_member_of_dissolved_group",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "g:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"dissolved\":true,\"id\":\"g:1\",\"kind\":\"Group\",\"name\":\"Guild\",\"provenance\":\"author_stated\",\"tags\":[],\"valid_from_story\":5}"
+        },
+        "edges": {
+          "^m": "{\"canon_status\":\"committed\",\"dst\":\"g:1\",\"id\":\"^m\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"member_of\",\"src\":\"c:b\",\"valid_until_story\":6}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "F3_DEAD_LEADER_OR_DISSOLVED_GROUP",
+          "error",
+          "^m"
+        ]
+      ],
+      "notes": "member_of edge overlapping a dissolved group fires F3."
+    },
+    {
+      "name": "e2_invalid_span_bad_range_and_missing_anchor",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "f:bad_range": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:bad_range\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"end\":3,\"start\":5}],\"tags\":[],\"text\":\"Reversed\"}",
+          "f:empty": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:empty\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\"}],\"tags\":[],\"text\":\"No anchor\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "E2_INVALID_SPAN",
+          "error",
+          "f:bad_range"
+        ],
+        [
+          "E2_INVALID_SPAN",
+          "error",
+          "f:empty"
+        ]
+      ],
+      "notes": "Reversed start/end range and anchorless SourceSpan both fire E2_INVALID_SPAN."
+    },
+    {
+      "name": "e2_invalid_span_codepoint_vs_utf16_oob",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "f:cp_oob": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:cp_oob\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"end\":4,\"start\":0}],\"tags\":[],\"text\":\"Code-point OOB\"}",
+          "f:u16_ok": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:u16_ok\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"block_id\":\"blk:1\",\"doc_id\":\"doc:1\",\"end\":4,\"start\":0}],\"tags\":[],\"text\":\"UTF-16 valid\"}",
+          "f:u16_oob": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:u16_oob\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"block_id\":\"blk:1\",\"doc_id\":\"doc:1\",\"end\":5,\"start\":0}],\"tags\":[],\"text\":\"UTF-16 OOB\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "E2_INVALID_SPAN",
+          "error",
+          "f:cp_oob"
+        ],
+        [
+          "E2_INVALID_SPAN",
+          "error",
+          "f:u16_oob"
+        ]
+      ],
+      "notes": "Emoji doc 'a😀b' is 3 Unicode code points (block_id=None) vs 4 UTF-16 code units (block_id set).",
+      "source_texts": {
+        "doc:1": "a😀b"
+      }
+    },
+    {
+      "name": "e3_invalid_interval_node_edge_signal",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[],\"valid_from_story\":5,\"valid_until_story\":5}",
+          "f:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:1\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"tags\":[],\"text\":\"A\"}",
+          "f:2": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:2\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"tags\":[],\"text\":\"B\"}"
+        },
+        "edges": {
+          "^e1": "{\"canon_status\":\"committed\",\"dst\":\"f:2\",\"id\":\"^e1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"depends_on\",\"src\":\"f:1\",\"valid_from_story\":10,\"valid_until_story\":2}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {
+          "^s1": "{\"canon_status\":\"committed\",\"concept\":\"tension\",\"id\":\"^s1\",\"provenance\":\"author_stated\",\"valid_from_page\":3,\"valid_until_page\":3,\"value\":1.0}"
+        }
+      },
+      "expected_rule_ids": [
+        [
+          "E3_INVALID_INTERVAL",
+          "error",
+          "^e1"
+        ],
+        [
+          "E3_INVALID_INTERVAL",
+          "error",
+          "^s1"
+        ],
+        [
+          "E3_INVALID_INTERVAL",
+          "error",
+          "c:a"
+        ]
+      ],
+      "notes": "Empty or inverted half-open story/page intervals on node, edge, or active signal fire E3."
+    },
+    {
+      "name": "warrant_on_edge_valid_implies_and_refutes",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "f:ev": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ev\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"role\":\"evidence\",\"tags\":[],\"text\":\"Evidence\"}",
+          "f:cl": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:cl\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"role\":\"claim\",\"tags\":[],\"text\":\"Claim\"}",
+          "f:w1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:w1\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"tags\":[],\"text\":\"Warrant for implies\"}",
+          "f:w2": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:w2\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"tags\":[],\"text\":\"Warrant for refutes\"}"
+        },
+        "edges": {
+          "^imp": "{\"canon_status\":\"committed\",\"dst\":\"f:cl\",\"id\":\"^imp\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"implies\",\"src\":\"f:ev\"}",
+          "^ref": "{\"canon_status\":\"committed\",\"dst\":\"f:cl\",\"id\":\"^ref\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"refutes\",\"src\":\"f:ev\"}",
+          "^w1": "{\"canon_status\":\"committed\",\"dst\":\"^imp\",\"id\":\"^w1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"implies\",\"src\":\"f:w1\"}",
+          "^w2": "{\"canon_status\":\"committed\",\"dst\":\"^ref\",\"id\":\"^w2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"implies\",\"src\":\"f:w2\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "Warrant-on-Edge implies targeting live implies or refutes edges passes cleanly."
+    },
+    {
+      "name": "warrant_on_edge_invalid_target_rel_and_cycle",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "p:room": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:room\",\"kind\":\"Place\",\"name\":\"Room\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "f:w": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:w\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"tags\":[],\"text\":\"Bad warrant\"}",
+          "f:w1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:w1\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"tags\":[],\"text\":\"Cycle W1\"}",
+          "f:w2": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:w2\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"tags\":[],\"text\":\"Cycle W2\"}"
+        },
+        "edges": {
+          "^loc": "{\"canon_status\":\"committed\",\"dst\":\"p:room\",\"id\":\"^loc\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:a\"}",
+          "^w_bad": "{\"canon_status\":\"committed\",\"dst\":\"^loc\",\"id\":\"^w_bad\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"implies\",\"src\":\"f:w\"}",
+          "^wc1": "{\"canon_status\":\"committed\",\"dst\":\"^wc2\",\"id\":\"^wc1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"implies\",\"src\":\"f:w1\"}",
+          "^wc2": "{\"canon_status\":\"committed\",\"dst\":\"^wc1\",\"id\":\"^wc2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"implies\",\"src\":\"f:w2\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "^w_bad"
+        ],
+        [
+          "R2_CAUSAL_CYCLE",
+          "error",
+          "^wc1"
+        ],
+        [
+          "R2_CAUSAL_CYCLE",
+          "error",
+          "^wc2"
+        ]
+      ],
+      "notes": "Warrant-on-Edge rejects non-implies/refutes edge targets (R1) and warrant-on-warrant cycles (R2)."
+    }
+  ]
+}

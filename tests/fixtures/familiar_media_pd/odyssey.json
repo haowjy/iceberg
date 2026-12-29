@@ -1,0 +1,215 @@
+{
+  "ops": [
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:odysseus",
+        "kind": "Char",
+        "name": "Odysseus",
+        "description": "King of Ithaca narrating his wanderings at the Phaeacian court.",
+        "tags": ["narrator", "hero"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "odyssey", "quote": "Tell me, Muse, of the man of many ways."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:alkinoos",
+        "kind": "Char",
+        "name": "King Alkinoös",
+        "description": "Host at the Phaeacian court listening to Odysseus's tale.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "odyssey", "quote": "Tell us the whole tale of your wanderings."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:polyphemus",
+        "kind": "Char",
+        "name": "Polyphemus",
+        "description": "Cyclops blinded by Odysseus, who invokes Poseidon's curse.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "odyssey", "quote": "Nobody is killing me by force or guile!"}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "p:phaeacia",
+        "kind": "Place",
+        "name": "Phaeacia",
+        "description": "Court of Alkinoös where Odysseus recounts Books 9-12.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "odyssey", "quote": "The palace of great-hearted Alkinoös shone like the sun."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "p:cyclops_cave",
+        "kind": "Place",
+        "name": "Cave of Polyphemus",
+        "description": "Cavern where Odysseus blinds the Cyclops and boasts his true name.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "odyssey", "quote": "We reached the cave and found him not within."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "p:ithaca",
+        "kind": "Place",
+        "name": "Ithaca",
+        "description": "Odysseus's homeland and goal of his return voyage.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "odyssey", "quote": "There is nothing sweeter than a man's own country."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "e:phaeacian_banquet",
+        "kind": "Event",
+        "summary": "Odysseus recounts his sea wanderings to the Phaeacian court.",
+        "t_story": 20,
+        "t_page": 120,
+        "location_id": "p:phaeacia",
+        "actors": ["c:odysseus"],
+        "observers": ["c:alkinoos"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "odyssey", "quote": "What first, what last shall I recount?"}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "e:cyclops_blinding",
+        "kind": "Event",
+        "summary": "Inside the flashback, Odysseus blinds Polyphemus and shouts his real name.",
+        "frame_id": "e:phaeacian_banquet",
+        "t_story": 5,
+        "t_page": 135,
+        "location_id": "p:cyclops_cave",
+        "actors": ["c:odysseus"],
+        "participants": ["c:polyphemus"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "odyssey", "quote": "Say it was Odysseus, sacker of cities, who blinded you."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "e:return_ithaca",
+        "kind": "Event",
+        "summary": "Odysseus reaches Ithaca in disguise to reclaim his hall.",
+        "t_story": 30,
+        "t_page": 220,
+        "location_id": "p:ithaca",
+        "actors": ["c:odysseus"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "odyssey", "quote": "Phaeacian oarsmen laid him asleep on Ithaca's shore."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "f:crew_blame_claim",
+        "kind": "Fact",
+        "text": "Odysseus insists his companions perished solely through their own folly, not his leadership.",
+        "role": "claim",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "odyssey", "quote": "They perished by their own reckless folly."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "t:nostos",
+        "kind": "Thread",
+        "summary": "Return home to Ithaca despite Poseidon's wrath.",
+        "status": "resolved",
+        "setup_event_id": "e:cyclops_blinding",
+        "payoff_event_id": "e:return_ithaca",
+        "closed_by": ["e:return_ithaca"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "odyssey", "quote": "Long he suffered on the sea, striving to bring his comrades home."}]
+      }
+    },
+    {
+      "op": "assert_edge",
+      "edge": {
+        "id": "^e_home_delayed_by_cyclops",
+        "src": "e:return_ithaca",
+        "rel": "caused_by",
+        "dst": "e:phaeacian_banquet",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "odyssey", "quote": "The Phaeacians sent him home with gifts."}]
+      }
+    },
+    {
+      "op": "assert_reader_knowledge",
+      "assertion": {
+        "id": "^r_odysseus_unreliable",
+        "target": "f:crew_blame_claim",
+        "revealed_at_page": 140,
+        "reliability": "ambiguous",
+        "exposure": "prominent",
+        "narrator_id": "c:odysseus",
+        "frame_id": "e:phaeacian_banquet",
+        "framing": "Odysseus edits the story to flatter his own command in front of his hosts.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "odyssey", "quote": "My men would not listen, though I warned them."}]
+      }
+    },
+    {
+      "op": "assert_signal",
+      "signal": {
+        "id": "^s_circle_01",
+        "concept": "story_circle",
+        "target": "c:odysseus",
+        "t_page": 120,
+        "t_story": 1,
+        "value": 0.2,
+        "phase": 0.0,
+        "phase_label": "you",
+        "cycle": 1,
+        "note": "Comfort zone breached leaving Troy",
+        "provenance": "text_explicit"
+      }
+    },
+    {
+      "op": "assert_signal",
+      "signal": {
+        "id": "^s_circle_02",
+        "concept": "story_circle",
+        "target": "c:odysseus",
+        "t_page": 135,
+        "t_story": 5,
+        "value": -0.7,
+        "phase": 0.5,
+        "phase_label": "find",
+        "cycle": 1,
+        "note": "Escapes cave at cost of Poseidon's curse",
+        "provenance": "text_explicit"
+      }
+    },
+    {
+      "op": "assert_signal",
+      "signal": {
+        "id": "^s_circle_03",
+        "concept": "story_circle",
+        "target": "c:odysseus",
+        "t_page": 220,
+        "t_story": 30,
+        "value": 0.85,
+        "phase": 0.875,
+        "phase_label": "return",
+        "cycle": 1,
+        "note": "Returns transformed to Ithaca",
+        "provenance": "text_explicit"
+      }
+    }
+  ]
+}

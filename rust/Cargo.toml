@@ -1,0 +1,3 @@
+[workspace]
+members = ["iceberg-core", "iceberg-py"]
+resolver = "2"

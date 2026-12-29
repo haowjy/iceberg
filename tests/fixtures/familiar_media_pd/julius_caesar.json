@@ -1,0 +1,234 @@
+{
+  "ops": [
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:caesar",
+        "kind": "Char",
+        "name": "Julius Caesar",
+        "description": "Roman dictator assassinated on the Ides of March.",
+        "lifecycle": "dead",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "plutarch_caesar", "quote": "He was made dictator for life."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:brutus",
+        "kind": "Char",
+        "name": "Marcus Junius Brutus",
+        "description": "Senator recruited into the conspiracy against Caesar.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "plutarch_caesar", "quote": "Brutus, they said, was roused to defend the Republic."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:cassius",
+        "kind": "Char",
+        "name": "Gaius Cassius Longinus",
+        "description": "Principal organizer of the Senate conspiracy.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "plutarch_caesar", "quote": "Cassius was the chief instigator of the plot."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:plutarch",
+        "kind": "Char",
+        "name": "Plutarch",
+        "description": "Biographer writing on Caesar's rise and fall.",
+        "tags": ["narrator", "historian"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "plutarch_caesar", "quote": "Some say he spoke in Greek to Brutus."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "c:suetonius",
+        "kind": "Char",
+        "name": "Suetonius",
+        "description": "Roman biographer preserving the tradition of 'kai su, teknon'.",
+        "tags": ["narrator", "historian"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "suetonius_caesar", "quote": "Some have written that he said, 'You too, my child?'"}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "g:liberators",
+        "kind": "Group",
+        "name": "Liberatores Conspiracy",
+        "group_kind": "secret_conspiracy",
+        "public_face": "Senators attending the regular session of the Senate",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "plutarch_caesar", "quote": "The conspirators numbered more than sixty senators."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "p:theatre_pompey",
+        "kind": "Place",
+        "name": "Theatre of Pompey",
+        "description": "Senate meeting hall where Caesar was killed on the Ides of March.",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "plutarch_caesar", "quote": "They gathered in the portico of Pompey."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "e:rubicon_crossing",
+        "kind": "Event",
+        "summary": "Caesar crosses the Rubicon, triggering civil war with the Senate.",
+        "t_story": 1,
+        "t_page": 10,
+        "actors": ["c:caesar"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "plutarch_caesar", "quote": "Let the die be cast."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "e:calpurnia_warning",
+        "kind": "Event",
+        "summary": "Calpurnia's dream and omens threaten to keep Caesar home from the Senate.",
+        "t_story": 19,
+        "t_page": 45,
+        "actors": ["c:caesar"],
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "plutarch_caesar", "quote": "His wife begged him to remain at home."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "e:ides_assassination",
+        "kind": "Event",
+        "summary": "Senators stab Caesar twenty-three times beneath Pompey's statue.",
+        "t_story": 20,
+        "t_page": 52,
+        "location_id": "p:theatre_pompey",
+        "actors": ["c:brutus", "c:cassius"],
+        "kills": ["c:caesar"],
+        "attestation": "attested",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "suetonius_caesar", "quote": "He was stabbed with three and twenty wounds."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "f:last_words_disputed",
+        "kind": "Fact",
+        "text": "Caesar allegedly addressed Brutus as 'You too, my child' in Greek before pulling his toga over his head.",
+        "role": "claim",
+        "attestation": "disputed",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "suetonius_caesar", "quote": "As he fell, some report he spoke in Greek to Marcus Brutus."}]
+      }
+    },
+    {
+      "op": "upsert_node",
+      "node": {
+        "id": "t:save_republic",
+        "kind": "Thread",
+        "summary": "Whether assassinating Caesar restores the Roman Republic or sparks worse civil war.",
+        "status": "open",
+        "affect_type": "suspense",
+        "setup_event_id": "e:rubicon_crossing",
+        "stakes": {
+          "at_risk": ["c:caesar", "c:brutus"],
+          "for_char": ["c:brutus"],
+          "cost_if_fail": "Rome falls permanently under autocracy after further civil war.",
+          "gain_if_succeed": "The Senate reclaims constitutional authority."
+        },
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "plutarch_caesar", "quote": "They struck to free Rome from a master."}]
+      }
+    },
+    {
+      "op": "assert_edge",
+      "edge": {
+        "id": "^e_ides_caused_by_rubicon",
+        "src": "e:ides_assassination",
+        "rel": "caused_by",
+        "dst": "e:rubicon_crossing",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "plutarch_caesar", "quote": "His perpetual dictatorship made his enemies desperate."}]
+      }
+    },
+    {
+      "op": "assert_edge",
+      "edge": {
+        "id": "^e_warning_hinders_plot",
+        "src": "e:calpurnia_warning",
+        "rel": "hinders",
+        "dst": "e:ides_assassination",
+        "props": {"severity": "partial"},
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "plutarch_caesar", "quote": "Caesar nearly postponed the meeting until Decimus persuaded him."}]
+      }
+    },
+    {
+      "op": "assert_edge",
+      "edge": {
+        "id": "^e_brutus_covert",
+        "src": "c:brutus",
+        "rel": "member_of",
+        "dst": "g:liberators",
+        "props": {"role": "figurehead", "covert": true},
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "plutarch_caesar", "quote": "They hid their daggers beneath their togas."}]
+      }
+    },
+    {
+      "op": "assert_edge",
+      "edge": {
+        "id": "^e_cassius_covert",
+        "src": "c:cassius",
+        "rel": "member_of",
+        "dst": "g:liberators",
+        "props": {"role": "organizer", "covert": true},
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "plutarch_caesar", "quote": "Cassius bound the senators by oath."}]
+      }
+    },
+    {
+      "op": "assert_reader_knowledge",
+      "assertion": {
+        "id": "^r_suetonius_words",
+        "target": "f:last_words_disputed",
+        "revealed_at_page": 52,
+        "reliability": "ambiguous",
+        "exposure": "prominent",
+        "narrator_id": "c:suetonius",
+        "attestation": "disputed",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "suetonius_caesar", "quote": "Others say he uttered not a word."}]
+      }
+    },
+    {
+      "op": "assert_reader_knowledge",
+      "assertion": {
+        "id": "^r_plutarch_silent",
+        "target": "f:last_words_disputed",
+        "revealed_at_page": 53,
+        "reliability": "underreport",
+        "exposure": "buried",
+        "narrator_id": "c:plutarch",
+        "omitted_by_narrator": true,
+        "attestation": "disputed",
+        "provenance": "text_explicit",
+        "spans": [{"doc_id": "plutarch_caesar", "quote": "He drew his gown over his face without speaking."}]
+      }
+    }
+  ]
+}

@@ -1,0 +1,764 @@
+"""Iceberg v0.5: strict local transactions and live peer synchronization."""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import threading
+from abc import ABC, abstractmethod
+from collections.abc import Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Protocol, Self
+from uuid import uuid4
+
+import loro
+from pydantic import TypeAdapter
+
+from . import validator
+from .ids import normalize_id
+from .ops import (
+    AssertBeliefOp,
+    AssertEdgeOp,
+    AssertReaderKnowledgeOp,
+    AssertSignalOp,
+    RecordDeliveryOp,
+    SetCanonStatusOp,
+    SetFormalSpecOp,
+    SupersedeOp,
+    UpsertNodeOp,
+    WriteOp,
+    WriteOpBatch,
+)
+from .schema import (
+    GROUNDED_PROVENANCE,
+    BeliefAssertion,
+    CommitContext,
+    Constraint,
+    DeliveryRecord,
+    Diagnostic,
+    EdgeAssertion,
+    Event,
+    MergeConflict,
+    Node,
+    QueryContext,
+    ReaderAssertion,
+    Record,
+    SignalAssertion,
+    Snapshot,
+    TransactionValidationResult,
+    _StrictModel,
+)
+from .validator import Pack
+
+STORE_SCHEMA_VERSION = "0.5.0"
+BRANCH_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_ADAPTERS = {
+    "nodes": TypeAdapter(Node),
+    "edges": TypeAdapter(EdgeAssertion),
+    "deliveries": TypeAdapter(DeliveryRecord),
+    "beliefs": TypeAdapter(BeliefAssertion),
+    "reader": TypeAdapter(ReaderAssertion),
+    "signals": TypeAdapter(SignalAssertion),
+}
+MAP_NAMES = tuple(_ADAPTERS)
+type Maps = dict[str, dict[str, str]]
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def serialize_record(rec: Record) -> str:
+    return _json(rec.model_dump(mode="json"))
+
+
+def deserialize_record(map_name: str, raw_json: str) -> Record:
+    return _ADAPTERS[map_name].validate_json(raw_json, strict=True)
+
+
+def format_frontiers(frontiers: loro.Frontiers) -> str:
+    # 1.21.3 has no iterator or ID accessor. Verify the entire native representation
+    # so a binding change cannot turn a pinned read into an empty checkout.
+    value = str(frontiers)
+    if not re.fullmatch(r"Frontiers\(\[(?:\d+@\d+(?:, \d+@\d+)*)?\]\)", value):
+        raise ValueError(f"Unknown Loro frontier representation: {value}")
+    pairs = sorted((int(p), int(c)) for c, p in re.findall(r"(\d+)@(\d+)", value))
+    return ",".join(f"{p}:{c}" for p, c in pairs)
+
+
+def parse_frontiers(frontier: str) -> loro.Frontiers:
+    if frontier and not re.fullmatch(r"[0-9]+:[0-9]+(?:,[0-9]+:[0-9]+)*", frontier):
+        raise ValueError(f"Invalid frontier: {frontier!r}")
+    try:
+        ids = [loro.ID(int(p), int(c)) for p, c in re.findall(r"(\d+):(\d+)", frontier)]
+    except OverflowError as exc:
+        raise ValueError("Frontier out of range") from exc
+    if len({i.peer for i in ids}) != len(ids):
+        raise ValueError("Duplicate frontier peer")
+    return loro.Frontiers.from_ids(ids)
+
+
+def _branch(branch_id: str) -> str:
+    if not BRANCH_ID_RE.fullmatch(branch_id):
+        raise ValueError(f"Invalid branch ID: {branch_id!r}")
+    return branch_id
+
+
+def _maps(doc: loro.LoroDoc) -> Maps:
+    return {name: doc.get_map(name).get_value() for name in MAP_NAMES}
+
+
+class CommitResult(_StrictModel):
+    ok: bool
+    branch_id: str
+    frontier: str
+    validation: TransactionValidationResult
+    conflict: bool = False
+
+    @property
+    def diagnostics(self) -> tuple[Diagnostic, ...]:
+        return self.validation.all_diagnostics
+
+    @property
+    def pre_existing_errors(self) -> tuple[Diagnostic, ...]:
+        return self.validation.pre_existing_errors
+
+
+class MergeResult(_StrictModel):
+    ok: bool
+    source_branch: str
+    target_branch: str
+    base_frontier: str
+    source_frontier: str
+    target_frontier: str
+    conflicts: tuple[MergeConflict, ...] = ()
+    validation: TransactionValidationResult | None = None
+
+
+class KBStore(Protocol):
+    pack: Pack
+
+    def head_frontier(self, branch_id: str = "main") -> str: ...
+    def list_branches(self) -> list[dict[str, Any]]: ...
+    def create_branch(
+        self, branch_id: str, *, from_branch: str = "main", at_frontier: str | None = None
+    ) -> str: ...
+    def raw_maps(self, branch_id: str = "main", *, as_of_frontier: str | None = None) -> Maps: ...
+    def snapshot(self, query: QueryContext | None = None) -> Snapshot: ...
+    def commit(
+        self,
+        batch: WriteOpBatch,
+        commit_ctx: CommitContext,
+        *,
+        source_texts: Mapping[str, str] | None = None,
+        dry_run: bool = False,
+    ) -> CommitResult: ...
+    def merge_branch(
+        self,
+        source_branch: str,
+        *,
+        into_branch: str = "main",
+        commit_ctx: CommitContext | None = None,
+        dry_run: bool = False,
+        source_texts: Mapping[str, str] | None = None,
+    ) -> MergeResult: ...
+    def export_jsonl(self, branch_id: str = "main", *, as_of_frontier: str | None = None) -> str: ...
+    def export_loro_bytes(self, branch_id: str = "main", *, shallow: bool = False) -> bytes: ...
+    def import_loro_bytes(self, branch_id: str, data: bytes) -> str: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(self, *args: object) -> None: ...
+
+
+def _record_map(rec: Record) -> str:
+    match rec:
+        case EdgeAssertion():
+            return "edges"
+        case DeliveryRecord():
+            return "deliveries"
+        case BeliefAssertion():
+            return "beliefs"
+        case ReaderAssertion():
+            return "reader"
+        case SignalAssertion():
+            return "signals"
+        case _:
+            return "nodes"
+
+
+def _lookup(maps: Maps, rid: str) -> Record | None:
+    for name, records in maps.items():
+        if rid in records:
+            return deserialize_record(name, records[rid])
+    return None
+
+
+def _failure(rule: str, rid: str, message: str, index: int | None = None) -> TransactionValidationResult:
+    error = Diagnostic(rule_id=rule, severity="error", subject_id=rid, message=message, op_index=index)
+    return TransactionValidationResult(ok=False, new_errors=(error,), all_diagnostics=(error,))
+
+
+def _stage(op: WriteOp, maps: Maps, ctx: CommitContext, index: int) -> Record | TransactionValidationResult:
+    match op:
+        case UpsertNodeOp(node=rec):
+            if isinstance(rec, Constraint):
+                prev = _lookup(maps, rec.id)
+                spec = prev.formal_spec if isinstance(prev, Constraint) else None
+                if rec.formal_spec is not None and rec.formal_spec != spec:
+                    return _failure(
+                        "E1_TRUST_VIOLATION", rec.id, "Use SetFormalSpecOp to change formal_spec", index
+                    )
+                if spec is not None:
+                    return rec.model_copy(update={"formal_spec": spec})
+            return rec
+        case (
+            AssertEdgeOp(edge=rec)
+            | RecordDeliveryOp(delivery=rec)
+            | AssertBeliefOp(belief=rec)
+            | AssertReaderKnowledgeOp(assertion=rec)
+            | AssertSignalOp(signal=rec)
+        ):
+            return rec
+
+    target = _lookup(maps, op.target_id)
+    if target is None:
+        return _failure("R1_DANGLING_REF", op.target_id, "Target does not exist", index)
+    if isinstance(op, SupersedeOp):
+        return op.replacement.model_copy(update={"supersedes": target.id})
+    if isinstance(op, SetFormalSpecOp):
+        if not ctx.allow_formal_spec_write:
+            return _failure("E1_TRUST_VIOLATION", target.id, "Formal spec write not authorized", index)
+        if not isinstance(target, Constraint):
+            return _failure("R1_DANGLING_REF", target.id, "Target must be a Constraint", index)
+        return target.model_copy(update={"formal_spec": op.formal_spec})
+    assert isinstance(op, SetCanonStatusOp)
+    provenance = op.provenance
+    if target.provenance == "from_memory" and provenance not in GROUNDED_PROVENANCE:
+        provenance = "from_memory"
+    if provenance == "from_memory" and op.canon_status == "committed":
+        return _failure(
+            "E1_TRUST_VIOLATION", target.id, "Committing memory requires grounded provenance", index
+        )
+    return target.model_copy(update={"canon_status": op.canon_status, "provenance": provenance})
+
+
+def _future(rec: Record | None, q: QueryContext) -> bool:
+    if rec is None:
+        return False
+    if q.as_of_story is not None:
+        for t in (rec.valid_from_story, getattr(rec, "t_story", None)):
+            if t is not None and t > q.as_of_story:
+                return True
+    if q.as_of_page is not None:
+        if rec.valid_from_page is not None and rec.valid_from_page > q.as_of_page:
+            return True
+        if isinstance(rec, ReaderAssertion):
+            if rec.exposure == "withheld":
+                return True
+            page = rec.revealed_at_page
+        elif isinstance(rec, (Event, SignalAssertion)):
+            page = rec.t_page
+        else:
+            return False
+        return not q.include_undated_reveals if page is None else page > q.as_of_page
+    return False
+
+
+def _snapshot(frontier: str, maps: Maps, q: QueryContext) -> Snapshot:
+    records = {
+        rid: deserialize_record(name, raw) for name, entries in maps.items() for rid, raw in entries.items()
+    }
+    statuses = {"committed"}
+    if q.include_hypothetical:
+        statuses.add("hypothetical")
+    if q.include_tentative:
+        statuses.add("tentative")
+    hidden = (
+        set()
+        if q.include_superseded
+        else {r.supersedes for r in records.values() if r.canon_status in statuses}
+    )
+    if q.include_rejected:
+        statuses.add("rejected")
+
+    def visible(r: Record) -> bool:
+        if r.id in hidden or r.canon_status not in statuses or _future(r, q):
+            return False
+        if (
+            q.as_of_story is not None
+            and r.valid_until_story is not None
+            and q.as_of_story >= r.valid_until_story
+        ):
+            return False
+        if q.as_of_page is not None and r.valid_until_page is not None and q.as_of_page >= r.valid_until_page:
+            return False
+        # A remembered event may be superseded, but its evidence cannot arrive early.
+        if q.as_of_story is not None or q.as_of_page is not None:
+            if isinstance(r, DeliveryRecord) and _future(records.get(r.event_id), q):
+                return False
+            if isinstance(r, BeliefAssertion):
+                if _future(records.get(r.source_event), q):
+                    return False
+                if r.acquisition == "observed" and _future(records.get(r.target), q):
+                    return False
+                if r.delivery_id is not None:
+                    delivery = records.get(r.delivery_id)
+                    return isinstance(delivery, DeliveryRecord) and visible(delivery)
+        return True
+
+    fields = {
+        name: {rid: records[rid] for rid in sorted(entries) if visible(records[rid])}
+        for name, entries in maps.items()
+    }
+    fields["reader_assertions"] = fields.pop("reader")
+    return Snapshot(branch_id=q.branch_id, frontier=frontier, **fields)
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _new_doc(pack: Pack, project_id: str | None) -> loro.LoroDoc:
+    doc = loro.LoroDoc()
+    meta = doc.get_map("meta")
+    meta.insert("schema_version", STORE_SCHEMA_VERSION)
+    meta.insert("project_id", project_id or uuid4().hex)
+    meta.insert("pack", pack)
+    meta.insert("parent_branch", None)
+    meta.insert("fork_frontiers", "")
+    meta.insert("merged_from_frontiers", "{}")
+    doc.commit()
+    return doc
+
+
+def _registry(main: loro.LoroDoc) -> dict[str, dict[str, Any]]:
+    return {_branch(k): json.loads(v) for k, v in main.get_map("branches").get_value().items()}
+
+
+class _Store(ABC):
+    pack: Pack
+    actor: str
+
+    @abstractmethod
+    def _lock(self) -> AbstractContextManager: ...
+
+    @abstractmethod
+    def _load(self, branch: str) -> loro.LoroDoc: ...
+
+    @abstractmethod
+    def _exists(self, branch: str) -> bool: ...
+
+    @abstractmethod
+    def _publish(self, branch: str, doc: loro.LoroDoc) -> str: ...
+
+    def _head(self, branch: str, doc: loro.LoroDoc) -> str:
+        return format_frontiers(doc.oplog_frontiers)
+
+    def _at(self, branch: str, doc: loro.LoroDoc, frontier: str) -> loro.LoroDoc:
+        ids = parse_frontiers(frontier)
+        if format_frontiers(ids) != frontier or doc.frontiers_to_vv(ids) is None:
+            raise ValueError(f"Unknown frontier on {branch}: {frontier}")
+        return doc.fork_at(ids)
+
+    def _read(self, branch: str, frontier: str | None) -> tuple[str, Maps]:
+        with self._lock():
+            doc = self._load(_branch(branch))
+            if frontier is None:
+                frontier = self._head(branch, doc)
+            else:
+                doc = self._at(branch, doc, frontier)
+            return frontier, _maps(doc)
+
+    def head_frontier(self, branch_id: str = "main") -> str:
+        with self._lock():
+            return self._head(branch_id, self._load(_branch(branch_id)))
+
+    def list_branches(self) -> list[dict[str, Any]]:
+        with self._lock():
+            registry = _registry(self._load("main"))
+            local = [dict(registry[b], branch_id=b) for b in sorted(registry) if self._exists(b)]
+        main = {"branch_id": "main", "parent_branch": None, "fork_frontiers": "", "status": "active"}
+        return [main, *local]
+
+    def create_branch(
+        self, branch_id: str, *, from_branch: str = "main", at_frontier: str | None = None
+    ) -> str:
+        _branch(branch_id)
+        _branch(from_branch)
+        with self._lock():
+            main = self._load("main")
+            registry = _registry(main)
+            if branch_id == "main" or branch_id in registry:
+                raise ValueError(f"Branch already exists: {branch_id}")
+            parent = main if from_branch == "main" else self._load(from_branch)
+            if at_frontier is None:
+                at_frontier = self._head(from_branch, parent)
+                child = parent.fork()
+            else:
+                child = self._at(from_branch, parent, at_frontier)
+            meta = child.get_map("meta")
+            # An explicit empty checkout predates even the project's initial metadata.
+            if not meta.get_value().get("pack"):
+                project = main.get_map("meta").get_value()
+                for key in ("schema_version", "project_id", "pack"):
+                    meta.insert(key, project[key])
+            meta.insert("parent_branch", from_branch)
+            meta.insert("fork_frontiers", at_frontier)
+            meta.insert("merged_from_frontiers", "{}")
+            child.get_map("branches").clear()
+            child.commit()
+            # Publish the child before making it discoverable. A failed registry
+            # publication leaves an unregistered file that a retry can replace.
+            self._publish(branch_id, child)
+            main.get_map("branches").insert(
+                branch_id,
+                _json(
+                    {
+                        "parent_branch": from_branch,
+                        "fork_frontiers": at_frontier,
+                        "status": "active",
+                        "created_at": _now(),
+                    }
+                ),
+            )
+            main.commit()
+            self._publish("main", main)
+            return at_frontier
+
+    def raw_maps(self, branch_id: str = "main", *, as_of_frontier: str | None = None) -> Maps:
+        return self._read(branch_id, as_of_frontier)[1]
+
+    def snapshot(self, query: QueryContext | None = None) -> Snapshot:
+        q = query or QueryContext()
+        return _snapshot(*self._read(q.branch_id, q.as_of_frontier), q)
+
+    def get_record(self, record_id: str, query: QueryContext | None = None) -> Record | None:
+        rid = normalize_id(record_id)
+        snap = self.snapshot(query)
+        for collection in (
+            snap.nodes,
+            snap.edges,
+            snap.deliveries,
+            snap.beliefs,
+            snap.reader_assertions,
+            snap.signals,
+        ):
+            if rid in collection:
+                return collection[rid]
+        return None
+
+    def _apply(
+        self,
+        branch: str,
+        doc: loro.LoroDoc,
+        before: Maps,
+        after: Maps,
+        ctx: CommitContext,
+        op_count: int | None = None,
+    ) -> str:
+        changed = 0
+        for name, entries in after.items():
+            collection = doc.get_map(name)
+            for rid in before[name].keys() - entries.keys():
+                collection.delete(rid)
+                changed += 1
+            for rid, raw in entries.items():
+                if before[name].get(rid) != raw:
+                    collection.insert(rid, raw)
+                    changed += 1
+        doc.set_next_commit_message(
+            _json(
+                {
+                    "actor": self.actor,
+                    "max_provenance": ctx.max_provenance,
+                    "op_count": changed if op_count is None else op_count,
+                    "at": ctx.now_iso or _now(),
+                }
+            )
+        )
+        doc.commit()
+        return self._publish(branch, doc)
+
+    def commit(
+        self,
+        batch: WriteOpBatch,
+        commit_ctx: CommitContext,
+        *,
+        source_texts: Mapping[str, str] | None = None,
+        dry_run: bool = False,
+    ) -> CommitResult:
+        branch = _branch(commit_ctx.branch_id)
+        with self._lock():
+            doc = self._load(branch)
+            head = self._head(branch, doc)
+            if commit_ctx.expected_frontier not in (None, head):
+                return CommitResult(
+                    ok=False,
+                    branch_id=branch,
+                    frontier=head,
+                    conflict=True,
+                    validation=_failure("FRONTIER_CONFLICT", branch, "Branch head changed"),
+                )
+            before = _maps(doc)
+            after = {k: v.copy() for k, v in before.items()}
+            indices: dict[str, int] = {}
+            for index, op in enumerate(batch.ops):
+                rec = _stage(op, after, commit_ctx, index)
+                if isinstance(rec, TransactionValidationResult):
+                    validation = rec
+                    break
+                if rec.id in indices:
+                    validation = _failure("DUPLICATE_ID", rec.id, "Duplicate record ID in batch", index)
+                    break
+                indices[rec.id] = index
+                after[_record_map(rec)][rec.id] = serialize_record(rec)
+            else:
+                validation = validator.validate_transaction(
+                    before,
+                    after,
+                    commit_ctx,
+                    pack=self.pack,
+                    source_texts=source_texts,
+                    op_indices=indices,
+                )
+            if validation.ok and not dry_run:
+                head = self._apply(branch, doc, before, after, commit_ctx, len(batch.ops))
+            return CommitResult(ok=validation.ok, branch_id=branch, frontier=head, validation=validation)
+
+    def merge_branch(
+        self,
+        source_branch: str,
+        *,
+        into_branch: str = "main",
+        commit_ctx: CommitContext | None = None,
+        dry_run: bool = False,
+        source_texts: Mapping[str, str] | None = None,
+    ) -> MergeResult:
+        _branch(source_branch)
+        _branch(into_branch)
+        ctx = commit_ctx or CommitContext(branch_id=into_branch)
+        if ctx.branch_id != into_branch:
+            raise ValueError("CommitContext branch must match merge target")
+        with self._lock():
+            main = self._load("main")
+            registry = _registry(main)
+            cursor = source_branch
+            visited = {cursor}
+            while cursor in registry:
+                direct_child = cursor
+                cursor = registry[cursor]["parent_branch"]
+                if cursor in visited:
+                    raise ValueError("Cycle in branch lineage")
+                if cursor == into_branch:
+                    break
+                visited.add(cursor)
+            else:
+                raise ValueError(f"{into_branch} is not an ancestor of {source_branch}")
+            source = self._load(source_branch)
+            target = main if into_branch == "main" else self._load(into_branch)
+            src_head = self._head(source_branch, source)
+            dst_head = self._head(into_branch, target)
+            meta = target.get_map("meta")
+            merged = json.loads(meta.get_value()["merged_from_frontiers"])
+            base = merged.get(
+                source_branch, merged.get(direct_child) or registry[direct_child]["fork_frontiers"]
+            )
+            result = MergeResult(
+                ok=False,
+                source_branch=source_branch,
+                target_branch=into_branch,
+                source_frontier=src_head,
+                target_frontier=dst_head,
+                base_frontier=base,
+            )
+            if ctx.expected_frontier not in (None, dst_head):
+                return result.model_copy(
+                    update={"validation": _failure("FRONTIER_CONFLICT", into_branch, "Branch head changed")}
+                )
+            before = _maps(target)
+            plan = validator.plan_merge(
+                _maps(self._at(source_branch, source, base)),
+                before,
+                _maps(source),
+                ctx,
+                pack=self.pack,
+                source_texts=source_texts,
+            )
+            if plan.ok and not dry_run:
+                merged[source_branch] = src_head
+                meta.insert("merged_from_frontiers", _json(merged))
+                if into_branch == "main":
+                    registry[source_branch]["status"] = "merged"
+                    target.get_map("branches").insert(source_branch, _json(registry[source_branch]))
+                dst_head = self._apply(into_branch, target, before, plan.merged_maps, ctx)
+            return result.model_copy(
+                update={
+                    "ok": plan.ok,
+                    "conflicts": plan.conflicts,
+                    "validation": plan.validation,
+                    "target_frontier": dst_head,
+                }
+            )
+
+    def export_jsonl(self, branch_id: str = "main", *, as_of_frontier: str | None = None) -> str:
+        maps = self.raw_maps(branch_id, as_of_frontier=as_of_frontier)
+        return "".join(entries[rid] + "\n" for entries in maps.values() for rid in sorted(entries))
+
+    def export_loro_bytes(self, branch_id: str = "main", *, shallow: bool = False) -> bytes:
+        with self._lock():
+            doc = self._load(_branch(branch_id))
+            mode = (
+                loro.ExportMode.ShallowSnapshot(doc.oplog_frontiers) if shallow else loro.ExportMode.Snapshot()
+            )
+            return doc.export(mode)
+
+    def import_loro_bytes(self, branch_id: str, data: bytes) -> str:
+        """Live room replication, not a strict agent write. Semantic errors remain repairable."""
+        with self._lock():
+            before = self._load(_branch(branch_id))
+            project_id = before.get_map("meta").get_value()["project_id"]
+            mode = before.decode_import_blob_meta(data, True).mode
+            if mode == loro.EncodedBlobMode.ShallowSnapshot:
+                raise ValueError("Shallow snapshots are archival only")
+            # A concurrent local meta write can win Loro's tie-break. Check
+            # independent snapshots before merging, not just the winning value.
+            incoming = loro.LoroDoc()
+            if not incoming.import_(data).pending and mode == loro.EncodedBlobMode.Snapshot:
+                _check_doc(incoming, self.pack, project_id)
+            elif incoming.get_map("meta").get_value().get("project_id", project_id) != project_id:
+                raise ValueError("Project ID mismatch")
+            doc = before.fork()
+            if doc.import_(data).pending:
+                raise ValueError("Missing dependencies for peer updates")
+            _check_doc(doc, self.pack, project_id)
+            maps = _maps(doc)
+            for name, records in maps.items():
+                if set(before.get_map(name).keys()).difference(records):
+                    raise ValueError("Cannot delete records; reject or supersede them")
+                for rid, raw in records.items():
+                    if deserialize_record(name, raw).id != rid:
+                        raise ValueError(f"Record ID mismatch at {name}/{rid}")
+            return self._publish(branch_id, doc)
+
+    def close(self) -> None:
+        """No persistent file handles."""
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
+
+
+def _check_doc(doc: loro.LoroDoc, pack: Pack, project_id: str | None = None) -> None:
+    meta = doc.get_map("meta").get_value()
+    if not meta.get("project_id") or (project_id is not None and meta["project_id"] != project_id):
+        raise ValueError("Project ID mismatch")
+    if doc.is_shallow() or meta.get("schema_version") != STORE_SCHEMA_VERSION or meta.get("pack") != pack:
+        raise ValueError("Expected a full Iceberg v0.5 document with matching pack")
+
+
+class LoroKBStore(_Store):
+    """Each operation imports a fresh full snapshot; no stale state survives a failed publish."""
+
+    def __init__(
+        self, path: str | Path, *, pack: Pack = "fiction", project_id: str | None = None, actor: str = "local"
+    ) -> None:
+        self.path = Path(path)
+        self.pack = pack
+        self.actor = actor
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock():
+            if self.path.exists():
+                meta = self._load("main").get_map("meta").get_value()
+                if project_id is not None and project_id != meta["project_id"]:
+                    raise ValueError("Project ID mismatch")
+            else:
+                self._publish("main", _new_doc(pack, project_id))
+
+    @contextmanager
+    def _lock(self) -> Iterator[None]:
+        with open(f"{self.path}.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    def _path(self, branch: str) -> Path:
+        if branch == "main":
+            return self.path
+        folder = "branches" if self.path.name == "main.loro" else f"{self.path.stem}.branches"
+        return self.path.parent / folder / f"{_branch(branch)}.loro"
+
+    def _exists(self, branch: str) -> bool:
+        return self._path(branch).is_file()
+
+    def _load(self, branch: str) -> loro.LoroDoc:
+        project_id = None
+        if branch != "main":
+            main = self._load("main")
+            if branch not in main.get_map("branches") or not self._exists(branch):
+                raise KeyError(f"Unknown branch: {branch}")
+            project_id = main.get_map("meta").get_value()["project_id"]
+        doc = loro.LoroDoc()
+        doc.import_(self._path(branch).read_bytes())
+        _check_doc(doc, self.pack, project_id)
+        return doc
+
+    def _publish(self, branch: str, doc: loro.LoroDoc) -> str:
+        path = self._path(branch)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(f"{path}.tmp.{os.getpid()}.{threading.get_ident()}")
+        try:
+            with tmp.open("wb") as out:
+                out.write(doc.export(loro.ExportMode.Snapshot()))
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return self._head(branch, doc)
+
+
+class MemoryKBStore(_Store):
+    """Index immutable Loro map versions by branch-local ordinal, sharing history on fork."""
+
+    def __init__(self, *, pack: Pack = "fiction", project_id: str | None = None, actor: str = "local") -> None:
+        self.pack = pack
+        self.actor = actor
+        self._mutex = threading.Lock()
+        self._docs: dict[str, loro.LoroDoc] = {}
+        self._history: dict[str, list[str]] = {"main": []}
+        self._publish("main", _new_doc(pack, project_id))
+
+    def _lock(self) -> AbstractContextManager:
+        return self._mutex
+
+    def _exists(self, branch: str) -> bool:
+        return branch in self._docs
+
+    def _load(self, branch: str) -> loro.LoroDoc:
+        return self._docs[branch]
+
+    def _head(self, branch: str, doc: loro.LoroDoc) -> str:
+        return f"0:{len(self._history[branch]) - 1}"
+
+    def _at(self, branch: str, doc: loro.LoroDoc, frontier: str) -> loro.LoroDoc:
+        history = self._history[branch]
+        if not re.fullmatch(r"0:(?:0|[1-9][0-9]*)", frontier) or (i := int(frontier[2:])) >= len(history):
+            raise ValueError(f"Unknown frontier on {branch}: {frontier}")
+        return super()._at(branch, doc, history[i])
+
+    def _publish(self, branch: str, doc: loro.LoroDoc) -> str:
+        if branch not in self._history:
+            meta = doc.get_map("meta").get_value()
+            fork = int(meta["fork_frontiers"][2:])
+            self._history[branch] = self._history[meta["parent_branch"]][: fork + 1]
+        history = self._history[branch]
+        native = format_frontiers(doc.oplog_frontiers)
+        if not history or history[-1] != native:
+            history.append(native)
+        self._docs[branch] = doc
+        return self._head(branch, doc)

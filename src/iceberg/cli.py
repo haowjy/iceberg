@@ -1,0 +1,747 @@
+"""Patch-style `iceberg` / `ikb` CLI backed by `iceberg.service`."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from . import service
+
+
+def _common_flags() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--kb", default=argparse.SUPPRESS, help="Path to .loro KB file (or IKB_PATH)")
+    common.add_argument("--branch", default=argparse.SUPPRESS, help="Branch ID (default: main)")
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output structured JSON")
+    return common
+
+
+def _add_projection_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--mode", choices=("author", "pov", "reader"), default="author")
+    parser.add_argument("--pov", default=None, help="POV character ID (required when --mode pov)")
+    parser.add_argument("--page", type=int, default=None, help="Syuzhet page cutoff")
+    parser.add_argument("--include-tentative", action="store_true", default=False)
+    parser.add_argument("--include-undated", action="store_true", default=False)
+
+
+def _split_csv(value: str | None) -> list[str] | None:
+    if value is None:
+        return None
+    parts = [p.strip() for p in value.split(",") if p.strip()]
+    return parts or None
+
+
+def build_parser() -> argparse.ArgumentParser:
+    common = _common_flags()
+    parser = argparse.ArgumentParser(
+        prog="ikb",
+        description="Iceberg v0.5 CLI (story & evidence knowledge base)",
+    )
+    parser.add_argument("--kb", default=None, help="Path to .loro KB file (or IKB_PATH)")
+    parser.add_argument("--branch", default="main", help="Branch ID (default: main)")
+    parser.add_argument("--json", action="store_true", default=False, help="Output structured JSON")
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # 1. init
+    p_init = sub.add_parser("init", parents=[common], help="Create a new Loro KB file")
+    p_init.add_argument("--pack", choices=("fiction", "core"), default="fiction")
+    p_init.add_argument("--force", action="store_true", default=False, help="Overwrite existing KB")
+
+    # 2. node
+    p_node = sub.add_parser("node", parents=[common], help="Patch-style upsert of a node")
+    p_node.add_argument("node_id", help="Node ID (e.g. c:alice, e:1, f:clue)")
+    p_node.add_argument("--kind", default=None, help="Node kind (required on create)")
+    p_node.add_argument("--set", dest="sets", action="append", default=[], metavar="KEY=VAL")
+    p_node.add_argument("--doc", default=None, help="Source document ID (required with --quote)")
+    p_node.add_argument("--quote", default=None, help="Source text quote")
+
+    # 3. edge
+    p_edge = sub.add_parser("edge", parents=[common], help="Assert an edge between records")
+    p_edge.add_argument("src", help="Source ID")
+    p_edge.add_argument("rel", help="Relation name")
+    p_edge.add_argument("dst", help="Destination ID")
+    p_edge.add_argument("--id", dest="edge_id", default=None, help="Explicit assertion ID (^...)")
+    p_edge.add_argument("--props", default=None, help="JSON object of edge properties")
+    p_edge.add_argument("--doc", default=None)
+    p_edge.add_argument("--quote", default=None)
+    p_edge.add_argument("--idempotency-key", default=None, help="Deterministic ID key for safe retries")
+    p_edge.add_argument("--canon-status", default="committed")
+    p_edge.add_argument("--provenance", default="model_inferred")
+
+    # 4. belief
+    p_belief = sub.add_parser("belief", parents=[common], help="Assert a character belief")
+    p_belief.add_argument("holder", help="Holder Char ID")
+    p_belief.add_argument("state", help="Epistemic state (knows_true, believes_false, ...)")
+    p_belief.add_argument("target", help="Target node or assertion ID")
+    p_belief.add_argument("--via", required=True, help="Acquisition kind (observed, told_by, ...)")
+    p_belief.add_argument("--id", dest="belief_id", default=None)
+    p_belief.add_argument("--source-event", default=None)
+    p_belief.add_argument("--origin-event", default=None)
+    p_belief.add_argument("--delivery", default=None)
+    p_belief.add_argument("--modality", choices=("factual", "lens"), default="factual")
+    p_belief.add_argument("--value", default=None, help="Optional belief value (JSON or string)")
+    p_belief.add_argument("--doc", default=None)
+    p_belief.add_argument("--quote", default=None)
+    p_belief.add_argument("--canon-status", default="committed")
+    p_belief.add_argument("--provenance", default="model_inferred")
+
+    # 5. delivery
+    p_deliv = sub.add_parser("delivery", parents=[common], help="Record an information delivery")
+    p_deliv.add_argument("recipient", help="Recipient Char ID")
+    p_deliv.add_argument("channel", help="Delivery channel")
+    p_deliv.add_argument("--summary", required=True)
+    p_deliv.add_argument("--id", dest="delivery_id", default=None)
+    p_deliv.add_argument("--speech", default=None)
+    p_deliv.add_argument("--event", default=None)
+    p_deliv.add_argument("--fact", default=None)
+    p_deliv.add_argument("--t-story", type=int, default=None)
+    p_deliv.add_argument("--seq", type=int, default=0)
+    p_deliv.add_argument("--addressed-to", default=None, help="Comma-separated Char IDs")
+    p_deliv.add_argument("--doc", default=None)
+    p_deliv.add_argument("--quote", default=None)
+    p_deliv.add_argument("--canon-status", default="committed")
+    p_deliv.add_argument("--provenance", default="model_inferred")
+
+    # 6. reader
+    p_reader = sub.add_parser("reader", parents=[common], help="Assert reader knowledge")
+    p_reader.add_argument("target", help="Target node or assertion ID")
+    p_reader.add_argument("--id", dest="reader_id", default=None)
+    p_reader.add_argument("--exposure", default="prominent")
+    p_reader.add_argument("--page", type=int, default=None)
+    p_reader.add_argument("--narrator", default=None)
+    p_reader.add_argument("--reliability", default="reliable")
+    p_reader.add_argument("--framing", default="")
+    p_reader.add_argument("--omitted", action="store_true", default=False)
+    p_reader.add_argument("--doc", default=None)
+    p_reader.add_argument("--quote", default=None)
+    p_reader.add_argument("--canon-status", default="committed")
+    p_reader.add_argument("--provenance", default="model_inferred")
+
+    # 7. signal
+    p_sig = sub.add_parser("signal", parents=[common], help="Assert a dynamics signal")
+    p_sig.add_argument("concept", help="Signal concept name")
+    p_sig.add_argument("value", type=float, help="Numeric signal value")
+    p_sig.add_argument("--id", dest="signal_id", default=None)
+    p_sig.add_argument("--target", default=None)
+    p_sig.add_argument("--page", type=int, default=None)
+    p_sig.add_argument("--story", type=int, default=None)
+    p_sig.add_argument("--phase", type=float, default=None)
+    p_sig.add_argument("--phase-label", default="")
+    p_sig.add_argument("--cycle", type=int, default=None)
+    p_sig.add_argument("--note", default="")
+    p_sig.add_argument("--secret", action="store_true", default=False)
+    p_sig.add_argument("--doc", default=None)
+    p_sig.add_argument("--quote", default=None)
+    p_sig.add_argument("--canon-status", default="committed")
+    p_sig.add_argument("--provenance", default="model_inferred")
+
+    # 8. retract
+    p_ret = sub.add_parser("retract", parents=[common], help="Mark a record rejected and report dependents")
+    p_ret.add_argument("record_id", help="Node or assertion ID to retract")
+    p_ret.add_argument("--reason", default=None)
+
+    # 9. supersede
+    p_sup = sub.add_parser("supersede", parents=[common], help="Supersede a record with a replacement")
+    p_sup.add_argument("old_id", help="Record ID to supersede")
+    p_sup.add_argument("--with-json", default=None, help="Replacement JSON string or '-' for stdin")
+    p_sup.add_argument("--new-id", default=None, help="Explicit replacement ID")
+    p_sup.add_argument("--set", dest="sets", action="append", default=[], metavar="KEY=VAL")
+    p_sup.add_argument("--doc", default=None)
+    p_sup.add_argument("--quote", default=None)
+
+    # 10. apply
+    p_app = sub.add_parser("apply", parents=[common], help="Apply JSON WriteOpBatch or Line-DSL")
+    p_app.add_argument("--format", dest="fmt", choices=("auto", "json", "dsl"), default="auto")
+    p_app.add_argument("--file", dest="file_path", default=None, help="Read batch from file instead of stdin")
+    p_app.add_argument("--dry-run", action="store_true", default=False)
+
+    # 11. check
+    p_chk = sub.add_parser("check", parents=[common], help="Validate the KB branch via iceberg-core")
+    p_chk.add_argument("--pack", choices=("fiction", "core"), default=None)
+
+    # 12. pov
+    p_pov = sub.add_parser("pov", parents=[common], help="Zero-leak POV snapshot or scene world packet")
+    p_pov.add_argument("char_id", help="POV character ID")
+    p_pov.add_argument("--place", default=None, help="Scene place ID (builds WorldViewPacket)")
+    p_pov.add_argument("--chars", default=None, help="Comma-separated scene character IDs")
+    p_pov.add_argument("--page", type=int, default=None)
+    p_pov.add_argument("--story", type=int, default=None)
+    p_pov.add_argument("--include-tentative", action="store_true", default=False)
+    p_pov.add_argument("--include-undated", action="store_true", default=False)
+    p_pov.add_argument("--limit", type=int, default=15)
+
+    # 13. find / clusters / expand
+    p_find = sub.add_parser("find", parents=[common], help="Search visible nodes")
+    p_find.add_argument("query", help="Search query text")
+    p_find.add_argument("--kinds", default=None, help="Comma-separated node kinds")
+    p_find.add_argument("--limit", type=int, default=15)
+    _add_projection_flags(p_find)
+
+    p_cl = sub.add_parser("clusters", parents=[common], help="List clusters through a lens")
+    p_cl.add_argument("--lens", choices=("place", "group", "arc"), default="place")
+    p_cl.add_argument("--page-size", type=int, default=25)
+    _add_projection_flags(p_cl)
+
+    p_exp = sub.add_parser("expand", parents=[common], help="Expand one cluster")
+    p_exp.add_argument("cluster_id", help="Cluster ID")
+    p_exp.add_argument("--kinds", default=None, help="Comma-separated node kinds")
+    p_exp.add_argument("--limit", type=int, default=50)
+    _add_projection_flags(p_exp)
+
+    # 14. slice
+    p_sl = sub.add_parser("slice", parents=[common], help="Run a bounded typed graph slice")
+    p_sl.add_argument(
+        "slice_name",
+        choices=("what_knows", "sightlines", "open_setups", "reader_knows", "trace_back", "trace_forward", "relations"),
+    )
+    p_sl.add_argument("target_id", nargs="?", default=None)
+    p_sl.add_argument("--page", type=int, default=None)
+    p_sl.add_argument("--story", type=int, default=None)
+    p_sl.add_argument("--include-tentative", action="store_true", default=False)
+    p_sl.add_argument("--include-undated", action="store_true", default=False)
+    p_sl.add_argument("--max-hops", type=int, default=None)
+    p_sl.add_argument("--kind", default=None, help="Relation filter for 'relations' slice")
+    p_sl.add_argument("--limit", type=int, default=15)
+
+    # 15. ach
+    p_ach = sub.add_parser("ach", parents=[common], help="Heuer ACH diagnosticity matrix")
+    p_ach.add_argument("--hypotheses", required=True, help="Comma-separated hypothesis Fact IDs")
+    p_ach.add_argument("--diagnostic-only", action="store_true", default=False)
+    _add_projection_flags(p_ach)
+
+    # 16. branch
+    p_br = sub.add_parser("branch", parents=[common], help="Manage KB branches")
+    br_sub = p_br.add_subparsers(dest="branch_cmd", required=True)
+    br_sub.add_parser("list", parents=[common], help="List branches")
+    p_br_create = br_sub.add_parser("create", parents=[common], help="Create a new branch")
+    p_br_create.add_argument("name", help="New branch ID")
+    p_br_create.add_argument("--from", dest="from_branch", default="main", help="Parent branch ID")
+
+    # 17. diff
+    p_diff = sub.add_parser("diff", parents=[common], help="Diff two branches")
+    p_diff.add_argument("branch_a")
+    p_diff.add_argument("branch_b")
+    p_diff.add_argument("--curves", action="store_true", default=False)
+    p_diff.add_argument("--epistemic", action="store_true", default=False)
+
+    # 18. merge
+    p_merge = sub.add_parser("merge", parents=[common], help="Strict 3-way semantic branch merge")
+    p_merge.add_argument("source_branch", help="Source branch ID to merge")
+    p_merge.add_argument("--into", dest="into_branch", default="main", help="Target branch ID")
+    p_merge.add_argument("--dry-run", action="store_true", default=False)
+
+    # 19. mermaid
+    p_mmd = sub.add_parser("mermaid", parents=[common], help="Lossy zero-leak Mermaid export")
+    p_mmd.add_argument("--view", choices=("cluster", "causal", "dynamics"), default="cluster")
+    p_mmd.add_argument("--cluster", dest="cluster_id", default=None)
+    p_mmd.add_argument("--center", dest="center_id", default=None)
+    p_mmd.add_argument("--hops", type=int, default=2)
+    p_mmd.add_argument("--max-nodes", type=int, default=35)
+    p_mmd.add_argument("--direction", choices=("LR", "TD"), default="LR")
+    _add_projection_flags(p_mmd)
+
+    # 20. export / import
+    p_out = sub.add_parser("export", parents=[common], help="Export KB branch")
+    p_out.add_argument("--format", dest="fmt", choices=("jsonl", "dsl", "loro"), default="jsonl")
+    p_out.add_argument("--shallow", action="store_true", default=False)
+    p_out.add_argument("--output", "-o", default=None, help="Output file path")
+
+    p_in = sub.add_parser("import", parents=[common], help="Import KB records or Loro snapshot")
+    p_in.add_argument("file_path", help="Path to .loro, .jsonl, or .dsl file")
+    p_in.add_argument("--format", dest="fmt", choices=("auto", "loro", "jsonl", "dsl"), default="auto")
+
+    # 21. mcp
+    sub.add_parser("mcp", parents=[common], help="Start the thin fastmcp stdio server")
+
+    return parser
+
+
+def _print_json(data: Any) -> None:
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def _dispatch(args: argparse.Namespace) -> int:
+    cmd = args.command
+    as_json: bool = args.json
+
+    if cmd == "init":
+        result = service.init_kb(args.kb, pack=args.pack, force=args.force)
+        if as_json:
+            _print_json(result)
+        else:
+            print(f"Initialized Iceberg KB ({result['pack']}) at {result['kb_path']} [frontier={result['frontier']}]")
+        return 0
+
+    if cmd == "mcp":
+        from .mcp_server import create_mcp_server
+
+        server = create_mcp_server(service.resolve_kb_path(args.kb))
+        server.run(transport="stdio")
+        return 0
+
+    store = service.open_store(args.kb)
+    branch: str = args.branch
+
+    if cmd == "node":
+        updates = service.parse_set_pairs(args.sets)
+        result = service.upsert_node(
+            store,
+            args.node_id,
+            kind=args.kind,
+            updates=updates,
+            doc=args.doc,
+            quote=args.quote,
+            branch=branch,
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            verb = "Created" if result["created"] else "Updated"
+            print(f"{verb} {result['kind']} {result['id']} [frontier={result['frontier']}]")
+        return 0
+
+    if cmd == "edge":
+        props = None
+        if args.props is not None:
+            try:
+                props = json.loads(args.props)
+            except json.JSONDecodeError as exc:
+                raise service.IcebergServiceError(f"Invalid --props JSON: {exc}") from exc
+            if not isinstance(props, dict):
+                raise service.IcebergServiceError("--props must be a JSON object")
+        result = service.assert_edge(
+            store,
+            args.src,
+            args.rel,
+            args.dst,
+            edge_id=args.edge_id,
+            props=props,
+            doc=args.doc,
+            quote=args.quote,
+            idempotency_key=args.idempotency_key,
+            canon_status=args.canon_status,
+            provenance=args.provenance,
+            branch=branch,
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            print(f"Asserted {result['id']}: {result['src']} -{result['rel']}-> {result['dst']}")
+        return 0
+
+    if cmd == "belief":
+        val = None if args.value is None else service.parse_set_value(args.value)
+        result = service.assert_belief(
+            store,
+            args.holder,
+            args.state,
+            args.target,
+            acquisition=args.via,
+            belief_id=args.belief_id,
+            source_event=args.source_event,
+            origin_event_id=args.origin_event,
+            delivery_id=args.delivery,
+            modality=args.modality,
+            value=val,
+            doc=args.doc,
+            quote=args.quote,
+            canon_status=args.canon_status,
+            provenance=args.provenance,
+            branch=branch,
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            print(f"Asserted belief {result['id']}: {result['holder']} -> {result['target']}")
+        return 0
+
+    if cmd == "delivery":
+        addressed = _split_csv(args.addressed_to) or []
+        result = service.record_delivery(
+            store,
+            args.recipient,
+            args.channel,
+            summary=args.summary,
+            delivery_id=args.delivery_id,
+            speech=args.speech,
+            event_id=args.event,
+            fact_id=args.fact,
+            t_story=args.t_story,
+            seq=args.seq,
+            addressed_to=addressed,
+            doc=args.doc,
+            quote=args.quote,
+            canon_status=args.canon_status,
+            provenance=args.provenance,
+            branch=branch,
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            print(f"Recorded delivery {result['id']} to {result['recipient_id']} ({result['channel']})")
+        return 0
+
+    if cmd == "reader":
+        result = service.assert_reader(
+            store,
+            args.target,
+            reader_id=args.reader_id,
+            exposure=args.exposure,
+            revealed_at_page=args.page,
+            narrator_id=args.narrator,
+            reliability=args.reliability,
+            framing=args.framing,
+            omitted_by_narrator=args.omitted,
+            doc=args.doc,
+            quote=args.quote,
+            canon_status=args.canon_status,
+            provenance=args.provenance,
+            branch=branch,
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            print(f"Asserted reader knowledge {result['id']} for {result['target']}")
+        return 0
+
+    if cmd == "signal":
+        result = service.assert_signal(
+            store,
+            args.concept,
+            args.value,
+            signal_id=args.signal_id,
+            target=args.target,
+            t_page=args.page,
+            t_story=args.story,
+            phase=args.phase,
+            phase_label=args.phase_label,
+            cycle=args.cycle,
+            note=args.note,
+            secret=args.secret,
+            doc=args.doc,
+            quote=args.quote,
+            canon_status=args.canon_status,
+            provenance=args.provenance,
+            branch=branch,
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            print(f"Asserted signal {result['id']}: {result['concept']}={result['value']}")
+        return 0
+
+    if cmd == "retract":
+        result = service.retract_record(store, args.record_id, reason=args.reason, branch=branch)
+        if as_json:
+            _print_json(result)
+        else:
+            n_dep = len(result["affected_dependents"])
+            print(f"Retracted {result['id']} ({n_dep} dependent warning(s))")
+        return 0
+
+    if cmd == "supersede":
+        replacement_json = None
+        if args.with_json is not None:
+            replacement_json = sys.stdin.read() if args.with_json == "-" else args.with_json
+        updates = service.parse_set_pairs(args.sets) if args.sets else None
+        result = service.supersede_record(
+            store,
+            args.old_id,
+            replacement_json=replacement_json,
+            new_id=args.new_id,
+            updates=updates,
+            doc=args.doc,
+            quote=args.quote,
+            branch=branch,
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            print(f"Superseded {result['old_id']} -> {result['new_id']}")
+        return 0
+
+    if cmd == "apply":
+        if args.file_path is not None:
+            p = Path(args.file_path)
+            if not p.exists():
+                raise service.IcebergServiceError(f"Batch file not found: {p}")
+            text = p.read_text(encoding="utf-8")
+        else:
+            text = sys.stdin.read()
+        result = service.apply_batch(store, text, fmt=args.fmt, branch=branch, dry_run=args.dry_run)
+        if as_json:
+            _print_json(result)
+        else:
+            tag = "Dry-run OK" if result["dry_run"] else "Applied"
+            print(f"{tag}: {result['op_count']} op(s) ({result['format']}) [frontier={result['frontier']}]")
+        return 0
+
+    if cmd == "check":
+        result = service.check_kb(store, branch=branch, pack=args.pack)
+        if as_json:
+            _print_json(result)
+        else:
+            print(
+                f"OK ({result['pack']}, branch={result['branch_id']}, "
+                f"warnings={result['warning_count']}, frontier={result['frontier']})"
+            )
+        return 0
+
+    if cmd == "pov":
+        result = service.get_pov(
+            store,
+            args.char_id,
+            place_id=args.place,
+            char_ids=_split_csv(args.chars),
+            branch=branch,
+            as_of_page=args.page,
+            as_of_story=args.story,
+            include_tentative=args.include_tentative,
+            include_undated_reveals=args.include_undated,
+            limit=args.limit,
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            print(result["rendered"])
+        return 0
+
+    if cmd == "find":
+        result = service.find_in_kb(
+            store,
+            args.query,
+            branch=branch,
+            kinds=_split_csv(args.kinds),  # type: ignore[arg-type]
+            limit=args.limit,
+            mode=args.mode,
+            pov=args.pov,
+            page=args.page,
+            include_tentative=args.include_tentative,
+            include_undated_reveals=args.include_undated,
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            for hit in result["nodes"]:
+                print(f"{hit['node_id']}\t[{hit['kind']}]\t{hit['label']}")
+        return 0
+
+    if cmd == "clusters":
+        result = service.list_kb_clusters(
+            store,
+            lens=args.lens,
+            branch=branch,
+            page_size=args.page_size,
+            mode=args.mode,
+            pov=args.pov,
+            page=args.page,
+            include_tentative=args.include_tentative,
+            include_undated_reveals=args.include_undated,
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            for c in result["clusters"]:
+                total = sum(c["member_counts"].values())
+                print(f"{c['cluster_id']}\t{c['label']} ({total} nodes, alerts={c['active_alert_count']})")
+        return 0
+
+    if cmd == "expand":
+        result = service.expand_kb_cluster(
+            store,
+            args.cluster_id,
+            branch=branch,
+            kinds=_split_csv(args.kinds),  # type: ignore[arg-type]
+            limit=args.limit,
+            mode=args.mode,
+            pov=args.pov,
+            page=args.page,
+            include_tentative=args.include_tentative,
+            include_undated_reveals=args.include_undated,
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            print(f"# {result['cluster_id']} — {result['label']}")
+            for section in ("nodes", "constraints", "open_threads"):
+                for item in result[section]:
+                    print(f"  {item['node_id']}\t[{item['kind']}]\t{item['label']}")
+        return 0
+
+    if cmd == "slice":
+        result = service.run_slice(
+            store,
+            args.slice_name,
+            args.target_id,
+            branch=branch,
+            as_of_page=args.page,
+            as_of_story=args.story,
+            include_tentative=args.include_tentative,
+            include_undated_reveals=args.include_undated,
+            max_hops=args.max_hops,
+            kind=args.kind,
+            limit=args.limit,
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            print(result["dsl"])
+        return 0
+
+    if cmd == "ach":
+        hyps = _split_csv(args.hypotheses)
+        if not hyps:
+            raise service.IcebergServiceError("--hypotheses must list at least one Fact ID")
+        dto = service.get_ach(
+            store,
+            hyps,
+            diagnostic_only=args.diagnostic_only,
+            branch=branch,
+            mode=args.mode,
+            pov=args.pov,
+            page=args.page,
+            include_tentative=args.include_tentative,
+            include_undated_reveals=args.include_undated,
+        )
+        if as_json:
+            _print_json(dto.model_dump(mode="json"))
+        else:
+            print(service.format_ach_table(dto))
+        return 0
+
+    if cmd == "branch":
+        if args.branch_cmd == "list":
+            result = service.list_kb_branches(store)
+            if as_json:
+                _print_json(result)
+            else:
+                for b in result["branches"]:
+                    parent = b.get("parent_branch") or "-"
+                    print(f"{b['branch_id']}\tparent={parent}\tstatus={b.get('status', 'active')}")
+            return 0
+        if args.branch_cmd == "create":
+            result = service.create_kb_branch(store, args.name, from_branch=args.from_branch)
+            if as_json:
+                _print_json(result)
+            else:
+                print(f"Created branch {result['branch_id']} from {result['from_branch']}")
+            return 0
+
+    if cmd == "diff":
+        result = service.diff_branches(
+            store, args.branch_a, args.branch_b, curves=args.curves, epistemic=args.epistemic
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            print(f"Diff {args.branch_a} -> {args.branch_b}")
+            print(f"  added ({len(result['added_ids'])}): {', '.join(result['added_ids'])}")
+            print(f"  removed ({len(result['removed_ids'])}): {', '.join(result['removed_ids'])}")
+            print(f"  changed ({len(result['changed_ids'])}): {', '.join(result['changed_ids'])}")
+            if "curves_diff" in result:
+                print(f"  curves changed: {len(result['curves_diff'])}")
+            if "epistemic_diff" in result:
+                print(f"  epistemic changed: {len(result['epistemic_diff'])}")
+        return 0
+
+    if cmd == "merge":
+        result = service.merge_kb_branch(
+            store, args.source_branch, into_branch=args.into_branch, dry_run=args.dry_run
+        )
+        if as_json:
+            _print_json(result)
+        else:
+            tag = "Dry-run merge OK" if result["dry_run"] else "Merged"
+            print(
+                f"{tag}: {result['source_branch']} -> {result['target_branch']} "
+                f"[frontier={result['target_frontier']}]"
+            )
+        return 0
+
+    if cmd == "mermaid":
+        mmd = service.export_mermaid(
+            store,
+            view=args.view,
+            cluster_id=args.cluster_id,
+            center_id=args.center_id,
+            hops=args.hops,
+            max_nodes=args.max_nodes,
+            direction=args.direction,
+            branch=branch,
+            mode=args.mode,
+            pov=args.pov,
+            page=args.page,
+            include_tentative=args.include_tentative,
+            include_undated_reveals=args.include_undated,
+        )
+        if as_json:
+            _print_json({"ok": True, "view": args.view, "mermaid": mmd})
+        else:
+            print(mmd)
+        return 0
+
+    if cmd == "export":
+        data = service.export_kb(store, fmt=args.fmt, branch=branch, shallow=args.shallow)
+        if args.output is not None:
+            out_path = Path(args.output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(data, bytes):
+                out_path.write_bytes(data)
+            else:
+                out_path.write_text(data, encoding="utf-8")
+            if as_json:
+                _print_json({"ok": True, "format": args.fmt, "output": str(out_path), "bytes": len(data)})
+            else:
+                print(f"Exported {args.fmt} to {out_path}")
+        else:
+            if isinstance(data, bytes):
+                sys.stdout.buffer.write(data)
+            elif as_json:
+                _print_json({"ok": True, "format": args.fmt, "content": data})
+            else:
+                sys.stdout.write(data)
+                if data and not data.endswith("\n"):
+                    sys.stdout.write("\n")
+        return 0
+
+    if cmd == "import":
+        result = service.import_kb(store, args.file_path, fmt=args.fmt, branch=branch)
+        if as_json:
+            _print_json(result)
+        else:
+            print(f"Imported {result['format']} into {result['branch_id']} [frontier={result['frontier']}]")
+        return 0
+
+    raise service.IcebergServiceError(f"Unhandled command: {cmd!r}")
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        code = _dispatch(args)
+    except service.IcebergValidationError as exc:
+        _print_json(exc.payload)
+        raise SystemExit(2) from None
+    except service.IcebergServiceError as exc:
+        if args.json:
+            _print_json({"ok": False, "error": str(exc)})
+        else:
+            print(f"error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
+    except Exception as exc:
+        if args.json:
+            _print_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+        else:
+            print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
+    raise SystemExit(code)
+
+
+if __name__ == "__main__":
+    main()
