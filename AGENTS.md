@@ -107,6 +107,25 @@ uv run pytest
 uv run maturin build --release
 ```
 
+## Pull Requests
+
+Merge a PR yourself once it is reviewed and CI passes; don't leave it waiting on Jimmy.
+
+## Releasing
+
+`.github/workflows/release.yml` publishes one version to PyPI, crates.io and npm when a `v*` tag is pushed. It builds and
+tests everything, then waits for approval on the `release` environment. Published versions are permanent: never push a tag
+or approve a run without Jimmy's go-ahead.
+
+1. In a PR, set the version in `rust/Cargo.toml` (`[workspace.package]`; the crates and the Python package read it) and
+   run `cargo update --manifest-path rust/Cargo.toml --workspace`. In `rust/iceberg-wasm`, run
+   `npm version X.Y.Z --no-git-tag-version`. `STORE_SCHEMA_VERSION` in `store.py` is the file format, not the release.
+2. After the merge, tag that commit on `main` `vX.Y.Z` and push the tag.
+3. Approve the run on GitHub. If a publish fails, rerun the failed jobs: a version already up is skipped.
+
+Run the workflow by hand on a branch to build and test without publishing. Each registry trusts this repository and the
+file name `release.yml`, so renaming it breaks publishing.
+
 ## Roadmap
 
 Still ahead. Both keep the zero-ML and WASM-clean invariants.

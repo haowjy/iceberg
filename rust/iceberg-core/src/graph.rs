@@ -271,7 +271,7 @@ impl<'a> Graph<'a> {
                 history.insert(&r.id, why);
             } else if included(r) {
                 if let Some(old) = r.supersedes.as_deref() {
-                    if records.get(old).is_some_and(&included) {
+                    if records.get(old).is_some_and(included) {
                         history.entry(old).or_insert(Historical::Superseded);
                     }
                 }
