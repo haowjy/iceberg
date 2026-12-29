@@ -77,6 +77,29 @@ def open_store(kb_path: str | Path | None = None, *, pack: Pack | None = None) -
     return LoroKBStore(path, pack=detected)
 
 
+def _project_id(path: Path) -> str | None:
+    """The project a store file of any version belongs to, or None if it cannot be read as one."""
+    doc = loro.LoroDoc()
+    try:
+        with decoding(path):
+            doc.import_(path.read_bytes())
+    except (OSError, ValueError):
+        return None
+    return doc.get_map("meta").get_value().get("project_id")
+
+
+def _check_own_branches(path: Path, branches_dir: Path) -> None:
+    """Refuse unless everything in the branch folder is a branch of the store at `path`."""
+    own = _project_id(path)
+    # A killed write can leave its `.loro.tmp.*` file behind.
+    files = [f for f in sorted(branches_dir.iterdir()) if ".loro.tmp." not in f.name]
+    if others := [str(f) for f in files if own is None or _project_id(f) != own]:
+        raise IcebergServiceError(
+            f"Cannot tell that these belong to the KB at {path}, so --force will not delete them: {', '.join(others)}",
+            advice=f"Move them out of {branches_dir}, then run init --force again",
+        )
+
+
 def init_kb(
     kb_path: str | Path | None = None,
     *,
@@ -87,10 +110,11 @@ def init_kb(
     if path.exists():
         if not force:
             raise IcebergServiceError(f"KB already exists at {path} (pass --force to overwrite)")
-        path.unlink()
         branches_dir = _branch_directory(path)
         if branches_dir.is_dir():
+            _check_own_branches(path, branches_dir)
             shutil.rmtree(branches_dir)
+        path.unlink()
     store = LoroKBStore(path, pack=pack)
     return {
         "ok": True,

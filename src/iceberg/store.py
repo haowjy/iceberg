@@ -493,6 +493,9 @@ class _Store(ABC):
     @abstractmethod
     def _publish(self, branch: str, doc: loro.LoroDoc) -> str: ...
 
+    def _check_unused(self, branch: str, project_id: str) -> None:
+        """Refuse to publish an unregistered branch over a file that may hold someone's work."""
+
     def _native(self, branch: str, frontier: str) -> str:
         """The Loro frontier behind one this store handed out for `branch`."""
         return frontier
@@ -565,6 +568,7 @@ class _Store(ABC):
             child.commit()
             # Publish the child before making it discoverable. A failed registry
             # publication leaves an unregistered file that a retry can replace.
+            self._check_unused(branch_id, main.get_map("meta").get_value()["project_id"])
             self._publish(branch_id, child)
             main.get_map("branches").insert(
                 branch_id,
@@ -896,11 +900,28 @@ class LoroKBStore(_Store):
             if branch not in main.get_map("branches") or not self._exists(branch):
                 raise UnknownBranchError(branch, ["main", *(b for b in sorted(_registry(main)) if self._exists(b))])
             project_id = main.get_map("meta").get_value()["project_id"]
+        return self._read_file(branch, project_id)
+
+    def _read_file(self, branch: str, project_id: str | None) -> loro.LoroDoc:
         doc = loro.LoroDoc()
         with decoding(self._path(branch)):
             doc.import_(self._path(branch).read_bytes())
         _check_doc(doc, self.pack, project_id)
         return doc
+
+    def _check_unused(self, branch: str, project_id: str) -> None:
+        if not self._exists(branch):
+            return
+        try:
+            doc = self._read_file(branch, project_id)
+            meta = doc.get_map("meta").get_value()
+            if _maps(doc) == _maps(self._at(branch, doc, meta["fork_frontiers"])):
+                return
+            why = "it holds work this store's main does not list"
+        except ValueError as exc:
+            why = str(exc)
+        path = self._path(branch)
+        raise ValueError(f"Creating {branch} would overwrite {path}: {why}. Move it out of {path.parent} first")
 
     def _publish(self, branch: str, doc: loro.LoroDoc) -> str:
         path = self._path(branch)

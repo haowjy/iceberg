@@ -316,6 +316,26 @@ def test_init_force_only_deletes_target_kb_branches(tmp_path) -> None:
     assert {b["branch_id"] for b in service.open_store(main_kb).list_branches()} == {"main"}
 
 
+@pytest.mark.parametrize("stray", ["another project's", "unreadable"])
+def test_init_force_keeps_branch_files_that_are_not_the_stores_own(tmp_path, stray) -> None:
+    from iceberg import service
+
+    path, file = tmp_path / "main.loro", tmp_path / "branches/draft.loro"
+    LoroKBStore(path).create_branch("draft")
+    if stray == "unreadable":
+        file.write_bytes(b"not a store")
+    else:
+        path.unlink()
+    LoroKBStore(path).create_branch("own")
+    before = {p: p.read_bytes() for p in (path, file, tmp_path / "branches/own.loro")}
+    with pytest.raises(service.IcebergServiceError, match="draft.loro") as refused:
+        service.init_kb(path, force=True)
+    assert refused.value.advice and {p: p.read_bytes() for p in before} == before
+    file.unlink()
+    (tmp_path / "branches/own.loro.tmp.1.2").write_bytes(b"left by a killed write")
+    assert service.init_kb(path, force=True)["ok"] and not file.parent.exists()
+
+
 def test_advice_does_not_loop_under_agent_trust_ceiling(store) -> None:
     _put(
         store,

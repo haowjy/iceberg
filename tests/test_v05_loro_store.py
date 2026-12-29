@@ -655,6 +655,50 @@ def test_branch_file_isolation(tmp_path):
         b.raw_maps("draft")
 
 
+@pytest.mark.parametrize("orphan", ["another project's", "unreadable", "work main lost track of"])
+def test_create_branch_keeps_a_file_it_did_not_make(tmp_path, orphan):
+    path, file = tmp_path / "main.loro", tmp_path / "branches/draft.loro"
+    store = LoroKBStore(path)
+    before = path.read_bytes()
+    store.create_branch("draft")
+    assert write(store, fact("f:old"), branch_id="draft").ok
+    if orphan == "another project's":
+        path.unlink()
+        store = LoroKBStore(path)
+    else:
+        path.write_bytes(before)
+        if orphan == "unreadable":
+            file.write_bytes(b"not a store")
+    kept, head = file.read_bytes(), store.head_frontier()
+    with pytest.raises(ValueError, match=r"draft\.loro.*Move it"):
+        store.create_branch("draft")
+    assert file.read_bytes() == kept and store.head_frontier() == head
+    file.unlink()
+    store.create_branch("draft")
+    assert not store.raw_maps("draft")["nodes"]
+
+
+@pytest.mark.parametrize("frontier", ["head", "empty"])
+def test_create_branch_can_be_retried_after_main_was_not_published(tmp_path, monkeypatch, frontier):
+    store = LoroKBStore(tmp_path / "main.loro")
+    assert write(store, fact("f:k")).ok
+    real = os.replace
+
+    def fail_on_main(src, dst):
+        if dst == store.path:
+            raise OSError("interrupted")
+        real(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail_on_main)
+        with pytest.raises(OSError):
+            store.create_branch("draft", at_frontier="" if frontier == "empty" else None)
+    assert (tmp_path / "branches/draft.loro").is_file()
+    assert write(store, fact("f:since")).ok
+    store.create_branch("draft")
+    assert set(store.raw_maps("draft")["nodes"]) == {"f:k", "f:since"}
+
+
 def test_import_rejects_other_project(store):
     other = MemoryKBStore(project_id="other")
     head = store.head_frontier()
