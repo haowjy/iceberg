@@ -18,7 +18,7 @@ except ModuleNotFoundError as exc:
     if exc.name == "z3":
         raise ImportError(
             "iceberg formal arithmetic checks require the optional [formal] extra: "
-            "install with `pip install 'iceberg[formal]'`"
+            "install with `pip install 'meridian-iceberg[formal]'`"
         ) from exc
     raise
 

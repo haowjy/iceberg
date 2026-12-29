@@ -11,7 +11,7 @@ try:
 except ModuleNotFoundError as exc:
     if exc.name == "fastmcp":
         raise ImportError(
-            "iceberg MCP server requires the optional [mcp] extra: install with `pip install 'iceberg[mcp]'`"
+            "iceberg MCP server requires the optional [mcp] extra: install with `pip install 'meridian-iceberg[mcp]'`"
         ) from exc
     raise
 

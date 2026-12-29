@@ -1,12 +1,19 @@
 [package]
-name = "iceberg-core"
+name = "meridian-iceberg-core"
 version = "0.5.0"
 edition = "2021"
+license = "MIT"
+description = "Pure-Rust/WASM validator, transaction gate, and 3-way merge planner for Meridian Iceberg"
+repository = "https://github.com/haowjy/iceberg"
 
 [lib]
+name = "iceberg_core"
 crate-type = ["rlib"]
 
 [dependencies]
 ascent = { version = "0.8", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
+proptest = "1"

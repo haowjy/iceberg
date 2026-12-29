@@ -496,7 +496,7 @@ def test_runtime_core_dependency():
     assert iceberg.ABI_VERSION == 3
     assert iceberg_core.abi_version() == iceberg.ABI_VERSION
 
-    dist_files = [str(f) for f in (files("iceberg") or ())]
+    dist_files = [str(f) for f in (files("meridian-iceberg") or ())]
     assert any("iceberg_core" in f for f in dist_files)
 
     forbidden_ml = {
@@ -515,7 +515,7 @@ def test_runtime_core_dependency():
         "vllm",
         "xgboost-cpu",
     }
-    dep_names = {Requirement(r).name.lower() for r in (requires("iceberg") or ())}
+    dep_names = {Requirement(r).name.lower() for r in (requires("meridian-iceberg") or ())}
     assert dep_names.isdisjoint(forbidden_ml), f"Unexpected ML deps: {dep_names & forbidden_ml}"
 
     lock_path = Path(__file__).resolve().parents[1] / "uv.lock"

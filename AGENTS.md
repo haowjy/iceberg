@@ -5,10 +5,10 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
 
 ## Layout
 
-- `rust/iceberg-core/` — pure Rust validator, transaction gate, and 3-way merge planner.
+- `rust/iceberg-core/` — pure Rust validator (`meridian-iceberg-core`), transaction gate, and 3-way merge planner.
   Must remain `wasm32-unknown-unknown` clean (no OS filesystem/threading dependencies).
-- `rust/iceberg-py/` — PyO3 `abi3-py310` bindings exposing `iceberg_core` (built by root
-  `pyproject.toml` via `maturin`; do not add a separate `rust/iceberg-py/pyproject.toml`).
+- `rust/iceberg-py/` — PyO3 `abi3-py310` bindings (`meridian-iceberg-py`) exposing `iceberg_core` (built by root
+  `pyproject.toml` (`meridian-iceberg`) via `maturin`; do not add a separate `rust/iceberg-py/pyproject.toml`).
 - `src/iceberg/` — Python package:
   - `schema.py`, `ids.py`, `ops.py`, `dsl.py` — 4-layer IR models, ID grammar, write ops, DSL.
   - `validator.py` — Python wrapper over `iceberg_core` (`ABI_VERSION` must match Rust).
@@ -23,6 +23,7 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
     `asp_compiler.py`, `z3_sidecar.py`, `runner.py` require `[formal]` extra). See
     `src/iceberg/formal/.context/CONTEXT.md`.
   - `migrate_v04_to_v05.py` — one-way migration from v0.4.1 SQLite/JSONL stores to v0.5 `.loro`.
+- `spec/` — TLA+/TLC formal protocol specification (`LoroKBStore.tla`, `LoroKBStoreBuggy.tla`, `run_tlc.sh`).
 - `tests/` — pytest suite and fixtures (`fixtures/familiar_media_pd/`, validator parity fixtures).
 
 ## Invariants
@@ -44,7 +45,10 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
 # Rust + WASM
 cargo test --manifest-path rust/Cargo.toml
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
-cargo check --manifest-path rust/Cargo.toml -p iceberg-core --target wasm32-unknown-unknown
+cargo check --manifest-path rust/Cargo.toml -p meridian-iceberg-core --target wasm32-unknown-unknown
+
+# TLA+ / TLC protocol model checking
+./spec/run_tlc.sh
 
 # Python (dev env with [formal,mcp])
 uv sync --group dev

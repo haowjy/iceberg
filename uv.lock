@@ -532,54 +532,6 @@ wheels = [
 ]
 
 [[package]]
-name = "iceberg"
-version = "0.5.0"
-source = { editable = "." }
-dependencies = [
-    { name = "loro" },
-    { name = "pydantic" },
-    { name = "regex" },
-]
-
-[package.optional-dependencies]
-formal = [
-    { name = "clingo" },
-    { name = "z3-solver" },
-]
-mcp = [
-    { name = "fastmcp" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "iceberg", extra = ["formal", "mcp"] },
-    { name = "maturin" },
-    { name = "packaging" },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "clingo", marker = "extra == 'formal'", specifier = ">=5.7" },
-    { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=4.2.6" },
-    { name = "loro", specifier = "==1.21.3" },
-    { name = "pydantic", specifier = ">=2.12" },
-    { name = "regex", specifier = ">=2024.11" },
-    { name = "z3-solver", marker = "extra == 'formal'", specifier = ">=4.13" },
-]
-provides-extras = ["formal", "mcp"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "iceberg", extras = ["formal", "mcp"] },
-    { name = "maturin", specifier = ">=1.7" },
-    { name = "packaging", specifier = ">=24" },
-    { name = "pytest", specifier = ">=8.3" },
-    { name = "pytest-asyncio", specifier = ">=0.24" },
-]
-
-[[package]]
 name = "idna"
 version = "3.22"
 source = { registry = "https://pypi.org/simple" }
@@ -760,6 +712,54 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d6/54/cfe61301667036ec958cb99bd3efefba235e65cdeb9c84d24a8293ba1d90/mdurl-0.1.2.tar.gz", hash = "sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba", size = 8729, upload-time = "2022-08-14T12:40:10.846Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl", hash = "sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8", size = 9979, upload-time = "2022-08-14T12:40:09.779Z" },
+]
+
+[[package]]
+name = "meridian-iceberg"
+version = "0.5.0"
+source = { editable = "." }
+dependencies = [
+    { name = "loro" },
+    { name = "pydantic" },
+    { name = "regex" },
+]
+
+[package.optional-dependencies]
+formal = [
+    { name = "clingo" },
+    { name = "z3-solver" },
+]
+mcp = [
+    { name = "fastmcp" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "maturin" },
+    { name = "meridian-iceberg", extra = ["formal", "mcp"] },
+    { name = "packaging" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "clingo", marker = "extra == 'formal'", specifier = ">=5.7" },
+    { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=4.2.6" },
+    { name = "loro", specifier = "==1.21.3" },
+    { name = "pydantic", specifier = ">=2.12" },
+    { name = "regex", specifier = ">=2024.11" },
+    { name = "z3-solver", marker = "extra == 'formal'", specifier = ">=4.13" },
+]
+provides-extras = ["formal", "mcp"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "maturin", specifier = ">=1.7" },
+    { name = "meridian-iceberg", extras = ["formal", "mcp"] },
+    { name = "packaging", specifier = ">=24" },
+    { name = "pytest", specifier = ">=8.3" },
+    { name = "pytest-asyncio", specifier = ">=0.24" },
 ]
 
 [[package]]

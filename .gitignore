@@ -23,6 +23,10 @@ target/
 *.sqlite-wal
 *.sqlite-shm
 
+# TLA+ / TLC scratch
+*_TTrace_*.tla
+states/
+
 # OS / editor
 .DS_Store
 *.swp

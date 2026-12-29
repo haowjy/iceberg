@@ -520,7 +520,7 @@ def _clingo(program: str, run: _Run, *flags: str) -> dict[str, Any]:
     if importlib.util.find_spec("clingo") is None:
         raise ImportError(
             "iceberg formal ASP checks require the optional [formal] extra: "
-            "install with `pip install 'iceberg[formal]'`"
+            "install with `pip install 'meridian-iceberg[formal]'`"
         )
     left = run.deadline - time.monotonic()
     if left <= 0:
