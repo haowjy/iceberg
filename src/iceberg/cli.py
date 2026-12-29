@@ -258,6 +258,7 @@ def build_parser() -> argparse.ArgumentParser:
     # 21. mcp
     sub.add_parser("mcp", parents=[common], help="Start the thin fastmcp stdio server")
 
+    _add_prose_commands(sub, common)
     return parser
 
 
@@ -283,6 +284,9 @@ def _dispatch(args: argparse.Namespace) -> int:
         server = create_mcp_server(service.resolve_kb_path(args.kb))
         server.run(transport="stdio")
         return 0
+
+    if cmd in PROSE_COMMANDS:
+        return _dispatch_prose(args)
 
     store = service.open_store(args.kb)
     branch: str = args.branch
@@ -718,6 +722,127 @@ def _dispatch(args: argparse.Namespace) -> int:
         return 0
 
     raise service.IcebergServiceError(f"Unhandled command: {cmd!r}")
+
+
+# ---------------------------------------------------------------------------
+# Prose <-> KB links
+# ---------------------------------------------------------------------------
+PROSE_COMMANDS = ("verify-spans", "verify-agency", "splice", "rename-preview")
+
+
+def _add_prose_commands(sub: Any, common: argparse.ArgumentParser) -> None:
+    prose = argparse.ArgumentParser(add_help=False)
+    where = prose.add_mutually_exclusive_group()
+    where.add_argument("--root", default=None, help="Manuscript folder (default: current folder)")
+    where.add_argument("--texts-json", default=None, help='JSON file {"doc_id" or "doc_id:block_id": text}')
+
+    p_spans = sub.add_parser("verify-spans", parents=[common, prose], help="Check KB source spans against live prose")
+    p_spans.add_argument("--doc", dest="doc_ids", action="append", default=None, help="Check only this document")
+    p_spans.add_argument("--report-untracked", action="store_true", default=False)
+    p_spans.add_argument("--update-stamps", action="store_true", default=False, help="Stamp documents that are clean")
+    p_spans.add_argument(
+        "--check-coverage", action="store_true", default=False, help="Fail on documents changed since their stamp"
+    )
+
+    sub.add_parser("verify-agency", parents=[common, prose], help="Check that locked speech is author-confirmed")
+
+    p_splice = sub.add_parser("splice", parents=[common, prose], help="Apply exact edits to Markdown, all or none")
+    p_splice.add_argument(
+        "--edits",
+        required=True,
+        help="JSON file or '-': a list of {doc_id, start, end, expected_old, new_text}, or rename-preview output",
+    )
+    p_splice.add_argument("--dry-run", action="store_true", default=False)
+
+    p_rename = sub.add_parser("rename-preview", parents=[common, prose], help="List whole-word edits for a rename")
+    p_rename.add_argument("old_name")
+    p_rename.add_argument("new_name")
+
+
+def _load_json(path: str) -> Any:
+    try:
+        return json.loads(sys.stdin.read() if path == "-" else Path(path).read_bytes())
+    except (OSError, ValueError) as exc:
+        raise service.IcebergServiceError(f"Cannot read JSON from {path}: {exc}") from exc
+
+
+def _dispatch_prose(args: argparse.Namespace) -> int:
+    cmd = args.command
+    where: dict[str, Any] = {"root": args.root or "."}
+    if args.texts_json is not None:
+        texts = _load_json(args.texts_json)
+        if not isinstance(texts, dict):
+            raise service.IcebergServiceError("--texts-json must hold a JSON object")
+        where = {"texts": texts}
+
+    if cmd == "splice":
+        edits = _load_json(args.edits)
+        if isinstance(edits, dict):
+            edits = edits.get("edits")
+        if not isinstance(edits, list):
+            raise service.IcebergServiceError("--edits must hold a JSON list of edits")
+        result = service.splice_prose(edits, dry_run=args.dry_run, **where)
+        if args.json or "texts" in result:
+            _print_json(result)
+        else:
+            tag = "Would patch" if result["dry_run"] else "Patched"
+            for doc, info in result["patched_docs"].items():
+                print(f"{tag} {doc}: {info['edits']} edit(s)")
+        return 0
+
+    if cmd == "rename-preview":
+        result = service.preview_rename(args.old_name, args.new_name, **where)
+        if args.json:
+            _print_json(result)
+        else:
+            for e in result["edits"]:
+                print(f"{e['doc_id']}:{e['start']}:{e['end']}\t{e['expected_old']} -> {e['new_text']}")
+            for e in result["embedded"]:
+                print(f"{e['doc_id']}:{e['start']}:{e['end']}\tnot renamed, inside a word: {e['context']!r}")
+        return 0
+
+    store = service.open_store(args.kb)
+    if cmd == "verify-agency":
+        result = service.verify_agency(store, branch=args.branch, **where)
+        if args.json:
+            _print_json(result)
+        else:
+            for row in result["locks"]:
+                print(f"{'OK' if row['ok'] else 'FAIL'} {row['constraint_id']} locks {row['char_id']}")
+                for c in row["checks"]:
+                    print("  " + " ".join(str(c[k]) for k in ("status", "reason", "record_id", "span_key") if c.get(k)))
+            for c in result["ignored_constraints"]:
+                print(f"ignored {c['constraint_id']}: {c['reason']}")
+            if not result["locks"]:
+                print("No committed hard contract locks speech")
+        return 0 if result["ok"] else 2
+
+    result = service.verify_spans(
+        store,
+        doc_ids=args.doc_ids,
+        branch=args.branch,
+        report_untracked=args.report_untracked,
+        update_stamps=args.update_stamps,
+        check_coverage=args.check_coverage,
+        **where,
+    )
+    if args.json:
+        _print_json(result)
+    else:
+        print(", ".join(f"{n} {status}" for status, n in result["counts"].items()))
+        for f in result["findings"]:
+            print(f"{f['status']} ({f['reason']}): {f['record_id']} in {f['doc_id']}")
+            if f.get("diff"):
+                print(f["diff"])
+            if deps := f.get("affected_dependents"):
+                print(f"  dependents: {', '.join(deps)}{', …' if f['dependents_truncated'] else ''}")
+        for u in result.get("untracked", ()):
+            print(f"untracked: {u['doc_id']}:{u['start']}:{u['end']}\t{u['preview']}")
+        if "stamped" in result:
+            print(f"stamped {result['stamped']} document(s)")
+        for g in result.get("coverage", {}).get("gaps", ()):
+            print(f"coverage gap ({g['reason']}): {g['doc_id']}{':' + g['block_id'] if g['block_id'] else ''}")
+    return 0 if result["ok"] else 2
 
 
 def main(argv: Sequence[str] | None = None) -> None:

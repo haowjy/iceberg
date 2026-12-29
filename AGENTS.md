@@ -17,6 +17,9 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
     bounded slices (zero-leak guarantees).
   - `redaction.py` — what a content-rating ceiling keeps. A new persisted field must be classified
     here (`RATING_RULES`) and in `projections._PUBLIC_FIELDS`, or restricted views drop it.
+  - `spans.py` — prose ↔ KB links: `verify-spans`, sidecar stamps, `splice`, rename preview, `verify-agency`.
+    Doc IDs are root-relative; absolute, `..`, hidden and symlink-escaping paths are refused for reads
+    and writes. Anything that cannot be checked fails rather than passing. A stamp never decides a span's status.
   - `clusters/` — cluster indexing and bounded retrieval tools.
   - `viz_api/` — visualization/export API (including Mermaid & ACH projections).
   - `service.py`, `cli.py`, `mcp_server.py` — service layer, `ikb`/`iceberg` CLI, optional FastMCP
@@ -80,9 +83,6 @@ All planned features preserve the zero-ML and WASM-clean invariants above:
     - *Retroactive planting:* first-class `needs_plant_before(page)` queue linking a late-discovered payoff back to earlier chapters, verified once patched.
     - *Temporary scaffolding:* mark structural schemes/placeholder beats as removable scaffolding so dismantling them later does not break committed canon.
     - *Blind reader-mode passes:* pair `--mode reader --page <n>` with `SourceSpan`-grounded evidence to separate what is literally on the page from author-head intention.
-- **Prose ↔ KB link verification & selective recompilation (`verify-spans` + stamps):**
-  - Leverage `SourceSpan` (`doc_id`, `block_id`, `cursor_start`/`cursor_end` LoroText cursors, `start`/`end`, `quote`, `sha256`) to add deterministic `iceberg verify-spans` classifying linked Markdown / Meridian Flow paragraphs as `clean`, `drifted` (with diff + dependent KB records to update), or `orphaned`/`untracked`.
-  - Upgrade `R7_STALE_DEPENDENCY` warnings with content-addressed prose-shard stamps, fail-closed coverage-gap checks, and exact Unicode code-point splice patching with preserved-scene SHA-256 proofs.
 - **Richer deterministic IR rules:**
   - Fact mutability scopes (`invariant | evolving | conditional`) to separate accidental invariant retcons from expected state evolution.
   - `characters` vs. `mentions` participation split to avoid false-positive `R5_DEAD_ACTOR_ACTING` on memories or dialogue references.
