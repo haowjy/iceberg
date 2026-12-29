@@ -1,0 +1,83 @@
+"""Upgrade a closed v0.5 Loro project to v0.6 without replaying its history."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import loro
+
+from ._store_format import V05_SCHEMA_VERSION, LegacyCommitment
+from .schema import ValidationResult
+from .store import _branch_directory, _registry, _upgrade_v05_doc
+from .validator import validate_raw_maps
+
+
+def _load(path: Path) -> loro.LoroDoc:
+    doc = loro.LoroDoc()
+    if doc.import_(path.read_bytes()).pending or doc.is_shallow():
+        raise ValueError(f"Expected a full Loro document: {path}")
+    if doc.get_map("meta").get_value().get("schema_version") != V05_SCHEMA_VERSION:
+        raise ValueError(f"Expected a v0.5.0 Iceberg project: {path}")
+    return doc
+
+
+def _documents(source: Path) -> Iterator[tuple[str, loro.LoroDoc]]:
+    main = _load(source)
+    meta = main.get_map("meta").get_value()
+    if not meta.get("project_id") or meta.get("pack") not in ("core", "fiction"):
+        raise ValueError(f"Missing project ID or invalid pack: {source}")
+    registry = _registry(main)
+    yield "main", main
+    for branch in sorted(registry):
+        path = _branch_directory(source) / f"{branch}.loro"
+        child = _load(path)
+        child_meta = child.get_map("meta").get_value()
+        if any(child_meta.get(k) != meta[k] for k in ("project_id", "pack")):
+            raise ValueError(f"Branch belongs to a different project or pack: {path}")
+        yield branch, child
+
+
+def migrate_v05_to_v06(
+    source: Path, destination: Path, *, default_commitment: LegacyCommitment = "promised"
+) -> dict[str, ValidationResult]:
+    """Copy a quiescent project to a fresh path. Report rule findings without rejecting the copy."""
+    if default_commitment not in ("promised", "ambient"):
+        raise ValueError("Default commitment must be promised or ambient")
+    branch_dir = _branch_directory(destination)
+    if os.path.lexists(destination) or os.path.lexists(branch_dir):
+        raise FileExistsError("Use a fresh destination for the migrated project")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    results = {}
+    with TemporaryDirectory(dir=destination.parent) as tmp:
+        staged_main = Path(tmp) / destination.name
+        staged_branches = _branch_directory(staged_main)
+        for branch, doc in _documents(source):
+            maps = _upgrade_v05_doc(doc, default_commitment)
+            pack = doc.get_map("meta").get_value()["pack"]
+            result = validate_raw_maps(maps, pack=pack)
+            for diagnostic in result.errors:
+                if diagnostic.code == "record-invalid":
+                    raise ValueError(f"Cannot represent {branch}/{diagnostic.subject_id}: {diagnostic.message}")
+            results[branch] = result
+            doc.set_next_commit_message('{"actor":"migrate_v05"}')
+            doc.commit()
+            if branch == "main":
+                staged_main.write_bytes(doc.export(loro.ExportMode.Snapshot()))
+            else:
+                staged_branches.mkdir(exist_ok=True)
+                (staged_branches / f"{branch}.loro").write_bytes(doc.export(loro.ExportMode.Snapshot()))
+
+        # Publish the registry last, without ever replacing an existing main file.
+        has_branches = staged_branches.exists()
+        if has_branches:
+            staged_branches.rename(branch_dir)
+        try:
+            os.link(staged_main, destination)
+        except BaseException:
+            if has_branches:
+                branch_dir.rename(staged_branches)
+            raise
+    return results

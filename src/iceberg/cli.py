@@ -116,6 +116,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--pack", choices=("fiction", "core"), default="fiction")
     p_init.add_argument("--force", action="store_true", default=False, help="Overwrite existing KB")
 
+    p_migrate = sub.add_parser("migrate", parents=[common], help="Copy a closed v0.5 project to v0.6")
+    p_migrate.add_argument("--from-v05", nargs=2, required=True, type=Path, metavar=("OLD.loro", "NEW.loro"))
+    p_migrate.add_argument("--default-commitment", choices=("promised", "ambient"), default="promised")
+
     # 2. node
     p_node = sub.add_parser("node", parents=[common], help="Patch-style upsert of a node")
     p_node.add_argument("node_id", help="Node ID (e.g. c:alice, e:1, f:clue)")
@@ -375,6 +379,25 @@ def _print_json(data: Any) -> None:
 def _dispatch(args: argparse.Namespace) -> int:
     cmd = args.command
     as_json: bool = args.json
+
+    if cmd == "migrate":
+        from .migrate_v05_to_v06 import migrate_v05_to_v06
+
+        source, destination = args.from_v05
+        results = migrate_v05_to_v06(source, destination, default_commitment=args.default_commitment)
+        if as_json:
+            _print_json({
+                "destination": str(destination),
+                "validation": {branch: result.model_dump(mode="json") for branch, result in results.items()},
+            })
+        else:
+            print(f"Migrated {len(results)} branch(es) to {destination}")
+            for branch, result in results.items():
+                for d in result.diagnostics:
+                    print(f"{branch}: {d.severity} [{d.code}] {d.subject_id}: {d.message}")
+                    if d.advice:
+                        print(f"  {d.advice}")
+        return 0
 
     if cmd == "init":
         result = service.init_kb(args.kb, pack=args.pack, force=args.force)

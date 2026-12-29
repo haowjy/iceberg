@@ -1,4 +1,4 @@
-"""Replay a GraphKB v0.4.1 SQLite store or full JSONL export into a new Iceberg project.
+"""Replay a GraphKB v0.4.1 SQLite store or full JSONL export into the current Iceberg schema.
 
     python -m iceberg.migrate_v04_to_v05 OLD.sqlite NEW.loro
 
@@ -22,12 +22,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from ._store_format import legacy_thread_commitment
 from .schema import Constraint, QueryContext, Snapshot
 from .store import (
     MAP_NAMES,
     STORE_SCHEMA_VERSION,
     LoroKBStore,
     Maps,
+    _branch_directory,
     _snapshot,
     deserialize_record,
     format_frontiers,
@@ -154,7 +156,12 @@ def _convert(raw: Payload, state: _State, changes: Counter[str]) -> Payload | No
         note = closure.get("note", "")
         if reason == "confounded":
             note = f"{note} [migrated: confounded]".strip()
-        p.update(status=new, closed_by=closure.get("closed_by", []), closure_note=note)
+        p.update(
+            status=new,
+            closed_by=closure.get("closed_by", []),
+            closure_note=note,
+            commitment=legacy_thread_commitment(new),
+        )
         if closure or status != new:
             changes[f"{status}_to_{new}"] += 1
             state.altered.add(p["id"])
@@ -456,7 +463,7 @@ def _migrate(
     validate_result: bool,
 ) -> MigrationReport:
     path = report_path or out.with_name("migration_report.json")
-    branch_dir = out.parent / ("branches" if out.name == "main.loro" else f"{out.stem}.branches")
+    branch_dir = _branch_directory(out)
     if out.exists() or (len(branches) > 1 and branch_dir.exists()):
         raise FileExistsError("Use a fresh destination for the migrated project")
     if path.resolve() == out.resolve() or (

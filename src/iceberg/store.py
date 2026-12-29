@@ -16,9 +16,19 @@ from typing import Any, Protocol, Self
 from uuid import uuid4
 
 import loro
-from pydantic import TypeAdapter
 
 from . import validator
+from ._store_format import (
+    MAP_NAMES,
+    V05_COMMITMENT_KEY,
+    V05_SCHEMA_VERSION,
+    LegacyCommitment,
+    Maps,
+    _json,
+    deserialize_record,
+    serialize_record,
+    upgrade_v05_maps,
+)
 from .ids import normalize_id
 from .ops import (
     AssertBeliefOp,
@@ -44,7 +54,6 @@ from .schema import (
     EdgeAssertion,
     Event,
     MergeConflict,
-    Node,
     QueryContext,
     ReaderAssertion,
     Record,
@@ -57,28 +66,6 @@ from .validator import Pack
 
 STORE_SCHEMA_VERSION = "0.6.0"
 BRANCH_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-_ADAPTERS = {
-    "nodes": TypeAdapter(Node),
-    "edges": TypeAdapter(EdgeAssertion),
-    "deliveries": TypeAdapter(DeliveryRecord),
-    "beliefs": TypeAdapter(BeliefAssertion),
-    "reader": TypeAdapter(ReaderAssertion),
-    "signals": TypeAdapter(SignalAssertion),
-}
-MAP_NAMES = tuple(_ADAPTERS)
-type Maps = dict[str, dict[str, str]]
-
-
-def _json(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
-
-
-def serialize_record(rec: Record) -> str:
-    return _json(rec.model_dump(mode="json"))
-
-
-def deserialize_record(map_name: str, raw_json: str) -> Record:
-    return _ADAPTERS[map_name].validate_json(raw_json, strict=True)
 
 
 def format_frontiers(frontiers: loro.Frontiers) -> str:
@@ -109,8 +96,26 @@ def _branch(branch_id: str) -> str:
     return branch_id
 
 
+def _branch_directory(path: Path) -> Path:
+    return path.with_name("branches" if path.name == "main.loro" else f"{path.stem}.branches")
+
+
 def _maps(doc: loro.LoroDoc) -> Maps:
     return {name: doc.get_map(name).get_value() for name in MAP_NAMES}
+
+
+def _upgrade_v05_doc(doc: loro.LoroDoc, default_commitment: LegacyCommitment) -> Maps:
+    before = _maps(doc)
+    after = upgrade_v05_maps(before, default_commitment)
+    for name, entries in after.items():
+        collection = doc.get_map(name)
+        for rid, raw in entries.items():
+            if raw != before[name][rid]:
+                collection.insert(rid, raw)
+    meta = doc.get_map("meta")
+    meta.insert("schema_version", STORE_SCHEMA_VERSION)
+    meta.insert(V05_COMMITMENT_KEY, default_commitment)
+    return after
 
 
 class CommitResult(_StrictModel):
@@ -461,7 +466,12 @@ class _Store(ABC):
         ids = parse_frontiers(frontier)
         if format_frontiers(ids) != frontier or doc.frontiers_to_vv(ids) is None:
             raise ValueError(f"Unknown frontier on {branch}: {frontier}")
-        return doc.fork_at(ids)
+        checkout = doc.fork_at(ids)
+        if checkout.get_map("meta").get_value().get("schema_version") == V05_SCHEMA_VERSION:
+            # Compare merge bases in the same schema as the heads without changing
+            # any existing frontier. A new branch from here publishes the upgrade.
+            _upgrade_v05_doc(checkout, doc.get_map("meta").get_value()[V05_COMMITMENT_KEY])
+        return checkout
 
     def _read(self, branch: str, frontier: str | None) -> tuple[str, Maps]:
         with self._lock():
@@ -765,6 +775,8 @@ def _check_doc(doc: loro.LoroDoc, pack: Pack, project_id: str | None = None) -> 
     if not meta.get("project_id") or (project_id is not None and meta["project_id"] != project_id):
         raise ValueError("Project ID mismatch")
     if (found := meta.get("schema_version")) != STORE_SCHEMA_VERSION:
+        if found == V05_SCHEMA_VERSION:
+            raise ValueError("Store schema is 0.5.0; run 'iceberg migrate --from-v05 OLD.loro NEW.loro'")
         raise ValueError(f"Store schema is {found}; this build reads {STORE_SCHEMA_VERSION}. Migrate it first")
     if doc.is_shallow() or meta.get("pack") != pack:
         raise ValueError(f"Expected a full Iceberg document with pack {pack!r}")
@@ -797,8 +809,7 @@ class LoroKBStore(_Store):
     def _path(self, branch: str) -> Path:
         if branch == "main":
             return self.path
-        folder = "branches" if self.path.name == "main.loro" else f"{self.path.stem}.branches"
-        return self.path.parent / folder / f"{_branch(branch)}.loro"
+        return _branch_directory(self.path) / f"{_branch(branch)}.loro"
 
     def _exists(self, branch: str) -> bool:
         return self._path(branch).is_file()

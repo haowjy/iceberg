@@ -219,6 +219,7 @@ def test_fields(tmp_path):
     for tid in ("resolved", "refuted", "parked", "later"):
         thread = snap.nodes[tid]
         assert thread.status == ("parked" if tid == "later" else tid)
+        assert thread.commitment == ("promised" if tid in ("resolved", "refuted") else "ambient")
         assert thread.closed_by == ("cause",) and thread.closure_note == "remember"
     cause = snap.nodes["cause"]
     (span,) = cause.spans
