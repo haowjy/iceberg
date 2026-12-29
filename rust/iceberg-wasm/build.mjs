@@ -11,13 +11,14 @@ execFileSync(
 
 rmSync("dist", { recursive: true, force: true });
 mkdirSync("dist");
-cpSync("pkg/iceberg_bg.js", "dist/bindings.js");
+cpSync("pkg/iceberg_bg.js", "dist/iceberg_bg.js");
 cpSync("pkg/iceberg.d.ts", "dist/index.d.ts");
 const wasm = readFileSync("pkg/iceberg_bg.wasm").toString("base64");
 writeFileSync("dist/wasm.js", `export default "${wasm}";\n`);
+const glue = readFileSync("pkg/iceberg.js", "utf8");
 writeFileSync(
   "dist/index.js",
-  `import * as bindings from "./bindings.js";
+  `import * as bindings from "./iceberg_bg.js";
 import wasm from "./wasm.js";
 
 const bytes = Uint8Array.from(atob(wasm), (c) => c.charCodeAt(0));
@@ -27,6 +28,5 @@ const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
 bindings.__wbg_set_wasm(exports);
 exports.__wbindgen_start();
 
-export { abiVersion, diagnosticCodes, planMerge, validate, validateTransaction } from "./bindings.js";
-`,
+${glue.slice(glue.indexOf("export {"))}`,
 );
