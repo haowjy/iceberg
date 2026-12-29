@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "meridian-iceberg-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "ascent",
  "proptest",
@@ -390,7 +390,7 @@ dependencies = [
 
 [[package]]
 name = "meridian-iceberg-py"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "meridian-iceberg-core",
  "pyo3",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "meridian-iceberg-wasm"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "js-sys",
  "meridian-iceberg-core",
