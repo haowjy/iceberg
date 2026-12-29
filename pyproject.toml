@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "meridian-iceberg"
-version = "0.6.0"
+dynamic = ["version"]
 description = "4-layer multilingual story-graph IR, Loro CRDT store, Rust/WASM validator, and CLI/MCP server"
 readme = "README.md"
 license = "Apache-2.0"

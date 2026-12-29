@@ -716,7 +716,6 @@ wheels = [
 
 [[package]]
 name = "meridian-iceberg"
-version = "0.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "loro" },
