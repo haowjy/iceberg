@@ -24,9 +24,10 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
     and writes. Anything that cannot be checked fails rather than passing. A stamp never decides a span's status.
   - `clusters/` — cluster indexing and bounded retrieval tools.
   - `viz_api/` — visualization/export API (including Mermaid & ACH projections).
-  - `service.py`, `cli.py` — service layer and the `ikb`/`iceberg` CLI. Reads through a projection share
-    `ScopeArgs`. `dismantle_scaffolding` asks the validator what a teardown leaves dangling, so a new checked
-    reference needs no change there.
+  - `service/` (`_common.py`, `writes.py`, `reads.py`, `branches.py`, `prose.py`, re-exported from `service/__init__.py`)
+    and `cli.py` (one handler per command, attached via `set_defaults(handler=...)`) — service layer and the
+    `ikb`/`iceberg` CLI. Reads through a projection share `ScopeArgs`. `dismantle_scaffolding` asks the validator
+    what a teardown leaves dangling, so a new checked reference needs no change there.
   - `errors.py` — every failure as an exit code and a payload that leads with `advice`. Raise
     `IcebergServiceError(..., advice=, valid_options=)`; the CLI and the open MCP profiles both render it with `describe`.
   - `mcp_server.py` — FastMCP server (`[mcp]` extra): the nested `compact`, `author` and `full` profiles, and the

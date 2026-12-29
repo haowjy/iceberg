@@ -8,8 +8,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 
+from ._store_format import NODE_ADAPTER
 from .ids import normalize_id
 from .ops import (
     AssertBeliefOp,
@@ -53,7 +54,6 @@ class ParsedDSL:
     signals: dict[str, SignalAssertion] = field(default_factory=dict)
 
 
-_NODE_ADAPTER: TypeAdapter[Node] = TypeAdapter(Node)
 _NODE_KIND_ORDER = {t.__name__: i for i, t in enumerate(NODE_TYPES)}
 
 # What an author confirmed about a Constraint. Reading a DSL line back leaves the stored values alone.
@@ -150,7 +150,7 @@ def parse_dsl(text: str) -> ParsedDSL:
                         f"Line {line_no}: {hidden[0]!r} is not permitted in Line-DSL; only an author's "
                         "WriteOpBatch can change it"
                     )
-                rec = _NODE_ADAPTER.validate_json(json.dumps(merged, allow_nan=False))
+                rec = NODE_ADAPTER.validate_json(json.dumps(merged, allow_nan=False))
                 nodes[rec.id] = rec
 
             elif m := _DELIVERY_LINE_RE.match(line):

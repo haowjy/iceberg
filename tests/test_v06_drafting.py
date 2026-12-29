@@ -86,7 +86,15 @@ def _edge(eid, src, rel, dst, **kw):
 
 
 def _status(store, rid):
-    snap = store.snapshot(QueryContext(**service._EVERY_STATUS))
+    snap = store.snapshot(
+        QueryContext(
+            include_tentative=True,
+            include_hypothetical=True,
+            include_superseded=True,
+            include_shelved=True,
+            include_rejected=True,
+        )
+    )
     return snap.records[rid].canon_status
 
 

@@ -759,8 +759,10 @@ def test_service_id_hijack_cas_dry_run_and_pinned_epistemic_diff(tmp_path: Path)
     def racing_raw_maps(branch_id="main", *, as_of_frontier=None):
         maps = orig_raw_maps(branch_id, as_of_frontier=as_of_frontier)
         # Simulate another writer committing right after we read at `head`
+        from iceberg._store_format import NODE_ADAPTER
+
         store.commit(
-            WriteOpBatch(ops=(UpsertNodeOp(node=service._NODE_ADAPTER.validate_python(
+            WriteOpBatch(ops=(UpsertNodeOp(node=NODE_ADAPTER.validate_python(
                 {"id": "c:racer", "kind": "Char", "name": "Racer"}
             )),)),
             service.build_commit_context(branch_id),

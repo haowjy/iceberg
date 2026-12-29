@@ -23,15 +23,16 @@ V05_COMMITMENT_KEY = "v05_default_commitment"
 type LegacyCommitment = Literal["promised", "ambient"]
 type Maps = dict[str, dict[str, str]]
 
-_ADAPTERS = {
-    "nodes": TypeAdapter(Node),
+NODE_ADAPTER: TypeAdapter[Node] = TypeAdapter(Node)
+RECORD_ADAPTERS: dict[str, TypeAdapter[Any]] = {
+    "nodes": NODE_ADAPTER,
     "edges": TypeAdapter(EdgeAssertion),
     "deliveries": TypeAdapter(DeliveryRecord),
     "beliefs": TypeAdapter(BeliefAssertion),
     "reader": TypeAdapter(ReaderAssertion),
     "signals": TypeAdapter(SignalAssertion),
 }
-MAP_NAMES = tuple(_ADAPTERS)
+MAP_NAMES = tuple(RECORD_ADAPTERS)
 
 
 def _json(value: Any) -> str:
@@ -43,7 +44,7 @@ def serialize_record(rec: Record) -> str:
 
 
 def deserialize_record(map_name: str, raw_json: str) -> Record:
-    return _ADAPTERS[map_name].validate_json(raw_json, strict=True)
+    return RECORD_ADAPTERS[map_name].validate_json(raw_json, strict=True)
 
 
 def legacy_thread_commitment(status: str, default: LegacyCommitment = "promised") -> LegacyCommitment:
