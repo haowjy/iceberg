@@ -105,7 +105,7 @@ ikb node t:wine --set status=open --set 'closed_by=[]'
 
 ## `R7_UNRESOLVED_CONTRADICTION`
 
-A warning, `unresolved-refutation`: two live committed canon facts overlap in the same frame and one `refutes` the other. Supersede or demote one, separate their story-time spans, or mark one with an epistemic role (`claim`, `alibi`, `red_herring`, `evidence`, `tombstone`).
+A warning, `unresolved-refutation`: two live committed canon facts overlap in the same frame and one `refutes` the other. Supersede or demote one, separate their story-time spans, or mark one with a non-canon role (`claim`, `alibi`, `red_herring`, `evidence`, `hot_note`, `tombstone`).
 
 ```bash
 ikb node f:clean_wine --set role=alibi

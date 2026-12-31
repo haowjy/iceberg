@@ -795,6 +795,7 @@ pub(super) fn validate(
                                             | FactRole::Alibi
                                             | FactRole::RedHerring
                                             | FactRole::Evidence
+                                            | FactRole::HotNote
                                             | FactRole::Tombstone
                                     )
                                 )

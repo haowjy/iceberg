@@ -641,8 +641,15 @@ fn unresolved_refutation_warning_and_resolutions() {
     update(&mut frames.nodes, "f:2", json!({"frame_id":"frame:b"}));
     assert!(check(&frames).is_empty());
 
-    // Epistemic roles clear it
-    for role in ["claim", "alibi", "red_herring", "evidence", "tombstone"] {
+    // Non-canon roles (epistemic roles and author hot_note reminders) clear it
+    for role in [
+        "claim",
+        "alibi",
+        "red_herring",
+        "evidence",
+        "hot_note",
+        "tombstone",
+    ] {
         let mut r = base();
         update(&mut r.nodes, "f:2", json!({"role": role}));
         assert!(check(&r).is_empty(), "role {role} should clear warning");
