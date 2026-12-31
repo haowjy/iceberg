@@ -25,8 +25,10 @@ jobs:
       - run: cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked --manifest-path rust/Cargo.toml
       - run: cargo check --manifest-path rust/Cargo.toml -p meridian-iceberg-core --target wasm32-unknown-unknown
-      # Compiles the crate from its package, as crates.io users will.
-      - run: cargo package --locked --manifest-path rust/Cargo.toml -p meridian-iceberg-core
+      # A text project needs no Loro.
+      - run: cargo test --locked --manifest-path rust/Cargo.toml -p meridian-iceberg-cli --no-default-features
+      # Compiles the crates from their packages, as crates.io users will.
+      - run: cargo package --locked --manifest-path rust/Cargo.toml -p meridian-iceberg-core -p meridian-iceberg-cli
 
   python:
     runs-on: ubuntu-latest

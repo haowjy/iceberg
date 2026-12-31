@@ -245,7 +245,7 @@ pub fn find_records(
     )?)
 }
 
-/// Run one author-side slice. `target` is the record to start from, for the slices that need one.
+/// Run one slice. `target` is the record to start from, for the slices that need one.
 #[wasm_bindgen(js_name = runSlice, unchecked_return_type = "SliceReport")]
 pub fn run_slice(
     #[wasm_bindgen(unchecked_param_type = "KbMaps")] kb: &JsValue,
@@ -287,5 +287,6 @@ pub fn render_project_markdown(
     Ok(core_lib::render_project_markdown(
         &read("kb", kb)?,
         &optional::<Strings>("sourceTexts", source_texts)?,
+        "",
     )?)
 }

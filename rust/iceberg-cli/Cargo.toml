@@ -1,0 +1,41 @@
+[package]
+name = "meridian-iceberg-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The ikb command and MCP server: a continuity checker for stories kept as plain text"
+readme = "README.md"
+keywords = ["story", "knowledge-graph", "fiction", "mcp", "cli"]
+categories = ["command-line-utilities"]
+# File::lock
+rust-version = "1.89"
+
+[lib]
+name = "iceberg_cli"
+
+[[bin]]
+name = "ikb"
+path = "src/bin/ikb.rs"
+
+[[bin]]
+name = "iceberg"
+path = "src/bin/iceberg.rs"
+
+[features]
+default = ["loro"]
+# Read .loro stores
+loro = ["dep:loro"]
+
+[dependencies]
+clap = { version = "4", features = ["derive", "string"] }
+loro = { version = "1.21.3", optional = true, default-features = false }
+meridian-iceberg-core = { path = "../iceberg-core", version = "0.6.1" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = { version = "0.10", default-features = false }
+similar = { version = "2", default-features = false, features = ["text"] }
+toml = "0.9"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,4 +1,4 @@
-//! Bounded author-side reads.
+//! Bounded reads of the author's records, or of what a character or a reader may see of them.
 //!
 //! A slice returns at most `MAX_LIMIT` records, so everything is filtered before `bounded`, never after.
 use super::*;
@@ -76,6 +76,9 @@ impl Tier {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SliceOptions {
+    /// Whose view to read. A restricted one is projected first, so nothing in the answer depends on what it hides.
+    pub mode: ProjectionMode,
+    pub pov_char_id: Option<String>,
     pub as_of_story: Option<i64>,
     /// For `readiness`, where the draft stands.
     pub as_of_page: Option<i64>,
@@ -86,7 +89,7 @@ pub struct SliceOptions {
     pub max_hops: Option<usize>,
     /// `relations`: only edges of this relation, or whose props name this kind.
     pub kind: Option<String>,
-    /// `open_setups`; `promised` by default.
+    /// `open_setups`; `promised` by default. For the author only: no view shows a commitment.
     pub commitment: Option<Tier>,
     /// `needs_plant`: only Threads that need their plant by this page.
     pub before_page: Option<i64>,
@@ -95,6 +98,17 @@ pub struct SliceOptions {
 }
 
 impl SliceOptions {
+    fn key(&self) -> ProjectionKey {
+        ProjectionKey {
+            pov_char_id: self.pov_char_id.clone(),
+            as_of_story: self.as_of_story,
+            as_of_page: self.as_of_page,
+            include_tentative: self.include_tentative,
+            include_undated_reveals: self.include_undated_reveals,
+            max_content_rating: self.max_content_rating,
+            ..ProjectionKey::new(self.mode)
+        }
+    }
     fn query(&self) -> QueryContext {
         QueryContext {
             as_of_story: self.as_of_story,
@@ -174,7 +188,11 @@ pub fn run_slice(
         counts,
         totals: res.totals,
         notes: res.notes,
-        dsl: render_dsl(res.snapshot.records.values(), options.detail, false),
+        dsl: render_dsl(
+            res.snapshot.records.values(),
+            options.detail,
+            options.mode != ProjectionMode::Author,
+        ),
     })
 }
 
@@ -234,6 +252,12 @@ pub fn slice_records(
         );
     }
 
+    let key = options.key();
+    key.check()?;
+    if options.mode != ProjectionMode::Author {
+        return slice_view(maps, slice, &target, options, &key);
+    }
+
     let records = load(maps)?;
     let mut q = options.query();
     if slice == Slice::Readiness {
@@ -243,7 +267,12 @@ pub fn slice_records(
     }
     let (snap, dates) = cut(&records, &q);
     Ok(match slice {
-        Slice::WhatKnows => what_knows(&snap, &undated_ids(&snap, &dates, &q), &target, limit),
+        Slice::WhatKnows => {
+            match project_pov(&snap, &target, &[], &undated_ids(&snap, &dates, &q)) {
+                Ok(view) => what_knows(&view, &target, limit),
+                Err(_) => SliceResult::default(),
+            }
+        }
         Slice::Sightlines => sightlines(&snap, &target, options.max_hops.unwrap_or(2), limit),
         Slice::OpenSetups => {
             let tier = options.commitment.unwrap_or(Tier::Promised);
@@ -265,6 +294,57 @@ pub fn slice_records(
     })
 }
 
+/// A slice of a restricted view. It reads the projected records and nothing else.
+fn slice_view(
+    maps: &RawKbMaps,
+    slice: Slice,
+    target: &str,
+    options: &SliceOptions,
+    key: &ProjectionKey,
+) -> Result<SliceResult, ProjectionError> {
+    let name = slice.name();
+    if matches!(slice, Slice::NeedsPlant | Slice::Readiness) {
+        return invalid(format!(
+            "{name} reads the whole plan, so it is for author mode only"
+        ));
+    }
+    if options.commitment.is_some() {
+        return invalid("commitment is for author mode only: no other view shows it");
+    }
+    let own = key.pov_char_id.as_deref().map(nfc);
+    if slice == Slice::WhatKnows && own.as_deref() != Some(target) {
+        return invalid("what_knows answers only for the character who is asking");
+    }
+    let view = project_snapshot(maps, key)?;
+    let limit = options.limit.unwrap_or(MAX_LIMIT);
+    let hops = options.max_hops;
+    Ok(match slice {
+        Slice::WhatKnows => what_knows(&view, target, limit),
+        Slice::Sightlines => sightlines(&view, target, hops.unwrap_or(2), limit),
+        Slice::OpenSetups => {
+            let mut res = open_setups(&view, options.as_of_page, Tier::All, limit);
+            // It would always say no: a view leaves the target page out.
+            for note in res.notes.values_mut() {
+                note.remove("overdue");
+            }
+            res.notes.retain(|_, note| !note.is_empty());
+            res
+        }
+        Slice::ReaderKnows => reader_knows(&view, limit),
+        Slice::TraceBack | Slice::TraceForward => {
+            let links = dependency_links(&view, slice == Slice::TraceForward);
+            trace(&view, target, &links, hops.unwrap_or(MAX_HOPS), limit)
+        }
+        Slice::Relations => relations(&view, target, options.kind.as_deref(), limit),
+        Slice::NeedsPlant | Slice::Readiness => unreachable!("refused above"),
+    })
+}
+
+/// What rests on a record of `snap`, itself first.
+pub fn dependents(snap: &Snapshot, id: &str) -> SliceResult {
+    trace(snap, id, &dependency_links(snap, true), MAX_HOPS, MAX_LIMIT)
+}
+
 /// The first `limit` distinct records.
 fn bounded<'a>(limit: usize, records: impl IntoIterator<Item = &'a Record>) -> SliceResult {
     let mut result = SliceResult::default();
@@ -282,18 +362,9 @@ fn bounded<'a>(limit: usize, records: impl IntoIterator<Item = &'a Record>) -> S
     result
 }
 
-/// The character's own view: what they were told, what they believe, then what is nearest to them. It is cut from
-/// the POV projection, so it can never show more than that does.
-fn what_knows(
-    snap: &Snapshot,
-    undated: &HashSet<&str>,
-    char_id: &str,
-    limit: usize,
-) -> SliceResult {
-    let Ok(view) = project_pov(snap, char_id, &[], undated) else {
-        return SliceResult::default();
-    };
-    let links = node_links(&view);
+/// A character's own `view`: what they were told, what they believe, then what is nearest to them.
+fn what_knows(view: &Snapshot, char_id: &str, limit: usize) -> SliceResult {
+    let links = node_links(view);
     let hops = distances([char_id], &links);
     let hop = |id: &str| hops.get(id).copied().unwrap_or(hops.len());
 

@@ -18,8 +18,8 @@ pub use allow::*;
 use codes::*;
 pub use codes::{Code, CODES};
 pub use dsl::{
-    parse_dsl_files, AllowDirective, AllowedBy, ParseDiagnostic, ParseResult, ReviewedAtDirective,
-    SourceLocation,
+    nfc, parse_dsl_files, AllowDirective, AllowedBy, ParseDiagnostic, ParseResult,
+    ReviewedAtDirective, SourceLocation,
 };
 pub use dsl_render::*;
 pub use markdown::*;

@@ -832,7 +832,7 @@ believes(c:bo, f:late, suspects) ^b [committed] {"acquisition":"inferred"}
 :: f:cut [Fact rejected] {"text":"Set aside"}
 "#);
     let texts = [("story/ch03.md".to_string(), chapter.to_string())].into();
-    let page = render_project_markdown(&maps, &texts).unwrap();
+    let page = render_project_markdown(&maps, &texts, "").unwrap();
     let headings: Vec<_> = page.lines().filter(|l| l.starts_with("## ")).collect();
     assert_eq!(
         headings,
@@ -875,6 +875,8 @@ fn a_check_reads_as_markdown() {
         rule_id: rule.into(),
         code: "some-code".into(),
         subject_id: Some("f:a".into()),
+        field: None,
+        witness_ids: vec![],
         message: "It broke".into(),
         advice: advice.map(str::to_string),
     };

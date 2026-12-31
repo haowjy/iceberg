@@ -178,6 +178,10 @@ pub struct CheckRow {
     pub rule_id: String,
     pub code: String,
     pub subject_id: Option<String>,
+    #[serde(default)]
+    pub field: Option<String>,
+    #[serde(default)]
+    pub witness_ids: Vec<String>,
     pub message: String,
     pub advice: Option<String>,
 }
@@ -216,6 +220,8 @@ pub struct UnanchoredQuote {
 pub struct ChapterCheck {
     pub doc_id: String,
     pub status: String,
+    #[serde(default)]
+    pub paragraphs: usize,
     pub changes: Vec<ParagraphChange>,
     pub unanchored: Vec<UnanchoredQuote>,
 }
@@ -228,6 +234,9 @@ pub struct StampCounts {
     pub stale: Vec<String>,
     pub unstamped: Vec<String>,
     pub missing: Vec<String>,
+    /// Stamps, as `file:line`, that count for nothing because their file is not a chapter's.
+    #[serde(default)]
+    pub misplaced: Vec<String>,
 }
 
 /// What a check of a project found.
@@ -417,10 +426,12 @@ const CONTEXT: usize = 160;
 ///
 /// It is the author's view: it holds every secret. Tentative records are included and marked; what was set aside,
 /// replaced or only supposed is not. A passage comes from `source_texts`, keyed as in `validate_raw_maps`, or else
-/// from the quote on the record.
+/// from the quote on the record. A link is the document's ID after `link_prefix`, which leads from the page to the
+/// folder the IDs are relative to.
 pub fn render_project_markdown(
     maps: &RawKbMaps,
     source_texts: &Strings,
+    link_prefix: &str,
 ) -> Result<String, ProjectionError> {
     let q = QueryContext {
         include_tentative: true,
@@ -430,6 +441,7 @@ pub fn render_project_markdown(
     let page = Page {
         snap: &snap,
         texts: source_texts,
+        link_prefix,
     };
     Ok(page.render())
 }
@@ -437,6 +449,7 @@ pub fn render_project_markdown(
 struct Page<'a> {
     snap: &'a Snapshot,
     texts: &'a Strings,
+    link_prefix: &'a str,
 }
 
 impl Page<'_> {
@@ -714,7 +727,7 @@ impl Page<'_> {
             if !lines.is_empty() {
                 lines.push(String::new());
             }
-            lines.push(format!("— {}", link_to(&span.doc_id)));
+            lines.push(format!("— {}", link_to(self.link_prefix, &span.doc_id)));
             out += "\n";
             for line in lines {
                 out += format!("{indent}> {}", line.trim_end()).trim_end();
@@ -782,13 +795,14 @@ fn clipped_end(text: &str) -> String {
     }
 }
 
-fn link_to(doc: &str) -> String {
+fn link_to(prefix: &str, doc: &str) -> String {
     let label = doc.replace('[', "\\[").replace(']', "\\]");
-    if doc.contains(|c: char| c.is_whitespace() || "()<>".contains(c)) {
-        let target = doc.replace('<', "%3C").replace('>', "%3E");
+    let target = format!("{prefix}{doc}");
+    if target.contains(|c: char| c.is_whitespace() || "()<>".contains(c)) {
+        let target = target.replace('<', "%3C").replace('>', "%3E");
         format!("[{label}](<{}>)", one_line(&target))
     } else {
-        format!("[{label}]({doc})")
+        format!("[{label}]({target})")
     }
 }
 

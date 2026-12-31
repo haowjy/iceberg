@@ -1,6 +1,9 @@
 [workspace]
-members = ["iceberg-core", "iceberg-py", "iceberg-wasm"]
+members = ["iceberg-cli", "iceberg-core", "iceberg-py", "iceberg-wasm"]
 resolver = "2"
 
 [workspace.package]
 version = "0.6.1"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/haowjy/iceberg"

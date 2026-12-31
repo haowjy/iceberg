@@ -122,7 +122,8 @@ impl Problem {
     }
 }
 
-pub(crate) fn nfc(text: &str) -> String {
+/// The one spelling an ID has in every record.
+pub fn nfc(text: &str) -> String {
     text.nfc().collect()
 }
 

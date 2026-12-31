@@ -233,11 +233,15 @@ export type SliceName =
 export type Detail = "full" | "compact" | "names_only";
 
 export interface SliceOptions extends PovOptions {
+  /** Whose view to read: the author's by default. `needs_plant` and `readiness` are for the author only. */
+  mode?: "author" | "pov" | "reader";
+  /** The character, in `pov` mode. */
+  pov_char_id?: string;
   /** `sightlines`, `trace_back` and `trace_forward`: 0 to 4. */
   max_hops?: number;
   /** `relations`: only edges of this relation, or whose props name this kind. */
   kind?: string;
-  /** `open_setups`: `promised` by default. */
+  /** `open_setups`: `promised` by default. For the author only. */
   commitment?: "promised" | "ambient" | "dropped" | "all";
   /** `needs_plant`: only Threads that need their plant by this page. */
   before_page?: number;

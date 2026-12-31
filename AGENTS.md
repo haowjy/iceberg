@@ -1,11 +1,11 @@
 # Iceberg
 
 A plain-text compiler for story facts (`v0.7`): a linter for contradictions and drift, and a zero-leak POV engine, over
-`.ikb` files. A Rust/WASM validator, a PyO3 extension, the read-only `ikb` / `iceberg` CLI and FastMCP server, and an optional
-Loro CRDT store as a Python library.
+`.ikb` files. A Rust/WASM validator, the native `ikb` / `iceberg` CLI and MCP server, and the Python package they
+replace, whose own CLI, FastMCP server and Loro CRDT store remain until it is removed.
 
 The author and the agent edit the text; Iceberg checks it. The CLI and the MCP server write no records and no prose: only
-`stamp` and `fmt` touch `.ikb` files, and `export` makes new ones. There is no backward compatibility: an older format is refused, not migrated.
+`stamp` and `fmt` touch `.ikb` files, `export` makes new ones, and `render` writes a page to read. There is no backward compatibility: an older format is refused, not migrated.
 
 ## Layout
 
@@ -24,6 +24,22 @@ The author and the agent edit the text; Iceberg checks it. The CLI and the MCP s
     fill the rest with `..Default::default()`, so do not copy a record there with `..x`.
   - `markdown.rs` also has `render_project_markdown`, the whole project in words with a link and a passage for every
     span. It is the author's view and shows every secret.
+- `rust/iceberg-cli/` — the `ikb` and `iceberg` programs (`meridian-iceberg-cli`), one program under two names. It has
+  the file, git and store access that the core must not have. Until Python is removed, a change to a command goes in both.
+  - `cli.rs` — the arguments and the text output of every command. Each handler builds the JSON first and words the text
+    from it. `error.rs` is every failure: an exit code and a payload that says what to do. The advice must hold over MCP too,
+    so it names no command-line flag that a tool lacks.
+  - `project.rs` — `Source` picks what to read (`--kb`, `IKB_PATH`, `kb` in `iceberg.toml`, else the text project) and
+    opens it anew for each request. Call `Kb::readable` before a read: a line that cannot be read may be the one that hides a
+    record. `Config::is_kb_file` decides which files hold records, on disk and in git alike.
+  - `reads.rs`, `check.rs` — what the CLI and the MCP server share. `spans.rs`, `drift.rs`, `files.rs`, `text.rs` — quotes
+    in the prose, stamps, all-or-none writes, and `fmt`, `export` and `render`. The rules on `spans.py`, `drift.py` and
+    `_files.py` below hold here too.
+  - `loro_store.rs` — reads `.loro` stores, behind the default feature `loro`. A text project must work without it.
+  - `mcp.rs` — JSON-RPC by hand over stdio. `view_tools` is what a locked server offers. A new argument there must choose
+    only within the view, and `tests/mcp.rs` must send it with and without hidden records.
+  - `skills/` — `SKILL.md` and `references/`, built into the program. `tests/skill.rs` runs the commands in order and
+    applies every repair in `errors.md`.
 - `rust/iceberg-py/` — PyO3 `abi3-py310` bindings (`meridian-iceberg-py`) exposing `iceberg_core` (built by root
   `pyproject.toml` (`meridian-iceberg`) via `maturin`; do not add a separate `rust/iceberg-py/pyproject.toml`).
 - `rust/iceberg-wasm/` — `wasm-bindgen` bindings, published to npm as `meridian-iceberg` (the crate itself is not
@@ -72,7 +88,8 @@ The author and the agent edit the text; Iceberg checks it. The CLI and the MCP s
   - `errors.py` — every failure as an exit code and a payload that leads with `advice`. Raise
     `IcebergServiceError(..., advice=, valid_options=)`; the CLI and the `read` MCP profile both render it with `describe`.
   - `mcp_server.py` — FastMCP server (`[mcp]` extra): the `read` profile, and the separate locked `pov-read` server.
-    A pov lock offers no `ikb_recall`: a record in full shows the author's verdict on a belief.
+    A pov lock offers no `ikb_recall`: a record in full shows the author's verdict on a belief. The Rust server also
+    offers `ikb_slice` and `ikb_mermaid` under a lock, over the projected view.
   - `skills/` — `SKILL.md` and `references/`, shipped in the wheel and printed by `iceberg skill show`. Tests run
     its commands in order and apply every repair in `errors.md` to a text project, and compare `schema.md` with the models and the validator.
 - `mars.toml` and `skills/ikb/SKILL.md` — Mars package manifest and thin experimental `/ikb` workflow skill (setup,
@@ -93,14 +110,15 @@ whole records (`LoroMap`) under the validator. A text project on disk needs neit
 
 - **Zero ML dependencies.** `pyproject.toml` and `uv.lock` must never pull in `torch`,
   `transformers`, `vllm`, `spacy`, `numpy`, `pyarrow`, `scikit-learn`, `pydantic-ai`, etc.
-- **Loro pin.** Keep `loro==1.21.3` aligned with downstream consumers (`meridian-flow`,
+- **Loro pin.** Keep `loro==1.21.3`, and `loro` in `rust/Cargo.lock`, aligned with downstream consumers (`meridian-flow`,
   `writing-assistant`).
 - **Rust/Python ABI parity.** `iceberg.ABI_VERSION` and `iceberg_core.abi_version()` must match;
   schema or rule changes in `rust/iceberg-core` require matching updates in `src/iceberg/` and
   `tests/fixtures/v06_validator_parity_fixtures.json`, which both the Rust and the Python tests read.
 - **Diagnostic codes.** Every rule emits a code from `rust/iceberg-core/src/codes.rs`
   (`iceberg_core.diagnostic_codes()` lists them); `_staging.py` and `store_loro.py` add their own.
-  Each `rule_id` needs a section in `skills/references/errors.md` that names all its codes and repairs one; the store's own share the last section.
+  Each `rule_id` needs a section in both copies of `skills/references/errors.md` that names all its codes and repairs one;
+  the store's own share the last section of the Python copy.
 - **POV is deny-by-default.** A Fact or Thread enters a character's view because it is `common`, they know it, or it is
   `local` and theirs to guess at. A belief that is `unaware`, `believes_false` or `misremembers` never brings its target
   in, and its label is the author's verdict: POV text renders a stance (`certain`), not `knows_true`.
@@ -128,6 +146,7 @@ whole records (`LoroMap`) under the validator. A text project on disk needs neit
 cargo test --manifest-path rust/Cargo.toml
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 cargo check --manifest-path rust/Cargo.toml -p meridian-iceberg-core --target wasm32-unknown-unknown
+cargo check --manifest-path rust/Cargo.toml -p meridian-iceberg-cli --no-default-features
 
 # npm package
 (cd rust/iceberg-wasm && npm ci && npm run build && npm test)

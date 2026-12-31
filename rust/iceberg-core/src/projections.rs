@@ -11,9 +11,10 @@ use std::collections::VecDeque;
 /// The most records a bounded read returns.
 pub const MAX_LIMIT: usize = 15;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProjectionMode {
+    #[default]
     Author,
     Pov,
     Reader,
@@ -38,7 +39,7 @@ pub struct ProjectionKey {
 }
 
 impl ProjectionKey {
-    fn new(mode: ProjectionMode) -> Self {
+    pub fn new(mode: ProjectionMode) -> Self {
         Self {
             mode,
             pov_char_id: None,
@@ -66,7 +67,8 @@ impl ProjectionKey {
         }
     }
 
-    fn check(&self) -> Result<(), ProjectionError> {
+    /// Whether its fields go together. Every read through a key checks it first.
+    pub fn check(&self) -> Result<(), ProjectionError> {
         let problem = if self.pov_char_id.is_some() != (self.mode == ProjectionMode::Pov) {
             "pov_char_id is required in pov mode and must be left out otherwise"
         } else if self.mode == ProjectionMode::Reader && self.as_of_page.is_none() {
