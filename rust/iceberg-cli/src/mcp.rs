@@ -449,10 +449,7 @@ impl Server {
         let kb = kb.filter(|kb| snapshot(&kb.maps, &QueryContext::default()).is_ok());
         let kb =
             kb.ok_or_else(|| Error::new("The story cannot be read right now", "Try again later"))?;
-        let mut answer = read(&kb, tool.name, key, args, true)?;
-        // It changes with every record, so it would tell that something hidden was written.
-        answer.as_object_mut().unwrap().remove("frontier");
-        Ok(answer)
+        read(&kb, tool.name, key, args, true)
     }
 }
 

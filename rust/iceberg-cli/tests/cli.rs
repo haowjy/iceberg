@@ -622,6 +622,28 @@ fn quotes_are_looked_up_only_inside_the_project() {
 }
 
 #[test]
+fn only_author_reads_include_the_whole_project_frontier() {
+    let dir = project();
+    for command in [["find", "wine"], ["slice", "open_setups"]] {
+        let read = |view: &[&str]| {
+            dir.ikb(&[&command[..], view, &["--json"]].concat())
+                .exits(0)
+                .json()
+        };
+        assert!(read(&[])["frontier"].is_string());
+        for view in [
+            ["--mode", "reader", "--page", "1"],
+            ["--mode", "pov", "--pov", "c:bo"],
+        ] {
+            let before = read(&view);
+            dir.edit("world.ikb", "poisoned", "spiked");
+            assert_eq!(read(&view), before);
+            dir.edit("world.ikb", "spiked", "poisoned");
+        }
+    }
+}
+
+#[test]
 fn render_links_and_quotes_every_source() {
     let dir = project();
     let page = dir.ikb(&["render"]).exits(0);

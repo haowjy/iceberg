@@ -95,7 +95,9 @@ pub fn find(
     offset: usize,
 ) -> Result<Value> {
     let mut found = json!(find_records(&kb.maps, key, query, kinds, limit, offset)?);
-    found["frontier"] = kb.frontier.as_str().into();
+    if key.mode == ProjectionMode::Author {
+        found["frontier"] = kb.frontier.as_str().into();
+    }
     Ok(found)
 }
 
@@ -106,7 +108,9 @@ pub fn slice(kb: &Kb, slice: Slice, target: Option<&str>, options: &SliceOptions
         report.counts.values().sum(),
         report.truncated,
     );
-    answer["frontier"] = kb.frontier.as_str().into();
+    if options.mode == ProjectionMode::Author {
+        answer["frontier"] = kb.frontier.as_str().into();
+    }
     Ok(answer)
 }
 
