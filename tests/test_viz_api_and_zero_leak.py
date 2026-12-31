@@ -57,7 +57,7 @@ def _node(node):
 
 
 def _edge(eid, src, rel, dst, **props):
-    return AssertEdgeOp(edge=EdgeAssertion(id=eid, src=src, rel=rel, dst=dst, props=props))
+    return AssertEdgeOp(edge=EdgeAssertion(id=eid, src=src, rel=rel, dst=dst, props=props, valid_from_page=1))
 
 
 def _shown(rid, target, page=None, exposure="prominent", **kw):
@@ -95,7 +95,7 @@ BASE = (
     _node(Group(id="g:watch", name="Watch")),
     _node(Object(id="o:lamp", name="Lamp")),
     _node(Fact(id="f:oil", text="The lamp burns oil", spans=(SourceSpan(doc_id="ch1", start=0, end=4, quote="lamp"),))),
-    _node(Fact(id="f:tide", text="The tide is out")),
+    _node(Fact(id="f:tide", text="The tide is out", visibility="common")),
     _node(Thread(id="t:who", summary="Who did it?", setup_event_id="e:meet")),
     _node(Event(id="e:meet", summary="They meet", t_page=2, t_story=6, location_id="p:hall", actors=("c:ann", "c:bob"))),
     _node(Event(id="e:past", summary="Years before", t_page=3, t_story=1, location_id="p:port", actors=("c:ann",))),
@@ -109,8 +109,8 @@ BASE = (
     _edge("^tide", "f:tide", "about", "p:port"),
     _edge("^watch", "c:cat", "member_of", "g:watch"),
     _edge("^sets_up", "e:meet", "foreshadows", "e:trip"),
-    _belief("^b_oil", "c:ann", "f:oil", "knows_true"),
-    _belief("^b_tide", "c:ann", "f:tide", "unaware"),
+    _belief("^b_oil", "c:ann", "f:oil", "knows_true", valid_from_page=1),
+    _belief("^b_tide", "c:ann", "f:tide", "unaware", valid_from_page=1),
     _shown("^r_oil", "f:oil", 3),
     _shown("^r_tide", "f:tide", 4, "buried"),
     _shown("^r_road", "^road", 2),
@@ -121,17 +121,17 @@ BASE = (
 
 HIDDEN = {
     "secret_fact": (
-        _node(Fact(id="f:killer", text="UNSEEN killer", secret=True, observable_sign="UNSEEN smell")),
+        _node(Fact(id="f:killer", text="UNSEEN killer", visibility="secret", observable_sign="UNSEEN smell")),
         _edge("^killer", "f:killer", "about", "o:lamp"),
         _edge("^killer_port", "f:killer", "about", "p:port"),
         _shown("^r_killer", "f:killer", 40),
-        _belief("^guess", "c:ann", "f:killer", "suspects"),
+        _belief("^guess", "c:ann", "f:killer", "suspects", valid_from_page=1),
         RecordDeliveryOp(delivery=DeliveryRecord(
             id="^told", recipient_id="c:ann", fact_id="f:killer", channel="private_speech", speech="UNSEEN",
-            summary="UNSEEN")),
+            summary="UNSEEN", valid_from_page=1)),
     ),
     "secret_thread": (
-        _node(Thread(id="t:a_plot", summary="UNSEEN plot", secret=True, parent_id="t:who", setup_event_id="e:meet",
+        _node(Thread(id="t:a_plot", summary="UNSEEN plot", visibility="secret", parent_id="t:who", setup_event_id="e:meet",
                      payoff_event_id="e:trip")),
         _edge("^plot", "t:a_plot", "depends_on", "e:past"),
     ),
@@ -167,7 +167,7 @@ HIDDEN = {
 # These leak only across the two audiences: a reader's view has no beliefs, Bob's or Ann's, and
 # Ann's has no trace of what the reader was told.
 OTHER_AUDIENCE = {
-    "pov": (_node(Fact(id="f:irony", text="UNSEEN irony", secret=True)), _shown("^r_irony", "f:irony", 3),
+    "pov": (_node(Fact(id="f:irony", text="UNSEEN irony", visibility="secret")), _shown("^r_irony", "f:irony", 3),
             _shown("^r_oil2", "f:oil", 5, "flagged"), _belief("^b_bob", "c:bob", "f:oil", "misremembers")),
     "reader": (_belief("^b_bob", "c:bob", "f:oil", "misremembers"), _belief("^b_cat", "c:cat", "f:tide", "suspects")),
 }
@@ -445,7 +445,8 @@ def test_author_matrix_keeps_untracked_apart_from_unaware(minds):
 def test_each_mode_leaves_out_what_it_may_not_show(minds):
     pov = get_epistemic_matrix(minds, _view(projection_mode="pov", pov_char_id="c:ann"))
     assert pov.reader_col is None and [c.char_id for c in pov.char_cols] == ["c:ann"]
-    assert len(pov.rows) == 7 and len(pov.char_cells) == 6
+    # What she is unaware of, has wrong, or was never told is not hers to see.
+    assert [r.fact_id for r in pov.rows] == ["f:knows_true", "f:suspects", "f:uncertain"] and len(pov.char_cells) == 3
     assert "reader_col" not in pov.model_dump(mode="json")
     assert "reader_col" not in json.loads(pov.model_dump_json())
     grouped = get_epistemic_matrix(minds, _view(projection_mode="pov", pov_char_id="c:ann"), group_by="reveal_page")
@@ -467,7 +468,7 @@ def test_leaks_are_flagged_from_the_whole_record(story, monkeypatch):
         validator_module, "validate_transaction", lambda *a, **k: TransactionValidationResult(ok=True)
     )
     _commit(story, _node(Char(id="c:ann", name="Ann")), _node(Char(id="c:bob", name="Bob")),
-            _node(Fact(id="f:key", text="Where the key is", secret=True)), RecordDeliveryOp(delivery=disclosed),
+            _node(Fact(id="f:key", text="Where the key is", visibility="secret")), RecordDeliveryOp(delivery=disclosed),
             _belief("^leak", "c:ann", "f:key", "knows_true"),
             _belief("^fair", "c:bob", "f:key", "knows_true", acquisition="told_by", delivery_id="^told"))
     cells = _cells(get_epistemic_matrix(story, _view()))
@@ -520,7 +521,7 @@ def test_a_shared_member_joins_two_groups(story):
 def test_diff_compares_branches_after_filtering(story):
     _commit(story, *BASE)
     story.create_branch("what_if")
-    ops = (_node(Object(id="o:lamp", name="Broken lamp")), _node(Fact(id="f:new", text="UNSEEN", secret=True)),
+    ops = (_node(Object(id="o:lamp", name="Broken lamp")), _node(Fact(id="f:new", text="UNSEEN", visibility="secret")),
            SetCanonStatusOp(target_id="^sets_up", canon_status="rejected", provenance="author_stated"))
     res = story.commit(WriteOpBatch(ops=ops), TRUSTED.model_copy(update={"branch_id": "what_if"}))
     assert res.ok, res.diagnostics
@@ -698,7 +699,7 @@ def test_reader_cell_narrator_id_and_zero_leak(story):
         _node(Char(id="c:ann", name="Ann")),
         _node(Event(id="e:scene", summary="Opening", t_page=1, t_story=1, actors=("c:ann",))),
         _node(Fact(id="f:oil", text="The lamp burns oil")),
-        _node(Fact(id="f:tide", text="The tide is out")),
+        _node(Fact(id="f:tide", text="The tide is out", visibility="common")),
         _node(Fact(id="f:unasserted", text="Unmentioned")),
         _shown("^r_tide", "f:tide", 2, narrator_id="c:ann"),
     )
@@ -739,7 +740,7 @@ def test_dynamics_curves_paired_snapshot_zero_leak():
     )
     hidden_ops = (
         _node(Char(id="c:secret_agent", name="UNSEEN Agent")),
-        _node(Fact(id="f:secret_plot", text="UNSEEN Plot", secret=True)),
+        _node(Fact(id="f:secret_plot", text="UNSEEN Plot", visibility="secret")),
         _signal("^s_sec", "tension", 0.99, target="c:ann", t_page=1, secret=True, note="UNSEEN"),
         _signal("^s_fut", "tension", 0.95, target="c:ann", t_page=20, note="UNSEEN"),
         _signal("^s_und", "tension", 0.5, t_story=1, note="UNSEEN"),

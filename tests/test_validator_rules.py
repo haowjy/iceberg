@@ -317,7 +317,7 @@ def test_r6_epistemic_leak_core4_whisper_muffled_and_door_blocked():
                     UpsertNodeOp(node=Place(id="p:hall", name="Hall")),
                     UpsertNodeOp(node=Char(id="c:a", name="Alice")),
                     UpsertNodeOp(node=Char(id="c:b", name="Bob")),
-                    UpsertNodeOp(node=Fact(id="f:secret", text="Code is 42", secret=True)),
+                    UpsertNodeOp(node=Fact(id="f:secret", text="Code is 42", visibility="secret")),
                     UpsertNodeOp(
                         node=Event(id="e:whisper", summary="Alice whispers", t_story=1, location_id="p:study", actors=("c:a",))
                     ),
@@ -578,7 +578,8 @@ def test_r2_thread_parent_cycle():
         ({}, {}, False),
         ({}, {"channel": "audible_speech", "speech": "Code is 42"}, False),
         ({"modality": "lens", "delivery_id": None}, {}, False),
-        ({"epistemic_state": "suspects", "delivery_id": None}, {}, False),
+        ({"epistemic_state": "unaware", "delivery_id": None}, {}, False),
+        ({"epistemic_state": "suspects", "delivery_id": None}, {}, True),
         ({"delivery_id": None}, {}, True),
         ({"acquisition": "told_by", "delivery_id": None}, {}, True),
         ({}, {"recipient_id": "c:b"}, True),
@@ -595,7 +596,7 @@ def test_r6_secret_knowledge_needs_a_disclosing_delivery(belief, delivery, leaks
          "delivery_id": "^d", **belief}
     d = {"recipient_id": "c:a", "fact_id": "f:s", "channel": "initial_fact", "summary": "s", **delivery}
     found = _diagnostics(
-        ANN, BOB, Fact(id="f:s", text="Code is 42", secret=True), Fact(id="f:other", text="x"),
+        ANN, BOB, Fact(id="f:s", text="Code is 42", visibility="secret"), Fact(id="f:other", text="x"),
         BeliefAssertion(id="^b", **b), DeliveryRecord(id="^d", **d),
     )
     assert found == ({("R6_EPISTEMIC_LEAK", "^b", ("c:a", "f:s"))} if leaks else set())

@@ -60,6 +60,7 @@ def create_mcp_server(
     lock_mode: Literal["pov", "reader"] | None = None,
     lock_pov: str | None = None,
     lock_page: int | None = None,
+    lock_story: int | None = None,
     include_quotes: bool = False,
     max_content_rating: service.ContentRating | None = None,
     root_dir: str | Path | None = None,
@@ -74,7 +75,7 @@ def create_mcp_server(
     if profile == "pov-read":
         if root_dir is not None:
             raise IcebergServiceError("profile pov-read reads no prose", advice="Leave out --root")
-        lock = _view_lock(lock_mode, lock_pov, lock_page, include_quotes, max_content_rating)
+        lock = _view_lock(lock_mode, lock_pov, lock_page, lock_story, include_quotes, max_content_rating)
         return _locked_server(resolved, {"branch": branch, **lock})
     if profile not in _OPEN_PROFILES:
         raise IcebergServiceError(
@@ -82,7 +83,7 @@ def create_mcp_server(
             advice="Name one of the valid profiles",
             valid_options=(*_OPEN_PROFILES, "pov-read"),
         )
-    if include_quotes or any(x is not None for x in (lock_mode, lock_pov, lock_page, max_content_rating)):
+    if include_quotes or any(x is not None for x in (lock_mode, lock_pov, lock_page, lock_story, max_content_rating)):
         # Anyone who can write can lower a record's rating or reveal a secret, and then read it.
         raise IcebergServiceError(
             f"profile {profile} can write, so a lock on it would not hold",
@@ -94,7 +95,12 @@ def create_mcp_server(
 
 
 def _view_lock(
-    mode: str | None, pov: str | None, page: int | None, quotes: bool, rating: service.ContentRating | None
+    mode: str | None,
+    pov: str | None,
+    page: int | None,
+    story: int | None,
+    quotes: bool,
+    rating: service.ContentRating | None,
 ) -> service.ScopeArgs:
     if mode not in ("pov", "reader"):
         raise IcebergServiceError(
@@ -110,7 +116,14 @@ def _view_lock(
         raise IcebergServiceError(
             "a reader lock needs a page and no character", advice="Add --lock-page N, without --lock-pov"
         )
-    return {"mode": mode, "pov": pov, "page": page, "include_quotes": quotes, "max_content_rating": rating}
+    if mode == "reader" and story is not None:
+        raise IcebergServiceError(
+            "a reader follows the pages, not story time", advice="Leave out --lock-story, or use --lock-mode pov"
+        )
+    return {
+        "mode": mode, "pov": pov, "page": page, "story": story, "include_quotes": quotes,
+        "max_content_rating": rating,
+    }
 
 
 def _locked_server(path: Path, view: service.ScopeArgs) -> FastMCP:
@@ -185,6 +198,7 @@ def _locked_server(path: Path, view: service.ScopeArgs) -> FastMCP:
                 char_ids=char_ids,
                 branch=view["branch"],
                 as_of_page=view["page"],
+                as_of_story=view["story"],
                 max_content_rating=view["max_content_rating"],
                 detail=detail,
                 limit=limit,
@@ -490,7 +504,7 @@ def _open_server(
         """Write many records at once, all or none, as Line-DSL (one record per line) or a JSON WriteOpBatch.
 
         :: c:ann [Char committed] {"name":"Ann"}
-        :: f:key [Fact committed] {"text":"The key is under the stone","secret":true}
+        :: f:key [Fact committed] {"text":"The key is under the stone","visibility":"secret"}
         c:ann -located_at-> p:hall ^at1 [committed] {}
         delivery(c:ann, private_speech) ^d1 [committed] {"fact_id":"f:key","speech":"Look under it.","summary":"Told"}
         believes(c:ann, f:key, knows_true) ^b1 [committed] {"acquisition":"told_by","delivery_id":"^d1"}

@@ -203,7 +203,7 @@ class _Pager:
 def _detail(n: Node) -> str:
     parts: list[str] = []
     if isinstance(n, Char):
-        parts = [n.lifecycle if n.lifecycle != "alive" else "", n.social_role]
+        parts = [n.lifecycle if n.lifecycle != "alive" else "", n.social_role, n.public_role]
     elif isinstance(n, (Place, Object)):
         condition = n.condition if isinstance(n, Object) and n.condition != "intact" else ""
         parts = [condition, n.description]
@@ -288,7 +288,7 @@ def find_nodes(
     graph = project_graph(store, query.projection)
     wanted = None if kinds is None else set(kinds)
     docs = {
-        n.id: _tokens(" ".join((n.id, node_label(n), _detail(n), *getattr(n, "aliases", ()))))
+        n.id: _tokens(" ".join((n.id, node_label(n), _detail(n), *getattr(n, "aliases", ()), getattr(n, "public_name", ""))))
         for n in graph.snap.nodes.values()
     }
     # A rare word says more than a common one. Only visible text sets the weights.

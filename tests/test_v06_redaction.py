@@ -71,7 +71,7 @@ AUTHOR = CommitContext(
 _HIDDEN_BASE = {"disposition_reason", "scaffolding", "meta", "supersedes"}
 _HIDDEN_NODE = _HIDDEN_BASE | {"tags"}
 HIDDEN = {
-    Char: _HIDDEN_NODE | {"description"},
+    Char: _HIDDEN_NODE | {"description", "social_role", "public_name"},
     Place: _HIDDEN_NODE,
     Object: _HIDDEN_NODE,
     Event: _HIDDEN_NODE | {"description"},
@@ -110,7 +110,8 @@ HIDDEN = {
 FILTERED = {
     **dict.fromkeys(RECORD_TYPES, {"spans", "frame_id"}),
     Group: {"spans"},
-    Char: {"spans", "frame_id", "wants", "motive", "wound", "blind_spots"},
+    Char: {"spans", "frame_id", "skills_and_limits", "boundaries", "voice_notes", "wants", "motive", "wound",
+           "blind_spots"},
     Place: {"spans", "frame_id", "parent_place_id"},
     Event: {
         "spans",
@@ -156,7 +157,7 @@ def _explicit_records():
         Object(id="o:1", name="Key", **node),
         Event(id="e:1", summary=PROSE, t_story=1, t_page=1, location_id="p:1", actors=("c:a",), mentions=("o:1",),
               staging_mode="flashback", staging_pos=2, temporal_rel=PROSE, duration_mode=PROSE, **node),
-        Fact(id="f:1", text=PROSE, observable_sign=PROSE, secret=True, role="clue", **node),
+        Fact(id="f:1", text=PROSE, observable_sign=PROSE, visibility="secret", role="clue", **node),
         Thread(id="t:1", summary=PROSE, projected_outcome=PROSE, visible_sign=PROSE, closure_note=PROSE,
                setup_event_id="e:1", target_payoff_page=9,
                stakes=ThreadStakes(at_risk=("c:a",), cost_if_fail=PROSE, gain_if_succeed=PROSE), **node),
@@ -270,7 +271,7 @@ def _key(store, mode="author", **kw):
 
 
 def test_ceiling_holds_on_every_read_path(store) -> None:
-    hidden = Fact(id="f:trace", text=PROSE, secret=True, observable_sign=PROSE, content_rating="explicit")
+    hidden = Fact(id="f:trace", text=PROSE, visibility="secret", observable_sign=PROSE, content_rating="explicit")
     # Beliefs need no op of their own here; the rest covers every other map.
     _commit(store, hidden, *(r for r in _explicit_records() if not isinstance(r, BeliefAssertion)))
     ceiling = {"max_content_rating": "mature"}
@@ -330,24 +331,25 @@ def test_formal_rule_is_neither_stale_nor_quoted_under_a_ceiling(store) -> None:
 
 def test_restricted_views_hide_planning_and_hidden_references(store) -> None:
     plan = {"disposition_reason": PROSE, "scaffolding": True}
-    secret = Fact(id="f:secret", text=PROSE, secret=True, provenance="author_stated")
+    secret = Fact(id="f:secret", text=PROSE, visibility="secret", provenance="author_stated")
     _commit(
         store,
         Char(id="c:a", name="Ann"),
         Char(id="c:b", name="Bob"),
         Place(id="p:1", name="Hall"),
         secret,
-        Fact(id="f:open", text="known", mutability="invariant", provenance="author_stated", role="tombstone", **plan),
-        Fact(id="f:rots", text="fresh", valid_from_story=0, decay_after_story=4),
+        Fact(id="f:open", text="known", visibility="common", mutability="invariant", provenance="author_stated", role="tombstone", **plan),
+        Fact(id="f:rots", text="fresh", visibility="common", valid_from_story=0, decay_after_story=4),
         Constraint(id="k:1", name="Law", statement="No", locked_hashes={"ch1:0:3": PROSE}),
         Event(id="e:1", summary="s", t_story=1, t_page=2, location_id="p:1", actors=("c:a",),
               mentions=("c:b", "f:secret", "p:1")),
         Thread(id="t:1", summary="t", setup_event_id="e:1", commitment="promised", target_payoff_page=40,
                last_touched_page=2, needs_plant_before_page=3, **plan),
-        EdgeAssertion(id="^v1", src="e:1", rel="violates", dst="k:1",
+        EdgeAssertion(id="^v1", src="e:1", rel="violates", dst="k:1", valid_from_page=2,
                       props={"public": True, "waiver_ref": "f:secret", "cost_note": PROSE, "waiver_scope": PROSE,
                              "author_note": PROSE}),
-        EdgeAssertion(id="^v2", src="c:a", rel="violates", dst="k:1", props={"waiver_ref": "k:1", "cost_note": "an arm"}),
+        EdgeAssertion(id="^v2", src="c:a", rel="violates", dst="k:1", valid_from_page=2,
+                      props={"waiver_ref": "k:1", "cost_note": "an arm"}),
     )
     for mode in ({"mode": "pov", "pov_char_id": "c:a"}, {"mode": "reader", "as_of_syuzhet_page": 9}):
         view = project_snapshot(store, _key(store, **mode))
@@ -383,7 +385,8 @@ def test_tags_and_frames_name_no_hidden_record(store, mode) -> None:
         Event(id="e:in_tale", summary="s", frame_id="e:tale", **shown),
         Event(id="e:in_unseen", summary="s", frame_id="e:unseen", **shown),
         Event(id="e:in_person", summary="s", frame_id="c:twist", **shown),
-        EdgeAssertion(id="^v", src="e:tale", rel="violates", dst="k:1", frame_id="c:twist", props={"public": True}),
+        EdgeAssertion(id="^v", src="e:tale", rel="violates", dst="k:1", frame_id="c:twist", valid_from_page=2,
+                      props={"public": True}),
     )
     view = project_snapshot(store, _key(store, **mode))
     text = view.model_dump_json()

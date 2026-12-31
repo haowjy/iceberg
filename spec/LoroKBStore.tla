@@ -1,6 +1,6 @@
 --------------------------- MODULE LoroKBStore ---------------------------
 (*
-  Formal TLA+ protocol specification for Iceberg v0.6's LoroKBStore
+  Formal TLA+ protocol specification for Iceberg v0.7's LoroKBStore
   concurrency, branching/merge, and CommitContext trust-boundary layer.
 
   Maps directly to:
@@ -22,7 +22,7 @@
                                    has, judged from who wrote what, not from the base
     4. TrustBoundaryPreserved   -- untrusted agent cannot escalate provenance, edit
                                    formal specs, locked hashes or committed invariants,
-                                   bypass anachrony, overwrite higher provenance,
+                                   lower a visibility, bypass anachrony, overwrite higher provenance,
                                    or execute binary .loro import
     5. MonotonicFrontier        -- branch heads never regress
     6. MergeRecordsValid        -- merge records point to existing source versions
@@ -47,14 +47,17 @@ None == "NONE"
 \*   RecFormal  -- author_stated (prov=1) + FormalRuleSpec or locked hashes
 \*   RecAnach   -- author_stated (prov=1) + anachrony exemption
 \*   RecInvariant -- committed invariant with model_inferred provenance (prov=0)
-NoRecord     == [present |-> FALSE, prov |-> 0, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE]
-RecAgent     == [present |-> TRUE,  prov |-> 0, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE]
-RecAuthor    == [present |-> TRUE,  prov |-> 1, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE]
-RecFormal    == [present |-> TRUE,  prov |-> 1, formal |-> TRUE,  anachrony |-> FALSE, invariant |-> FALSE]
-RecAnach     == [present |-> TRUE,  prov |-> 1, formal |-> FALSE, anachrony |-> TRUE,  invariant |-> FALSE]
-RecInvariant == [present |-> TRUE,  prov |-> 0, formal |-> FALSE, anachrony |-> FALSE, invariant |-> TRUE]
+\*   RecGuarded -- model_inferred (prov=0) with a visibility the agent may not lower
+\*                 (LoroKBStoreVisibility checks it; here it would multiply the states)
+NoRecord     == [present |-> FALSE, prov |-> 0, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE, guarded |-> FALSE]
+RecAgent     == [present |-> TRUE,  prov |-> 0, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE, guarded |-> FALSE]
+RecAuthor    == [present |-> TRUE,  prov |-> 1, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE, guarded |-> FALSE]
+RecFormal    == [present |-> TRUE,  prov |-> 1, formal |-> TRUE,  anachrony |-> FALSE, invariant |-> FALSE, guarded |-> FALSE]
+RecAnach     == [present |-> TRUE,  prov |-> 1, formal |-> FALSE, anachrony |-> TRUE,  invariant |-> FALSE, guarded |-> FALSE]
+RecInvariant == [present |-> TRUE,  prov |-> 0, formal |-> FALSE, anachrony |-> FALSE, invariant |-> TRUE, guarded |-> FALSE]
+RecGuarded   == [present |-> TRUE,  prov |-> 0, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE, guarded |-> TRUE]
 
-NoBase       == [present |-> FALSE, prov |-> -1, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE]
+NoBase       == [present |-> FALSE, prov |-> -1, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE, guarded |-> FALSE]
 
 PresentRecords == {RecAgent, RecAuthor, RecFormal, RecAnach, RecInvariant}
 MaybeRecord == PresentRecords \cup {NoRecord}
@@ -104,6 +107,7 @@ RecordTrustOk(oldRec, newRec, trust) ==
            ELSE
                /\ ((newRec.formal = oldRec.formal) \/ AllowFormal(trust))
                /\ ((newRec.prov >= oldRec.prov) \/ AllowOverride(trust))
+               /\ ((oldRec.guarded => newRec.guarded) \/ AllowOverride(trust))
 
 MapTrustOk(beforeMap, afterMap, trust) ==
     \A k \in Keys: RecordTrustOk(beforeMap[k], afterMap[k], trust)
@@ -126,6 +130,7 @@ AgentPostconditionOk(kind, beforeMap, afterMap) ==
                   ELSE
                       /\ afterMap[k].formal = beforeMap[k].formal
                       /\ beforeMap[k].prov = 0
+                      /\ (beforeMap[k].guarded => afterMap[k].guarded)
 
 \* 3-way merge conflict predicate from rust/iceberg-core/src/merge.rs:merge_map
 KeyHasConflict(baseMap, targetMap, branchMap, k) ==

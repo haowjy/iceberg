@@ -11,7 +11,7 @@
 Iceberg stores a story's hard continuity facts as linked records and refuses to record claims that contradict them. It works with stories in any human language, makes no model calls, and needs no API keys.
 
 - **Catches contradictions on write.** Models characters, places, objects, events, facts, promises, and hard world rules, and blocks writes that break them — a dead character acting, someone knowing a secret nobody told them, two people holding one unique object, or a payoff before its setup.
-- **Character and reader views.** Facts and threads not marked `secret=true` are treated as common knowledge and appear in every character's `ikb pov` view, so mark anything a character might not know as `secret=true`. Query `ikb pov` for one character's view up to a given chapter or page (with marked secrets hidden unless they learned them), or `ikb find --mode reader` for what the reader knows so far. You can also lock an MCP server (`ikb mcp --profile pov-read`) to one character's or reader's view.
+- **Character and reader views.** A fact or thread stays out of a character's `ikb pov` view until something gives them access: mark it `visibility=common` if everyone knows it and `visibility=secret` if knowing it takes a recorded disclosure. Query `ikb pov` for one character's view up to a given page (`--page`) or in-world time (`--story`), or `ikb find --mode reader` for what the reader knows so far. You can also lock an MCP server (`ikb mcp --profile pov-read`) to one character's or reader's view.
 - **Tracks setups, payoffs, and retcons.** Mark reader-owed questions as `promised` with target payoff pages, ask what is overdue (`open_setups`) or what a planned scene still lacks (`readiness`), and trace what rests on an earlier fact (`trace_forward`) before you change it.
 - **Branches and merges for what-ifs.** Try a plot change on a branch, inspect the diff, and merge it back with three-way conflict detection over a local Loro CRDT store.
 - **Links records to your manuscript.** Attach exact prose quotes to records and run `ikb verify-spans` after editing chapters to find quotes that no longer match — or run `ikb splice` to apply exact text replacements (such as character renames) across chapters.
@@ -78,14 +78,14 @@ cargo add meridian-iceberg-core
 
 ### Catch a secret leak
 
-In a folder for your novel, record one small scene: Alice is in the hall, a letter is forged (marked `secret=true`), and Bo tells Alice it is a forgery. Prefixes like `c:`, `p:`, and `f:` name characters, places, and facts; `^` labels an assertion you want to cite later.
+In a folder for your novel, record one small scene: Alice is in the hall, a letter is forged (marked `visibility=secret`), and Bo tells Alice it is a forgery. Prefixes like `c:`, `p:`, and `f:` name characters, places, and facts; `^` labels an assertion you want to cite later.
 
 ```sh
 export IKB_PATH=story.loro
 ikb init
 ikb node c:alice --kind Char --set name=Alice
 ikb node p:hall --kind Place --set name=Hall
-ikb node f:letter --kind Fact --set "text=The letter is forged" --set secret=true
+ikb node f:letter --kind Fact --set "text=The letter is forged" --set visibility=secret
 ikb edge c:alice located_at p:hall --id ^loc_a
 ```
 
@@ -104,7 +104,7 @@ ikb pov c:alice
 ikb check
 ```
 
-`ikb pov c:alice` shows Alice's view (common-knowledge facts plus secrets she has learned); `ikb check` reports any remaining contradictions or warnings (exit code `0` when clean). Your AI agent runs these commands for you through `/ikb`. Run `ikb --help` for every command.
+`ikb pov c:alice` shows Alice's view (common facts plus what she has learned); `ikb check` reports any remaining contradictions or warnings (exit code `0` when clean). Your AI agent runs these commands for you through `/ikb`. Run `ikb --help` for every command.
 
 ### Check quotes and edit manuscript files
 
@@ -130,20 +130,22 @@ ikb mcp --profile pov-read --lock-mode pov --lock-pov c:alice --kb story.loro
 ikb mcp --profile pov-read --lock-mode reader --lock-page 40 --include-quotes --max-content-rating teen --kb story.loro
 ```
 
-The lock is fixed at startup: the agent cannot switch views, pages, or branches, and hidden records look identical to missing ones. Remember that facts and threads not marked `secret=true` are treated as common knowledge and appear in every character's view, so mark anything a character shouldn't know as `secret=true`. The agent must reach the store only through this server — anyone who can open the `.loro` file on disk can read all of it.
+The lock is fixed at startup: the agent cannot switch views, pages, or branches, and hidden records look identical to missing ones. For a character in a flashback, add `--lock-story N` to hold them to what they knew at that in-world time (`--lock-mode pov` only). A page or story lock also leaves out undated edges, beliefs and threads, so date what the character should see. The agent must reach the store only through this server — anyone who can open the `.loro` file on disk can read all of it.
 
 ## Upgrading an older store
 
 Back up your store first and stop anything writing to it. Migration writes a new `.loro` file and leaves the source untouched.
 
 ```sh
+# from v0.6
+iceberg migrate --from-v06 OLD.loro NEW.loro
 # from v0.5
 iceberg migrate --from-v05 OLD.loro NEW.loro [--default-commitment promised|ambient]
 # from v0.4 (SQLite), straight to the current format
 python -m iceberg.migrate_v04_to_v05 OLD.sqlite NEW.loro
 ```
 
-A store file must be named `*.loro` (an older file with another name can be migrated as is; the new path needs `.loro`). The v0.5 migration brings every branch; old threads default to `promised` unless you pass `--default-commitment ambient`, and parked threads become `ambient`. New rule findings are printed without failing the migration so you can repair them in the new store.
+A store file must be named `*.loro` (an older file with another name can be migrated as is; the new path needs `.loro`). Both `.loro` migrations bring every branch. Facts and threads marked `secret=true` become `visibility=secret`; the rest become `local`, so mark the ones everyone knows `common` or they no longer appear in `ikb pov`. From v0.5, old threads default to `promised` unless you pass `--default-commitment ambient`, and parked threads become `ambient`. New rule findings are printed without failing the migration so you can repair them in the new store.
 
 ## Packages & development
 

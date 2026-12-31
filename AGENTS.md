@@ -1,6 +1,6 @@
 # Iceberg
 
-Standalone 4-layer multilingual story-graph IR (`v0.6`), Loro CRDT store, Rust/WASM validator,
+Standalone 4-layer multilingual story-graph IR (`v0.7`), Loro CRDT store, Rust/WASM validator,
 PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP server.
 
 ## Layout
@@ -51,14 +51,14 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
   - `migrate_v04_to_v05.py` — one-way migration from v0.4.1 SQLite/JSONL stores; despite its name it writes the
     current `.loro` schema. It re-hashes a formal rule only when the rule still means what the author confirmed;
     otherwise it suspends it.
-  - `migrate_v05_to_v06.py`, `_store_format.py` — `iceberg migrate --from-v05 OLD.loro NEW.loro
-    [--default-commitment promised|ambient]` copies a store nothing is writing to onto a new path. History stays in the
-    v0.5 encoding, and the store converts an old checkout in memory. Rule findings are reported and do not fail it; a
-    record v0.6 cannot represent does.
+  - `migrate_loro.py`, `_store_format.py` — `iceberg migrate --from-v06 OLD.loro NEW.loro`, or `--from-v05` with
+    `[--default-commitment promised|ambient]`, copies a store nothing is writing to onto a new path. History stays in
+    its old encoding, and the store converts an old checkout in memory. Rule findings are reported and do not fail it; a
+    record v0.7 cannot represent does.
 - `mars.toml` and `skills/ikb/SKILL.md` — Mars package manifest and thin experimental `/ikb` workflow skill (setup,
   `kb/` coexistence, POV/secret boundaries, refusal triage) that delegates version-matched CLI mechanics to
   `ikb skill show` (`src/iceberg/skills/`).
-- `spec/` — TLA+/TLC formal protocol specification (`LoroKBStore.tla`, `LoroKBStoreNested.tla`, `run_tlc.sh`, and
+- `spec/` — TLA+/TLC formal protocol specification (`LoroKBStore.tla` and its small nested and visibility configurations, `run_tlc.sh`, and
   mutations that must fail). A change to merging or to the trust gate goes in the model too.
 - `tests/` — pytest suite and fixtures (`fixtures/familiar_media_pd/`, validator parity fixtures).
 
@@ -74,6 +74,12 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
 - **Diagnostic codes.** Every rule emits a code from `rust/iceberg-core/src/codes.rs`
   (`iceberg_core.diagnostic_codes()` lists them); `store.py` and `service.py` add their own.
   Each `rule_id` needs a section in `skills/references/errors.md` that names all its codes and repairs one.
+- **POV is deny-by-default.** A Fact or Thread enters a character's view because it is `common`, they know it, or it is
+  `local` and theirs to guess at. A belief that is `unaware`, `believes_false` or `misremembers` never brings its target
+  in, and its label is the author's verdict: POV text renders a stance (`certain`), not `knows_true`.
+- **A record holds from the latest of its dates** (`page_floor`, `story_floor` in `store.py`), its own and those of what it
+  cites. In a restricted view cut at a page or story time, one with no date is left out, except `common` Facts and the
+  entities something visible leads to. A new reference that dates a record goes in `_rests_on`.
 - **Restricted views reveal nothing by omission.** They never hold a `hot_note` Fact, and nothing they return may vary
   with hidden records, `budget` and `truncated` included. A field that can hold a record ID, inside a tag too, goes
   through `ref` in `projections.py`, never into `_PUBLIC_FIELDS`. `speak_for:` tags are left out whole. A span names a chapter, so it is left
@@ -82,7 +88,7 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
 - **A `pov-read` server's callers are the ones it hides things from.** No tool, parameter, schema or error may name the
   lock, take a view, page or branch, or differ because of a hidden record. Frontiers and change cursors are dropped,
   since they move on hidden writes. Locks and the rating ceiling are refused on writing profiles, where a caller could
-  lower a rating or un-secret a fact.
+  lower a rating or a fact's visibility.
 - **Loro raises a bare `BaseException` on bytes it cannot decode.** Wrap imports in `store.decoding`.
 - **WASM cleanliness.** `iceberg-core` must compile cleanly for `--target wasm32-unknown-unknown`.
 - **Optional extras stay optional.** Importing `iceberg` or running core CLI/store/validator paths

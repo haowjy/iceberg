@@ -8,7 +8,7 @@ ranks or truncates records, and no surviving record keeps a reference to a hidde
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from pydantic import Field
@@ -38,7 +38,7 @@ from .schema import (
     known_edge_props,
 )
 from .slices import DEFAULT_LIMIT, _validate_bounds
-from .store import KBStore
+from .store import Floors, KBStore
 
 NOT_FOUND_OR_HIDDEN = "NOT_FOUND_OR_HIDDEN"
 
@@ -48,25 +48,26 @@ _EVENT_NAMES_RELS = ("violates", "bound_by", "rationalizes")
 
 def project_snapshot(store: KBStore, projection: ProjectionKey) -> Snapshot:
     """Materialize exactly what `projection` may see at its pinned frontier."""
-    snap = store.snapshot(
-        QueryContext(
-            branch_id=projection.branch_id,
-            as_of_frontier=projection.frontier,
-            as_of_story=projection.as_of_fabula_story,
-            as_of_page=projection.as_of_syuzhet_page,
-            include_tentative=projection.include_tentative,
-            include_undated_reveals=projection.include_undated_reveals,
-            max_content_rating=projection.max_content_rating,
-        )
+    query = QueryContext(
+        branch_id=projection.branch_id,
+        as_of_frontier=projection.frontier,
+        as_of_story=projection.as_of_fabula_story,
+        as_of_page=projection.as_of_syuzhet_page,
+        include_tentative=projection.include_tentative,
+        include_undated_reveals=projection.include_undated_reveals,
+        max_content_rating=projection.max_content_rating,
     )
+    snap, floors = store.dated_snapshot(query)
     if projection.projection_mode == "pov":
         assert projection.pov_char_id is not None
-        return _project_pov(snap, projection.pov_char_id)
+        return _project_pov(snap, projection.pov_char_id, undated=_undated(snap, floors, query))
     if projection.projection_mode == "reader":
         assert projection.as_of_syuzhet_page is not None
         return _project_reader(
             snap,
             projection.as_of_syuzhet_page,
+            # A reader follows the pages, so what has a page needs no story time.
+            undated=_undated(snap, floors, query.model_copy(update={"as_of_story": None})),
             include_undated_reveals=projection.include_undated_reveals,
             include_quotes=projection.include_quotes,
         )
@@ -78,34 +79,79 @@ def _is_hot_note(rec: Record | None) -> bool:
     return isinstance(rec, Fact) and rec.role == "hot_note"
 
 
-def _project_pov(snap: Snapshot, pov: str, scene: Iterable[str] = ()) -> Snapshot:
-    """What character `pov` may see; `scene` adds the entities a caller places in front of them."""
+# Entities and rules stand outside time: a view reaches them only through records that are dated.
+_TIMELESS = (Char, Place, Object, Group, Constraint)
+
+
+def _undated(snap: Snapshot, floors: Mapping[str, Floors], q: QueryContext) -> frozenset[str]:
+    """What may lie ahead of a cutoff for all anyone wrote down. Something dated must vouch for it."""
+    if q.include_undated_reveals:
+        return frozenset()
+    return frozenset(
+        rid
+        for rid, r in snap.records.items()
+        if not isinstance(r, _TIMELESS)
+        and not (isinstance(r, Fact) and r.visibility == "common")
+        and (
+            (q.as_of_page is not None and floors[rid].page is None)
+            or (q.as_of_story is not None and floors[rid].story is None)
+        )
+    )
+
+
+def _project_pov(
+    snap: Snapshot, pov: str, scene: Iterable[str] = (), *, undated: frozenset[str] = frozenset()
+) -> Snapshot:
+    """What character `pov` may see; `scene` adds the entities a caller places in front of them.
+
+    A Fact or Thread needs a reason to be here: it is common, they know it, or it is theirs to guess at.
+    """
     if not isinstance(snap.nodes.get(pov), Char):
         raise LookupError(NOT_FOUND_OR_HIDDEN)
-    beliefs = [b for b in snap.beliefs.values() if b.holder == pov]
-    factual = [b for b in beliefs if b.modality == "factual"]
+    # Being unaware or misremembering is the author's verdict, which the character cannot be told.
+    beliefs = [
+        b
+        for b in snap.beliefs.values()
+        if b.holder == pov and b.id not in undated and b.epistemic_state not in ("unaware", "misremembers")
+    ]
+    # Thinking something untrue gives no access to the record that says it is true.
+    factual = [b for b in beliefs if b.modality == "factual" and b.epistemic_state != "believes_false"]
     known = {b.target for b in factual if b.epistemic_state == "knows_true"}
-    deliveries = [d for d in snap.deliveries.values() if d.recipient_id == pov]
+    guessed = {b.target for b in factual} - known
+    deliveries = [d for d in snap.deliveries.values() if d.recipient_id == pov and d.id not in undated]
     received = {d.id for d in deliveries}
     observed = [b for b in factual if b.acquisition == "observed"]
     disclosed = {b.target for b in observed if b.delivery_id in received and b.epistemic_state == "knows_true"}
     witnessed = {d.event_id for d in deliveries} | {
         ref for b in observed for ref in (b.target, b.source_event)
     }
-    held = {e.dst for e in snap.edges.values() if e.rel == "holds" and e.src == pov}
+    dated_edges = [e for e in snap.edges.values() if e.id not in undated or e.id in disclosed]
+    held = {e.dst for e in dated_edges if e.rel == "holds" and e.src == pov}
+
+    def grasped(n: Fact | Thread) -> bool:
+        return n.id in known or (n.visibility == "local" and n.id in guessed)
+
+    def attended(n: Node | None) -> bool:
+        if not isinstance(n, Event):
+            return False
+        # Turning up in someone's dream is not being there.
+        present = n.staging_mode != "dream" and pov in _event_chars(n)
+        return n.id in witnessed or (present and n.id not in undated)
 
     def permitted(n: Node) -> bool:
         if _is_hot_note(n):
             return False
         if isinstance(n, Fact):
-            return not n.secret or n.id in known
+            return n.visibility == "common" or grasped(n)
         if isinstance(n, Thread):
-            return not n.secret
+            open_to_them = n.visibility == "common" or (
+                n.visibility == "local" and attended(snap.nodes.get(n.setup_event_id))
+            )
+            return grasped(n) or (open_to_them and n.id not in undated)
         if isinstance(n, Object):
             return not n.concealed or n.id in held or n.id in known
         if isinstance(n, Event):
-            # Turning up in someone's dream is not being there.
-            return n.id in witnessed or (n.staging_mode != "dream" and pov in _event_chars(n))
+            return attended(n)
         return True
 
     def edge_permitted(e: EdgeAssertion) -> bool:
@@ -117,11 +163,11 @@ def _project_pov(snap: Snapshot, pov: str, scene: Iterable[str] = ()) -> Snapsho
 
     allowed = {nid for nid, n in snap.nodes.items() if permitted(n)}
     node_edges = [
-        e for e in snap.edges.values() if e.src in allowed and e.dst in allowed and edge_permitted(e)
+        e for e in dated_edges if e.src in allowed and e.dst in allowed and edge_permitted(e)
     ]
     warrant_edges = [
         e
-        for e in snap.edges.values()
+        for e in dated_edges
         if e.rel == "implies" and e.src in allowed and e.dst in snap.edges and edge_permitted(e)
     ]
     edges = [*node_edges, *warrant_edges]
@@ -152,7 +198,12 @@ def _project_pov(snap: Snapshot, pov: str, scene: Iterable[str] = ()) -> Snapsho
 
 
 def _project_reader(
-    snap: Snapshot, page: int, *, include_undated_reveals: bool = False, include_quotes: bool = False
+    snap: Snapshot,
+    page: int,
+    *,
+    undated: frozenset[str] = frozenset(),
+    include_undated_reveals: bool = False,
+    include_quotes: bool = False,
 ) -> Snapshot:
     """What a reader who has finished `page` has been shown.
 
@@ -174,7 +225,9 @@ def _project_reader(
             return _is_public_relation(e, snap) or e.id in revealed
         return True
 
-    edges = [e for e in snap.edges.values() if edge_permitted(e)]
+    edges = [
+        e for e in snap.edges.values() if (e.id not in undated or e.id in revealed) and edge_permitted(e)
+    ]
     named = set(revealed)
     for eid in events:
         named.update(_event_chars(snap.nodes[eid]))
@@ -191,8 +244,8 @@ def _project_reader(
         if isinstance(n, Event):
             return n.id in events
         if isinstance(n, Thread):
-            return not n.secret and (n.id in revealed or n.setup_event_id in events)
-        if (isinstance(n, Fact) and n.secret) or (isinstance(n, Object) and n.concealed):
+            return n.visibility != "secret" and (n.id in revealed or n.setup_event_id in events)
+        if (isinstance(n, Fact) and n.visibility == "secret") or (isinstance(n, Object) and n.concealed):
             return n.id in revealed
         return n.id in named
 
@@ -360,8 +413,8 @@ _PUBLIC_BASE = frozenset(
 )
 _PUBLIC_NAMED = _PUBLIC_BASE | {"kind", "name", "aliases", "lang"}
 _PUBLIC_FIELDS: dict[type, frozenset[str]] = {
-    Char: _PUBLIC_NAMED
-    | {"lifecycle", "skills_and_limits", "boundaries", "voice_notes", "social_role", "external_id"},
+    # `social_role` is an author's note. That a `public_name` was used at all would give away the other name.
+    Char: _PUBLIC_NAMED | {"lifecycle", "public_role", "external_id"},
     Place: _PUBLIC_NAMED | {"description", "external_id"},
     Object: _PUBLIC_NAMED | {"description", "unique", "concealed", "condition", "quantity", "external_id"},
     Event: _PUBLIC_BASE
@@ -390,9 +443,9 @@ _PUBLIC_FIELDS: dict[type, frozenset[str]] = {
         "track",
         "deadline",
         "visible_sign",
-        "secret",
+        "visibility",
     },
-    Fact: _PUBLIC_BASE | {"kind", "text", "secret", "truth_mode", "observable_sign"},
+    Fact: _PUBLIC_BASE | {"kind", "text", "visibility", "truth_mode", "observable_sign"},
     Group: frozenset(
         {"id", "kind", "canon_status", "content_rating", "provenance", "name", "group_kind", "public_face"}
     ),
@@ -429,6 +482,8 @@ _PUBLIC_FIELDS: dict[type, frozenset[str]] = {
         "secret",
     },
 }
+# What a character also sees of themselves.
+_OWN_FIELDS = ("wants", "motive", "wound", "blind_spots", "skills_and_limits", "boundaries", "voice_notes")
 # These describe the waiver, so they go wherever it goes.
 _WAIVER_PROPS = ("waiver_ref", "waiver_scope", "cost_note")
 
@@ -450,8 +505,12 @@ def _node_changes(
     own_char: str | None,
 ) -> dict[str, Any]:
     """The fields of a visible node that depend on who is looking and what else they see."""
-    if isinstance(n, Char) and n.id == own_char:
-        return {f: getattr(n, f) for f in ("wants", "motive", "wound", "blind_spots")}
+    if isinstance(n, Char):
+        own = _OWN_FIELDS if n.id == own_char else ()
+        return {
+            **({"name": n.public_name, "aliases": ()} if n.public_name else {}),
+            **{f: getattr(n, f) for f in own},
+        }
     if isinstance(n, Group):
         return {"spans": (), "frame_id": None}
     if isinstance(n, Constraint):
@@ -485,7 +544,7 @@ def _node_changes(
 
 
 class ObservableTrace(_StrictModel):
-    """What a character could notice about a hidden record, with nothing that identifies it."""
+    """The outward sign of a Fact or Thread the character already knows of. A hidden one leaves none."""
 
     text: str = Field(min_length=1)
 
@@ -511,14 +570,20 @@ class WorldViewPacket(_StrictModel):
 
     def render(self, detail: Detail = "full") -> str:
         def line(rec: Record) -> str:
-            return render_record(rec) if detail == "full" else render_brief(rec, names_only=detail == "names_only")
+            return (
+                render_record(rec)
+                if detail == "full"
+                else render_brief(rec, names_only=detail == "names_only", stance=self.pov_char_id is not None)
+            )
 
         lines = [("[SECRET] " if i.secret else "") + line(i.record) for i in self.items]
         return "\n".join(lines + [f"observable: {t.text}" for t in self.traces])
 
 
 def _is_secret(rec: Record) -> bool:
-    if isinstance(rec, (Fact, Thread, SignalAssertion)):
+    if isinstance(rec, (Fact, Thread)):
+        return rec.visibility == "secret"
+    if isinstance(rec, SignalAssertion):
         return rec.secret
     if isinstance(rec, Object):
         return rec.concealed
@@ -547,9 +612,11 @@ def build_world_packet(
     place = normalize_id(place_id)
     chars = tuple(normalize_id(c) for c in char_ids)
     pov = None if pov_char_id is None else normalize_id(pov_char_id)
-    full = store.snapshot(ctx)
+    q = ctx or QueryContext()
+    snap, floors = store.dated_snapshot(q)
     scene = {place, *chars} | ({pov} if pov else set())
-    snap = full if pov is None else _project_pov(full, pov, () if known_scene_only else scene)
+    if pov is not None:
+        snap = _project_pov(snap, pov, () if known_scene_only else scene, undated=_undated(snap, floors, q))
     if not scene <= snap.nodes.keys():
         raise LookupError(NOT_FOUND_OR_HIDDEN)
 
@@ -593,15 +660,9 @@ def build_world_packet(
             hop = max(hops.get(x, far) for x in ends(rec))
             ranked.append((hop, order, rid, WorldItem(record=rec, secret=pov is None and _is_secret(rec))))
     if pov is not None:
-        touching: dict[str, list[int]] = defaultdict(list)
-        for e in full.edges.values():
-            for hidden, seen in ((e.src, e.dst), (e.dst, e.src)):
-                if hidden not in snap.nodes and seen in snap.nodes:
-                    touching[hidden].append(hops.get(seen, far) + 1)
-        for nid, n in full.nodes.items():
-            sign = n.observable_sign if isinstance(n, Fact) else n.visible_sign if isinstance(n, Thread) else ""
-            if sign and nid not in snap.nodes and not _is_hot_note(n):
-                ranked.append((min(touching[nid], default=far), 1, sign, ObservableTrace(text=sign)))
+        for nid, n in snap.nodes.items():
+            if sign := n.observable_sign if isinstance(n, Fact) else n.visible_sign if isinstance(n, Thread) else "":
+                ranked.append((hops.get(nid, far), 1, nid, ObservableTrace(text=sign)))
     ranked.sort(key=lambda r: r[:3])
     kept = [r[3] for r in ranked[:limit]]
     return WorldViewPacket(

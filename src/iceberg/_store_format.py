@@ -1,9 +1,10 @@
-"""Record and frontier encoding, and the v0.5-to-v0.6 upgrade shared by migration and historical reads."""
+"""Record and frontier encoding, and the upgrades from v0.5 and v0.6 that migration and historical reads share."""
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from typing import Any, Literal
 
 import loro
@@ -17,10 +18,10 @@ from .schema import (
     ReaderAssertion,
     Record,
     SignalAssertion,
-    Thread,
 )
 
 V05_SCHEMA_VERSION = "0.5.0"
+V06_SCHEMA_VERSION = "0.6.0"
 V05_COMMITMENT_KEY = "v05_default_commitment"
 type LegacyCommitment = Literal["promised", "ambient"]
 type Maps = dict[str, dict[str, str]]
@@ -75,18 +76,40 @@ def legacy_thread_commitment(status: str, default: LegacyCommitment = "promised"
     return "ambient" if status == "parked" else default
 
 
-def upgrade_v05_maps(maps: Maps, default_commitment: LegacyCommitment) -> Maps:
+def set_visibility(data: dict[str, Any]) -> None:
+    if data["kind"] in ("Fact", "Thread"):
+        data["visibility"] = "secret" if data.pop("secret", False) else "local"
+
+
+def _upgrade(maps: Maps, change: Callable[[dict[str, Any]], None]) -> Maps:
+    """Apply `change` to every node, and write each record as this version does."""
     result: Maps = {}
     for name, entries in maps.items():
         converted = result[name] = {}
         for rid, raw in sorted(entries.items()):
             try:
+                if name == "nodes":
+                    data = json.loads(raw)
+                    change(data)
+                    raw = _json(data)
                 rec = deserialize_record(name, raw)
-            except ValueError as exc:
-                raise ValueError(f"Cannot represent {name}/{rid} in v0.6: {exc}") from exc
+            except (ValueError, KeyError) as exc:
+                raise ValueError(f"Cannot represent {name}/{rid} in v0.7: {exc}") from exc
             if rec.id != rid:
                 raise ValueError(f"Record ID mismatch at {name}/{rid}")
-            if isinstance(rec, Thread):
-                rec = rec.model_copy(update={"commitment": legacy_thread_commitment(rec.status, default_commitment)})
             converted[rid] = serialize_record(rec)
     return result
+
+
+def upgrade_v06_maps(maps: Maps) -> Maps:
+    """`secret` becomes `visibility`. What was not secret becomes `local`: v0.6 never said it was common."""
+    return _upgrade(maps, set_visibility)
+
+
+def upgrade_v05_maps(maps: Maps, default_commitment: LegacyCommitment) -> Maps:
+    def change(data: dict[str, Any]) -> None:
+        set_visibility(data)
+        if data["kind"] == "Thread":
+            data["commitment"] = legacy_thread_commitment(data.get("status", "open"), default_commitment)
+
+    return _upgrade(maps, change)

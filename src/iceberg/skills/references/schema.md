@@ -8,7 +8,7 @@ One record per line; `#` starts a comment line. The JSON at the end holds every 
 :: c:ann [Char committed] {"name":"Ann","wants":["the truth"]}
 :: p:hall [Place committed] {"name":"Great Hall"}
 :: e:toast [Event committed] {"summary":"A toast","t_page":3,"t_story":3,"location_id":"p:hall","actors":["c:ann"]}
-:: f:poison [Fact committed] {"text":"The wine is poisoned","secret":true,"spans":[{"doc_id":"ch01.md","quote":"It smelled of almonds."}]}
+:: f:poison [Fact committed] {"text":"The wine is poisoned","visibility":"secret","spans":[{"doc_id":"ch01.md","quote":"It smelled of almonds."}]}
 c:ann -located_at-> p:hall ^at1 [committed] {"valid_from_story":1}
 p:hall -connected_to-> p:hall ^door [tentative] {"props":{"door":"locked"}}
 delivery(c:ann, private_speech) ^d1 [committed] {"fact_id":"f:poison","speech":"Do not drink.","summary":"The cook warns Ann"}
@@ -44,7 +44,7 @@ signal(tension, c:ann, 0.8) ^s1 [committed] {"t_page":3}
 | `provenance` | `author_stated`, `text_explicit`, `model_inferred` (yours), `reader_assumed`, `from_memory` (never committed) |
 | `scaffolding` | `true` for a placeholder that `dismantle` may take down |
 | `content_rating` | `general`, `teen`, `mature`, `explicit`. `--max-content-rating` blanks the prose of anything above it |
-| `valid_from_story`, `valid_until_story`, `valid_from_page`, `valid_until_page` | When it holds. The end is not included |
+| `valid_from_story`, `valid_until_story`, `valid_from_page`, `valid_until_page` | When it holds. The end is not included. A view cut at a page or story time leaves out undated edges, beliefs, threads and facts that are not `common` |
 | `supersedes` | The record this one replaces |
 | `spans` | Where the prose says it: `doc_id`, and `quote` or `start`/`end`. Also `block_id`, `cursor_start`, `cursor_end`, `sha256`, `uri` |
 | `frame_id` | The story within the story it belongs to |
@@ -56,12 +56,12 @@ All also take `description` and `tags`. **Bold** is required.
 
 | Kind | Fields |
 |---|---|
-| `Char` | **`name`**, `aliases`, `lang`, `lifecycle` (`alive`, `dead`, `incapacitated`, `absent`, `unborn`), `wants`, `motive`, `wound`, `boundaries`, `blind_spots`, `voice_notes`, `skills_and_limits`, `social_role`, `external_id` |
+| `Char` | **`name`**, `aliases`, `lang`, `lifecycle` (`alive`, `dead`, `incapacitated`, `absent`, `unborn`), `wants`, `motive`, `wound`, `boundaries`, `blind_spots`, `voice_notes`, `skills_and_limits`, `social_role`, `public_name` (what other views show in place of `name`), `public_role` (the role anyone can see; `social_role` is author only), `external_id` |
 | `Place` | **`name`**, `aliases`, `lang`, `parent_place_id`, `external_id` |
 | `Object` | **`name`**, `aliases`, `lang`, `unique` (one holder at a time), `concealed`, `condition` (`intact`, `damaged`, `consumed`, `lost`), `quantity`, `external_id` |
 | `Event` | **`summary`**, `t_story`, `t_page`, `location_id`, `actors` (they act), `participants`, `observers`, `kills`, `posthumous_actors`, `mentions` (talked about, not there), `role` (`turning_point`, `texture`), `turn_type` (`conflict`, `juxtaposition`, `revelation`, `decision`), `track`, `staging_mode` (`diegetic`, `flashback`, `dream`, `montage`, `frame`), `staging_pos`, `referenced_event_id`, `temporal_rel`, `duration_mode`, `external_id` |
-| `Fact` | **`text`**, `secret`, `role` (`background`, `clue`, `red_herring`, `secret`, `alibi`, `anomaly`, `claim`, `evidence`, `hot_note` a note to yourself, `tombstone` something that is not so), `truth_mode`, `observable_sign`, `mutability` (`invariant`, `evolving`, `conditional`), `decay_after_story` (how long after `valid_from_story` an `evolving` fact stays good) |
-| `Thread` | **`summary`**, `commitment` (`promised` nags until paid, `ambient`, `dropped`), `status` (`planted`, `open`, `advanced`, `resolved`, `blocked`, `refuted`, `parked`), `setup_event_id`, `payoff_event_id`, `target_payoff_page`, `needs_plant_before_page`, `last_touched_page`, `closed_by`, `closure_note`, `parent_id`, `secret`, `stakes` (`at_risk`, `for_char`, `cost_if_fail`, `gain_if_succeed`), `deadline`, `projected_outcome`, `visible_sign`, `truth_mode`, `track`, `affect_type` (`suspense`, `curiosity`, `surprise`, `promise`, `yearning`, `anticipation`, `comfort`), `mode` (`linear`, `recurring`, `ritual`) |
+| `Fact` | **`text`**, `visibility` (`local` shown only to a character with a reason to know, `common` everyone, `secret` only on `knows_true`), `role` (`background`, `clue`, `red_herring`, `secret`, `alibi`, `anomaly`, `claim`, `evidence`, `hot_note` a note to yourself, `tombstone` something that is not so), `truth_mode`, `observable_sign`, `mutability` (`invariant`, `evolving`, `conditional`), `decay_after_story` (how long after `valid_from_story` an `evolving` fact stays good) |
+| `Thread` | **`summary`**, `commitment` (`promised` nags until paid, `ambient`, `dropped`), `status` (`planted`, `open`, `advanced`, `resolved`, `blocked`, `refuted`, `parked`), `setup_event_id`, `payoff_event_id`, `target_payoff_page`, `needs_plant_before_page`, `last_touched_page`, `closed_by`, `closure_note`, `parent_id`, `visibility` (as on `Fact`), `stakes` (`at_risk`, `for_char`, `cost_if_fail`, `gain_if_succeed`), `deadline`, `projected_outcome`, `visible_sign`, `truth_mode`, `track`, `affect_type` (`suspense`, `curiosity`, `surprise`, `promise`, `yearning`, `anticipation`, `comfort`), `mode` (`linear`, `recurring`, `ritual`) |
 | `Group` | **`name`**, `aliases`, `lang`, `group_kind`, `public_face`, `impulse`, `leader_id`, `home_place_id`, `dissolved` |
 | `Constraint` | **`name`**, **`statement`**, `layer` (`diegetic` a law of the world, `norm` a custom, `contract` a promise about the book), `rigor` (`hard`, `soft`, `opaque`), `cost_or_consequence`, `enforced_by`, `forbids_tags`, `observable_sign`, `exception_or_dissent`. Author only: `formal_spec`, `locked_hashes` |
 

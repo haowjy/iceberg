@@ -193,7 +193,7 @@ def what_knows(
                 continue
             who = snap.nodes.get(e.src)
             if isinstance(who, Char) and who.lifecycle not in ("absent", "unborn"):
-                yield Char(id=who.id, name=who.name)
+                yield Char(id=who.id, name=who.public_name or who.name)
             elif isinstance(who, Object) and (not who.concealed or who.id in held):
                 yield Object(id=who.id, name=who.name, description=who.description)
             else:
@@ -455,7 +455,7 @@ def readiness(
         untold = {
             f.id: chars
             for f in facts
-            if f.secret
+            if f.visibility == "secret"
             and acting
             and (chars := [c for c in dict.fromkeys(beat.actors) if not _told(snap, c, f.id, beat.t_story)])
         }

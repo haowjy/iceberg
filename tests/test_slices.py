@@ -48,7 +48,7 @@ def test_all_seven_bounded_slices_and_caps():
                     UpsertNodeOp(node=Char(id="c:bob", name="Bob")),
                     UpsertNodeOp(node=Object(id="o:lantern", name="Lantern", concealed=False)),
                     UpsertNodeOp(node=Object(id="o:dagger", name="Hidden Dagger", concealed=True)),
-                    UpsertNodeOp(node=Fact(id="f:secret", text="Vault code is 99", secret=True)),
+                    UpsertNodeOp(node=Fact(id="f:secret", text="Vault code is 99", visibility="secret")),
                     UpsertNodeOp(node=Event(id="e:1", summary="Clue planted", t_story=1, t_page=1)),
                     UpsertNodeOp(node=Event(id="e:2", summary="Escalation", t_story=2, t_page=3)),
                     UpsertNodeOp(node=Event(id="e:3", summary="Payoff", t_story=3, t_page=9)),

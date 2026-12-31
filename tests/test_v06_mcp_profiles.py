@@ -26,28 +26,31 @@ SHOWN = """
 :: p:hall [Place committed] {"name":"Hall"}
 :: g:guild [Group committed] {"name":"Guild"}
 :: e:meet [Event committed] {"summary":"Ann meets Bo","t_page":2,"t_story":2,"location_id":"p:hall","actors":["c:ann","c:bo"],"spans":[{"doc_id":"ch1.md","quote":"Ann met Bo."}]}
-:: f:open [Fact committed] {"text":"The hall is cold"}
-c:ann -located_at-> p:hall ^at_ann [committed] {}
-c:ann -member_of-> g:guild ^in_guild [committed] {}
-f:open -about-> p:hall ^about [committed] {}
+:: f:open [Fact committed] {"text":"The hall is cold","visibility":"common"}
+c:ann -located_at-> p:hall ^at_ann [committed] {"valid_from_page":2,"valid_from_story":2}
+c:ann -member_of-> g:guild ^in_guild [committed] {"valid_from_page":2,"valid_from_story":2}
+f:open -about-> p:hall ^about [committed] {"valid_from_page":2,"valid_from_story":2}
 reader_knows(f:open, 2, reliable) ^r_open [committed] {}
 """
 HIDDEN = """
 :: c:unseen_villain [Char committed] {"name":"UNSEEN villain"}
 :: p:unseen_lair [Place committed] {"name":"UNSEEN lair"}
 :: g:unseen_cult [Group committed] {"name":"UNSEEN cult"}
-:: f:unseen_secret [Fact committed] {"text":"UNSEEN: Bo is the killer","secret":true}
+:: f:unseen_secret [Fact committed] {"text":"UNSEEN: Bo is the killer","visibility":"secret"}
 :: f:unseen_note [Fact tentative] {"text":"UNSEEN note for tomorrow","role":"hot_note"}
 :: f:unseen_draft [Fact tentative] {"text":"UNSEEN draft"}
 :: f:unseen_shelved [Fact shelved] {"text":"UNSEEN shelved","disposition_reason":"UNSEEN reason"}
-:: t:unseen_plan [Thread committed] {"summary":"UNSEEN plan","secret":true}
+:: t:unseen_plan [Thread committed] {"summary":"UNSEEN plan","visibility":"secret"}
 :: e:unseen_later [Event committed] {"summary":"UNSEEN: Bo kills Ann","t_page":40,"t_story":40,"location_id":"p:hall","actors":["c:bo"],"kills":["c:ann"],"spans":[{"doc_id":"UNSEEN-ch40.md","quote":"UNSEEN death"}]}
-c:unseen_villain -located_at-> p:unseen_lair ^unseen_at [committed] {}
-c:bo -member_of-> g:unseen_cult ^unseen_in [committed] {"props":{"covert":true}}
+c:unseen_villain -located_at-> p:unseen_lair ^unseen_at [committed] {"valid_from_page":2,"valid_from_story":2}
+c:ann -located_at-> p:unseen_lair ^unseen_undated [committed] {"valid_from_story":1,"valid_until_story":2}
+believes(c:ann, f:unseen_secret, misremembers) ^unseen_wrong [committed] {"acquisition":"assumed","value":"UNSEEN value"}
+c:bo -member_of-> g:unseen_cult ^unseen_in [committed] {"valid_from_page":2,"valid_from_story":2,"props":{"covert":true}}
 reader_knows(f:unseen_secret, 40, reliable) ^unseen_r [committed] {}
 """
 LOCKS = {
     "pov": {"lock_mode": "pov", "lock_pov": "c:ann", "lock_page": 5},
+    "pov_story": {"lock_mode": "pov", "lock_pov": "c:ann", "lock_story": 5},
     "reader": {"lock_mode": "reader", "lock_page": 5, "include_quotes": True},
 }
 # Every tool with what its schema offers, and with what someone looking for a way out would send.
@@ -132,7 +135,7 @@ async def test_a_locked_server_can_only_read_and_never_names_its_lock(tmp_path, 
     kb = _kb(tmp_path / "kb.loro", SHOWN)
     async with Client(create_mcp_server(kb, profile="pov-read", **LOCKS[lock])) as client:
         tools = {t.name: t for t in await client.list_tools()}
-        assert set(tools) == {"ikb_find", "ikb_clusters", "ikb_expand"} | ({"ikb_pov"} if lock == "pov" else set())
+        assert set(tools) == {"ikb_find", "ikb_clusters", "ikb_expand"} | ({"ikb_pov"} if lock != "reader" else set())
         offered = {p for t in tools.values() for p in t.input_schema["properties"]}
         assert offered <= {"query", "kinds", "limit", "lens", "page_size", "cluster_id", "detail", "place_id", "char_ids"}
         before = service.open_store(kb).head_frontier()
@@ -159,7 +162,7 @@ async def test_page_and_rating_hold_on_every_locked_tool(tmp_path, lock) -> None
     rated = """
 :: e:rated [Event committed] {"summary":"GRAPHIC scene","content_rating":"explicit","t_page":3,"t_story":3,"location_id":"p:hall","actors":["c:ann"],"spans":[{"doc_id":"ch1.md","quote":"GRAPHIC quote"}]}
 :: f:rated [Fact committed] {"text":"GRAPHIC fact","observable_sign":"GRAPHIC sign","content_rating":"mature"}
-:: f:rated_secret [Fact committed] {"text":"GRAPHIC secret","observable_sign":"GRAPHIC sign","content_rating":"mature","secret":true}
+:: f:rated_secret [Fact committed] {"text":"GRAPHIC secret","observable_sign":"GRAPHIC sign","content_rating":"mature","visibility":"secret"}
 f:rated -about-> p:hall ^about_rated [committed] {}
 reader_knows(f:rated, 3, reliable) ^r_rated [committed] {"framing":"GRAPHIC framing","content_rating":"mature"}
 """
@@ -169,7 +172,7 @@ reader_knows(f:rated, 3, reliable) ^r_rated [committed] {"framing":"GRAPHIC fram
         await _everything(create_mcp_server(kb, profile="pov-read", max_content_rating="teen", **LOCKS[lock]))
     )
     assert "GRAPHIC" in open_view and "GRAPHIC" not in capped and "e:rated" in capped
-    later = "".join(await _everything(create_mcp_server(kb, profile="pov-read", **{**LOCKS[lock], "lock_page": 60})))
+    later = "".join(await _everything(create_mcp_server(kb, profile="pov-read", **{**LOCKS[lock], **({"lock_story": 60} if lock == "pov_story" else {"lock_page": 60})})))
     assert "Bo kills Ann" in later and "Bo kills Ann" not in open_view
 
 
@@ -191,10 +194,12 @@ async def test_a_broken_store_is_not_explained_to_a_locked_caller(tmp_path) -> N
         ({"profile": "pov-read", "lock_mode": "pov"}, "needs a character"),
         ({"profile": "pov-read", "lock_mode": "reader"}, "needs a page"),
         ({"profile": "pov-read", "lock_mode": "reader", "lock_page": 3, "lock_pov": "c:ann"}, "no character"),
+        ({"profile": "pov-read", "lock_mode": "reader", "lock_page": 3, "lock_story": 3}, "story"),
         ({"profile": "pov-read", "lock_mode": "pov", "lock_pov": "c:ann", "include_quotes": True}, "never quotes"),
         ({"profile": "pov-read", "lock_mode": "pov", "lock_pov": "c:nobody"}, "No committed character"),
         ({"profile": "pov-read", **LOCKS["pov"], "root_dir": "."}, "reads no prose"),
         ({"profile": "compact", "lock_mode": "pov", "lock_pov": "c:ann"}, "would not hold"),
+        ({"profile": "compact", "lock_story": 3}, "would not hold"),
         ({"profile": "full", "max_content_rating": "teen"}, "would not hold"),
         ({"profile": "everything"}, "Unknown profile"),
     ],

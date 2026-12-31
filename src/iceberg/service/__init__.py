@@ -1,4 +1,4 @@
-"""Shared Iceberg v0.6 service layer backing the `iceberg`/`ikb` CLI, `ikb apply`, and `fastmcp`."""
+"""Shared Iceberg v0.7 service layer backing the `iceberg`/`ikb` CLI, `ikb apply`, and `fastmcp`."""
 
 from __future__ import annotations
 

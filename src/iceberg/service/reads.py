@@ -12,6 +12,7 @@ from ..clusters.tools import ViewQuery, expand_cluster, find_nodes, list_cluster
 from ..dsl import Detail, render_dsl, render_record
 from ..errors import IcebergServiceError
 from ..ids import validate_any_id, validate_node_id
+from ..projection_types import ProjectionKey
 from ..projections import NOT_FOUND_OR_HIDDEN, build_world_packet, project_snapshot
 from ..schema import (
     CommitmentTier,
@@ -36,6 +37,13 @@ from ._common import (
 )
 
 
+def _pov_snapshot(store: KBStore, key: ProjectionKey) -> Snapshot:
+    try:
+        return project_snapshot(store, key)
+    except LookupError as exc:
+        raise IcebergServiceError(str(exc)) from exc
+
+
 def get_pov(
     store: KBStore,
     char_id: str,
@@ -58,33 +66,45 @@ def get_pov(
     `known_scene_only` when the caller is not trusted to choose those.
     """
     cid = validate_node_id(char_id)
+    key = _projection(
+        store,
+        branch=branch,
+        mode="pov",
+        pov=cid,
+        page=as_of_page,
+        story=as_of_story,
+        include_tentative=include_tentative,
+        include_undated_reveals=include_undated_reveals,
+        max_content_rating=max_content_rating,
+    )
     if place_id is not None or char_ids:
-        qctx = QueryContext(
-            branch_id=branch,
-            as_of_page=as_of_page,
-            as_of_story=as_of_story,
-            include_tentative=include_tentative,
-            include_undated_reveals=include_undated_reveals,
-            max_content_rating=max_content_rating,
-        )
         resolved_place = place_id
         if resolved_place is None:
-            snap = store.snapshot(qctx)
-            for e in sorted(snap.edges.values(), key=lambda x: x.id):
-                if e.rel == "located_at" and e.src == cid:
-                    resolved_place = e.dst
-                    break
+            # Their own view: a place it leaves out must be neither used nor hinted at.
+            edges = _pov_snapshot(store, key).edges.values()
+            resolved_place = min(
+                ((e.id, e.dst) for e in edges if e.rel == "located_at" and e.src == cid), default=(None, None)
+            )[1]
             if resolved_place is None:
                 raise IcebergServiceError(
-                    f"place_id is required with char_ids when {cid!r} has no located_at place",
-                    advice=f"Provide a place for {cid}, or add a located_at edge for it first",
+                    f"place_id is required with char_ids when {cid!r} has no located_at place in this view",
+                    advice=f"Provide a place for {cid}, or add a located_at edge for it first, "
+                    "dated if the view has a cutoff",
                 )
         try:
             packet = build_world_packet(
                 store,
                 resolved_place,
                 char_ids or (),
-                ctx=qctx,
+                ctx=QueryContext(
+                    branch_id=branch,
+                    as_of_frontier=key.frontier,
+                    as_of_page=as_of_page,
+                    as_of_story=as_of_story,
+                    include_tentative=include_tentative,
+                    include_undated_reveals=include_undated_reveals,
+                    max_content_rating=max_content_rating,
+                ),
                 pov_char_id=cid,
                 limit=limit,
                 known_scene_only=known_scene_only,
@@ -98,25 +118,11 @@ def get_pov(
         }
         return _with_budget(payload, returned=len(packet.items), truncated=packet.truncated)
 
-    key = _projection(
-        store,
-        branch=branch,
-        mode="pov",
-        pov=cid,
-        page=as_of_page,
-        story=as_of_story,
-        include_tentative=include_tentative,
-        include_undated_reveals=include_undated_reveals,
-        max_content_rating=max_content_rating,
-    )
-    try:
-        snap = project_snapshot(store, key)
-    except LookupError as exc:
-        raise IcebergServiceError(str(exc)) from exc
+    snap = _pov_snapshot(store, key)
     payload = {
         "mode": "snapshot",
         **({"snapshot": snap.model_dump(mode="json")} if detail == "full" else {}),
-        "rendered": render_dsl(snap, detail),
+        "rendered": render_dsl(snap, detail, stance=True),
     }
     return _with_budget(payload, returned=len(snap.records), truncated=False)
 

@@ -215,6 +215,15 @@ impl Record {
             None
         }
     }
+    fn secret_fact(&self) -> bool {
+        matches!(
+            self.body,
+            Body::Fact {
+                visibility: Visibility::Secret,
+                ..
+            }
+        )
+    }
     fn span(&self) -> Interval {
         (self.valid_from_story, self.valid_until_story)
     }
@@ -417,9 +426,9 @@ impl<'a> Rules<'a> {
         if let Some(source) = &b.source_event {
             self.dependent.push((source, id));
         }
-        let target = g.records.get(&b.target).map(|t| &t.body);
-        let secret = matches!(target, Some(Body::Fact { secret: true, .. }));
-        let event = matches!(target, Some(Body::Event { .. }));
+        let target = g.records.get(&b.target);
+        let secret = target.is_some_and(Record::secret_fact);
+        let event = target.is_some_and(|t| matches!(t.body, Body::Event { .. }));
         if b.modality == Modality::Lens
             || !(b.acquisition == Acquisition::Observed
                 || (secret && b.epistemic_state == Epistemic::KnowsTrue))
@@ -854,9 +863,7 @@ pub(super) fn validate(
             if let Belief(b) = &live[id].body {
                 let (holder, target) = (&b.holder, &b.target);
                 let (code, message, advice) = if b.epistemic_state == Epistemic::KnowsTrue
-                    && live
-                        .get(b.target.as_str())
-                        .is_some_and(|r| matches!(r.body, Body::Fact { secret: true, .. }))
+                    && live.get(b.target.as_str()).is_some_and(|r| r.secret_fact())
                 {
                     (
                         LEAK_SECRET,
@@ -873,6 +880,7 @@ pub(super) fn validate(
                 report.emit(code, id, "delivery_id", &[holder, target], message, advice);
             }
         }
+        hidden_secrets(live, report);
     }
     let mut causes: HashMap<&str, &str> = HashMap::new();
     if !rules.stale.is_empty() {
@@ -906,6 +914,43 @@ pub(super) fn validate(
             )
         };
         report.emit(code, id, "target", &[], message, advice);
+    }
+}
+
+/// Beliefs their holder's own view leaves out, because it would have to show them the secret.
+fn hidden_secrets(live: &HashMap<&str, &Record>, report: &mut Report) {
+    let mut knows = HashSet::new();
+    let mut guesses = Vec::new();
+    for (&id, r) in live {
+        let Body::Belief(b) = &r.body else { continue };
+        let pair = (b.holder.as_str(), b.target.as_str());
+        match b.epistemic_state {
+            Epistemic::KnowsTrue if b.modality == Modality::Factual => {
+                knows.insert(pair);
+            }
+            Epistemic::Suspects
+            | Epistemic::Uncertain
+            | Epistemic::BelievesFalse
+            | Epistemic::Misremembers
+                if live.get(pair.1).is_some_and(|t| t.secret_fact()) =>
+            {
+                guesses.push((id, pair));
+            }
+            _ => {}
+        }
+    }
+    for (id, pair) in guesses {
+        if !knows.contains(&pair) {
+            let (holder, target) = pair;
+            report.emit(
+                BELIEF_ON_HIDDEN_SECRET,
+                id,
+                "target",
+                &[holder, target],
+                format!("{holder} never sees this belief, because {target} is secret and they do not know it"),
+                format!("Record what {holder} thinks as a separate Fact with visibility 'local', in their own words, and point target on {id} at it instead of {target}"),
+            );
+        }
     }
 }
 

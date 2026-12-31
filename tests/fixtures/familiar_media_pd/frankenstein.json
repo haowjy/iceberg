@@ -164,7 +164,7 @@
         "kind": "Fact",
         "text": "The Creature murdered William Frankenstein and planted the locket on Justine.",
         "role": "secret",
-        "secret": true,
+        "visibility": "secret",
         "provenance": "text_explicit",
         "spans": [{"doc_id": "frankenstein_1818", "quote": "I grasped his throat to silence him, and in a moment he lay dead at my feet."}]
       }
@@ -187,7 +187,7 @@
         "kind": "Fact",
         "text": "The Creature's wedding-night vow targets Elizabeth rather than Victor's own life.",
         "role": "clue",
-        "secret": true,
+        "visibility": "secret",
         "provenance": "text_explicit",
         "spans": [{"doc_id": "frankenstein_1818", "quote": "I shall be with you on your wedding-night."}]
       }

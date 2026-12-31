@@ -76,7 +76,7 @@
         "kind": "Fact",
         "text": "Oedipus himself killed King Laius at the three-way crossroads and married his own mother.",
         "role": "secret",
-        "secret": true,
+        "visibility": "secret",
         "provenance": "text_explicit",
         "spans": [{"doc_id": "oedipus_rex", "quote": "I say that you yourself are the killer you hunt."}]
       }

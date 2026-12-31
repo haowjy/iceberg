@@ -56,14 +56,14 @@ NODES = (
     Object(id="o:lamp", name="Lamp"),
     Object(id="o:knife", name="HIDDEN knife", concealed=True),
     Object(id="o:letter", name="Letter", concealed=True),
-    Fact(id="f:known", text="Ann knows this", secret=True, role="red_herring",
+    Fact(id="f:known", text="Ann knows this", visibility="secret", role="red_herring",
          spans=(SourceSpan(doc_id="d", start=0, end=4, quote="HIDDEN span"),)),
-    Fact(id="f:shown", text="The reader knows this", secret=True),
-    Fact(id="f:late", text="HIDDEN late reveal", secret=True, observable_sign="Bob smells of oil"),
-    Fact(id="f:withheld", text="HIDDEN withheld", secret=True),
+    Fact(id="f:shown", text="The reader knows this", visibility="secret"),
+    Fact(id="f:late", text="HIDDEN late reveal", visibility="secret", observable_sign="Bob smells of oil"),
+    Fact(id="f:withheld", text="HIDDEN withheld", visibility="secret"),
     Thread(id="t:open", summary="Who did it?", setup_event_id="e:meet", payoff_event_id="e:end",
            status="resolved", closure_note="HIDDEN closure note", projected_outcome="HIDDEN outcome"),
-    Thread(id="t:secret", summary="HIDDEN thread", secret=True, visible_sign="The lamp flickers"),
+    Thread(id="t:secret", summary="HIDDEN thread", visibility="secret", visible_sign="The lamp flickers"),
     Constraint(id="k:law", name="Law", statement="No blades indoors."),
     Event(id="e:meet", summary="They meet", t_page=2, t_story=2, location_id="p:hall", actors=("c:ann", "c:bob")),
     Event(id="e:solo", summary="Bob schemes", t_page=3, t_story=3, actors=("c:bob",)),
@@ -72,8 +72,8 @@ NODES = (
 )
 
 
-def _edge(eid, src, rel, dst, **props):
-    return AssertEdgeOp(edge=EdgeAssertion(id=eid, src=src, rel=rel, dst=dst, props=props))
+def _edge(eid, src, rel, dst, page=None, **props):
+    return AssertEdgeOp(edge=EdgeAssertion(id=eid, src=src, rel=rel, dst=dst, props=props, valid_from_page=page))
 
 
 def _belief(bid, holder, target, state="knows_true", **kw):
@@ -103,7 +103,7 @@ def store():
                     _edge("^cult", "c:bob", "member_of", "g:cult", covert=True),
                     _edge("^cult_law", "g:cult", "bound_by", "k:law"),
                     _edge("^ann_law", "c:ann", "bound_by", "k:law"),
-                    _edge("^meet_law", "e:meet", "violates", "k:law", cost_paid=True),
+                    _edge("^meet_law", "e:meet", "violates", "k:law", page=2, cost_paid=True),
                     _edge("^love", "c:bob", "relates_to", "c:cat", public=False, frame="HIDDEN love"),
                     _edge("^mine", "c:ann", "relates_to", "c:bob", public=False),
                     _edge("^about_late", "f:late", "about", "c:bob"),
@@ -192,12 +192,12 @@ def test_unknown_pov_is_indistinguishable_from_hidden(store):
             _project(store, "pov", pov_char_id=char_id)
 
 
-def test_pov_packet_replaces_secrets_with_traces(store):
+def test_pov_packet_says_nothing_of_what_it_hides(store):
     packet = build_world_packet(store, "p:hall", ["c:ann", "c:bob"], pov_char_id="c:ann")
-    assert [t.text for t in packet.traces] == ["Bob smells of oil"] and packet.truncated
+    assert not packet.traces
     dumped = packet.model_dump_json() + packet.render()
     assert "HIDDEN" not in dumped and "f:late" not in dumped and "[SECRET]" not in dumped
-    assert len(packet.items) + len(packet.traces) == 15
+    assert "Bob smells of oil" not in dumped
 
 
 def test_author_packet_tags_secrets_and_ranks_the_scene_first(store):
@@ -320,7 +320,7 @@ def test_restricted_projections_clear_description_and_tags_across_all_8_node_kin
                 id="g:guild", name="Guild", description="SENTINEL_GROUP", tags=("SENTINEL_TAG_GROUP",),
             )),
             UpsertNodeOp(node=Fact(
-                id="f:clue", text="Clue text", description="SENTINEL_FACT", tags=("SENTINEL_TAG_FACT",),
+                id="f:clue", text="Clue text", visibility="common", description="SENTINEL_FACT", tags=("SENTINEL_TAG_FACT",),
             )),
             UpsertNodeOp(node=Event(
                 id="e:meet", summary="Meet", t_page=1, t_story=1, location_id="p:hall",

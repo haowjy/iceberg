@@ -412,7 +412,7 @@ fn perception_blocker_and_secret_delivery() {
     edge(&mut m, "^door", "q", "connected_to", "p");
     update(&mut m.edges, "^door", json!({"props":{"door":"closed"}}));
     assert_eq!(rules(&m), ["R6_EPISTEMIC_LEAK"]);
-    update(&mut m.nodes, "f", json!({"secret":true}));
+    update(&mut m.nodes, "f", json!({"visibility":"secret"}));
     update(
         &mut m.beliefs,
         "^b",
@@ -441,7 +441,7 @@ fn direct_presence_and_silent_secret_observation() {
         put(
             &mut m.nodes,
             "f:torn_ledger",
-            json!({"kind":"Fact","text":"Torn ledger","secret":true}),
+            json!({"kind":"Fact","text":"Torn ledger","visibility":"secret"}),
         );
         put(
             &mut m.nodes,
@@ -471,7 +471,7 @@ fn direct_presence_and_silent_secret_observation() {
     put(
         &mut a.nodes,
         "f:s",
-        json!({"kind":"Fact","text":"Secret","secret":true}),
+        json!({"kind":"Fact","text":"Secret","visibility":"secret"}),
     );
     put(
         &mut a.nodes,
@@ -506,7 +506,7 @@ fn direct_presence_and_silent_secret_observation() {
     put(
         &mut b.nodes,
         "f:s",
-        json!({"kind":"Fact","text":"Secret","secret":true}),
+        json!({"kind":"Fact","text":"Secret","visibility":"secret"}),
     );
     put(
         &mut b.nodes,
@@ -528,7 +528,7 @@ fn direct_presence_and_silent_secret_observation() {
     put(
         &mut c.nodes,
         "f:s",
-        json!({"kind":"Fact","text":"Secret","secret":true}),
+        json!({"kind":"Fact","text":"Secret","visibility":"secret"}),
     );
     put(
         &mut c.deliveries,
@@ -547,7 +547,7 @@ fn direct_presence_and_silent_secret_observation() {
     put(
         &mut d.nodes,
         "f:s",
-        json!({"kind":"Fact","text":"Secret","secret":true}),
+        json!({"kind":"Fact","text":"Secret","visibility":"secret"}),
     );
     update(&mut d.nodes, "e", json!({"t_story":30,"actors":["c"]}));
     edge(&mut d, "^about", "f:s", "about", "e");
@@ -563,7 +563,7 @@ fn direct_presence_and_silent_secret_observation() {
     put(
         &mut e_dream.nodes,
         "f:s",
-        json!({"kind":"Fact","text":"Secret","secret":true}),
+        json!({"kind":"Fact","text":"Secret","visibility":"secret"}),
     );
     update(
         &mut e_dream.nodes,

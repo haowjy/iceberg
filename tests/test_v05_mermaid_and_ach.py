@@ -54,7 +54,7 @@ def _node(node):
 
 
 def _edge(eid, src, rel, dst, **props):
-    return AssertEdgeOp(edge=EdgeAssertion(id=eid, src=src, rel=rel, dst=dst, props=props))
+    return AssertEdgeOp(edge=EdgeAssertion(id=eid, src=src, rel=rel, dst=dst, props=props, valid_from_page=1))
 
 
 def _shown(rid, target, page=None, exposure="prominent"):
@@ -148,10 +148,10 @@ def test_ach_matrix_zero_leak_in_reader_mode():
         _commit(
             store,
             _node(Fact(id="f:h1", text="Public hypothesis", role="claim")),
-            _node(Fact(id="f:h_secret", text="UNSEEN hypothesis", secret=True, role="claim")),
+            _node(Fact(id="f:h_secret", text="UNSEEN hypothesis", visibility="secret", role="claim")),
             _node(Fact(id="f:pub_ev", text="Public clue", role="evidence")),
-            _node(Fact(id="f:sec_ev", text="UNSEEN clue", secret=True, role="evidence")),
-            _node(Fact(id="f:sec_warrant", text="UNSEEN warrant", secret=True)),
+            _node(Fact(id="f:sec_ev", text="UNSEEN clue", visibility="secret", role="evidence")),
+            _node(Fact(id="f:sec_warrant", text="UNSEEN warrant", visibility="secret")),
             _edge("^e_pub", "f:pub_ev", "implies", "f:h1"),
             _edge("^e_sec", "f:sec_ev", "refutes", "f:h1"),
             _edge("^w_sec", "f:sec_warrant", "implies", "^e_pub"),
@@ -179,7 +179,7 @@ def test_to_mermaid_cluster_causal_dynamics_truncation_and_sanitization():
             _node(Fact(id="f:ev", text="Oil slick")),
             _node(Fact(id="f:claim", text="Arson")),
             _node(Fact(id="f:warrant", text="Lamp oil burns <hot>")),
-            _node(Fact(id="f:secret", text="UNSEEN secret", secret=True)),
+            _node(Fact(id="f:secret", text="UNSEEN secret", visibility="secret")),
             _edge("^at", "c:林渊", "located_at", "p:港-1"),
             _edge("^imp", "f:ev", "implies", "f:claim"),
             _edge("^war", "f:warrant", "implies", "^imp"),
@@ -248,7 +248,7 @@ def test_undated_reveals_and_covert_violates_zero_leak():
             _node(Group(id="g:guild", name="Guild")),
             _node(Constraint(id="k:law", name="Law", statement="No smuggling.")),
             _node(Event(id="e:undated", summary="Undated scene", actors=("c:ann",))),
-            _node(Fact(id="f:undated", text="Undated clue", secret=True)),
+            _node(Fact(id="f:undated", text="Undated clue", visibility="secret")),
             _signal("^sig_undated", "tension", 0.5),
             _shown("^r_undated", "f:undated", page=None),
             _edge("^v_char_covert", "c:bob", "violates", "k:law", public=False, cost_paid=True),

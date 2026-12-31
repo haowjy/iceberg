@@ -103,16 +103,22 @@ def _sha(value: Any) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-# Planning notes about a record, and v0.6 fields that count only once someone sets them: a rule
+# Planning notes about a record, and later fields that count only once someone sets them: a rule
 # confirmed before they existed stays confirmed.
 _PLANNING = {"commitment", "target_payoff_page", "last_touched_page", "needs_plant_before_page"}
-_OPTIONAL = {"mentions", "staging_pos", "staging_mode", "mutability", "decay_after_story"}
+_OPTIONAL = {
+    "mentions", "staging_pos", "staging_mode", "mutability", "decay_after_story", "public_name", "public_role",
+}
 
 
 def _semantic(rec: BaseModel) -> dict[str, Any]:
     unset = {f for f in _OPTIONAL & type(rec).model_fields.keys()
              if getattr(rec, f) == type(rec).model_fields[f].get_default()}
-    return rec.model_dump(mode="json", exclude=_NOT_SEMANTIC | _PLANNING | unset)
+    out = rec.model_dump(mode="json", exclude=_NOT_SEMANTIC | _PLANNING | unset)
+    # Hashed as the `secret` flag it replaced, for the same reason. Only `common` is new.
+    if (visibility := out.pop("visibility", None)) is not None:
+        out |= {"secret": visibility == "secret"} | ({"visibility": visibility} if visibility == "common" else {})
+    return out
 
 
 def _incident_edges(snapshot: Snapshot, node_id: str) -> list[EdgeAssertion]:

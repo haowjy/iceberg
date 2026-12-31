@@ -22,7 +22,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from ._store_format import legacy_thread_commitment
+from ._store_format import legacy_thread_commitment, set_visibility
 from .schema import Constraint, QueryContext, Snapshot
 from .store import (
     MAP_NAMES,
@@ -147,6 +147,8 @@ def _convert(raw: Payload, state: _State, changes: Counter[str]) -> Payload | No
         for span in p["spans"]:
             span.update(block_id=None, quote=span.pop("text", None))
             changes["text_to_quote"] += 1
+    if "kind" in p:
+        set_visibility(p)
     if p.get("kind") == "Thread":
         closure = p.pop("closure", None) or {}
         status = p.get("status", "open")
@@ -328,7 +330,7 @@ def _formal(state: _State, saved: dict[str, _State], key: str, report: Migration
         return
     from .formal.runner import SEMANTIC_HASH_VERSION, _dependency_hashes, _rule_sha
 
-    snap = _snapshot("", state.maps, QueryContext())
+    snap = _snapshot("", state.maps, QueryContext())[0]
     for cid, (origin, suspended) in sorted(state.origins.items()):
         spec = state.raw[cid][1]["formal_spec"].copy()
         rev = spec.pop("confirmed_at_revision", None)
@@ -343,7 +345,7 @@ def _formal(state: _State, saved: dict[str, _State], key: str, report: Migration
             reason = "unresolved_confirmation"
         else:
             old = saved[source]
-            reason = _verify_old(old, _snapshot(frontier, old.maps, QueryContext()), cid, spec)
+            reason = _verify_old(old, _snapshot(frontier, old.maps, QueryContext())[0], cid, spec)
             # A later edit may have staled the rule without ever rewriting its row.
             reason = reason or _verify_old(state, snap, cid, spec)
         if reason and spec["state"] == "active":

@@ -57,7 +57,7 @@ STORY = """
 :: hidden [Char committed] {"name":"hidden narrator"}
 :: e [Event committed] {"summary":"Turn","actors":["a"],"t_page":2,"frame_id":"inner"}
 :: t [Thread committed] {"summary":"Goal","setup_event_id":"e","stakes":{"at_risk":["^x"],"for_char":["hidden"],"cost_if_fail":"hidden cost"}}
-a -hinders-> t ^x [committed] {"frame_id":"inner"}
+a -hinders-> t ^x [committed] {"frame_id":"inner","valid_from_page":2}
 e -hinders-> t ^y [committed] {}
 reader_knows(t, 2, reliable) ^r [committed] {"narrator_id":"hidden"}
 reader_knows(e, 2, reliable) ^q [committed] {"narrator_id":"a"}
