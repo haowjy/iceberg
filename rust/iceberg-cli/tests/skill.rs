@@ -9,11 +9,24 @@ const ERRORS: &str = include_str!("../skills/references/errors.md");
 const SCHEMA: &str = include_str!("../skills/references/schema.md");
 
 fn blocks<'a>(text: &'a str, lang: &str) -> Vec<&'a str> {
-    let open = format!("```{lang}\n");
-    text.split(&open)
-        .skip(1)
-        .map(|rest| rest.split_once("```").unwrap().0)
-        .collect()
+    let tag = format!("```{lang}");
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(pos) = rest.find(&tag) {
+        let after = &rest[pos + tag.len()..];
+        let body_start = if let Some(s) = after.strip_prefix("\r\n") {
+            s
+        } else if let Some(s) = after.strip_prefix('\n') {
+            s
+        } else {
+            rest = after;
+            continue;
+        };
+        let (body, tail) = body_start.split_once("```").unwrap();
+        out.push(body);
+        rest = tail;
+    }
+    out
 }
 
 /// The text under each `##` heading of errors.md, by rule.
@@ -21,7 +34,7 @@ fn sections() -> BTreeMap<&'static str, &'static str> {
     let parts = ERRORS.split("\n## ").skip(1);
     parts
         .map(|part| part.split_once('\n').unwrap())
-        .map(|(title, body)| (title.trim_matches('`'), body))
+        .map(|(title, body)| (title.trim().trim_matches('`'), body))
         .collect()
 }
 
