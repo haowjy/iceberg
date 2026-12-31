@@ -55,8 +55,9 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
     [--default-commitment promised|ambient]` copies a store nothing is writing to onto a new path. History stays in the
     v0.5 encoding, and the store converts an old checkout in memory. Rule findings are reported and do not fail it; a
     record v0.6 cannot represent does.
-- `mars.toml` and `skills/ikb/` — Mars package manifest and repo-root skill entry (`SKILL.md` and `references` symlink
-  to `src/iceberg/skills/` so Mars/GitHub installs stay single-sourced with the Python wheel).
+- `mars.toml` and `skills/ikb/SKILL.md` — Mars package manifest and thin experimental `/ikb` workflow skill (setup,
+  `kb/` coexistence, POV/secret boundaries, refusal triage) that delegates version-matched CLI mechanics to
+  `ikb skill show` (`src/iceberg/skills/`).
 - `spec/` — TLA+/TLC formal protocol specification (`LoroKBStore.tla`, `LoroKBStoreNested.tla`, `run_tlc.sh`, and
   mutations that must fail). A change to merging or to the trust gate goes in the model too.
 - `tests/` — pytest suite and fixtures (`fixtures/familiar_media_pd/`, validator parity fixtures).

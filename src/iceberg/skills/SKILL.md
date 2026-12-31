@@ -1,52 +1,18 @@
 ---
 name: ikb
 description: |
-  Experimental. Machine-check a story's hard continuity facts via the `ikb` CLI (`.loro` store): who knows what, deaths, unique custody, causal order, promised payoffs, and quote checks. Unrelated to `/iceberg-theory`. Invoke manually with `/ikb`.
-model-invocable: false
-license: Apache-2.0
-metadata:
-  type: reference
+  CLI reference for Meridian Iceberg (`ikb` / `iceberg`, `.loro` store): data model, commands, Line-DSL, workflows, quote verification, and habits to drop. Served by `ikb skill show`.
 ---
 
-# Iceberg (`ikb`) — Experimental
+# Iceberg CLI Mechanics (`ikb`)
 
-> **Backup before upgrading:** Iceberg is pre-1.0 (`0.x`) with no backward compatibility guarantees before `1.0`. Newer versions may not open older `.loro` files — back up the `.loro` file before upgrading `meridian-iceberg`.
+> **Pre-1.0:** Back up the `.loro` file before upgrading `meridian-iceberg`; newer versions may not open older files.
 
-Iceberg is a local continuity checker (`ikb` and `iceberg` are the same command). It stores a story's hard continuity facts as small linked records and refuses writes that contradict them: a dead character acting, someone knowing a secret nobody told them, two people holding one unique object, or a payoff before its setup.
-
-## Setup & Environment
-
-Iceberg runs locally on macOS or Linux (WSL on Windows) with Python `>=3.12`. It does not work in browser-only chats or hosted agents without local Python.
-
-Check whether `ikb` is installed with `command -v ikb`. If it is missing, **ask the author before installing** and offer one of:
-
-```sh
-uv tool install meridian-iceberg
-# or:
-pip install meridian-iceberg
-```
-
-## Role Alongside Story Notes (`kb/`)
-
-Yield to the project's `AGENTS.md`, layout, and author instructions first. Do not rewrite prose chapters or existing `kb/` notes unless asked.
-
-- **Keep human-readable notes in Markdown; keep checked invariants in Iceberg.** When a project already keeps story notes (`kb/`, outlines, inline comments, work docs), keep voice guides, character depth (`wants`, `motive`, `wound`, `voice_notes`), worldbuilding prose, chapter summaries, brainstorms, and session state there — do not duplicate them in Iceberg. Put only what benefits from graph checking or POV filtering into Iceberg, aligned to natural scene boundaries:
-  - Thin entity records (`Char`, `Place`, `Object`, `Group`) with canonical names, aliases, and `lifecycle`
-  - Key `Event` records (`actors`, `observers`, `kills`, `location_id`, `t_story`, `t_page`) and causal links
-  - Secrets, `Delivery` records, `Belief` assertions, and `Reader` reveals
-  - Promised setups/payoffs (`Thread` with `commitment=promised`) and hard world `Constraint` rules
-  - Unique-object custody (`holds`) and locations (`located_at`) where continuity matters
-  *(If a project has no Markdown notes at all, Iceberg can also hold `hot_note`, `workshop`, and character-depth fields.)*
-- **Run at natural checkpoints, not mid-draft.** Update the store and run `ikb verify-spans` / `ikb check` after an accepted chapter or edit, before a retcon (`trace_forward` + branch), or at arc planning — not while drafting rough prose.
-- **Query it when it saves real work.** Use `ikb pov <char-id> --page N` for one character's view up to page `N` (common-knowledge facts plus secrets they have learned), `ikb find QUERY --mode reader --page N` for blind reader checks, `ikb slice open_setups` / `readiness` for planning, and `ikb slice trace_forward` before changing earlier canon.
-- **Accepted prose is ground truth.** When prose, `kb/`, and Iceberg disagree, check the accepted chapters and flag the contradiction to the author.
-- **State what is actually covered.** `ikb check` returning `OK` only proves that the *recorded* facts do not contradict each other — say which chapters or scope are in the store so a sparse graph never looks like full-book verification.
-
-## Data Model
+Iceberg (`ikb` and `iceberg` are the same command) stores a story's hard continuity facts as small linked records and refuses writes that contradict them: a dead character acting, someone knowing a secret nobody told them, two people holding one unique object, or a payoff before its setup.
 
 - **Nodes**: `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread` (an open question or promise), `Group`, `Constraint` (a rule). Their IDs look like `c:ann` or `f:poison`.
 - **Assertions** link nodes: edges, deliveries (who was told what), beliefs, what the reader knows, signals. Their IDs start with `^`.
-- **Two clocks**: `t_story` is when something happens in the world, `t_page` where the reader meets it. Both are integers (either may be left out). Pick one `t_page` unit for the whole store (such as chapter number, or `chapter * 100 + scene`), follow whatever the store already uses, and record the choice in the project's notes.
+- **Two clocks**: `t_story` is when something happens in the world, `t_page` where the reader meets it. Both are integers (either may be left out). Use one `t_page` unit for the whole store (such as chapter number or `chapter * 100 + scene`).
 - **Status**: `committed` is canon. `tentative` and `hypothetical` are ideas, and most views leave them out until you add `--include-tentative`.
 
 ## Start
@@ -67,7 +33,7 @@ DSL
 ikb check
 ```
 
-`apply` writes every line or none; `--dry-run` only checks. Full record, field, and relation reference: open `references/schema.md` or run `iceberg skill show schema`.
+`apply` writes every line or none; `--dry-run` only checks. Full record, field, and relation reference: `ikb skill show schema`.
 
 ## Look before you write
 
@@ -76,7 +42,7 @@ ikb find "poison wine"                       # search; use the ID it returns, do
 ikb recall e:toast                           # one record of any status, with its quotes
 ikb slice relations c:ann                    # what is linked to it
 ikb slice trace_forward f:poison             # what rests on it, before you change it
-ikb pov c:ann --page 3 --detail compact      # what Ann may know when page 3 ends
+ikb pov c:ann --page 3 --detail compact      # Ann's view when page 3 ends
 ```
 
 `--detail compact` drops source spans and bookkeeping. `names_only` is shorter still. Slices return at most 15 records and say when they were cut.
@@ -101,13 +67,13 @@ ikb reader f:poison --page 12                # the reader finds out on page 12
 ```
 
 **Marking secrets and current POV limits:**
-- Facts and threads **not** marked `secret=true` are treated as common knowledge and show in every character's `ikb pov` view. Set `secret=true` on any `Fact` or `Thread` that another character might not know.
-- `ikb pov` currently shows a `secret=true` fact (and beliefs about it) only when the character has a `knows_true` belief — `suspects`, `uncertain`, and `believes_false` beliefs on secrets stay hidden from `pov` (inspect them in author view with `ikb recall`).
+- Facts and threads **not** marked `secret=true` are treated as common knowledge and show in every character's `ikb pov` view. Set `secret=true` on any `Fact` or `Thread` another character might not know.
+- `ikb pov` currently shows a `secret=true` fact only when the character has a `knows_true` belief (`suspects`, `uncertain`, and `believes_false` beliefs on secrets stay hidden — inspect them in author view with `ikb recall`).
 - A character who performs or witnesses a secret act silently cannot currently be recorded as `knows_true` via `observed` without a speech or `initial_fact` `DeliveryRecord` (`R6_EPISTEMIC_LEAK`). Leave the belief unrecorded rather than inventing speech.
 
 ## When a write is refused
 
-Nothing was saved. The `error:` line says what to do; full rule explanations and repairs are in `references/errors.md` (or `iceberg skill show errors`).
+Nothing was saved. The `error:` line says what to do; full rule explanations and repairs: `ikb skill show errors`.
 
 | Exit | Meaning |
 |---|---|
@@ -183,7 +149,7 @@ ikb diff main what-if
 ikb merge what-if --dry-run
 ```
 
-**Reading blind.** Always pass `--page N` so later chapters do not leak in; `ikb pov` takes a `Char` ID (not a `Group`). Remember the marking rules above: anything a character might not know must carry `secret=true`, and suspicions about secrets must be checked in author view with `ikb recall`.
+**Reading blind.** Always pass `--page N` so later chapters do not leak in; `ikb pov` takes a `Char` ID (not a `Group`).
 
 ```bash
 ikb pov c:ann --place p:hall --chars c:bo --page 3
