@@ -20,7 +20,7 @@ Iceberg runs locally on macOS or Linux (WSL on Windows) with Python `>=3.12`. It
 
 1. Check `command -v ikb`. If it is missing, **ask the author before installing** and offer `uv tool install meridian-iceberg` or `pip install meridian-iceberg`.
 2. Before running `ikb` writes or queries for the first time in a session, load the exact CLI mechanics for the installed binary:
-   - `ikb skill show` — commands, Line-DSL, workflows, and habits to drop
+   - `ikb skill show` — commands, Line-DSL, workflows, and common mistakes
    - `ikb skill show schema` — every node kind, field, and relation (load before batching new record types)
    - `ikb skill show errors` — every validation rule and repair (load when a write is refused)
 
