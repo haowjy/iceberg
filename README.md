@@ -20,24 +20,31 @@ Iceberg stores a story's hard continuity facts as linked records and refuses to 
 
 ## Get started
 
+### CLI & Python
+
 Install the `ikb` command (`ikb` and `iceberg` are the same command):
 
 ```sh
+# Standalone CLI (uv)
 uv tool install meridian-iceberg
-# or with pip:
+
+# Or with pip (also installs the Python package)
 pip install meridian-iceberg
 ```
 
 ### Use with an AI agent (experimental skill)
 
-Install the experimental `/ikb` skill into your story project with [Mars](https://github.com/haowjy/mars-agents) (skip `mars init` if your project already has a `mars.toml`, and replace `claude` with your agent's folder such as `codex`):
+Install the `ikb` CLI above, then add the experimental `/ikb` skill from your story project folder with [Mars](https://github.com/haowjy/mars-agents) (zero-install; replace `claude` with `claude,codex`, `grok`, `opencode`, `agy`, or `pi`):
 
 ```sh
-mars init --link claude
-mars add haowjy/iceberg
+# Node (npx)
+npx -y @meridian-flow/mars-agents@latest add haowjy/iceberg --link claude
+
+# Python (uv)
+uvx --from mars-agents@latest mars add haowjy/iceberg --link claude
 ```
 
-*(With Meridian CLI, prefix those commands with `meridian`, e.g. `meridian mars add haowjy/iceberg`.)*
+*(With Meridian CLI, run `meridian mars add haowjy/iceberg --link claude`.)*
 
 The skill is manual-only where your agent supports it: your agent won't invoke it on its own; type `/ikb` when you want it to set up, update, or query your Iceberg records.
 
@@ -49,11 +56,23 @@ ikb skill show errors
 ikb skill show schema
 ```
 
+### JavaScript / TypeScript & Rust (validator only)
+
+The pure-Rust validator also ships on npm (WebAssembly, Node `>=22.12` and browsers; see [`rust/iceberg-wasm/README.md`](rust/iceberg-wasm/README.md)) and crates.io (see [`rust/iceberg-core/README.md`](rust/iceberg-core/README.md)):
+
+```sh
+# npm (WASM validator)
+npm install meridian-iceberg
+
+# Rust (validator crate)
+cargo add meridian-iceberg-core
+```
+
 | Platform | Needs |
 |---|---|
-| macOS / Linux | Python `>=3.12` (prebuilt wheels include the Rust extension) |
-| Windows | Use WSL (`store.py` and `ikb splice` rely on POSIX `fcntl`) |
-| Hosted / browser-only agents | Not supported — requires a local shell and Python |
+| macOS / Linux (CLI / Python) | Python `>=3.12` (prebuilt wheels include the Rust extension) |
+| Windows (CLI / Python) | Use WSL (`store.py` and `ikb splice` rely on POSIX `fcntl`) |
+| Hosted / browser-only agents | CLI skill not supported — requires a local shell and Python (WASM validator works in browsers) |
 
 ## Examples
 
