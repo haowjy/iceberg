@@ -406,10 +406,13 @@ impl McpArgs {
 
 #[derive(Subcommand)]
 enum SkillCmd {
-    /// Print one page of the guide
+    /// Print one page of the guide, or one section of schema/errors
     Show {
         #[arg(default_value = "main", value_parser = ["main", "errors", "schema"])]
         page: String,
+        /// Optional filter: for schema, a kind or section (e.g. Event, relations); for errors, a rule ID or code (e.g. R6_EPISTEMIC_LEAK, epistemic-leak-secret)
+        #[arg(value_name = "FILTER")]
+        filter: Option<String>,
     },
 }
 
@@ -678,14 +681,37 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             answer(result, lines.join("\n"))
         }
         Cmd::Skill {
-            command: SkillCmd::Show { page },
+            command: SkillCmd::Show { page, filter },
         } => {
-            let page = match page.as_str() {
-                "errors" => include_str!("../skills/references/errors.md"),
-                "schema" => include_str!("../skills/references/schema.md"),
-                _ => include_str!("../skills/SKILL.md"),
+            let content = match (page.as_str(), filter.as_deref()) {
+                ("errors", None) => ERRORS_MD.replace("\r\n", "\n").trim_end().to_string(),
+                ("errors", Some(query)) => lookup_error(query).ok_or_else(|| {
+                    Error::new(
+                        format!("Unknown error rule or code: {query}"),
+                        "Use one of the valid rule IDs (or any diagnostic code from ikb check)",
+                    )
+                    .options(error_rules())
+                })?,
+                ("schema", None) => SCHEMA_MD.replace("\r\n", "\n").trim_end().to_string(),
+                ("schema", Some(query)) => lookup_schema(query).ok_or_else(|| {
+                    Error::new(
+                        format!("Unknown schema topic: {query}"),
+                        "Use one of the valid options",
+                    )
+                    .options(SCHEMA_TOPICS.iter().copied())
+                })?,
+                (_, None) => include_str!("../skills/SKILL.md")
+                    .replace("\r\n", "\n")
+                    .trim_end()
+                    .to_string(),
+                (other, Some(query)) => {
+                    return Err(Error::new(
+                        format!("{other} does not take a filter ({query})"),
+                        "Use 'ikb skill show schema <KIND>' or 'ikb skill show errors <RULE_OR_CODE>'",
+                    ));
+                }
             };
-            held(json!({"ok": true, "content": page.trim_end()}), "content")
+            held(json!({"ok": true, "content": content}), "content")
         }
         Cmd::Mcp(args) => {
             let lock = args.lock()?;

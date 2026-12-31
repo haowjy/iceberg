@@ -15,10 +15,11 @@ metadata:
 Runs locally as a native binary on macOS, Linux, or Windows (not browser-only or hosted agents).
 
 1. Check `command -v ikb`. If missing, **ask before installing**: download a prebuilt binary from [GitHub Releases](https://github.com/haowjy/iceberg/releases), run `cargo install meridian-iceberg-cli`, or install the native binary wheel via `uv tool install meridian-iceberg` / `pip install meridian-iceberg`. To convert an older `.loro` store to plain text, run `ikb export --from-loro FILE.loro --out DIR` (or point `iceberg.toml` at it with `kb = "FILE.loro"`).
-2. Before your first `ikb` write or query in a session, load the installed binary's exact rules and CLI mechanics:
-   - `ikb skill show` — data model, commands (including `ikb render` for a readable Markdown view), Line-DSL, POV/secret limits, and what to do about errors
-   - `ikb skill show schema` — every node kind, field, and relation (before writing a new record type)
-   - `ikb skill show errors` — every validation rule and repair (when `ikb check` reports an error)
+2. Load only what you need from the installed binary:
+   - **Read-only checks & queries** (`ikb check`, `ikb pov`, `ikb find`, `ikb slice`, `ikb render`, `ikb verify-spans`): run directly without loading the full guide first (use `--help` if you need flags).
+   - **Authoring or editing `.ikb` files**: load `ikb skill show` once in a session for Line-DSL, POV/secret limits, and workflow mechanics.
+   - **Before writing a new record kind or relation**: load just that entry with `ikb skill show schema <Kind>` (e.g. `Event`, `Belief`, `relations`, `directives`; omit `<Kind>` only for the full reference).
+   - **When `ikb check` reports a diagnostic**: look up just that rule (~12 lines) with `ikb skill show errors <code|rule>` (e.g. `epistemic-leak-secret` or `R6_EPISTEMIC_LEAK`).
 
 ## Role Alongside Story Notes (`kb/`)
 

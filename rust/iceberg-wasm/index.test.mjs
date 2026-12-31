@@ -113,3 +113,19 @@ test("bad input throws an error naming the argument", () => {
   assert.throws(() => iceberg.runSlice(story, "relations"), /needs entity_id/);
   assert.ok(iceberg.diagnosticCodes().length > 0);
 });
+
+test("skillHelp returns targeted schema and error sections", () => {
+  const err = iceberg.skillHelp("errors:epistemic-leak-secret");
+  assert.match(err, /^## `R6_EPISTEMIC_LEAK`/);
+  assert.ok(!err.includes("## `R1_DANGLING_REF`"));
+  assert.equal(err, iceberg.skillHelp("errors:R6_EPISTEMIC_LEAK"));
+
+  const ev = iceberg.skillHelp("schema:Event");
+  assert.ok(ev.includes("| `Event` |"));
+  assert.ok(!ev.includes("| `Char` |"));
+
+  assert.ok(iceberg.skillHelp("schema").includes("## Relations"));
+  assert.ok(iceberg.skillHelp("errors").includes("## `R1_DANGLING_REF`"));
+  assert.throws(() => iceberg.skillHelp("errors:not-a-code"), /R6_EPISTEMIC_LEAK/);
+  assert.throws(() => iceberg.skillHelp("schema:Bogus"), /Event/);
+});

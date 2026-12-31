@@ -51,6 +51,7 @@ struct Args {
     texts: Option<Strings>,
     doc_ids: Option<Vec<String>>,
     report_untracked: bool,
+    topic: String,
 }
 
 struct Tool {
@@ -252,6 +253,14 @@ fn author_tools() -> Vec<Tool> {
             ),
         ),
         Tool::new("ikb_mermaid", MERMAID, &[], with(mermaid, view)),
+        Tool::new(
+            "ikb_help",
+            "Look up a section of the Iceberg schema or error repair guide on demand. Examples: \"schema\", \
+             \"schema:Event\", \"schema:Belief\", \"schema:relations\", \"errors\", \"errors:R6_EPISTEMIC_LEAK\", \
+             \"errors:epistemic-leak-secret\".",
+            &["topic"],
+            json!({"topic": text}),
+        ),
     ]
 }
 
@@ -435,6 +444,9 @@ impl Server {
     fn call(&self, tool: &Tool, given: &Value) -> Result<Value> {
         let args = tool.args(given)?;
         let Some(key) = &self.lock else {
+            if tool.name == "ikb_help" {
+                return help(&args.topic);
+            }
             let key = ProjectionKey {
                 pov_char_id: args.pov.clone(),
                 as_of_story: args.story,
@@ -554,4 +566,31 @@ fn verify_all(kb: &Kb, args: Args) -> Result<Value> {
         args.doc_ids.as_deref(),
         args.report_untracked
     )?))
+}
+
+fn help(topic: &str) -> Result<Value> {
+    match skill_help(topic) {
+        Ok(content) => Ok(json!({"ok": true, "topic": topic, "content": content})),
+        Err(problem) => {
+            let trimmed = topic.trim();
+            let err = Error::new(
+                problem,
+                "Use \"schema\", \"schema:<kind>\", \"errors\", or \"errors:<rule_or_code>\"",
+            );
+            let err = if trimmed
+                .split_once(':')
+                .is_some_and(|(p, _)| p.eq_ignore_ascii_case("schema"))
+            {
+                err.options(SCHEMA_TOPICS.iter().copied())
+            } else if trimmed
+                .split_once(':')
+                .is_some_and(|(p, _)| p.eq_ignore_ascii_case("errors"))
+            {
+                err.options(error_rules())
+            } else {
+                err.options(["schema", "schema:<kind>", "errors", "errors:<rule_or_code>"])
+            };
+            Err(err)
+        }
+    }
 }

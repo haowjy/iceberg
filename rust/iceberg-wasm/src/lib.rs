@@ -290,3 +290,9 @@ pub fn render_project_markdown(
         "",
     )?)
 }
+
+/// Look up a section of the Iceberg schema or error repair guide (`"schema"`, `"schema:Event"`, `"errors"`, `"errors:epistemic-leak-secret"`).
+#[wasm_bindgen(js_name = skillHelp)]
+pub fn skill_help(topic: &str) -> Result<String, JsError> {
+    core_lib::skill_help(topic).map_err(|e| JsError::new(&e))
+}

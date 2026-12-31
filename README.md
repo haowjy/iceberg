@@ -60,8 +60,8 @@ Without Mars, print the bundled guide directly from the installed CLI:
 
 ```sh
 ikb skill show
-ikb skill show errors
-ikb skill show schema
+ikb skill show schema [KIND]       # e.g. Event, Belief, relations, directives
+ikb skill show errors [CODE|RULE]  # e.g. epistemic-leak-secret, R6_EPISTEMIC_LEAK
 ```
 
 ### JavaScript / TypeScript & Rust library
@@ -177,7 +177,7 @@ To let a local agent connect over stdio MCP instead of shell commands, run `ikb 
 
 | `--profile` | What the agent may do |
 |---|---|
-| `read` (default) | Search, recall, views, slices, checks and diagrams (7 tools) |
+| `read` (default) | Search, recall, views, slices, checks, diagrams, and on-demand schema/error help (8 tools) |
 | `pov-read` | Search, views, slices, and diagrams locked to one character's or reader's view |
 
 Use `pov-read` for an agent playing one character or reading blind:

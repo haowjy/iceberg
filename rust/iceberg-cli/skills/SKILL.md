@@ -39,7 +39,7 @@ ikb check
 
 `iceberg.toml` is optional in a git repo. It takes `pack` (`fiction` or `core`), `story_dirs` (chapter folders to track, such as `["story"]`) and `exclude` (folders, files or globs to leave out), or `kb` (a `.loro` store to read instead, see below). A subfolder with its own `iceberg.toml` is a separate project.
 
-Every field and relation, and the form of every line: `ikb skill show schema`. Add `--json` to any command for structured output.
+Every field and relation, and the form of every line: `ikb skill show schema` (or `ikb skill show schema <Kind>` for one kind/section). Add `--json` to any command for structured output.
 
 ## Look before you write
 
@@ -92,7 +92,7 @@ ikb check
 
 ## Check
 
-`ikb check` prints `file:line: severity [code]: problem — what to do`. Look a code up with `ikb skill show errors`.
+`ikb check` prints `file:line: severity [code]: problem — what to do`. Look a code up with `ikb skill show errors <code|rule>` (or `ikb skill show errors` for all rules).
 
 In a git repo it also compares your edit with the last commit (`--base REF` for another, `--no-base` to skip), which adds:
 - **Ripple**: `stale-belief` and `stale-dependent` name records that rest on something you changed. They go quiet once you commit, so settle them first.
