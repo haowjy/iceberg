@@ -17,7 +17,7 @@ from typing import Any, Literal, NamedTuple
 import iceberg_core
 
 from ._store_format import deserialize_record, serialize_record
-from .project import in_folder, is_excluded
+from .project import in_folder, in_project
 from .schema import ReviewedAtDirective
 from .spans import MARKDOWN_SUFFIXES, ProseSource
 from .store import TextKBStore
@@ -125,11 +125,14 @@ def chapter_state(
 
 def freshness(store: TextKBStore, source: ProseSource) -> dict[str, Any] | None:
     """The status of every chapter that has notes of its own or is in `story_dirs`, or None if there is none."""
-    chapters = {chapter for doc in store.files if (chapter := _chapter_of(doc)) is not None}
+    chapters = {
+        chapter for doc in store.files
+        if (chapter := _chapter_of(doc)) is not None and in_project(store.root, chapter, store.config)
+    }
     if store.config.story_dirs:
         chapters |= {
             d for d in source.documents()
-            if in_folder(d, store.config.story_dirs) and not is_excluded(d, store.config)
+            if in_folder(d, store.config.story_dirs) and in_project(store.root, d, store.config)
         }
     misplaced = [f"{s.file}:{s.line}" for s in store.stamps if _chapter_of(s.file) is None]
     if not chapters and not misplaced:
@@ -143,5 +146,6 @@ def freshness(store: TextKBStore, source: ProseSource) -> dict[str, Any] | None:
 def with_stamp(text: str, stamp: str) -> str:
     """The sidecar with `stamp` as its first line and no other."""
     newline = "\r\n" if "\r\n" in text else "\n"
-    kept = "".join(line for line in text.splitlines(keepends=True) if not _STAMP_LINE.match(line))
+    # Like the DSL parser, split only at LF: U+2028 can be part of a JSON string.
+    kept = "\n".join(line for line in text.split("\n") if not _STAMP_LINE.match(line))
     return f"{stamp}{newline}{kept}"

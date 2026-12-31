@@ -243,14 +243,14 @@ def _with_reader(fn: Callable[[argparse.Namespace, KBReader], int]) -> Handler:
     return handler
 
 
-def _text_project(args: argparse.Namespace) -> TextKBStore:
+def _text_root(args: argparse.Namespace) -> Path:
     source = service.resolve_kb(args.kb, args.root)
     if not source.is_dir():
         raise IcebergServiceError(
             f"'ikb {args.command}' works on the text files of a project, not on {source}",
             advice="Leave out --kb and unset IKB_PATH, or copy the store to text with 'ikb export --from-loro'",
         )
-    return service.open_project(source)
+    return source
 
 
 # ---------------------------------------------------------------------------
@@ -682,7 +682,7 @@ def _check_store(args: argparse.Namespace, store: KBStore) -> int:
 
 
 def _cmd_warnings(args: argparse.Namespace) -> int:
-    result = service.list_warnings(_text_project(args), suppressed=args.suppressed, **_against(args))
+    result = service.list_warnings(service.open_project(_text_root(args)), suppressed=args.suppressed, **_against(args))
     if args.json:
         _print_json(result)
         return 0
@@ -700,7 +700,7 @@ def _cmd_warnings(args: argparse.Namespace) -> int:
 
 
 def _cmd_stamp(args: argparse.Namespace) -> int:
-    result = service.stamp_chapter(_text_project(args), args.chapter, page=args.page, unchanged=args.unchanged)
+    result = service.stamp_chapter(_text_root(args), args.chapter, page=args.page, unchanged=args.unchanged)
     if args.json:
         _print_json(result)
     else:

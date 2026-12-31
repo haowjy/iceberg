@@ -10,10 +10,11 @@ from typing import Any
 import iceberg_core
 
 from .. import drift, spans, validator
+from .._locks import exclusive_dir_lock
 from .._store_format import MAP_NAMES, deserialize_record, serialize_record
 from ..dsl import parse_dsl_files, render_fields, render_record
 from ..errors import IcebergServiceError, IcebergValidationError
-from ..project import CONFIG_NAME, GitRefError, is_kb_file, read_revision
+from ..project import CONFIG_NAME, GitRefError, in_project, is_kb_file, read_revision
 from ..schema import Diagnostic, ParseDiagnostic, SourceLocation
 from ..store import TextKBStore, parse_text_files
 from ..validator import Pack
@@ -42,6 +43,8 @@ def resolve_chapter(store: TextKBStore, target: str | Path) -> str:
             f"No file {str(target)!r} in {store.root}", advice="Name a Markdown chapter inside the project folder"
         )
     doc = path.relative_to(store.root).as_posix()
+    if not in_project(store.root, doc, store.config):
+        raise IcebergServiceError(f"{doc} is outside this project", advice="Check the project root and exclude list")
     if not drift.is_chapter(doc):
         raise IcebergServiceError(f"{doc} is not a chapter", advice="Name the Markdown file, not its .ikb file")
     return doc
@@ -165,20 +168,27 @@ def _write(files: Mapping[Path, bytes], originals: Mapping[Path, bytes]) -> None
 
 
 def stamp_chapter(
-    store: TextKBStore, chapter: str | Path, *, page: int | None = None, unchanged: bool = False
+    root: TextKBStore | str | Path, chapter: str | Path, *, page: int | None = None, unchanged: bool = False
 ) -> dict[str, Any]:
     """Record in the chapter's `.ikb` file that its notes were reviewed against the prose as it is now.
 
     Prose that changed while the notes did not is refused unless the caller says, with `unchanged`, that they
     read it and nothing needs recording: otherwise a stamp could be renewed without anyone looking.
     """
+    folder = root.root if isinstance(root, TextKBStore) else Path(root)
+    with exclusive_dir_lock(folder):
+        return _stamp(open_project(folder), chapter, page, unchanged)
+
+
+def _stamp(store: TextKBStore, chapter: str | Path, page: int | None, unchanged: bool) -> dict[str, Any]:
     refuse_unread(store.parse_errors)
     doc = resolve_chapter(store, chapter)
     name = drift.sidecar_of(doc)
-    if not is_kb_file(name, store.config):
+    path = store.root / name
+    if path.is_symlink() or not is_kb_file(name, store.config):
         raise IcebergServiceError(
             f"{name} would not be read as part of the project",
-            advice=f"Take {doc} out of a hidden folder and out of exclude in {CONFIG_NAME}",
+            advice=f"Use a regular file outside hidden folders and exclude in {CONFIG_NAME}",
         )
     status, live, changes = drift.chapter_state(store, spans.ProseSource(root=store.root), doc)
     if status == "missing":
@@ -202,7 +212,6 @@ def stamp_chapter(
         f"paragraphs=[{', '.join(f'{p.label}:{p.hash}' for p in live)}]",
     ]
     stamp = f"@reviewed-at {' '.join(args)}"
-    path = store.root / name
     before = path.read_bytes() if path.exists() else None
     after = drift.with_stamp((before or b"").decode("utf-8"), stamp).encode()
     if after != before:

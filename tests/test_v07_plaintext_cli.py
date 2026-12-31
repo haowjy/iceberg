@@ -219,6 +219,29 @@ def test_a_project_below_the_top_of_the_repo(project, ikb) -> None:
 
 
 # --- stamps ----------------------------------------------------------------
+def test_stamp_preserves_unicode_inside_records(project, ikb) -> None:
+    sidecar = project / "story/ch01.md.ikb"
+    record = TOAST.replace("A toast", "A toast\u2028@covers the table")
+    sidecar.write_text(record)
+    assert "last reviewed" not in ikb("check", "story/ch01.md", "--format", "md")[1]
+    assert ikb("stamp", "story/ch01.md")[0] == 0
+    assert sidecar.read_text().endswith(record)
+    assert ikb("check")[0] == 0
+
+
+def test_stamp_refuses_links_and_other_projects(project, ikb) -> None:
+    chapter = project / "story/other.md"
+    chapter.write_text("Hello")
+    sidecar = project / "story/other.md.ikb"
+    sidecar.symlink_to(project / "world.ikb")
+    assert ikb("stamp", str(chapter))[0] == 1
+    assert sidecar.is_symlink()
+    sidecar.unlink()
+    (chapter.parent / "iceberg.toml").touch()
+    assert ikb("stamp", str(chapter))[0] == 1
+    assert not sidecar.exists()
+
+
 @pytest.mark.parametrize(
     "text",
     [

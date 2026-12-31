@@ -133,7 +133,9 @@ def check_brief(result: Mapping[str, Any]) -> str:
         lines += ["", "## Accepted warnings", "", *(f"- {suppressed_line(s)}" for s in suppressed)]
     if chapter := result.get("chapter"):
         lines += ["", f"## `{chapter['doc_id']}`: {chapter['status']}", ""]
-        lines += [f"- {line}" for line in chapter_lines(chapter)] or ["Nothing changed since it was last reviewed."]
+        lines += [f"- {line}" for line in chapter_lines(chapter)]
+        if chapter["status"] == "current" and not chapter["unanchored"]:
+            lines.append("Nothing changed since it was last reviewed.")
     if stamps := result.get("stamps"):
         lines += ["", stamps_line(stamps)]
     return "\n".join(lines)

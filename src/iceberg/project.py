@@ -73,6 +73,10 @@ def is_kb_file(doc: str, config: ProjectConfig) -> bool:
     )
 
 
+def in_project(root: Path, doc: str, config: ProjectConfig) -> bool:
+    return not is_excluded(doc, config) and not any(is_root(root / d) for d in Path(doc).parents if d.parts)
+
+
 class GitRefError(ValueError):
     """The named revision cannot be read."""
 
