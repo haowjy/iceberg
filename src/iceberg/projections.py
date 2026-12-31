@@ -244,7 +244,7 @@ def _project_reader(
         if isinstance(n, Event):
             return n.id in events
         if isinstance(n, Thread):
-            return n.visibility != "secret" and (n.id in revealed or n.setup_event_id in events)
+            return n.id in revealed or (n.visibility != "secret" and n.setup_event_id in events)
         if (isinstance(n, Fact) and n.visibility == "secret") or (isinstance(n, Object) and n.concealed):
             return n.id in revealed
         return n.id in named

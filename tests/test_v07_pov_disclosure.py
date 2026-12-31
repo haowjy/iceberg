@@ -70,6 +70,20 @@ f:local -about-> c:bob ^about [committed] {}
     assert "UNSEEN" not in str(_pov(store))
 
 
+def test_secret_threads_wait_for_an_explicit_reader_reveal(story):
+    store = story("""
+:: e:setup [Event committed] {"summary":"Ann waits","t_page":1}
+:: t:question [Thread committed] {"summary":"Who will arrive?","visibility":"secret","setup_event_id":"e:setup"}
+:: t:other [Thread committed] {"summary":"Why?","visibility":"secret"}
+reader_knows(t:question, 2, reliable) ^r1 [committed] {}
+reader_knows(t:other, 2, reliable) ^r2 [committed] {}
+""")
+    revealed = {"t:question", "t:other", "^r1", "^r2"}
+    assert not revealed & _ids(_view(store, "reader", as_of_syuzhet_page=1))
+    assert revealed <= _ids(_view(store, "reader", as_of_syuzhet_page=2))
+    assert not revealed & _ids(_view(store, as_of_syuzhet_page=2))
+
+
 def test_other_characters_get_the_public_name_and_role_only(story):
     store = story("""
 :: c:amber [Char committed] {"name":"UNSEEN clone","aliases":["UNSEEN alias"],"public_name":"Amber","public_role":"Clerk","social_role":"UNSEEN role","skills_and_limits":["UNSEEN skill"],"boundaries":["UNSEEN boundary"],"voice_notes":["UNSEEN voice"]}
