@@ -340,6 +340,20 @@ def test_a_markdown_view_hides_what_the_view_hides(project, ikb) -> None:
 
 
 # --- fmt -------------------------------------------------------------------
+def test_fmt_preserves_quoted_signal_arguments(project, ikb) -> None:
+    path = project / "signals.ikb"
+    path.write_text('signal("",-,1) ^s [committed] {}\n')
+    assert ikb("fmt")[0] == 0
+    assert path.read_text() == 'signal("", -, 1) ^s [committed] {}\n'
+
+
+def test_fmt_directory_does_not_follow_file_links(project, ikb) -> None:
+    target = project / "world.ikb"
+    (project / "kb" / "link.ikb").symlink_to(target)
+    assert ikb("fmt", "kb")[0] == 1
+    assert target.read_text() == WORLD
+
+
 def test_fmt_keeps_comments_directives_and_what_records_say(project, ikb) -> None:
     messy = project / "messy.ikb"
     messy.write_bytes(

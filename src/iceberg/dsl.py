@@ -121,7 +121,7 @@ def render_fields(map_name: str, fields: Mapping[str, Any]) -> str:
         case _:
             name = {"deliveries": "delivery", "beliefs": "believes", "reader": "reader_knows", "signals": "signal"}
             if map_name == "signals":
-                if re.search(r'[",\s]', args[0]):
+                if not args[0] or re.search(r'[",\s]', args[0]):
                     args[0] = _json(args[0])
                 args[2] = _json(args[2])
             front = f"{name[map_name]}({', '.join(str(a) for a in args)}) {rid} [{status}]"

@@ -227,7 +227,10 @@ def format_files(
     else:
         store = open_project(root)
         names = {store.root / doc: doc for doc in store.files if doc.lower().endswith(".ikb")}
-    if bad := [name for path, name in names.items() if path.suffix.lower() != ".ikb" or not path.is_file()]:
+    if bad := [
+        name for path, name in names.items()
+        if path.suffix.lower() != ".ikb" or path.is_symlink() or not path.is_file()
+    ]:
         raise IcebergServiceError(f"Not an .ikb file: {', '.join(bad)}", advice="Name .ikb files, or folders of them")
     changed: dict[Path, bytes] = {}
     originals: dict[Path, bytes] = {}
@@ -241,6 +244,11 @@ def format_files(
                 lines[parsed.locations[rid].line - 1] = render_fields(map_name, json.loads(record))
         text = "\n".join(lines).rstrip("\n")
         if (after := (text + "\n" if text else "").encode()) != raw:
+            back = parse_dsl_files([(name, text)])
+            if back.errors or back.maps != parsed.maps or back.allows != parsed.allows or back.stamps != parsed.stamps:
+                raise IcebergServiceError(
+                    f"Formatting would change the contents of {name}", advice="Leave this file unformatted"
+                )
             changed[path.resolve()], originals[path.resolve()] = after, raw
     if changed and not check:
         _write(changed, originals)
