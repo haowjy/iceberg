@@ -38,7 +38,7 @@ Yield to the project's `AGENTS.md`, layout, and author instructions first. Do no
   - Unique-object custody (`holds`) and locations (`located_at`) where continuity matters
   *(If a project has no Markdown notes at all, Iceberg can also hold `hot_note`, `workshop`, and character-depth fields.)*
 - **Run at natural checkpoints, not mid-draft.** Update the store and run `ikb verify-spans` / `ikb check` after an accepted chapter or edit, before a retcon (`trace_forward` + branch), or at arc planning — not while drafting rough prose.
-- **Query it when it saves real work.** Use `ikb pov <char-id> --page N` for a brief limited to what one character knows by page `N`, `ikb find QUERY --mode reader --page N` for blind reader checks, `ikb slice open_setups` / `readiness` for planning, and `ikb slice trace_forward` before changing earlier canon.
+- **Query it when it saves real work.** Use `ikb pov <char-id> --page N` for one character's view up to page `N` (common-knowledge facts plus secrets they have learned), `ikb find QUERY --mode reader --page N` for blind reader checks, `ikb slice open_setups` / `readiness` for planning, and `ikb slice trace_forward` before changing earlier canon.
 - **Accepted prose is ground truth.** When prose, `kb/`, and Iceberg disagree, check the accepted chapters and flag the contradiction to the author.
 - **State what is actually covered.** `ikb check` returning `OK` only proves that the *recorded* facts do not contradict each other — say which chapters or scope are in the store so a sparse graph never looks like full-book verification.
 
@@ -99,6 +99,11 @@ ikb delivery c:ann private_speech --id ^warning --fact f:poison --event e:toast 
 ikb belief c:ann knows_true f:poison --via told_by --delivery ^warning --id ^ann_knows
 ikb reader f:poison --page 12                # the reader finds out on page 12
 ```
+
+**Marking secrets and current POV limits:**
+- Facts and threads **not** marked `secret=true` are treated as common knowledge and show in every character's `ikb pov` view. Set `secret=true` on any `Fact` or `Thread` that another character might not know.
+- `ikb pov` currently shows a `secret=true` fact (and beliefs about it) only when the character has a `knows_true` belief — `suspects`, `uncertain`, and `believes_false` beliefs on secrets stay hidden from `pov` (inspect them in author view with `ikb recall`).
+- A character who performs or witnesses a secret act silently cannot currently be recorded as `knows_true` via `observed` without a speech or `initial_fact` `DeliveryRecord` (`R6_EPISTEMIC_LEAK`). Leave the belief unrecorded rather than inventing speech.
 
 ## When a write is refused
 
@@ -178,7 +183,7 @@ ikb diff main what-if
 ikb merge what-if --dry-run
 ```
 
-**Reading blind.** Always pass `--page N` so later chapters do not leak in; `ikb pov` takes a `Char` ID (not a `Group`). Non-secret `Fact` and `Thread` records are visible to every character — set `secret=true` on any fact or thread other characters must not see. Note that `ikb pov` currently shows a secret `Fact` only when the character has a `knows_true` belief (`suspects` / `uncertain` beliefs on a secret are hidden from `pov`; check them in author view with `ikb recall`).
+**Reading blind.** Always pass `--page N` so later chapters do not leak in; `ikb pov` takes a `Char` ID (not a `Group`). Remember the marking rules above: anything a character might not know must carry `secret=true`, and suspicions about secrets must be checked in author view with `ikb recall`.
 
 ```bash
 ikb pov c:ann --place p:hall --chars c:bo --page 3

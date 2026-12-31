@@ -11,7 +11,7 @@
 Iceberg stores a story's hard continuity facts as linked records and refuses to record claims that contradict them. It works with stories in any human language, makes no model calls, and needs no API keys.
 
 - **Catches contradictions on write.** Models characters, places, objects, events, facts, promises, and hard world rules, and blocks writes that break them — a dead character acting, someone knowing a secret nobody told them, two people holding one unique object, or a payoff before its setup.
-- **Who knows what, without leaks.** Query `ikb pov` for what one character knows up to a given chapter or page, or `ikb find --mode reader` for what the reader knows so far. You can also start a locked MCP server (`ikb mcp --profile pov-read`) so an agent playing a character or reading blind cannot see anything outside that view.
+- **Character and reader views.** Facts and threads not marked `secret=true` are treated as common knowledge and appear in every character's `ikb pov` view, so mark anything a character might not know as `secret=true`. Query `ikb pov` for one character's view up to a given chapter or page (with marked secrets hidden unless they learned them), or `ikb find --mode reader` for what the reader knows so far. You can also lock an MCP server (`ikb mcp --profile pov-read`) to one character's or reader's view.
 - **Tracks setups, payoffs, and retcons.** Mark reader-owed questions as `promised` with target payoff pages, ask what is overdue (`open_setups`) or what a planned scene still lacks (`readiness`), and trace what rests on an earlier fact (`trace_forward`) before you change it.
 - **Branches and merges for what-ifs.** Try a plot change on a branch, inspect the diff, and merge it back with three-way conflict detection over a local Loro CRDT store.
 - **Links records to your manuscript.** Attach exact prose quotes to records and run `ikb verify-spans` after editing chapters to find quotes that no longer match — or run `ikb splice` to apply exact text replacements (such as character renames) across chapters.
@@ -85,7 +85,7 @@ ikb pov c:alice
 ikb check
 ```
 
-`ikb pov c:alice` shows only what Alice may know; `ikb check` reports any remaining contradictions or warnings (exit code `0` when clean). Your AI agent runs these commands for you through `/ikb`. Run `ikb --help` for every command.
+`ikb pov c:alice` shows Alice's view (common-knowledge facts plus secrets she has learned); `ikb check` reports any remaining contradictions or warnings (exit code `0` when clean). Your AI agent runs these commands for you through `/ikb`. Run `ikb --help` for every command.
 
 ### Check quotes and edit manuscript files
 
@@ -111,7 +111,7 @@ ikb mcp --profile pov-read --lock-mode pov --lock-pov c:alice --kb story.loro
 ikb mcp --profile pov-read --lock-mode reader --lock-page 40 --include-quotes --max-content-rating teen --kb story.loro
 ```
 
-The lock is fixed at startup: the agent cannot switch views, pages, or branches, and hidden records look identical to missing ones. The agent must reach the store only through this server — anyone who can open the `.loro` file on disk can read all of it.
+The lock is fixed at startup: the agent cannot switch views, pages, or branches, and hidden records look identical to missing ones. Remember that facts and threads not marked `secret=true` are treated as common knowledge and appear in every character's view, so mark anything a character shouldn't know as `secret=true`. The agent must reach the store only through this server — anyone who can open the `.loro` file on disk can read all of it.
 
 ## Upgrading an older store
 
