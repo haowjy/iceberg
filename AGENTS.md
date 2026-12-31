@@ -31,7 +31,7 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
   - `spans.py` — prose ↔ KB links: `verify-spans`, sidecar stamps, `splice`, rename preview, `verify-agency`.
     Doc IDs are root-relative; absolute, `..`, hidden and symlink-escaping paths are refused for reads
     and writes. Anything that cannot be checked fails rather than passing. A stamp never decides a span's status.
-    `splice` and stamp updates read and write under a `flock` on the folder itself; keep the read inside it.
+    `splice` and stamp updates read and write under `exclusive_dir_lock` (`flock` on the folder on POSIX; `.iceberg.lock` via `msvcrt.locking` on Windows); keep the read inside it.
   - `clusters/` — cluster indexing and bounded retrieval tools.
   - `viz_api/` — visualization/export API (including Mermaid & ACH projections).
   - `service/` (`_common.py`, `writes.py`, `reads.py`, `branches.py`, `prose.py`, re-exported from `service/__init__.py`)
