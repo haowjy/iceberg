@@ -276,10 +276,14 @@ def export_project(
     store = open_store(loro_path)
     maps = store.raw_maps(branch)
     out = Path(out_dir)
-    if taken := [str(out / name) for name in (_WORLD_FILE, CONFIG_NAME) if (out / name).exists()]:
+    if any(folder.is_symlink() for folder in (out, *out.parents)):
+        raise IcebergServiceError(f"Linked export path: {out}", advice="Name the destination folder directly")
+    targets = (out / _WORLD_FILE, out / CONFIG_NAME)
+    if taken := [str(path) for path in targets if path.exists() or path.is_symlink()]:
         raise IcebergServiceError(f"Already there: {', '.join(taken)}", advice="Export into a new folder")
     records = {name: {rid: deserialize_record(name, raw) for rid, raw in maps[name].items()} for name in MAP_NAMES}
-    lines = [f"# Exported from {Path(loro_path).name}, branch {branch}."]
+    origin = " ".join(f"{Path(loro_path).name}, branch {branch}".splitlines())
+    lines = [f"# Exported from {origin}."]
     for name, entries in records.items():
         if entries:
             lines += ["", f"# {name if name != 'reader' else 'reader knowledge'}"]
@@ -296,8 +300,10 @@ def export_project(
             "records": lost,
         })
     out.mkdir(parents=True, exist_ok=True)
-    (out / CONFIG_NAME).write_text(f'pack = "{store.pack}"\n', encoding="utf-8", newline="\n")
-    (out / _WORLD_FILE).write_text(text, encoding="utf-8", newline="\n")
+    with (out / CONFIG_NAME).open("x", encoding="utf-8", newline="\n") as config:
+        config.write(f'pack = "{store.pack}"\n')
+    with (out / _WORLD_FILE).open("x", encoding="utf-8", newline="\n") as world:
+        world.write(text)
     return {
         "ok": True,
         "out": str(out),

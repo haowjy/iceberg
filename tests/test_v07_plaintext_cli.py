@@ -416,6 +416,20 @@ def test_fmt_keeps_comments_directives_and_what_records_say(project, ikb) -> Non
 
 
 # --- export ----------------------------------------------------------------
+def test_export_refuses_linked_destinations(tmp_path, ikb) -> None:
+    kb = tmp_path / "old.loro"
+    service.init_kb(kb)
+    out = tmp_path / "book"
+    out.mkdir()
+    link = tmp_path / "alias"
+    link.symlink_to(out, target_is_directory=True)
+    assert ikb("export", "--from-loro", str(kb), "--out", str(link / "novel"))[0] == 1
+    assert not (out / "novel").exists()
+    (out / "world.ikb").symlink_to(tmp_path / "other")
+    assert ikb("export", "--from-loro", str(kb), "--out", str(out))[0] == 1
+    assert not (tmp_path / "other").exists() and not (out / "iceberg.toml").exists()
+
+
 def test_export_keeps_sealed_fields_and_every_status(tmp_path, monkeypatch, ikb) -> None:
     author = CommitContext(max_provenance="author_stated", allow_trust_override=True, allow_formal_spec_write=True)
     spec = FormalRuleSpec(
