@@ -215,10 +215,12 @@ fn put(dir: &Dir, lines: &str) {
 }
 
 /// The story that the guide starts with.
-fn opening() -> &'static str {
+fn opening() -> String {
     let block = blocks(MAIN, "bash")[0];
-    let story = block.split_once("<<'IKB'\n").unwrap().1;
-    story.split_once("IKB\n").unwrap().0
+    let lines: Vec<&str> = block.lines().collect();
+    let start = lines.iter().position(|l| l.ends_with("<<'IKB'")).unwrap() + 1;
+    let end = lines[start..].iter().position(|l| *l == "IKB").unwrap() + start;
+    lines[start..end].join("\n") + "\n"
 }
 
 #[test]
@@ -228,7 +230,7 @@ fn each_repair_clears_its_rule() {
     let covered: BTreeSet<_> = breaks.iter().map(|(rule, ..)| *rule).collect();
     assert_eq!(covered, sections.keys().copied().collect());
     for (rule, setup, edit) in breaks {
-        let dir = Dir::new(&[("world.ikb", opening())]);
+        let dir = Dir::new(&[("world.ikb", &opening())]);
         let quoted = format!("\"{rule}\"");
         put(&dir, &setup);
         dir.commit();
