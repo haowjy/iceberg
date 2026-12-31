@@ -76,12 +76,12 @@ ikb reader f:poison --page 12
 |---|---|
 | `common` | Everyone |
 | `local` (default) | Holders of `knows_true`, `suspects` or `uncertain` on it; for a thread, also anyone at its `setup_event_id` |
-| `secret` | Holders of `knows_true` only, and that takes a delivery |
+| `secret` | Holders of `knows_true` only. For a secret fact, record a delivery or direct observation (below). |
 
 - `believes_false`, `misremembers` and `unaware` never show a character the record. When someone suspects or has a secret wrong, write what they think as its own `local` fact and point the belief there; aiming it at the secret warns `belief-on-hidden-secret`.
 - Others see a character's `name`, `aliases` and `public_role`, never `social_role`, `voice_notes`, `boundaries` or `skills_and_limits`. If `name` gives something away ("Amber (clone)"), set `public_name`: views then show it instead and drop the aliases.
 - `ikb pov` takes a `Char` ID (not `Group`). Pass `--page N` so later chapters don't leak, or `--story N` for what they knew at that in-world time (use it for a flashback).
-- With `--page` or `--story`, a record waits for its latest date and that of the event or delivery it cites. Undated facts, threads, beliefs, deliveries and edges are left out; only `common` facts, rules and named people, places, things and groups may stay undated. Put `valid_from_page` and `valid_from_story` on edges and beliefs, or cite a dated `--event`, `--source-event` or `--delivery`.
+- With `--page` or `--story`, a record waits for its latest date and that of the event or delivery it cites. Put `valid_from_page` and `valid_from_story` on edges and beliefs, or cite a dated `--event`, `--source-event` or `--delivery`. A dated belief can show its holder an undated fact or thread under the rules above. A dated `reader_knows` can show one to the reader, even if it is secret. Otherwise only `common` facts, rules and named people, places, things and groups may stay undated.
 - Silent secret acts can use `--via observed --source-event e:...` when the character is in the non-dream event's `actors`, `participants`, or `observers`, the secret fact has an `about` edge to that event, and the belief does not predate the event.
 
 ## When a write is refused
