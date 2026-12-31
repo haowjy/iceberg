@@ -132,20 +132,39 @@ Merge a PR yourself once it is reviewed and CI passes; don't leave it waiting on
 
 ## Releasing
 
+`.github/workflows/release-on-main.yml` cuts a release commit (`release: v<version>` with a `Release-Trigger:` trailer),
+tags it, and dispatches `.github/workflows/release.yml` whenever a PR merges to `main`:
+
+- `release:patch` or `release:stable` → next stable patch (`vX.Y.(Z+1)`)
+- `release:minor` → next stable minor (`vX.(Y+1).0`)
+- `release:major` → next stable major (`v(X+1).0.0`)
+- `release:rc` (or missing, conflicting, or unknown `release:*` label) → next RC (`vX.Y.Z-rc.N`, safe default)
+- `release:skip` (or a direct push with no PR, or `release:skip` in the commit message) → skip release
+
+It computes the next version from `v*` tags, runs preflight (`cargo fmt --check`, `cargo clippy`, `cargo test --locked`,
+`wasm32-unknown-unknown` check, and `rust/iceberg-wasm` build + tests), bumps `rust/Cargo.toml`,
+`rust/iceberg-cli/Cargo.toml`, `rust/iceberg-wasm/package.json` + `package-lock.json`, `mars.toml`, and `rust/Cargo.lock`,
+pushes the release commit and tag, and dispatches `release.yml -f tag=v<version>`. Reruns are idempotent via
+`Release-Trigger:` and existing `v*` tags.
+
 `.github/workflows/release.yml` publishes one version to PyPI, crates.io (`meridian-iceberg-core`, then
-`meridian-iceberg-cli`), npm, and GitHub Releases (native archives) when a `v*` tag is pushed. It builds and tests
-everything, then waits for approval on the `release` environment. Published versions are permanent: never push a tag or
-approve a run without Jimmy's go-ahead.
+`meridian-iceberg-cli`), npm (`--tag next` for `-rc.` tags), and GitHub Releases (`--prerelease` for `-rc.` tags) when
+dispatched with a `tag` input or when a `v*` tag is pushed directly. It builds and tests everything, then waits for
+approval on the `release` environment. Published versions are permanent: never push a tag or approve a run without
+Jimmy's go-ahead.
+
+For a manual/backfill release:
 
 1. In a PR, set the version in `rust/Cargo.toml` (`[workspace.package]`; the crates and the PyPI wheel read it), update
    the `meridian-iceberg-core` version pin in `rust/iceberg-cli/Cargo.toml`, and run
    `cargo update --manifest-path rust/Cargo.toml --workspace`. In `rust/iceberg-wasm`, run
    `npm version X.Y.Z --no-git-tag-version`, and update `[package].version` in `mars.toml`.
-2. After the merge, tag that commit on `main` `vX.Y.Z` and push the tag.
+2. After the merge, tag that commit on `main` `vX.Y.Z` (or `vX.Y.Z-rc.N`) and push the tag (or dispatch
+   `gh workflow run release.yml --ref main -f tag=vX.Y.Z`).
 3. Approve the run on GitHub. If a publish fails, rerun the failed jobs: a version already up is skipped.
 
-Run the workflow by hand on a branch to build and test without publishing. Each registry trusts this repository and the
-file name `release.yml`, so renaming it breaks publishing.
+Run `release.yml` by hand on a branch with no `tag` input to build and test without publishing. Each registry trusts this
+repository and the file name `release.yml`, so renaming it breaks publishing.
 
 ## Roadmap
 
