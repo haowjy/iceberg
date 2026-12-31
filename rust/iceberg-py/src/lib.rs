@@ -47,30 +47,6 @@ fn diagnostic_codes() -> Vec<(&'static str, &'static str, &'static str)> {
     CODES.iter().map(|c| (c.rule, c.code, c.severity)).collect()
 }
 
-#[pyfunction(signature=(maps_json,pack="fiction",source_texts_json=None,historical_status_json=None,changed_seeds=None))]
-fn validate_raw_maps_json(
-    maps_json: &str,
-    pack: &str,
-    source_texts_json: Option<&str>,
-    historical_status_json: Option<&str>,
-    changed_seeds: Option<Vec<String>>,
-) -> PyResult<String> {
-    let maps = from_str(maps_json).map_err(error)?;
-    let texts = source_texts_json.map(from_str).transpose().map_err(error)?;
-    let history = historical_status_json
-        .map(from_str)
-        .transpose()
-        .map_err(error)?;
-    to_string(&core_lib::validate_raw_maps(
-        &maps,
-        parse_pack(pack)?,
-        texts.as_ref(),
-        history.as_ref(),
-        changed_seeds.as_deref(),
-    ))
-    .map_err(error)
-}
-
 #[allow(clippy::too_many_arguments)]
 #[pyfunction(signature=(nodes,edges,deliveries,beliefs,reader,signals,pack="fiction",source_texts=None,historical_status=None,changed_seeds=None))]
 fn validate_raw_maps(
@@ -178,7 +154,6 @@ fn normalize_paragraph_hash(text: &str) -> String {
 fn iceberg_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(abi_version, m)?)?;
     m.add_function(wrap_pyfunction!(diagnostic_codes, m)?)?;
-    m.add_function(wrap_pyfunction!(validate_raw_maps_json, m)?)?;
     m.add_function(wrap_pyfunction!(validate_raw_maps, m)?)?;
     m.add_function(wrap_pyfunction!(validate_transaction, m)?)?;
     m.add_function(wrap_pyfunction!(plan_merge, m)?)?;

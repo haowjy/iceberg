@@ -153,7 +153,6 @@ class CommitContext(_StrictModel):
     branch_id: str = Field(default="main", min_length=1)
     max_provenance: Provenance = "model_inferred"
     allow_trust_override: bool = False
-    allow_formal_spec_write: bool = False
     allow_anachrony_exemption: bool = False
     expected_frontier: str | None = None
     now_iso: str | None = None
@@ -185,7 +184,7 @@ class _RecordBase(_StrictModel):
         default="", description="Why this record was shelved, rejected or superseded."
     )
     scaffolding: bool = Field(
-        default=False, description="A temporary structure to be dismantled before the final draft."
+        default=False, description="A temporary structure to take down before the final draft."
     )
     content_rating: ContentRating = "general"
     provenance: Provenance = "model_inferred"
@@ -426,29 +425,6 @@ class Group(_NodeBase):
         return _opt_node_id(v)
 
 
-class FormalRuleSpec(_StrictModel):
-    """Author-confirmed formalization of a Constraint.
-
-    Read from Line-DSL files, but never emitted by `render_record`, the extractor schema or the Rust payload.
-    """
-
-    template_id: str = Field(min_length=1)
-    template_version: str = Field(min_length=1)
-    slot_bindings: dict[str, str | int | list[str]]
-    confirmed_dep_hashes: dict[str, str]
-    confirmed_rule_sha256: str
-    plain_english_gloss: str
-    state: Literal["proposed", "active", "suspended"]
-    proposed_by: Literal["author", "llm_extractor"]
-    confirmed_at_frontier: str | None = None
-
-    @model_validator(mode="after")
-    def _check_confirmed(self) -> FormalRuleSpec:
-        if self.state == "active" and self.confirmed_at_frontier is None:
-            raise ValueError("An active formal_spec requires confirmed_at_frontier")
-        return self
-
-
 class Constraint(_NodeBase):
     kind: Literal["Constraint"] = "Constraint"
     name: str = Field(min_length=1)
@@ -460,8 +436,6 @@ class Constraint(_NodeBase):
     observable_sign: str = ""
     exception_or_dissent: str = ""
     forbids_tags: tuple[str, ...] = ()
-    locked_hashes: dict[str, str] = Field(default_factory=dict)
-    formal_spec: FormalRuleSpec | None = None
 
     @field_validator("enforced_by")
     @classmethod
@@ -751,7 +725,7 @@ class AllowResult(_StrictModel):
 
 
 class ValidationResult(_StrictModel):
-    abi_version: int = 5
+    abi_version: int = 6
     diagnostics: tuple[Diagnostic, ...] = ()
 
     @property

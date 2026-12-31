@@ -10,7 +10,7 @@ import iceberg_core
 import pytest
 from pydantic import ValidationError
 
-from iceberg import ops, schema, validator
+from iceberg import schema, validator
 from iceberg.schema import (
     REOPENABLE_THREAD_STATUSES,
     BeliefAssertion,
@@ -21,7 +21,6 @@ from iceberg.schema import (
     EdgeAssertion,
     Event,
     Fact,
-    FormalRuleSpec,
     Group,
     Object,
     Place,
@@ -61,8 +60,8 @@ def _char_json(
 
 def test_parity_fixture_count() -> None:
     assert _FIXTURES_DATA["version"] == "0.7.0"
-    assert len(_PARITY_CASES) == 116
-    assert len(_FIXTURES_DATA["transactions"]) == 64
+    assert len(_PARITY_CASES) == 113
+    assert len(_FIXTURES_DATA["transactions"]) == 40
     assert len(_FIXTURES_DATA["wire"]) == 58
 
 
@@ -74,7 +73,7 @@ def test_golden_parity_case(case: dict[str, Any]) -> None:
         source_texts=case.get("source_texts"),
         historical_status=case.get("historical_status"),
     )
-    assert result.abi_version == validator.ABI_VERSION == 5
+    assert result.abi_version == validator.ABI_VERSION == 6
     got = sorted((d.rule_id, d.severity, d.subject_id) for d in result.diagnostics)
     expected = sorted((r, s, subj) for r, s, subj in case["expected_rule_ids"])
     assert got == expected, f"{case['name']}: got {got}, expected {expected}"
@@ -386,7 +385,7 @@ def test_plan_merge_dual_successor_lineage_conflict() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 5. Schema invariants & WriteOpBatch JSON schema export
+# 5. Schema invariants
 # ---------------------------------------------------------------------------
 
 
@@ -482,51 +481,14 @@ def test_v05_consolidated_edge_rels_and_props() -> None:
             EdgeAssertion(id="^e4", src="c:1", rel=removed_rel, dst="o:1")  # type: ignore[arg-type]
 
 
-def test_v05_frontier_and_formal_rule_spec_and_belief_descriptions() -> None:
+def test_v05_frontier_and_belief_descriptions() -> None:
     q = QueryContext(as_of_frontier="1:5,2:3", include_undated_reveals=True)
     assert q.as_of_frontier == "1:5,2:3"
     assert q.include_undated_reveals is True
 
-    with pytest.raises(ValidationError):
-        FormalRuleSpec(
-            template_id="t1",
-            template_version="1",
-            slot_bindings={},
-            confirmed_dep_hashes={},
-            confirmed_rule_sha256="abc",
-            plain_english_gloss="gloss",
-            state="active",
-            proposed_by="author",
-            confirmed_at_frontier=None,
-        )
-
-    spec = FormalRuleSpec(
-        template_id="t1",
-        template_version="1",
-        slot_bindings={},
-        confirmed_dep_hashes={},
-        confirmed_rule_sha256="abc",
-        plain_english_gloss="gloss",
-        state="active",
-        proposed_by="author",
-        confirmed_at_frontier="1:1",
-    )
-    assert spec.confirmed_at_frontier == "1:1"
-
     belief_fields = BeliefAssertion.model_fields
     assert "R6" in (belief_fields["source_event"].description or "")
     assert "Archival" in (belief_fields["origin_event_id"].description or "")
-
-
-def test_export_write_op_schema_v05() -> None:
-    exported = ops.export_write_op_schema()
-    defs = exported["$defs"]
-    assert "SetFormalSpecOp" not in defs
-    assert "FormalRuleSpec" not in defs
-    assert "formal_spec" not in defs["Constraint"]["properties"]
-    assert "ThreadClosure" not in defs
-    for model_name in ("Char", "Thread", "EdgeAssertion", "DeliveryRecord", "BeliefAssertion", "ReaderAssertion"):
-        assert "view" not in defs[model_name]["properties"]
 
 
 def test_runtime_core_dependency():
@@ -537,7 +499,7 @@ def test_runtime_core_dependency():
     import iceberg_core
     from packaging.requirements import Requirement
 
-    assert iceberg.ABI_VERSION == 5
+    assert iceberg.ABI_VERSION == 6
     assert iceberg_core.abi_version() == iceberg.ABI_VERSION
 
     dist_files = [str(f) for f in (files("meridian-iceberg") or ())]

@@ -24,7 +24,7 @@ from .store import TextKBStore
 
 ChapterStatus = Literal["current", "stale", "unstamped", "missing"]
 _COMMENT = re.compile(r"<!--.*?-->", re.S)
-_STAMP_LINE = re.compile(r"\s*@(?:reviewed-at|covers)(?:\s|$)")
+_STAMP_LINE = re.compile(r"\s*@reviewed-at(?:\s|$)")
 _PREVIEW = 80
 
 

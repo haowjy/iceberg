@@ -11,16 +11,13 @@ from iceberg import (
     AssertEdgeOp,
     CommitContext,
     Constraint,
-    LoroKBStore,
     QueryContext,
     RecordDeliveryOp,
     UpsertNodeOp,
     WriteOpBatch,
     validator,
 )
-from iceberg.clusters.index import project_graph
-from iceberg.formal.runner import build_confirmed_formal_spec
-from iceberg.ops import AssertReaderKnowledgeOp, AssertSignalOp, SetFormalSpecOp
+from iceberg.ops import AssertReaderKnowledgeOp, AssertSignalOp
 from iceberg.projection_types import ProjectionKey
 from iceberg.projections import _PUBLIC_FIELDS, build_world_packet, project_snapshot
 from iceberg.redaction import RATING_RULES, REDACTED, redact_for_rating
@@ -41,6 +38,7 @@ from iceberg.schema import (
     ThreadStakes,
 )
 from iceberg.store import deserialize_record, serialize_record
+from iceberg.store_loro import LoroKBStore
 
 FIXTURES = json.loads(
     (Path(__file__).parent / "fixtures" / "v06_validator_parity_fixtures.json").read_text(encoding="utf-8")
@@ -63,7 +61,6 @@ RECORD_TYPES = (
 AUTHOR = CommitContext(
     max_provenance="author_stated",
     allow_trust_override=True,
-    allow_formal_spec_write=True,
     allow_anachrony_exemption=True,
 )
 
@@ -104,7 +101,7 @@ HIDDEN = {
         "home_place_id",
         "dissolved",
     },
-    Constraint: _HIDDEN_NODE | {"locked_hashes", "formal_spec"},
+    Constraint: _HIDDEN_NODE | {"forbids_tags"},
     **dict.fromkeys(RECORD_TYPES[8:], _HIDDEN_BASE),
 }
 FILTERED = {
@@ -126,7 +123,7 @@ FILTERED = {
         "mentions",
     },
     Thread: {"spans", "frame_id", "parent_id", "setup_event_id", "payoff_event_id", "closed_by"},
-    Constraint: {"spans", "frame_id", "enforced_by", "forbids_tags"},
+    Constraint: {"spans", "frame_id", "enforced_by"},
     EdgeAssertion: {"spans", "frame_id", "props"},
     DeliveryRecord: {"spans", "frame_id", "event_id", "addressed_to"},
     BeliefAssertion: {"spans", "frame_id", "source_event", "origin_event_id", "delivery_id"},
@@ -163,7 +160,7 @@ def _explicit_records():
                stakes=ThreadStakes(at_risk=("c:a",), cost_if_fail=PROSE, gain_if_succeed=PROSE), **node),
         Group(id="g:1", name="Watch", group_kind=PROSE, public_face=PROSE, impulse=PROSE, leader_id="c:a", **node),
         Constraint(id="k:1", name="Law", statement=PROSE, cost_or_consequence=PROSE, observable_sign=PROSE,
-                   exception_or_dissent=PROSE, forbids_tags=("x",), locked_hashes={"ch1:0:3": PROSE}, **node),
+                   exception_or_dissent=PROSE, forbids_tags=("x",), **node),
         EdgeAssertion(id="^v", src="e:1", rel="violates", dst="k:1",
                       props={"cost_paid": True, "waiver_ref": "f:1", "waiver_scope": PROSE, "cost_note": PROSE,
                              "someone_elses_key": PROSE}, **COMMON),
@@ -287,47 +284,6 @@ def test_ceiling_holds_on_every_read_path(store) -> None:
     assert packet.traces == () and PROSE not in packet.render()
     assert build_world_packet(store, "p:1", ("c:a",), pov_char_id="c:a").traces
 
-    full, capped = (project_graph(store, _key(store, **kw)) for kw in ({}, ceiling))
-    assert [d.code for d in full.diagnostics.diagnostics] == [d.code for d in capped.diagnostics.diagnostics]
-
-
-def test_formal_rule_is_neither_stale_nor_quoted_under_a_ceiling(store) -> None:
-    pytest.importorskip("clingo")
-    from iceberg.formal.runner import verify
-    from iceberg.formal.schema import ScenarioSpec
-
-    _commit(
-        store,
-        Event(id="e:plant", summary="A gun on the wall", t_story=0),
-        Thread(id="t:gun", summary=PROSE, setup_event_id="e:plant", content_rating="explicit"),
-        Constraint(id="k:close", name="Closure", statement="Every gun fires"),
-    )
-    snap = store.snapshot()
-    spec = build_confirmed_formal_spec(
-        snap.nodes["k:close"], snap, "story.chekhov_closure", {"thread": "t:gun", "deadline": 1}
-    )
-    assert PROSE in spec.plain_english_gloss
-    assert store.commit(WriteOpBatch(ops=(SetFormalSpecOp(target_id="k:close", formal_spec=spec),)), AUTHOR).ok
-    redacted = store.snapshot(QueryContext(max_content_rating="general"))
-    assert redacted.nodes["k:close"].formal_spec.plain_english_gloss == REDACTED
-
-    def check(ceiling):
-        scenario = ScenarioSpec(
-            scenario_id="s",
-            projection=_key(store, max_content_rating=ceiling),
-            horizon=2,
-            allowed_action_schemas=(),
-            check_kind="chekhov_closure",
-            goal_or_violation_id="k:close",
-        )
-        return verify(store, scenario)
-
-    full, capped = check(None), check("general")
-    assert (full.status, capped.status) == ("FAIL", "FAIL"), (full, capped)
-    assert PROSE in full.model_dump_json() and PROSE not in capped.model_dump_json()
-    _commit(store, snap.nodes["t:gun"].model_copy(update={"commitment": "dropped"}))
-    assert check(None).inconclusive_reason == "not_exercised"
-
 
 def test_restricted_views_hide_planning_and_hidden_references(store) -> None:
     plan = {"disposition_reason": PROSE, "scaffolding": True}
@@ -340,7 +296,7 @@ def test_restricted_views_hide_planning_and_hidden_references(store) -> None:
         secret,
         Fact(id="f:open", text="known", visibility="common", mutability="invariant", provenance="author_stated", role="tombstone", **plan),
         Fact(id="f:rots", text="fresh", visibility="common", valid_from_story=0, decay_after_story=4),
-        Constraint(id="k:1", name="Law", statement="No", locked_hashes={"ch1:0:3": PROSE}),
+        Constraint(id="k:1", name="Law", statement="No"),
         Event(id="e:1", summary="s", t_story=1, t_page=2, location_id="p:1", actors=("c:a",),
               mentions=("c:b", "f:secret", "p:1")),
         Thread(id="t:1", summary="t", setup_event_id="e:1", commitment="promised", target_payoff_page=40,
@@ -361,20 +317,16 @@ def test_restricted_views_hide_planning_and_hidden_references(store) -> None:
         thread = view.nodes["t:1"]
         assert (thread.commitment, thread.target_payoff_page, thread.last_touched_page) == ("ambient", None, None)
         assert thread.needs_plant_before_page is None and not thread.scaffolding
-        assert view.nodes["k:1"].locked_hashes == {}
     pov = project_snapshot(store, _key(store, "pov", pov_char_id="c:a"))
     assert (pov.nodes["f:open"].mutability, pov.nodes["f:open"].role) == ("evolving", None)
     assert pov.nodes["f:rots"].decay_after_story is None
-    # Nobody told Ann's view what the reader knows, so it cannot say a waiver was unforeshadowed.
-    assert not project_graph(store, _key(store, "pov", pov_char_id="c:a")).alerts
-    assert project_graph(store, _key(store)).alerts
 
 
 @pytest.mark.parametrize("mode", [{"mode": "pov", "pov_char_id": "c:a"}, {"mode": "reader", "as_of_syuzhet_page": 9}])
 def test_tags_and_frames_name_no_hidden_record(store, mode) -> None:
     shown = {"t_story": 1, "t_page": 2, "actors": ("c:a",)}
     law = Constraint(id="k:1", name="Law", statement="No", layer="contract", rigor="soft",
-                     forbids_tags=("gore", "speak_for:c:twist", "speak_for:c:a"))
+                     forbids_tags=("gore", "only:c:twist"))
     _commit(
         store,
         Char(id="c:a", name="Ann"),
@@ -391,8 +343,7 @@ def test_tags_and_frames_name_no_hidden_record(store, mode) -> None:
     view = project_snapshot(store, _key(store, **mode))
     text = view.model_dump_json()
     assert "twist" not in text and "e:unseen" not in text
-    # A lock on speech is the author's business even when its character is in view.
-    assert view.nodes["k:1"].forbids_tags == ("gore",)
+    assert view.nodes["k:1"].forbids_tags == ()
     assert view.nodes["e:in_tale"].frame_id == "e:tale"
     assert view.nodes["e:in_unseen"].frame_id is None and view.edges["^v"].frame_id is None
     assert project_snapshot(store, _key(store)).nodes["k:1"].forbids_tags == law.forbids_tags

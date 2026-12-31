@@ -17,24 +17,12 @@ from .schema import (
     ReaderAssertion,
     SignalAssertion,
 )
-from .store import StoreNameError, UnknownBranchError
+from .store import UnknownBranchError
 
 _MODELS = {
-    **{t.__name__: t for t in NODE_TYPES},
-    **{
-        name: model
-        for op_field, model in (
-            ("edge", EdgeAssertion),
-            ("delivery", DeliveryRecord),
-            ("belief", BeliefAssertion),
-            ("assertion", ReaderAssertion),
-            ("signal", SignalAssertion),
-        )
-        for name in (op_field, model.__name__)
-    },
+    t.__name__: t
+    for t in (*NODE_TYPES, EdgeAssertion, DeliveryRecord, BeliefAssertion, ReaderAssertion, SignalAssertion)
 }
-# Only the author's own tools write these, so no hint offers them.
-_AUTHOR_ONLY = {"formal_spec", "locked_hashes", "set_formal_spec"}
 
 
 class IcebergServiceError(Exception):
@@ -58,7 +46,7 @@ class IcebergServiceError(Exception):
 
 
 class IcebergValidationError(Exception):
-    """Validation or merge-conflict failure carrying structured repair JSON (CLI exit code 2)."""
+    """Validation failure carrying structured repair JSON (CLI exit code 2)."""
 
     def __init__(self, payload: dict[str, Any], message: str = "Validation failed") -> None:
         super().__init__(message)
@@ -91,8 +79,6 @@ def _problem(error: Mapping[str, Any], title: str) -> tuple[str, str, list[str] 
     elif prop := re.match(r"\w+\.(\w+) must be one of (\[.*?\])", message):
         loc.append(f"props.{prop[1]}")
         options = re.findall(r"'([^']*)'", prop[2])
-    if options is not None:
-        options = [x for x in options if x not in _AUTHOR_ONLY]
     field = ".".join(str(x) for x in loc if str(x) not in _MODELS) or "the record"
     return field, message, options
 
@@ -118,17 +104,15 @@ def invalid(what: str, exc: ValidationError) -> IcebergServiceError:
 
 
 def describe(exc: Exception) -> tuple[int, dict[str, Any]]:
-    """The exit code and payload for a failure. Exit code 3 is reserved for inconclusive formal checks."""
+    """The exit code and payload for a failure."""
     if isinstance(exc, IcebergValidationError):
         return 2, exc.payload
     if isinstance(exc, UnknownBranchError):
         exc = IcebergServiceError(
             f"Unknown branch: {exc.branch}",
-            advice="Name an existing branch, or create this one with 'ikb branch create'",
+            advice="Name an existing branch",
             valid_options=exc.known,
         )
-    elif isinstance(exc, StoreNameError):
-        exc = IcebergServiceError(f"A store file must be named *.loro, not {exc.path.name}", advice=exc.advice)
     elif not isinstance(exc, IcebergServiceError):
         # The models raise ValueError with a finished sentence; anything else needs its type to make sense.
         exc = IcebergServiceError(str(exc) if type(exc) is ValueError else f"{type(exc).__name__}: {exc}")

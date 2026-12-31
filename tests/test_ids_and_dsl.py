@@ -1,4 +1,4 @@
-"""Tests for GraphKB IDs, Unicode NFC normalization, external-ID codec, Layer 1 DSL, and Layer 2 ops."""
+"""Tests for GraphKB IDs, Unicode NFC normalization, Layer 1 DSL, and Layer 2 ops."""
 
 from __future__ import annotations
 
@@ -19,23 +19,19 @@ from iceberg import (
     DeliveryRecord,
     EdgeAssertion,
     Fact,
-    MemoryKBStore,
     Place,
     QueryContext,
     ReaderAssertion,
     RecordDeliveryOp,
     UpsertNodeOp,
     WriteOpBatch,
-    decode_external_id,
     dsl_to_op_batch,
-    encode_external_id,
-    export_write_op_schema,
-    extract_op_batch,
     parse_dsl,
     render_dsl,
     validate_assertion_id,
     validate_node_id,
 )
+from iceberg.store_loro import MemoryKBStore
 
 
 def test_unicode_nfc_extb_jamo_and_trailing_newline_ids():
@@ -86,52 +82,10 @@ def test_unicode_nfc_extb_jamo_and_trailing_newline_ids():
         validate_node_id("a" * (MAX_ID_LENGTH + 1))
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        "en/wikiplots@22d975c92e1a:123",
-        "11명",
-        "8번째 나나",
-        "Abu Bara al Yemeni",
-        "Mr. O'Brien (Jr.)",
-        "cafe\u0301",  # non-NFC preserved byte-for-byte
-        "𠀀 character #1!",
-    ],
-)
-def test_reversible_external_id_codec(raw: str):
-    enc = encode_external_id(raw)
-    assert validate_node_id(enc) == enc
-    assert decode_external_id(enc) == raw
-
-    enc_prefixed = encode_external_id(raw, prefix="c")
-    assert enc_prefixed.startswith("c:ext:")
-    assert validate_node_id(enc_prefixed) == enc_prefixed
-    assert decode_external_id(enc_prefixed) == raw
-
-
-def test_write_op_batch_strictness_and_extract_op_batch():
-    schema = export_write_op_schema()
-    assert "ops" in schema["properties"]
-    assert "allow_trust_override" not in schema["properties"]
-    assert "branch_id" not in schema["properties"]
-
-    # Rejects model-injected trust override or branch_id
-    with pytest.raises(ValidationError):
-        WriteOpBatch.model_validate_json('{"ops": [], "allow_trust_override": true}')
-    with pytest.raises(ValidationError):
-        WriteOpBatch.model_validate_json('{"ops": [], "branch_id": "main"}')
-
-    # Ignores tentative JSON inside <think>...</think> and uses the final fenced block
-    raw_llm = (
-        '<think>\nMaybe emit:\n```json\n{"ops": [{"op": "upsert_node", "node": {"kind": "Fact", "id": "f:bad", "text": "wrong"}}]}\n```\n'
-        "</think>\n"
-        "First draft:\n```json\n{\"ops\": [{\"op\": \"upsert_node\", \"node\": {\"kind\": \"Fact\", \"id\": \"f:draft\", \"text\": \"draft\"}}]}\n```\n"
-        "Final answer:\n```json\n{\"ops\": [{\"op\": \"upsert_node\", \"node\": {\"kind\": \"Fact\", \"id\": \"f:final\", \"text\": \"final\"}}]}\n```\n"
-    )
-    batch = extract_op_batch(raw_llm)
-    assert len(batch.ops) == 1
-    assert isinstance(batch.ops[0], UpsertNodeOp)
-    assert batch.ops[0].node.id == "f:final"
+def test_write_op_batch_takes_no_trust_or_branch():
+    for injected in ('"allow_trust_override": true', '"branch_id": "main"'):
+        with pytest.raises(ValidationError):
+            WriteOpBatch.model_validate_json(f'{{"ops": [], {injected}}}')
 
 
 def test_dsl_canonical_roundtrip_and_rejection_checks():
@@ -252,12 +206,3 @@ def test_dsl_vs_json_mutation_equivalence():
     finally:
         store_dsl.close()
         store_json.close()
-
-
-def test_parse_dsl_rejects_formal_spec():
-    line = (
-        ':: k:lock [Constraint committed] '
-        '{"name":"Lock","statement":"No entry.","provenance":"author_stated","formal_spec":null}'
-    )
-    with pytest.raises(DSLParseError, match="formal_spec"):
-        parse_dsl(line)

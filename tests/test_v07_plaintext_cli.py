@@ -10,14 +10,14 @@ from pathlib import Path
 
 import pytest
 from fastmcp import Client
+from helpers import AUTHOR, loro_kb, put
 
 from iceberg import cli, service
 from iceberg.drift import paragraphs
+from iceberg.dsl import render_record
 from iceberg.mcp_server import create_mcp_server
-from iceberg.ops import SetFormalSpecOp, UpsertNodeOp, WriteOpBatch
-from iceberg.schema import CommitContext, Constraint, FormalRuleSpec
-from iceberg.spans import agency_hash
-from iceberg.store import LoroKBStore, TextKBStore, deserialize_record
+from iceberg.store import TextKBStore, deserialize_record
+from iceberg.store_loro import LoroKBStore
 
 WORLD = """\
 # People
@@ -96,8 +96,7 @@ from iceberg.cli import main
 for args in (
     ["--help"], ["check"], ["check", "story/ch01.md"], ["stamp", "story/ch01.md"], ["warnings"], ["fmt"],
     ["pov", "c:ann", "--format", "md"], ["slice", "what_knows", "c:ann"], ["find", "wine"], ["recall", "e:toast"],
-    ["clusters"], ["expand", "place:p:hall"], ["mermaid"], ["ach", "--hypotheses", "f:poison"], ["verify-spans"],
-    ["verify-agency"],
+    ["mermaid"], ["verify-spans"], ["skill", "path"],
 ):
     try:
         main(args)
@@ -129,14 +128,6 @@ def test_finding_the_project(project, ikb, monkeypatch, tmp_path) -> None:
     monkeypatch.setattr("iceberg.project.is_root", lambda _: False)
     code, out = ikb("check")
     assert code == 1 and "add an iceberg.toml at the project root, or pass --root DIR" in out
-
-
-def test_an_old_default_store_is_not_read_as_an_empty_project(tmp_path, monkeypatch, ikb) -> None:
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "iceberg.toml").write_text("")
-    assert ikb("--kb", ".iceberg/main.loro", "init")[0] == 0
-    code, out = ikb("check")
-    assert code == 1 and "--kb" in out and "main.loro" in out
 
 
 def test_diagnostics_name_file_and_line(project, ikb) -> None:
@@ -221,7 +212,7 @@ def test_a_project_below_the_top_of_the_repo(project, ikb) -> None:
 # --- stamps ----------------------------------------------------------------
 def test_stamp_preserves_unicode_inside_records(project, ikb) -> None:
     sidecar = project / "story/ch01.md.ikb"
-    record = TOAST.replace("A toast", "A toast\u2028@covers the table")
+    record = TOAST.replace("A toast", "A toast\u2028@reviewed-at the table")
     sidecar.write_text(record)
     assert "last reviewed" not in ikb("check", "story/ch01.md", "--format", "md")[1]
     assert ikb("stamp", "story/ch01.md")[0] == 0
@@ -293,14 +284,6 @@ def test_stamp_and_drift(project, ikb) -> None:
     assert "stale: story/ch01.md is missing" in ikb("check")[1]
 
 
-def test_covers_is_read_as_a_stamp_and_story_dirs_list_chapters_without_notes(project, ikb) -> None:
-    (project / "iceberg.toml").write_text('story_dirs = ["story"]\n')
-    (project / "story" / "ch02.md").write_text("Later.\n")
-    hashes = ", ".join(f"{p.label}:{p.hash}" for p in paragraphs(CHAPTER))
-    (project / "story" / "ch01.md.ikb").write_text(f"@covers paragraphs=[{hashes}]\n{TOAST}")
-    assert "stamps: 1/2 chapters current (unstamped: story/ch02.md)" in ikb("check")[1]
-
-
 # --- warnings and @allow ---------------------------------------------------
 @pytest.fixture
 def rippled(committed) -> Path:
@@ -348,7 +331,7 @@ async def test_a_pov_server_over_text_shows_no_directive_or_path(project) -> Non
         )
     async with Client(create_mcp_server(project, profile="pov-read", lock_mode="pov", lock_pov="c:ann")) as client:
         async def everything() -> str:
-            calls = (("ikb_pov", {}), ("ikb_find", {"query": "UNSEEN wine"}), ("ikb_clusters", {}))
+            calls = (("ikb_pov", {}), ("ikb_find", {"query": "UNSEEN wine"}))
             return "".join([str((await client.call_tool(name, args)).structured_content) for name, args in calls])
 
         seen = await everything()
@@ -361,10 +344,8 @@ async def test_a_pov_server_over_text_shows_no_directive_or_path(project) -> Non
         assert "Bo poisoned" not in seen and "world.ikb" not in seen and "cannot be read" in seen
 
 
-async def test_a_full_server_over_text_only_reads(project) -> None:
-    async with Client(create_mcp_server(project, profile="full")) as client:
-        names = {t.name for t in await client.list_tools()}
-        assert "ikb_check" in names and not names & {"ikb_node", "ikb_apply", "ikb_retract", "ikb_merge", "ikb_branch"}
+async def test_a_read_server_over_text_checks_the_project(project) -> None:
+    async with Client(create_mcp_server(project, profile="read")) as client:
         checked = (await client.call_tool("ikb_check", {})).structured_content
         assert checked["ok"] and checked["records"] == 10
         assert (await client.call_tool("ikb_verify_spans", {})).structured_content["ok"]
@@ -397,7 +378,7 @@ def test_fmt_keeps_comments_directives_and_what_records_say(project, ikb) -> Non
     messy.write_bytes(
         b"@allow(stale-belief, target=k:law,   hash=00000000, by=author, reason=\"x\")\r\n# Rules\r\n\r\n"
         b':: k:law  [Constraint committed]  {"statement": "s", "name": "\xc3\xa9", "rigor": "hard",'
-        b' "locked_hashes": {"a.md:0:1": "ab"}}\r\n'
+        b' "tags": ["b", "a"]}\r\n'
         b'signal( "a, b" , - , 0.80) ^s   [committed] {"t_page": 3}'
     )
     before = TextKBStore(project).raw_maps()
@@ -406,7 +387,7 @@ def test_fmt_keeps_comments_directives_and_what_records_say(project, ikb) -> Non
     assert ikb("fmt", "messy.ikb")[0] == 0
     assert messy.read_text().splitlines() == [
         '@allow(stale-belief, target=k:law,   hash=00000000, by=author, reason="x")', "# Rules", "",
-        ':: k:law [Constraint committed] {"locked_hashes":{"a.md:0:1":"ab"},"name":"é","rigor":"hard","statement":"s"}',
+        ':: k:law [Constraint committed] {"name":"é","rigor":"hard","statement":"s","tags":["b","a"]}',
         'signal("a, b", -, 0.8) ^s [committed] {"t_page":3}',
     ]
     assert TextKBStore(project).raw_maps() == before
@@ -417,8 +398,7 @@ def test_fmt_keeps_comments_directives_and_what_records_say(project, ikb) -> Non
 
 # --- export ----------------------------------------------------------------
 def test_export_refuses_linked_destinations(tmp_path, ikb) -> None:
-    kb = tmp_path / "old.loro"
-    service.init_kb(kb)
+    kb = loro_kb(tmp_path / "old.loro")
     out = tmp_path / "book"
     out.mkdir()
     link = tmp_path / "alias"
@@ -430,24 +410,16 @@ def test_export_refuses_linked_destinations(tmp_path, ikb) -> None:
     assert not (tmp_path / "other").exists() and not (out / "iceberg.toml").exists()
 
 
-def test_export_keeps_sealed_fields_and_every_status(tmp_path, monkeypatch, ikb) -> None:
-    author = CommitContext(max_provenance="author_stated", allow_trust_override=True, allow_formal_spec_write=True)
-    spec = FormalRuleSpec(
-        template_id="no_teleport", template_version="1.0", slot_bindings={"max_speed": 10}, confirmed_dep_hashes={},
-        confirmed_rule_sha256="abc123", plain_english_gloss="No “teleport”", state="active", proposed_by="author",
-        confirmed_at_frontier="",
-    )
-    law = Constraint(
-        id="k:law", name="Law", statement="s", layer="contract", forbids_tags=("speak_for:c:ann",),
-        locked_hashes={"ch1.md:0:4": "a" * 64}, provenance="author_stated",
-    )
-    kb = tmp_path / "old.loro"
-    with LoroKBStore(kb, pack="core") as store:
-        shelved = ':: f:idea [Fact shelved] {"text":"An idea","disposition_reason":"later"}\n'
-        service.apply_batch(store, WORLD + shelved)
-        assert store.commit(WriteOpBatch(ops=(UpsertNodeOp(node=law),)), author).ok
-        assert store.commit(WriteOpBatch(ops=(SetFormalSpecOp(target_id="k:law", formal_spec=spec),)), author).ok
+def test_export_keeps_every_record_of_every_status(tmp_path, monkeypatch, ikb) -> None:
+    with LoroKBStore(tmp_path / "old.loro", pack="core") as store:
+        put(store, WORLD)
+        store.create_branch("draft")
+        put(store, """
+:: f:idea [Fact shelved] {"text":"An idea","disposition_reason":"later"}
+:: k:law [Constraint committed] {"name":"Law","statement":"No “teleport”","layer":"contract","provenance":"author_stated"}
+""")
         want = store.raw_maps()
+        put(store, ':: c:cy [Char committed] {"name":"Cy"}', AUTHOR.model_copy(update={"branch_id": "draft"}))
     monkeypatch.chdir(tmp_path)
     code, out = ikb("export", "--from-loro", "old.loro", "--out", "book")
     assert code == 0, out
@@ -456,49 +428,37 @@ def test_export_keeps_sealed_fields_and_every_status(tmp_path, monkeypatch, ikb)
     for name, entries in want.items():
         got = {rid: deserialize_record(name, raw) for rid, raw in text.raw_maps()[name].items()}
         assert got == {rid: deserialize_record(name, raw) for rid, raw in entries.items()}
-    assert text.snapshot().nodes["k:law"].formal_spec == spec
+    assert "Branches left out: draft" in out
+    assert ikb("export", "--from-loro", "old.loro", "--branch", "draft", "--out", "draft")[0] == 0
+    assert {"c:cy"} == TextKBStore(tmp_path / "draft").snapshot().nodes.keys() - text.snapshot().nodes.keys()
     assert ikb("check", "--root", "book", "--as", "author")[0] == 0
     assert ikb("export", "--from-loro", "old.loro", "--out", "book")[0] == 1
 
-    monkeypatch.setattr("iceberg.service.text.render_record", lambda r, **_: service.reads.render_record(r))
+    monkeypatch.setattr("iceberg.service.text.render_record", lambda r: render_record(r).replace("“teleport”", ""))
     code, out = ikb("export", "--from-loro", "old.loro", "--out", "lossy")
     assert code == 2 and "k:law" in out and not (tmp_path / "lossy").exists()
     code, out = ikb("export", "--from-loro", "old.loro", "--out", "lossy", "--force")
     assert code == 0 and "Not held whole: k:law" in out
 
 
-def test_a_sealed_field_changed_in_text_needs_the_author(committed, ikb) -> None:
-    law = ':: k:law [Constraint committed] {"name":"n","statement":"s","locked_hashes":{"ch1.md:0:4":"ab"}}\n'
-    (committed / "law.ikb").write_text(law)
-    assert "author-only-field-changed" in ikb("check")[1] and ikb("check", "--as", "author")[0] == 0
+def test_removing_what_the_author_stated_needs_the_author(committed, ikb) -> None:
+    (committed / "law.ikb").write_text(
+        ':: k:law [Constraint committed] {"name":"n","statement":"s","provenance":"author_stated"}\n'
+    )
     _git(committed, "add", ".")
     _git(committed, "commit", "-qm", "law")
     (committed / "law.ikb").unlink()
     code, out = ikb("check")
     assert code == 2 and "k:law: error [protected-record-removed]" in out
+    assert ikb("check", "--as", "author")[0] == 0
 
 
 # --- spans -----------------------------------------------------------------
-def test_quotes_may_move_but_locked_speech_may_not(project, ikb) -> None:
-    line = "“I will not go,” said Ann."
-    chapter = project / "story" / "ch02.md"
-    chapter.write_text(f"Rain.\n\n{line}\n")
-    key = f"story/ch02.md:7:{7 + len(line)}"
-    span = json.dumps({"doc_id": "story/ch02.md", "start": 7, "end": 7 + len(line), "quote": line})
-    (project / "story" / "ch02.md.ikb").write_text(
-        f':: f:refusal [Fact committed] {{"text":"Ann refused","spans":[{span}]}}\n'
-        f':: e:refusal [Event committed] {{"summary":"Ann refuses","tags":["speak_for:c:ann"],"spans":[{span}]}}\n'
-        ':: k:ann [Constraint committed] {"name":"Ann is the player\'s","statement":"s","layer":"contract",'
-        f'"rigor":"soft","forbids_tags":["speak_for:c:ann"]}}\n'
-    )
+def test_a_quote_may_move_but_not_change(project, ikb) -> None:
+    chapter = project / "story" / "ch01.md"
     assert ikb("verify-spans")[0] == 0
     chapter.write_text("<!-- note -->\n" + chapter.read_text())
     assert ikb("verify-spans")[0] == 0
-    # The same span, once the speech is locked.
-    lock = json.dumps({key: agency_hash("k:ann", "c:ann", key, line)})
-    _edit(project / "story" / "ch02.md.ikb", '"rigor":"soft"', f'"rigor":"hard","locked_hashes":{lock}')
+    _edit(chapter, "raised the cup", "put the cup down")
     code, out = ikb("verify-spans")
-    assert code == 2 and "drifted (moved): e:refusal" in out and "f:refusal" not in out
-    assert ikb("verify-agency")[0] == 2
-    chapter.write_text(chapter.read_text().removeprefix("<!-- note -->\n"))
-    assert ikb("verify-spans")[0] == 0 and ikb("verify-agency")[0] == 0
+    assert code == 2 and "e:toast in story/ch01.md" in out

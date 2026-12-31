@@ -14,10 +14,10 @@ metadata:
 
 Runs locally on macOS or Linux (WSL on Windows) with Python `>=3.12` (not browser-only or hosted agents).
 
-1. Check `command -v ikb`. If missing, **ask before installing** (`uv tool install meridian-iceberg` or `pip install meridian-iceberg`). A project that already uses a `.loro` store needs `'meridian-iceberg[loro]'` and `--kb FILE.loro` on every command.
+1. Check `command -v ikb`. If missing, **ask before installing** (`uv tool install meridian-iceberg` or `pip install meridian-iceberg`). A `.loro` store from an older project can only be read: install `'meridian-iceberg[loro]'` and copy it to text with `ikb export --from-loro FILE.loro --out DIR`.
 2. Before your first `ikb` write or query in a session, load the installed binary's exact rules and CLI mechanics:
    - `ikb skill show` — data model, commands, Line-DSL, POV/secret limits, and what to do about errors
-   - `ikb skill show schema` — every node kind, field, and relation (before batching new record types)
+   - `ikb skill show schema` — every node kind, field, and relation (before writing a new record type)
    - `ikb skill show errors` — every validation rule and repair (when `ikb check` reports an error)
 
 ## Role Alongside Story Notes (`kb/`)

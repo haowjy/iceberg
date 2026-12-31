@@ -51,7 +51,8 @@ ikb slice trace_forward f:poison             # what rests on it, before changing
 ikb pov c:ann --page 3 --detail compact      # Ann's view at end of page 3
 ikb pov c:ann --page 3 --format md           # the same as a Markdown brief, for a prompt
 ikb find wine --mode reader --page 3         # reader view at page 3
-ikb expand place:p:hall --mode reader --page 3 --include-quotes
+ikb recall e:toast --mode reader --page 3 --include-quotes
+ikb mermaid --center p:hall --hops 1         # a diagram of what surrounds the hall
 ```
 
 `--detail compact` drops spans/bookkeeping; `names_only` is shorter. Slices cap at 15 records and note truncation. While any line cannot be read, these commands refuse to answer: run `ikb check` and fix it first.
@@ -93,7 +94,7 @@ ikb check
 
 In a git repo it also compares your edit with the last commit (`--base REF` for another, `--no-base` to skip), which adds:
 - **Ripple**: `stale-belief` and `stale-dependent` name records that rest on something you changed. They go quiet once you commit, so settle them first.
-- **Trust**: an agent may not open a `secret`, change a locked rule, or claim `author_stated`. The author checks their own edits with `--as author`; never use it for yours.
+- **Trust**: an agent may not open a `secret`, remove or downgrade what the author or the text stated, or claim `author_stated`. The author checks their own edits with `--as author`; never use it for yours.
 
 | Exit | Meaning |
 |---|---|
@@ -126,7 +127,7 @@ ikb verify-spans                             # exit 2 if any quote in the projec
 
 After an edit to the prose, run `ikb check CHAPTER.md`, read the paragraphs it lists, correct the records, and stamp again. If the paragraphs changed and no record did, `ikb stamp` refuses until you pass `--unchanged`, which says you read them and nothing needs recording. A stamp shows that notes were reviewed against the text, not that every fact was recorded. HTML comments and line wrapping do not count as changes.
 
-A quote may move. Speech locked by a `speak_for:` contract may not: `ikb verify-agency` holds it to its exact `start` and `end`.
+A quote may move in the text; `ikb verify-spans` reports one that changed or is gone.
 
 ## Planning and payoffs
 
@@ -159,30 +160,9 @@ ikb check --format md                        # a Markdown brief of what to rerea
 
 To keep the old version on record, add a new line with a new ID and `"supersedes":"OLD_ID"`, and point dependents at the new ID.
 
-## Renames in prose
+## A `.loro` store (optional)
 
-```bash
-ikb rename-preview Bo Beau --root story --json | ikb splice --root story --edits - --dry-run
-```
-
-`splice` edits Markdown all-or-none and never touches `.ikb` files. Don't save target files mid-run; if it is interrupted, use `verify-spans` and `rename-preview` to see what remains.
-
-## The `.loro` store (optional)
-
-With the `[loro]` extra, `--kb FILE.loro` (or `IKB_PATH`) works on one CRDT file with branches and record-level merges in place of the text project. Commands that `ikb --help` marks `[store]` write to it, each write is checked before it is saved, and the reading commands above work on it too.
-
-```bash
-ikb --kb story.loro init
-ikb --kb story.loro apply --file world.ikb            # all or nothing; --dry-run only checks
-ikb --kb story.loro node c:ann --set 'aliases=["Annie"]' --set lifecycle=alive
-ikb --kb story.loro branch create what-if
-ikb --kb story.loro --branch what-if node c:ann --set "motive=Revenge"
-ikb --kb story.loro diff main what-if
-ikb --kb story.loro merge what-if --dry-run
-ikb export --from-loro story.loro --out from-store    # copy a store to a new text project
-```
-
-`apply` takes lines without directives. A node line replaces the whole node, spans included; `ikb node ID --set` changes one field.
+A `.loro` file is a CRDT store that Python programs write through `iceberg.store_loro` (the `[loro]` extra). The CLI only reads one: put `--kb FILE.loro` (or `IKB_PATH`) before `check`, `find`, `recall`, `pov`, `slice`, `mermaid` or `verify-spans`, and `--branch NAME` for a branch. To edit one as text, copy a branch into a new project: `ikb export --from-loro FILE.loro --out DIR`.
 
 ## Common mistakes
 

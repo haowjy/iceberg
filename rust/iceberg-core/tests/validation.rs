@@ -142,22 +142,6 @@ fn trust_and_immutability() {
 }
 
 #[test]
-fn formal_protection() {
-    let mut m = setup();
-    put(
-        &mut m.nodes,
-        "r",
-        json!({"kind":"Constraint","name":"R","statement":"No","formal_spec":{"template_id":"x","template_version":"1","slot_bindings":{},"confirmed_dep_hashes":{},"confirmed_rule_sha256":"","plain_english_gloss":"","state":"proposed","proposed_by":"author"}}),
-    );
-    assert_eq!(tx(&setup(), &m).new_errors[0].rule_id, "E1_TRUST_VIOLATION");
-    let mut n = m.clone();
-    update(&mut n.nodes, "r", json!({"description":"edit"}));
-    assert!(tx(&m, &n).ok);
-    update(&mut n.nodes, "r", json!({"supersedes":"f"}));
-    assert!(!tx(&m, &n).ok);
-}
-
-#[test]
 fn committed_delivery_isolation() {
     let mut m = setup();
     put(

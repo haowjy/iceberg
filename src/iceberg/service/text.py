@@ -10,6 +10,7 @@ from typing import Any
 import iceberg_core
 
 from .. import drift, spans, validator
+from .._files import ChangedMeanwhileError, PartialWriteError, write_all
 from .._locks import exclusive_dir_lock
 from .._store_format import MAP_NAMES, deserialize_record, serialize_record
 from ..dsl import parse_dsl_files, render_fields, render_record
@@ -160,10 +161,12 @@ def list_warnings(store: TextKBStore, *, suppressed: bool = False, **check: Any)
 
 def _write(files: Mapping[Path, bytes], originals: Mapping[Path, bytes]) -> None:
     try:
-        spans._write_all(files, originals)
-    except spans._LiveTextChanged as exc:
+        write_all(files, originals)
+    except ChangedMeanwhileError as exc:
+        raise IcebergServiceError(str(exc), advice="Run the command again") from exc
+    except PartialWriteError as exc:
         raise IcebergServiceError(
-            f"{exc.path} was saved by something else meanwhile; nothing was written", advice="Run the command again"
+            str(exc), advice="Move each old text back over its file, then run the command again"
         ) from exc
 
 
@@ -270,8 +273,8 @@ def export_project(
 ) -> dict[str, Any]:
     """Copy one branch of a `.loro` store, records of every status included, into a new text project.
 
-    Every record is parsed back and compared before anything is written. One that would not survive, sealed fields
-    included, is refused unless `force`.
+    Every record is parsed back and compared before anything is written. One that would not survive is
+    refused unless `force`.
     """
     store = open_store(loro_path)
     maps = store.raw_maps(branch)
@@ -288,7 +291,7 @@ def export_project(
         if entries:
             lines += ["", f"# {name if name != 'reader' else 'reader knowledge'}"]
             order = sorted(entries.values(), key=lambda r: (getattr(r, "kind", ""), r.id))
-            lines += [render_record(r, include_sealed=True) for r in order]
+            lines += [render_record(r) for r in order]
     text = "\n".join(lines) + "\n"
     back = parse_dsl_files([(_WORLD_FILE, text)]).maps
     lost = sorted(rid for name, entries in records.items() for rid, r in entries.items() if not _same(name, r, back))

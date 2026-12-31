@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -14,7 +13,8 @@ from typing import Literal, get_args, get_origin
 import iceberg_core
 import pytest
 
-from iceberg import cli, service
+from iceberg import cli
+from iceberg.dsl import parse_dsl_files
 from iceberg.schema import (
     BeliefAssertion,
     Char,
@@ -34,6 +34,7 @@ from iceberg.schema import (
     Thread,
     known_edge_props,
 )
+from iceberg.validator import validate_raw_maps
 
 SKILL = Path(__file__).parents[1] / "src" / "iceberg" / "skills"
 MAIN = (SKILL / "SKILL.md").read_text()
@@ -50,10 +51,9 @@ def _sections(text: str) -> dict[str, str]:
     return {title.strip("`"): body for title, body in zip(parts[1::2], parts[2::2], strict=True)}
 
 
-def _bash(script: str, cwd: Path, kb: str = "") -> subprocess.CompletedProcess[str]:
+def _bash(script: str, cwd: Path) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("IKB_", "GIT_"))}
     env |= {f"GIT_{who}_{what}": "ann@example.org" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
-    env["IKB_PATH"] = kb
     env["PATH"] = f"{Path(sys.executable).parent}:{env['PATH']}"
     return subprocess.run(
         ["bash", "-euo", "pipefail", "-c", script], cwd=cwd, env=env, capture_output=True, text=True
@@ -62,21 +62,23 @@ def _bash(script: str, cwd: Path, kb: str = "") -> subprocess.CompletedProcess[s
 
 @pytest.fixture
 def bash(tmp_path):
-    return lambda script, kb="story.loro": _bash(script, tmp_path, kb)
+    return lambda script: _bash(script, tmp_path)
 
 
 @pytest.fixture(scope="module")
-def opening(tmp_path_factory) -> Path:
-    """The story the skill starts with, as text and in a store."""
+def opening(tmp_path_factory) -> str:
+    """The story the skill starts with."""
     home = tmp_path_factory.mktemp("opening")
-    done = _bash(_blocks(MAIN)[0] + "ikb --kb story.loro init\nikb --kb story.loro apply --file world.ikb\n", home)
+    done = _bash(_blocks(MAIN)[0], home)
     assert done.returncode == 0, done.stderr
-    return home
+    return (home / "world.ikb").read_text()
 
 
 @pytest.fixture
 def story(opening, tmp_path) -> Path:
-    shutil.copytree(opening, tmp_path, dirs_exist_ok=True)
+    (tmp_path / "world.ikb").write_text(opening)
+    done = _bash("git init -q && git add .", tmp_path)
+    assert done.returncode == 0, done.stderr
     return tmp_path
 
 
@@ -88,143 +90,133 @@ def _main(args: list[str]) -> int:
 
 def test_every_command_in_the_skill_runs_in_order(bash):
     for block in _blocks(MAIN):
-        done = bash(block, kb="")
+        done = bash(block)
         assert done.returncode == 0, f"{block}\n{done.stderr}"
 
 
+MURDER = ':: e:murder [Event committed] {"summary":"Bo dies","t_story":4,"kills":["c:bo"]}'
 RITE = """
-ikb node k:blood --kind Constraint --set "name=Blood price" --set "statement=Magic costs" \
-  --set layer=diegetic --set rigor=hard --set "cost_or_consequence=The caster loses something"
-ikb node e:rite --kind Event --set "summary=Ann casts" --set 'actors=["c:ann"]' --set t_page=9
+:: k:blood [Constraint committed] {"name":"Blood price","statement":"Magic costs","layer":"diegetic","rigor":"hard","cost_or_consequence":"The caster loses something"}
+:: e:rite [Event committed] {"summary":"Ann casts","actors":["c:ann"],"t_page":9}
 """
-MURDER = """ikb node e:murder --kind Event --set "summary=Bo dies" --set t_story=4 --set 'kills=["c:bo"]'"""
 
-# rule -> (setup that is accepted, the write that breaks the rule)
+# rule -> (committed lines, the edit that breaks the rule)
 BREAKS: dict[str, tuple[str, str]] = {
-    "R1_DANGLING_REF": ("", "ikb edge c:bo located_at p:attic --id ^bo_at"),
-    "R6_EPISTEMIC_LEAK": ("", "ikb belief c:ann knows_true f:poison --via told_by --id ^knows"),
+    "R1_DANGLING_REF": ("", "c:bo -located_at-> p:attic ^bo_at [committed] {}"),
+    "R6_EPISTEMIC_LEAK": ("", 'believes(c:ann, f:poison, knows_true) ^knows [committed] {"acquisition":"told_by"}'),
     "E1_TRUST_VIOLATION": (
-        "",
-        'ikb node f:cook --kind Fact --set "text=The cook knew" --set provenance=author_stated',
+        "", ':: f:cook [Fact committed] {"text":"The cook knew","provenance":"author_stated"}'
     ),
     "R5_DEAD_ACTOR_ACTING": (
-        MURDER,
-        """ikb node e:wake --kind Event --set "summary=The wake" --set t_story=5 --set 'actors=["c:ann","c:bo"]'""",
+        MURDER, ':: e:wake [Event committed] {"summary":"The wake","t_story":5,"actors":["c:ann","c:bo"]}'
     ),
     "R3_TEMPORAL_PARADOX": (
-        'ikb node e:brew --kind Event --set "summary=Bo brews the poison" --set t_story=5',
-        "ikb edge e:toast caused_by e:brew --id ^cause",
+        ':: e:brew [Event committed] {"summary":"Bo brews the poison","t_story":5}',
+        "e:toast -caused_by-> e:brew ^cause [committed] {}",
     ),
-    "R4_SPATIAL_CYCLE_AND_MULTI_LOC": ("", "ikb edge c:ann located_at p:cellar --id ^ann_down"),
+    "R4_SPATIAL_CYCLE_AND_MULTI_LOC": ("", "c:ann -located_at-> p:cellar ^ann_down [committed] {}"),
     "R8_DUPLICATE_UNIQUE_CUSTODY": (
-        'ikb node o:cup --kind Object --set "name=Silver cup" --set unique=true\n'
-        "ikb edge c:bo holds o:cup --id ^bo_cup",
-        "ikb edge c:ann holds o:cup --id ^ann_cup",
+        ':: o:cup [Object committed] {"name":"Silver cup","unique":true}\nc:bo -holds-> o:cup ^bo_cup [committed] {}',
+        "c:ann -holds-> o:cup ^ann_cup [committed] {}",
     ),
     "R7_STALE_DEPENDENCY": (
-        'ikb node f:fear --kind Fact --set "text=The guests fear the wine"\n'
-        "ikb edge f:fear depends_on f:poison --id ^rests",
-        'ikb supersede f:poison --new-id f:clean --set "text=The wine was clean"; ikb check',
+        ':: f:fear [Fact committed] {"text":"The guests fear the wine"}\n'
+        "f:fear -depends_on-> f:poison ^rests [committed] {}",
+        ':: f:clean [Fact committed] {"text":"The wine was clean","visibility":"secret","supersedes":"f:poison"}',
     ),
     "R7_REOPENABLE_BRANCH": (
-        'ikb node f:alibi --kind Fact --set "text=Bo was away"\n'
-        'ikb node t:wine --kind Thread --set "summary=Who did it?" --set status=blocked'
-        """ --set 'closed_by=["f:alibi"]'""",
-        'ikb retract f:alibi --reason "He lied"; ikb check',
+        ':: f:alibi [Fact committed] {"text":"Bo was away"}\n'
+        ':: t:wine [Thread committed] {"summary":"Who did it?","status":"blocked","closed_by":["f:alibi"]}',
+        ':: f:alibi [Fact rejected] {"text":"Bo was away","disposition_reason":"He lied"}',
     ),
     "R7_UNRESOLVED_CONTRADICTION": (
-        'ikb node f:clean_wine --kind Fact --set "text=The wine was never poisoned"',
-        "ikb edge f:clean_wine refutes f:poison --id ^contradicts; ikb check",
+        ':: f:clean_wine [Fact committed] {"text":"The wine was never poisoned"}',
+        "f:clean_wine -refutes-> f:poison ^contradicts [committed] {}",
     ),
     "R2_CAUSAL_CYCLE": (
-        'ikb node e:brew --kind Event --set "summary=Bo brews the poison"\n'
-        "ikb edge e:brew caused_by e:toast --id ^back",
-        "ikb edge e:toast caused_by e:brew --id ^cause",
+        ':: e:brew [Event committed] {"summary":"Bo brews the poison"}\ne:brew -caused_by-> e:toast ^back [committed] {}',
+        "e:toast -caused_by-> e:brew ^cause [committed] {}",
     ),
     "E4_KIND_IMMUTABILITY": (
-        'ikb delivery c:ann private_speech --id ^told --fact f:poison --speech "Do not drink." --summary "A warning"',
-        'ikb delivery c:ann private_speech --id ^told --fact f:poison --speech "Drink up." --summary "A warning"',
+        'delivery(c:ann, private_speech) ^told [committed] {"fact_id":"f:poison","speech":"Do not drink.","summary":"A warning"}',
+        'delivery(c:ann, private_speech) ^told [committed] {"fact_id":"f:poison","speech":"Drink up.","summary":"A warning"}',
     ),
     "E3_INVALID_INTERVAL": (
-        "",
-        'ikb node f:cold --kind Fact --set "text=Cold" --set valid_from_story=5 --set valid_until_story=2',
+        "", ':: f:cold [Fact committed] {"text":"Cold","valid_from_story":5,"valid_until_story":2}'
     ),
-    "E2_INVALID_SPAN": ("", """ikb node e:toast --set 'spans=[{"doc_id":"ch01.md"}]'"""),
-    "DUPLICATE_ID": (
-        "",
-        """ikb apply <<'JSON'
-{"ops":[{"op":"upsert_node","node":{"kind":"Char","id":"c:ann","name":"Ann","motive":"Her brother died here"}},
-        {"op":"upsert_node","node":{"kind":"Char","id":"c:ann","name":"Ann","social_role":"Guest"}}]}
-JSON""",
+    "E2_INVALID_SPAN": (
+        "", ':: e:toast [Event committed] {"summary":"Bo proposes a toast","t_page":3,"t_story":3,"spans":[{"doc_id":"ch01.md"}]}'
     ),
-    "F1_HARD_CONSTRAINT_BREACH": (RITE, "ikb edge e:rite violates k:blood --id ^breaks"),
+    "F1_HARD_CONSTRAINT_BREACH": (RITE, "e:rite -violates-> k:blood ^breaks [committed] {}"),
     "F4_UNFORESHADOWED_WAIVER": (
-        RITE + 'ikb node f:loophole --kind Fact --set "text=Royal blood is exempt"',
-        "ikb edge e:rite violates k:blood --id ^breaks"
-        """ --props '{"waiver_ref":"f:loophole","cost_paid":true,"cost_note":"Her voice"}'; ikb check""",
+        RITE + ':: f:loophole [Fact committed] {"text":"Royal blood is exempt"}',
+        'e:rite -violates-> k:blood ^breaks [committed] '
+        '{"props":{"waiver_ref":"f:loophole","cost_paid":true,"cost_note":"Her voice"}}',
     ),
     "R10_INVARIANT_RETCON": (
-        "",
-        'ikb node f:born --kind Fact --set "text=Ann was born at sea" --set mutability=invariant',
+        "", ':: f:born [Fact committed] {"text":"Ann was born at sea","mutability":"invariant"}'
     ),
     "R10_DECAY_CHECK": (
-        'ikb node f:drunk --kind Fact --set "text=Bo is drunk" --set mutability=evolving'
-        " --set valid_from_story=1 --set decay_after_story=2\n"
-        "ikb edge f:drunk about c:bo",
-        'ikb node e:dawn --kind Event --set "summary=Bo rows home" --set t_story=9'
-        """ --set 'actors=["c:bo"]'; ikb check""",
+        ':: f:drunk [Fact committed] {"text":"Bo is drunk","mutability":"evolving","valid_from_story":1,"decay_after_story":2}\n'
+        "f:drunk -about-> c:bo ^of_bo [committed] {}",
+        ':: e:dawn [Event committed] {"summary":"Bo rows home","t_story":9,"actors":["c:bo"]}',
     ),
     "F2_EXCLUSIVE_CONTROL_CONFLICT": (
-        """ikb edge c:bo controls p:cellar --id ^bo_runs --props '{"exclusive":true}'""",
-        """ikb edge c:ann controls p:cellar --id ^ann_runs --props '{"exclusive":true}'""",
+        'c:bo -controls-> p:cellar ^bo_runs [committed] {"props":{"exclusive":true}}',
+        'c:ann -controls-> p:cellar ^ann_runs [committed] {"props":{"exclusive":true}}',
     ),
     "F3_DEAD_LEADER_OR_DISSOLVED_GROUP": (
-        'ikb node g:guild --kind Group --set "name=Vintners" --set leader_id=c:bo',
-        MURDER,
+        ':: g:guild [Group committed] {"name":"Vintners","leader_id":"c:bo"}', MURDER
     ),
     "R9_DUPLICATE_SUCCESSOR": (
-        'ikb supersede f:poison --new-id f:bo_did_it --set "text=Bo did it, for money"',
-        'ikb node f:cook_did_it --kind Fact --set "text=The cook poisoned the wine" --set supersedes=f:poison',
+        ':: f:bo_did_it [Fact committed] {"text":"Bo did it, for money","supersedes":"f:poison"}',
+        ':: f:cook_did_it [Fact committed] {"text":"The cook poisoned the wine","supersedes":"f:poison"}',
     ),
     "R9_SUPERSESSION_CYCLE": (
-        'ikb node f:first --kind Fact --set "text=Early draft"\n'
-        'ikb supersede f:first --new-id f:second --set "text=Later draft"',
-        "ikb node f:first --set supersedes=f:second",
-    ),
-    "FRONTIER_CONFLICT": ("", ""),
-    "Merge conflicts": (
-        "ikb branch create what-if\n"
-        'ikb --branch what-if node c:ann --set "motive=Revenge"\n'
-        'ikb node c:ann --set "motive=Grief"',
-        "ikb merge what-if",
+        ':: f:first [Fact committed] {"text":"Early draft"}\n'
+        ':: f:second [Fact committed] {"text":"Later draft","supersedes":"f:first"}',
+        ':: f:first [Fact committed] {"text":"Early draft","supersedes":"f:second"}',
     ),
 }
+_ID = re.compile(r":: (\S+)|.* (\^\S+) \[")
+
+
+def _edit(path: Path, lines: str) -> None:
+    """Put each line in place of the line with the same ID, or add it."""
+    found = (_ID.match(line) for line in f"{path.read_text()}\n{lines}".splitlines())
+    held = {m[1] or m[2]: m.string for m in found if m}
+    path.write_text("\n".join(held.values()) + "\n")
 
 
 @pytest.mark.parametrize("rule", BREAKS)
-def test_each_repair_clears_its_rule(story, bash, rule):
-    shown = "key_conflict" if rule == "Merge conflicts" else rule
-    setup, breaks = BREAKS[rule]
-    start = bash(setup)
-    assert start.returncode == 0, start.stderr
+def test_each_repair_clears_its_rule(story, capsys, monkeypatch, rule):
+    monkeypatch.chdir(story)
+    monkeypatch.delenv("IKB_PATH", raising=False)
 
-    if breaks:
-        broken = bash(breaks)
-        assert shown in broken.stdout + broken.stderr
-    entry = _sections(ERRORS)[rule]
-    (repair,) = [*_blocks(entry), *(f"ikb apply <<'IKB'\n{lines}IKB\n" for lines in _blocks(entry, "ikb"))]
-    fixed = bash(repair)
-    assert fixed.returncode == 0, fixed.stderr
-    after = bash("ikb check")
-    assert after.returncode == 0, after.stdout
-    assert shown not in fixed.stdout + fixed.stderr + after.stdout + after.stderr
+    def check() -> tuple[int, str]:
+        code = _main(["check", "--json"])
+        return code, capsys.readouterr().out
+
+    world = story / "world.ikb"
+    setup, breaks = BREAKS[rule]
+    _edit(world, setup)
+    assert _bash("git add . && git commit -qm setup", story).returncode == 0
+    code, out = check()
+    assert code == 0 and rule not in out, out
+
+    _edit(world, breaks)
+    assert rule in check()[1]
+    (repair,) = _blocks(_sections(ERRORS)[rule], "ikb")
+    _edit(world, repair)
+    code, out = check()
+    assert code == 0 and rule not in out, out
 
 
 def test_every_rule_and_code_has_an_entry():
     entries = _sections(ERRORS)
     for rule, code, _ in iceberg_core.diagnostic_codes():
         assert f"`{code}`" in entries[rule]
-    assert set(BREAKS) == set(entries)
+    assert set(entries) == {*BREAKS, "Only from the `.loro` library"}
 
 
 NODES = [Char, Place, Object, Event, Thread, Fact, Group, Constraint]
@@ -250,15 +242,12 @@ def _relations() -> dict[str, tuple[str, str, str]]:
     return {rel: (src, dst, props) for rel, src, dst, props in rows[1:]}
 
 
-def test_the_relation_table_matches_the_validator(tmp_path):
+def test_the_relation_table_matches_the_validator():
     table = _relations()
     assert set(table) == set(get_args(EdgeRel))
     for rel, (_, _, props) in table.items():
         assert all(f"`{p}`" in props for p in known_edge_props(rel) - {"anachrony"}), rel
 
-    kb = tmp_path / "kinds.loro"
-    service.init_kb(kb)
-    store = service.open_store(kb)
     nodes = {
         "Char": {"name": "x"},
         "Place": {"name": "x"},
@@ -270,7 +259,7 @@ def test_the_relation_table_matches_the_validator(tmp_path):
         "Constraint": {"name": "x", "statement": "x"},
     }
     lines = [f":: x:{k} [{k} committed] {json.dumps(v)}" for k, v in nodes.items()]
-    service.apply_batch(store, "\n".join([*lines, "x:Object -refutes-> x:Fact ^edge [committed] {}"]))
+    base = "\n".join([*lines, "x:Object -refutes-> x:Fact ^edge [committed] {}", ""])
 
     def allowed(cell: str, kind: str) -> bool:
         return cell == "any" or re.search(rf"\b{kind}\b", cell) is not None
@@ -281,20 +270,19 @@ def test_the_relation_table_matches_the_validator(tmp_path):
         for s, d in pairs:
             target = "^edge" if d == "edge" else f"x:{d}"
             line = f"x:{s} -{rel}-> {target} ^new [committed] {{}}"
-            try:
-                service.apply_batch(store, line, dry_run=True)
-                refused = False
-            except service.IcebergValidationError as exc:
-                refused = "ref-wrong-kind" in json.dumps(exc.payload)
+            found = validate_raw_maps(parse_dsl_files([("story.ikb", base + line)]).maps).errors
+            refused = "ref-wrong-kind" in {d.code for d in found}
             if refused == (allowed(src, s) and allowed(dst, d)):
                 wrong.append((rel, s, d, "refused" if refused else "accepted"))
     assert not wrong
 
 
-def test_the_schema_examples_apply(bash):
-    (dsl,), (ops,) = _blocks(SCHEMA, "dsl"), _blocks(SCHEMA, "json")
-    done = bash(f"ikb init\nikb apply <<'X'\n{dsl}X\nikb apply <<'X'\n{ops}X\nikb check")
-    assert done.returncode == 0, done.stderr
+def test_the_schema_examples_check(tmp_path):
+    (dsl,), (directives,) = _blocks(SCHEMA, "dsl"), _blocks(SCHEMA, "text")
+    (tmp_path / "story.ikb").write_text(dsl)
+    done = _bash("ikb check --root .", tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not parse_dsl_files([("story/ch03.md.ikb", directives)]).errors
 
 
 @pytest.mark.parametrize(
@@ -313,20 +301,16 @@ def test_skill_show_and_path_need_no_knowledge_base(page, text, tmp_path, monkey
 @pytest.mark.parametrize(
     ("args", "code", "option"),
     [
-        (["edge", "c:ann", "likes", "c:bo"], 1, "relates_to"),
-        (["node", "c:ann", "--kind", "Person"], 1, "Char"),
-        (["node", "c:ann", "--set", "lifecycle=sleepy"], 1, "incapacitated"),
-        (["node", "c:ann", "--set", "wnats=x"], 1, "wants"),
-        (["--branch", "nope", "check"], 1, "main"),
+        (["mermaid", "--view", "pie"], 1, "causal"),
+        (["slice", "nothing"], 1, "readiness"),
         (["find", "x", "--kinds", "Person"], 1, "Char"),
         (["skill", "show", "nope"], 1, "errors"),
         (["recall", "c:nobody"], 1, None),
-        (["edge", "c:ann", "located_at", "p:nowhere", "--id", "^there"], 2, None),
     ],
 )
 def test_an_error_leads_with_what_to_do(story, monkeypatch, capsys, args, code, option):
     monkeypatch.chdir(story)
-    monkeypatch.setenv("IKB_PATH", "story.loro")
+    monkeypatch.delenv("IKB_PATH", raising=False)
     assert _main([*args, "--json"]) == code
     payload = json.loads(capsys.readouterr().out)
     lead = [k for k in payload if k != "ok"][0]

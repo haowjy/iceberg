@@ -113,6 +113,7 @@ def test_a_record_the_models_refuse_is_a_located_error(folder) -> None:
 
 
 def test_reading_text_needs_no_loro(folder) -> None:
+    (folder / "old.loro").write_bytes(b"")
     script = f"""
 import sys
 sys.modules["loro"] = None
@@ -123,17 +124,18 @@ for store in (text, MapStore(text.raw_maps())):
     key = ProjectionKey(branch_id="main", frontier=store.head_frontier(), projection_mode="pov", pov_char_id="c:ann")
     assert "f:poison" in project_snapshot(store, key).nodes
     assert "^b1" in what_knows(store, "c:ann").to_dsl()
-for name in ("LoroKBStore", "MemoryKBStore"):
-    try:
-        getattr(iceberg, name)
-    except ImportError as exc:
-        assert "meridian-iceberg[loro]" in str(exc)
-    else:
-        raise AssertionError(name)
 try:
-    service.init_kb({str(folder / "new.loro")!r})
+    import iceberg.store_loro
+except ImportError as exc:
+    assert "meridian-iceberg[loro]" in str(exc)
+else:
+    raise AssertionError("the store loaded")
+try:
+    service.open_reader({str(folder / "old.loro")!r})
 except service.IcebergServiceError as exc:
     assert "meridian-iceberg[loro]" in exc.advice
+else:
+    raise AssertionError("the store opened")
 iceberg.cli.main(["--help"])
 """
     done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)

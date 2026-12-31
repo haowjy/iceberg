@@ -7,7 +7,6 @@ pub struct CommitContext {
     pub branch_id: String,
     pub max_provenance: Provenance,
     pub allow_trust_override: bool,
-    pub allow_formal_spec_write: bool,
     pub allow_anachrony_exemption: bool,
 }
 impl Default for CommitContext {
@@ -16,7 +15,6 @@ impl Default for CommitContext {
             branch_id: "main".into(),
             max_provenance: Provenance::ModelInferred,
             allow_trust_override: false,
-            allow_formal_spec_write: false,
             allow_anachrony_exemption: false,
         }
     }
@@ -119,67 +117,6 @@ fn same_content(a: &str, b: &str, also_ignored: &[&str]) -> bool {
     content(a) == content(b)
 }
 
-/// The author-only field a Constraint carries that this caller may not disturb, and the
-/// permission that would allow it.
-fn sealed(ctx: &CommitContext, r: &Record) -> Option<(&'static str, &'static str)> {
-    if r.formal().is_some() && !ctx.allow_formal_spec_write {
-        Some(("formal_spec", "allow_formal_spec_write"))
-    } else if r.locks().is_some() && !ctx.allow_trust_override {
-        Some(("locked_hashes", "allow_trust_override"))
-    } else {
-        None
-    }
-}
-
-/// The fields of a Constraint this edit changes without the author's permission.
-fn sealed_edits(
-    ctx: &CommitContext,
-    r: &Record,
-    prior: Option<&Record>,
-) -> Vec<(&'static str, &'static str)> {
-    let mut edits = Vec::new();
-    if !ctx.allow_formal_spec_write && r.formal() != prior.and_then(Record::formal) {
-        edits.push(("formal_spec", "allow_formal_spec_write"));
-    }
-    if ctx.allow_trust_override {
-        return edits;
-    }
-    let locks = prior.and_then(Record::locks);
-    let mut changed = Vec::new();
-    if r.locks() != locks {
-        changed.push("locked_hashes");
-    }
-    // What the lock guards, and how hard: loosening any of these opens the gate.
-    if let (
-        Some(_),
-        Some(Body::Constraint {
-            forbids_tags: tags,
-            layer,
-            rigor,
-            ..
-        }),
-        Body::Constraint {
-            forbids_tags: new_tags,
-            layer: new_layer,
-            rigor: new_rigor,
-            ..
-        },
-    ) = (locks, prior.map(|p| &p.body), &r.body)
-    {
-        if tags != new_tags {
-            changed.push("forbids_tags");
-        }
-        if layer != new_layer {
-            changed.push("layer");
-        }
-        if rigor != new_rigor {
-            changed.push("rigor");
-        }
-    }
-    edits.extend(changed.into_iter().map(|f| (f, "allow_trust_override")));
-    edits
-}
-
 /// How firmly a record displaces its predecessor.
 fn displaces(r: &Record) -> u8 {
     match r.canon_status {
@@ -240,8 +177,7 @@ fn envelope(
                 continue;
             }
             if let Ok(old) = Record::parse(map, id, raw) {
-                if (old.provenance > ctx.max_provenance && !allowed) || sealed(ctx, &old).is_some()
-                {
+                if old.provenance > ctx.max_provenance && !allowed {
                     report.emit(
                         PROTECTED_REMOVED,
                         id,
@@ -340,29 +276,7 @@ fn envelope(
                     format!("Remove props.anachrony from {id}, or have the author commit it"),
                 );
             }
-            for (field, permission) in sealed_edits(ctx, r, prior.as_ref()) {
-                report.emit(
-                    SEALED_CHANGED,
-                    id,
-                    field,
-                    &[],
-                    format!("Changing {field} requires author permission"),
-                    format!("Leave {field} on {id} as it was, or have the author commit with {permission}"),
-                );
-            }
             if let Some(old) = prior.as_ref() {
-                if r.canon_status != old.canon_status {
-                    if let Some((field, permission)) = sealed(ctx, old) {
-                        report.emit(
-                            SEALED_STATUS,
-                            id,
-                            "canon_status",
-                            &[],
-                            format!("Changing the status of a constraint with {field} requires author permission"),
-                            format!("Leave canon_status on {id} as it was, or have the author commit with {permission}"),
-                        );
-                    }
-                }
                 if old.kind() != r.kind() {
                     report
                         .emit(
@@ -392,19 +306,6 @@ fn envelope(
                 } else if old.invariant() {
                     Retcon { allowed, report }.edit(old, r, &previous[id], json);
                 }
-                if (old.formal().is_some() || (old.locks().is_some() && !allowed))
-                    && r.supersedes.is_some()
-                    && r.supersedes != old.supersedes
-                {
-                    report.emit(
-                        SEALED_REUSED,
-                        id,
-                        "supersedes",
-                        &[],
-                        "Cannot reuse an author-confirmed constraint as replacement",
-                        format!("Create the replacement under a new ID instead of reusing {id}"),
-                    );
-                }
                 if !(old.provenance == Provenance::FromMemory
                     && r.provenance == Provenance::FromMemory
                     && same_content(&previous[id], json, &[]))
@@ -430,16 +331,6 @@ fn envelope(
                 continue;
             };
             if let Some(old) = records.get(target) {
-                if let Some((field, permission)) = sealed(ctx, old) {
-                    report.emit(
-                        SEALED_SUPERSEDED,
-                        id,
-                        "supersedes",
-                        &[&old.id],
-                        format!("Superseding a constraint with {field} requires author permission"),
-                        format!("Leave {target} in place, or have the author commit {id} with {permission}"),
-                    );
-                }
                 if r.canon_status.retired().is_none() {
                     trust(ctx, r, old, report);
                 }

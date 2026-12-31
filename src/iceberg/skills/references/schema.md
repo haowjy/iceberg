@@ -17,31 +17,14 @@ reader_knows(f:poison, 12, reliable) ^r1 [committed] {"exposure":"prominent"}
 signal(tension, c:ann, 0.8) ^s1 [committed] {"t_page":3}
 ```
 
-A `*.ikb` file holds these lines as they are. A `.md` file holds them in fenced `ikb` blocks; a block inside an HTML comment is ignored. Two directives may stand among them; `ikb stamp` and `ikb warnings` write them for you, and `ikb apply` refuses them:
+A `*.ikb` file holds these lines as they are. A `.md` file holds them in fenced `ikb` blocks; a block inside an HTML comment is ignored. Two directives may stand among them; `ikb stamp` and `ikb warnings` write them for you:
 
 ```text
 @reviewed-at page=12 records=0a1b2c3d paragraphs=[p1:0a1b2c3d, p2:4e5f6a7b]
 @allow(stale-dependent, target=f:fear, refs=[f:poison], hash=0a1b2c3d, by=author, reason="They fear it anyway")
 ```
 
-`@reviewed-at` (or `@covers`) records what a chapter's notes were last checked against, and counts only in the chapter's own file: `story/ch03.md.ikb` for `story/ch03.md`. `page` and `records` are optional. `@allow` sets one warning aside until `target` or a record in `refs` changes. With `refs` it covers only a warning about those records; without, every warning of that code on `target`.
-
-For a `.loro` store, `ikb apply` also takes JSON: `{"ops":[...]}`. A batch may write each record once.
-
-| `op` | Holds |
-|---|---|
-| `upsert_node` | `node` |
-| `assert_edge` | `edge` |
-| `record_delivery` | `delivery` |
-| `assert_belief` | `belief` |
-| `assert_reader_knowledge` | `assertion` |
-| `assert_signal` | `signal` |
-| `supersede` | `target_id`, `replacement` |
-| `set_canon_status` | `target_id`, `canon_status`, `reason` |
-
-```json
-{"ops":[{"op":"upsert_node","node":{"kind":"Char","id":"c:cy","name":"Cy"}},{"op":"set_canon_status","target_id":"^door","canon_status":"shelved","reason":"The door stays open"}]}
-```
+`@reviewed-at` records what a chapter's notes were last checked against, and counts only in the chapter's own file: `story/ch03.md.ikb` for `story/ch03.md`. `page` and `records` are optional. `@allow` sets one warning aside until `target` or a record in `refs` changes. With `refs` it covers only a warning about those records; without, every warning of that code on `target`.
 
 ## Every record
 
@@ -51,7 +34,7 @@ For a `.loro` store, `ikb apply` also takes JSON: `{"ops":[...]}`. A batch may w
 | `canon_status` | `committed`, `tentative`, `hypothetical`, `shelved` (good, wrong place), `rejected` |
 | `disposition_reason` | Why it was set aside |
 | `provenance` | `author_stated`, `text_explicit`, `model_inferred` (yours), `reader_assumed`, `from_memory` (never committed) |
-| `scaffolding` | `true` for a placeholder that `dismantle` may take down |
+| `scaffolding` | `true` for a placeholder to take down later; `ikb slice readiness` counts them |
 | `content_rating` | `general`, `teen`, `mature`, `explicit`. `--max-content-rating` blanks the prose of anything above it |
 | `valid_from_story`, `valid_until_story`, `valid_from_page`, `valid_until_page` | When it holds. The end is not included. A view cut at a page or story time leaves out undated edges, beliefs, threads and facts that are not `common` |
 | `supersedes` | The record this one replaces |
@@ -72,7 +55,7 @@ All also take `description` and `tags`. **Bold** is required.
 | `Fact` | **`text`**, `visibility` (`local` shown only to a character with a reason to know, `common` everyone, `secret` only on `knows_true`), `role` (`background`, `clue`, `red_herring`, `secret`, `alibi`, `anomaly`, `claim`, `evidence`, `hot_note` a note to yourself, `tombstone` something that is not so), `truth_mode`, `observable_sign`, `mutability` (`invariant`, `evolving`, `conditional`), `decay_after_story` (how long after `valid_from_story` an `evolving` fact stays good) |
 | `Thread` | **`summary`**, `commitment` (`promised` nags until paid, `ambient`, `dropped`), `status` (`planted`, `open`, `advanced`, `resolved`, `blocked`, `refuted`, `parked`), `setup_event_id`, `payoff_event_id`, `target_payoff_page`, `needs_plant_before_page`, `last_touched_page`, `closed_by`, `closure_note`, `parent_id`, `visibility` (as on `Fact`), `stakes` (`at_risk`, `for_char`, `cost_if_fail`, `gain_if_succeed`), `deadline`, `projected_outcome`, `visible_sign`, `truth_mode`, `track`, `affect_type` (`suspense`, `curiosity`, `surprise`, `promise`, `yearning`, `anticipation`, `comfort`), `mode` (`linear`, `recurring`, `ritual`) |
 | `Group` | **`name`**, `aliases`, `lang`, `group_kind`, `public_face`, `impulse`, `leader_id`, `home_place_id`, `dissolved` |
-| `Constraint` | **`name`**, **`statement`**, `layer` (`diegetic` a law of the world, `norm` a custom, `contract` a promise about the book), `rigor` (`hard`, `soft`, `opaque`), `cost_or_consequence`, `enforced_by`, `forbids_tags`, `observable_sign`, `exception_or_dissent`. Author only: `formal_spec`, `locked_hashes` |
+| `Constraint` | **`name`**, **`statement`**, `layer` (`diegetic` a law of the world, `norm` a custom, `contract` a promise about the book), `rigor` (`hard`, `soft`, `opaque`), `cost_or_consequence`, `enforced_by`, `forbids_tags`, `observable_sign`, `exception_or_dissent` |
 
 `track`: `external`, `internal`, `relational`, `thematic`, `ritual`. `truth_mode`: `settled`, `open_slot`, `unknowable_by_design`, `superposed`.
 

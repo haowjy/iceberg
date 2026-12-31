@@ -8,7 +8,6 @@ from iceberg import (
     EdgeAssertion,
     Event,
     Fact,
-    MemoryKBStore,
     Group,
     Object,
     Place,
@@ -31,6 +30,7 @@ from iceberg import (
     trace_forward,
     validate,
 )
+from iceberg.store_loro import MemoryKBStore
 
 
 @pytest.mark.parametrize("bad", [

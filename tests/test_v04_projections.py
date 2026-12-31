@@ -16,15 +16,12 @@ from iceberg import (
     EdgeAssertion,
     Event,
     Fact,
-    FormalRuleSpec,
     Group,
-    MemoryKBStore,
     Object,
     Place,
     ProjectionKey,
     ReaderAssertion,
     RecordDeliveryOp,
-    SetFormalSpecOp,
     SourceSpan,
     Thread,
     UpsertNodeOp,
@@ -32,17 +29,7 @@ from iceberg import (
     build_world_packet,
     project_snapshot,
 )
-
-SPEC = FormalRuleSpec(
-    template_id="t",
-    template_version="1",
-    slot_bindings={},
-    confirmed_dep_hashes={},
-    confirmed_rule_sha256="x",
-    plain_english_gloss="HIDDEN gloss",
-    state="proposed",
-    proposed_by="author",
-)
+from iceberg.store_loro import MemoryKBStore
 
 # Text no restricted view may contain starts with HIDDEN.
 NODES = (
@@ -124,14 +111,9 @@ def store():
                     _shown("^r_lair", "p:lair", 25),
                 )
             ),
-            CommitContext(allow_formal_spec_write=True),
+            CommitContext(),
         )
         assert res.ok, res.diagnostics
-        res2 = st.commit(
-            WriteOpBatch(ops=(SetFormalSpecOp(target_id="k:law", formal_spec=SPEC),)),
-            CommitContext(allow_formal_spec_write=True),
-        )
-        assert res2.ok, res2.diagnostics
         yield st
 
 
@@ -143,7 +125,6 @@ def _project(store, mode, **kw):
 def test_author_sees_everything(store):
     snap = _project(store, "author")
     assert snap == store.snapshot()
-    assert snap.nodes["k:law"].formal_spec == SPEC
 
 
 def test_pov_sees_only_their_own_side(store):
@@ -157,7 +138,6 @@ def test_pov_sees_only_their_own_side(store):
     assert not snap.reader_assertions
     assert "HIDDEN" not in snap.model_dump_json()
     assert snap.nodes["c:ann"].motive == "Ann's motive"
-    assert snap.nodes["k:law"].formal_spec is None
     assert snap.nodes["g:guild"].leader_id is None
     assert snap.nodes["f:known"].role is None
 
@@ -170,7 +150,7 @@ def test_reader_sees_only_what_the_pages_showed(store):
     assert set(snap.reader_assertions) == {"^r_shown"}
     assert not snap.beliefs and not snap.deliveries
     assert "HIDDEN" not in snap.model_dump_json()
-    assert snap.nodes["c:ann"].motive == "" and snap.nodes["k:law"].formal_spec is None
+    assert snap.nodes["c:ann"].motive == ""
     # The payoff is on page 30, so this thread still looks open.
     thread = snap.nodes["t:open"]
     assert (thread.status, thread.closed_by, thread.closure_note, thread.payoff_event_id) == ("open", (), "", None)
@@ -362,7 +342,7 @@ def test_restricted_projections_clear_description_and_tags_across_all_8_node_kin
 
 
 def test_empty_frontier_is_not_coerced_to_current_head(tmp_path):
-    from iceberg.store import LoroKBStore
+    from iceberg.store_loro import LoroKBStore
 
     with LoroKBStore(tmp_path / "empty_frontier.loro") as st:
         res = st.commit(WriteOpBatch(ops=(UpsertNodeOp(node=Char(id="c:ann", name="Ann")),)), CommitContext())

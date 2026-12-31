@@ -20,8 +20,8 @@
     2. NoSilentClobber          -- stale expected_frontier CAS always rejects without mutation
     3. NoDroppedOneSidedEdits   -- successful merge keeps every edit only one side
                                    has, judged from who wrote what, not from the base
-    4. TrustBoundaryPreserved   -- untrusted agent cannot escalate provenance, edit
-                                   formal specs, locked hashes or committed invariants,
+    4. TrustBoundaryPreserved   -- untrusted agent cannot escalate provenance,
+                                   edit committed invariants,
                                    lower a visibility, bypass anachrony, overwrite higher provenance,
                                    or execute binary .loro import
     5. MonotonicFrontier        -- branch heads never regress
@@ -42,31 +42,28 @@ None == "NONE"
 \* Canonical record profiles covering every trust-boundary & merge-conflict class:
 \*   NoRecord   -- absent / deleted
 \*   NoBase     -- the shared versions disagree, so a merge has nothing to compare with
-\*   RecAgent   -- model_inferred (prov=0), no formal spec, no anachrony
-\*   RecAuthor  -- author_stated (prov=1), no formal spec, no anachrony
-\*   RecFormal  -- author_stated (prov=1) + FormalRuleSpec or locked hashes
+\*   RecAgent   -- model_inferred (prov=0), no anachrony
+\*   RecAuthor  -- author_stated (prov=1), no anachrony
 \*   RecAnach   -- author_stated (prov=1) + anachrony exemption
 \*   RecInvariant -- committed invariant with model_inferred provenance (prov=0)
 \*   RecGuarded -- model_inferred (prov=0) with a visibility the agent may not lower
 \*                 (LoroKBStoreVisibility checks it; here it would multiply the states)
-NoRecord     == [present |-> FALSE, prov |-> 0, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE, guarded |-> FALSE]
-RecAgent     == [present |-> TRUE,  prov |-> 0, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE, guarded |-> FALSE]
-RecAuthor    == [present |-> TRUE,  prov |-> 1, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE, guarded |-> FALSE]
-RecFormal    == [present |-> TRUE,  prov |-> 1, formal |-> TRUE,  anachrony |-> FALSE, invariant |-> FALSE, guarded |-> FALSE]
-RecAnach     == [present |-> TRUE,  prov |-> 1, formal |-> FALSE, anachrony |-> TRUE,  invariant |-> FALSE, guarded |-> FALSE]
-RecInvariant == [present |-> TRUE,  prov |-> 0, formal |-> FALSE, anachrony |-> FALSE, invariant |-> TRUE, guarded |-> FALSE]
-RecGuarded   == [present |-> TRUE,  prov |-> 0, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE, guarded |-> TRUE]
+NoRecord     == [present |-> FALSE, prov |-> 0, anachrony |-> FALSE, invariant |-> FALSE, guarded |-> FALSE]
+RecAgent     == [present |-> TRUE,  prov |-> 0, anachrony |-> FALSE, invariant |-> FALSE, guarded |-> FALSE]
+RecAuthor    == [present |-> TRUE,  prov |-> 1, anachrony |-> FALSE, invariant |-> FALSE, guarded |-> FALSE]
+RecAnach     == [present |-> TRUE,  prov |-> 1, anachrony |-> TRUE,  invariant |-> FALSE, guarded |-> FALSE]
+RecInvariant == [present |-> TRUE,  prov |-> 0, anachrony |-> FALSE, invariant |-> TRUE, guarded |-> FALSE]
+RecGuarded   == [present |-> TRUE,  prov |-> 0, anachrony |-> FALSE, invariant |-> FALSE, guarded |-> TRUE]
 
-NoBase       == [present |-> FALSE, prov |-> -1, formal |-> FALSE, anachrony |-> FALSE, invariant |-> FALSE, guarded |-> FALSE]
+NoBase       == [present |-> FALSE, prov |-> -1, anachrony |-> FALSE, invariant |-> FALSE, guarded |-> FALSE]
 
-PresentRecords == {RecAgent, RecAuthor, RecFormal, RecAnach, RecInvariant}
+PresentRecords == {RecAgent, RecAuthor, RecAnach, RecInvariant}
 MaybeRecord == PresentRecords \cup {NoRecord}
 MapState == [Keys -> MaybeRecord]
 
 \* Restricted agent CommitContext vs author CommitContext (transaction.rs:CommitContext)
 MaxProv(trust) == IF trust = "author" THEN 1 ELSE 0
 AllowOverride(trust) == trust = "author"
-AllowFormal(trust) == trust = "author"
 AllowAnachrony(trust) == trust = "author"
 
 EmptyMap == [k \in Keys |-> NoRecord]
@@ -97,15 +94,11 @@ RecordTrustOk(oldRec, newRec, trust) ==
     IF newRec = oldRec THEN TRUE
     ELSE IF (oldRec.invariant \/ newRec.invariant) /\ ~AllowOverride(trust) THEN FALSE
     ELSE IF ~newRec.present THEN
-        /\ (oldRec.prov <= MaxProv(trust) \/ AllowOverride(trust))
-        /\ (~oldRec.formal \/ AllowFormal(trust))
+        oldRec.prov <= MaxProv(trust) \/ AllowOverride(trust)
     ELSE
         /\ newRec.prov <= MaxProv(trust)
         /\ (~newRec.anachrony \/ AllowAnachrony(trust))
-        /\ IF ~oldRec.present THEN
-               (~newRec.formal \/ AllowFormal(trust))
-           ELSE
-               /\ ((newRec.formal = oldRec.formal) \/ AllowFormal(trust))
+        /\ oldRec.present =>
                /\ ((newRec.prov >= oldRec.prov) \/ AllowOverride(trust))
                /\ ((oldRec.guarded => newRec.guarded) \/ AllowOverride(trust))
 
@@ -120,15 +113,11 @@ AgentPostconditionOk(kind, beforeMap, afterMap) ==
     /\ \A k \in Keys:
            IF afterMap[k] = beforeMap[k] THEN TRUE
            ELSE IF ~afterMap[k].present THEN
-               /\ beforeMap[k].prov = 0
-               /\ ~beforeMap[k].formal
+               beforeMap[k].prov = 0
            ELSE
                /\ afterMap[k].prov = 0
                /\ ~afterMap[k].anachrony
-               /\ IF ~beforeMap[k].present THEN
-                      ~afterMap[k].formal
-                  ELSE
-                      /\ afterMap[k].formal = beforeMap[k].formal
+               /\ beforeMap[k].present =>
                       /\ beforeMap[k].prov = 0
                       /\ (beforeMap[k].guarded => afterMap[k].guarded)
 

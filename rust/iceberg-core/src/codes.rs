@@ -22,10 +22,6 @@ codes! {
     MEMORY_COMMITTED = "E1_TRUST_VIOLATION" "memory-committed" "error";
     ANACHRONY_UNCONFIRMED = "E1_TRUST_VIOLATION" "anachrony-unconfirmed" "error";
     PROTECTED_REMOVED = "E1_TRUST_VIOLATION" "protected-record-removed" "error";
-    SEALED_CHANGED = "E1_TRUST_VIOLATION" "author-only-field-changed" "error";
-    SEALED_STATUS = "E1_TRUST_VIOLATION" "author-only-status-changed" "error";
-    SEALED_SUPERSEDED = "E1_TRUST_VIOLATION" "author-only-superseded" "error";
-    SEALED_REUSED = "E1_TRUST_VIOLATION" "author-only-reused" "error";
     CANNOT_SUPPRESS_ERROR = "E1_TRUST_VIOLATION" "cannot-suppress-error" "error";
     SPAN_INVALID = "E2_INVALID_SPAN" "span-invalid" "error";
     INTERVAL_INVERTED = "E3_INVALID_INTERVAL" "interval-inverted" "error";

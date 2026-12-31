@@ -14,7 +14,7 @@ from typing import Any
 from pydantic import Field
 
 from .dsl import Detail, render_brief, render_record
-from .ids import locked_speaker, normalize_id
+from .ids import normalize_id
 from .projection_types import ProjectionKey
 from .schema import (
     BeliefAssertion,
@@ -37,13 +37,18 @@ from .schema import (
     _StrictModel,
     known_edge_props,
 )
-from .slices import DEFAULT_LIMIT, _validate_bounds
 from .store import Floors, KBReader
 
 NOT_FOUND_OR_HIDDEN = "NOT_FOUND_OR_HIDDEN"
+DEFAULT_LIMIT = 15
 
 # Relations through which an Event names something the reader sees on the page.
 _EVENT_NAMES_RELS = ("violates", "bound_by", "rationalizes")
+
+
+def check_limit(limit: int) -> None:
+    if type(limit) is not int or not 1 <= limit <= DEFAULT_LIMIT:
+        raise ValueError(f"limit must be in [1, {DEFAULT_LIMIT}], got {limit}")
 
 
 def project_snapshot(store: KBReader, projection: ProjectionKey) -> Snapshot:
@@ -60,14 +65,14 @@ def project_snapshot(store: KBReader, projection: ProjectionKey) -> Snapshot:
     snap, floors = store.dated_snapshot(query)
     if projection.projection_mode == "pov":
         assert projection.pov_char_id is not None
-        return _project_pov(snap, projection.pov_char_id, undated=_undated(snap, floors, query))
+        return project_pov(snap, projection.pov_char_id, undated=undated_ids(snap, floors, query))
     if projection.projection_mode == "reader":
         assert projection.as_of_syuzhet_page is not None
         return _project_reader(
             snap,
             projection.as_of_syuzhet_page,
             # A reader follows the pages, so what has a page needs no story time.
-            undated=_undated(snap, floors, query.model_copy(update={"as_of_story": None})),
+            undated=undated_ids(snap, floors, query.model_copy(update={"as_of_story": None})),
             include_undated_reveals=projection.include_undated_reveals,
             include_quotes=projection.include_quotes,
         )
@@ -83,7 +88,7 @@ def _is_hot_note(rec: Record | None) -> bool:
 _TIMELESS = (Char, Place, Object, Group, Constraint)
 
 
-def _undated(snap: Snapshot, floors: Mapping[str, Floors], q: QueryContext) -> frozenset[str]:
+def undated_ids(snap: Snapshot, floors: Mapping[str, Floors], q: QueryContext) -> frozenset[str]:
     """What may lie ahead of a cutoff for all anyone wrote down. Something dated must vouch for it."""
     if q.include_undated_reveals:
         return frozenset()
@@ -99,7 +104,7 @@ def _undated(snap: Snapshot, floors: Mapping[str, Floors], q: QueryContext) -> f
     )
 
 
-def _project_pov(
+def project_pov(
     snap: Snapshot, pov: str, scene: Iterable[str] = (), *, undated: frozenset[str] = frozenset()
 ) -> Snapshot:
     """What character `pov` may see; `scene` adds the entities a caller places in front of them.
@@ -193,7 +198,7 @@ def _project_pov(
             links[nid].add(n.location_id)
         elif isinstance(n, Place):
             links[nid].add(n.parent_place_id)
-    visible = (_distances(roots & allowed, links).keys() & allowed) | rules
+    visible = (distances(roots & allowed, links).keys() & allowed) | rules
     return _redacted(snap, visible, edges, deliveries, beliefs, [], signals=[], own_char=pov)
 
 
@@ -291,7 +296,33 @@ def _is_public_relation(e: EdgeAssertion, snap: Snapshot) -> bool:
     return e.props.get("public") is not False
 
 
-def _distances(roots: Iterable[str], links: dict[str, set[str]]) -> dict[str, int]:
+def node_links(snap: Snapshot) -> dict[str, set[str]]:
+    """What each record is tied to, both ways, by an edge or by a field that names it."""
+    links: dict[str, set[str]] = defaultdict(set)
+
+    def link(a: str, *others: str | None) -> None:
+        for b in others:
+            if b is not None:
+                links[a].add(b)
+                links[b].add(a)
+
+    for e in snap.edges.values():
+        link(e.src, e.dst)
+    for n in snap.nodes.values():
+        if isinstance(n, Event):
+            link(n.id, n.location_id, *sorted(_event_chars(n)))
+        elif isinstance(n, Thread):
+            link(n.id, n.setup_event_id, n.payoff_event_id, n.parent_id)
+        elif isinstance(n, Group):
+            link(n.id, n.leader_id, n.home_place_id)
+        elif isinstance(n, Constraint):
+            link(n.id, n.enforced_by)
+        elif isinstance(n, Place):
+            link(n.id, n.parent_place_id)
+    return links
+
+
+def distances(roots: Iterable[str], links: dict[str, set[str]]) -> dict[str, int]:
     dist = dict.fromkeys(roots, 0)
     queue = deque(sorted(dist))
     while queue:
@@ -372,7 +403,7 @@ def _redacted(
             ids.add(assertion.id)
         else:
             dependents[assertion.target].add(assertion.id)
-    reachable = _distances(ids, dependents)
+    reachable = distances(ids, dependents)
     return Snapshot(
         branch_id=snap.branch_id,
         frontier=snap.frontier,
@@ -514,10 +545,7 @@ def _node_changes(
     if isinstance(n, Group):
         return {"spans": (), "frame_id": None}
     if isinstance(n, Constraint):
-        return {
-            "enforced_by": ref(n.enforced_by),
-            "forbids_tags": tuple(t for t in n.forbids_tags if locked_speaker(t) is None),
-        }
+        return {"enforced_by": ref(n.enforced_by)}
     if isinstance(n, Place):
         return {"parent_place_id": ref(n.parent_place_id)}
     if isinstance(n, Event):
@@ -608,7 +636,7 @@ def build_world_packet(
 
     The scene itself is shown to them, unless `known_scene_only` refuses one they do not know.
     """
-    _validate_bounds(limit)
+    check_limit(limit)
     place = normalize_id(place_id)
     chars = tuple(normalize_id(c) for c in char_ids)
     pov = None if pov_char_id is None else normalize_id(pov_char_id)
@@ -616,32 +644,12 @@ def build_world_packet(
     snap, floors = store.dated_snapshot(q)
     scene = {place, *chars} | ({pov} if pov else set())
     if pov is not None:
-        snap = _project_pov(snap, pov, () if known_scene_only else scene, undated=_undated(snap, floors, q))
+        snap = project_pov(snap, pov, () if known_scene_only else scene, undated=undated_ids(snap, floors, q))
     if not scene <= snap.nodes.keys():
         raise LookupError(NOT_FOUND_OR_HIDDEN)
 
-    links: dict[str, set[str]] = defaultdict(set)
-
-    def link(a: str, *others: str | None) -> None:
-        for b in others:
-            if b is not None:
-                links[a].add(b)
-                links[b].add(a)
-
-    for e in snap.edges.values():
-        link(e.src, e.dst)
-    for n in snap.nodes.values():
-        if isinstance(n, Event):
-            link(n.id, n.location_id, *sorted(_event_chars(n)))
-        elif isinstance(n, Thread):
-            link(n.id, n.setup_event_id, n.payoff_event_id, n.parent_id)
-        elif isinstance(n, Group):
-            link(n.id, n.leader_id, n.home_place_id)
-        elif isinstance(n, Constraint):
-            link(n.id, n.enforced_by)
-        elif isinstance(n, Place):
-            link(n.id, n.parent_place_id)
-    hops = _distances(scene, links)
+    links = node_links(snap)
+    hops = distances(scene, links)
     far = len(snap.nodes) + 1
 
     # Sort by hop. Within a hop, nodes come first, then traces, then records that mention nodes.

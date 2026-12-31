@@ -18,20 +18,15 @@ from iceberg import (
     BeliefAssertion,
     Char,
     CommitContext,
-    Constraint,
     DeliveryRecord,
     EdgeAssertion,
     Event,
     Fact,
-    FormalRuleSpec,
-    LoroKBStore,
-    MemoryKBStore,
     Place,
     QueryContext,
     ReaderAssertion,
     RecordDeliveryOp,
     SetCanonStatusOp,
-    SetFormalSpecOp,
     SignalAssertion,
     SourceSpan,
     SupersedeOp,
@@ -41,10 +36,9 @@ from iceberg import (
 from iceberg.store import (
     MAP_NAMES,
     deserialize_record,
-    format_frontiers,
-    parse_frontiers,
     serialize_record,
 )
+from iceberg.store_loro import LoroKBStore, MemoryKBStore, format_frontiers, parse_frontiers
 
 
 @pytest.fixture(params=["memory", "loro"])
@@ -125,38 +119,6 @@ def test_status_and_lineage(store):
     assert "f:b" in store.snapshot(QueryContext(include_rejected=True)).nodes
     reject(store, "R1_DANGLING_REF", SupersedeOp(target_id="f:missing", replacement=fact("f:c").node))
     reject(store, "R1_DANGLING_REF", SetCanonStatusOp(target_id="f:missing", canon_status="tentative"))
-
-
-def test_formal_spec(store):
-    law = Constraint(id="k:law", name="Law", statement="No trespass")
-    assert write(store, UpsertNodeOp(node=law), fact("f:old")).ok
-    spec = FormalRuleSpec(
-        template_id="law",
-        template_version="1",
-        slot_bindings={},
-        confirmed_dep_hashes={},
-        confirmed_rule_sha256="hash",
-        plain_english_gloss="rule",
-        state="active",
-        proposed_by="author",
-        confirmed_at_frontier=store.head_frontier(),
-    )
-    set_spec = SetFormalSpecOp(target_id=law.id, formal_spec=spec)
-    reject(store, "E1_TRUST_VIOLATION", set_spec)
-    reject(
-        store,
-        "R1_DANGLING_REF",
-        SetFormalSpecOp(target_id="f:old", formal_spec=spec),
-        allow_formal_spec_write=True,
-    )
-    assert write(store, set_spec, allow_formal_spec_write=True).ok
-    assert write(store, UpsertNodeOp(node=law.model_copy(update={"name": "Renamed"}))).ok
-    assert store.snapshot().nodes[law.id].formal_spec == spec
-    reject(store, "E1_TRUST_VIOLATION", SetCanonStatusOp(target_id=law.id, canon_status="rejected"))
-    reject(store, "E1_TRUST_VIOLATION", SupersedeOp(target_id=law.id, replacement=fact("f:new").node))
-    reject(store, "E1_TRUST_VIOLATION", SupersedeOp(target_id="f:old", replacement=law))
-    assert write(store, SetFormalSpecOp(target_id=law.id, formal_spec=None), allow_formal_spec_write=True).ok
-    assert store.snapshot().nodes[law.id].formal_spec is None
 
 
 def test_envelope_atomicity(store):

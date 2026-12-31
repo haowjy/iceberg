@@ -2,9 +2,9 @@
 
 `ikb check` puts the code of each problem in brackets, as in `world.ikb:7: error [epistemic-leak-secret]: …`, and ends the line with what to change. Look the code up here for the rule behind it and what a repair looks like. Most common first.
 
-An error fails the check. A warning does not: reread what it names, then correct it, or accept it with the `@allow` line that `ikb warnings` prints. A `.loro` store refuses a write that has an error and saves one that has a warning.
+An error fails the check. A warning does not: reread what it names, then correct it, or accept it with the `@allow` line that `ikb warnings` prints.
 
-The examples repair the story that starts `iceberg skill show main`. An `ikb` block shows the lines as they should read: put each in place of the line with the same ID, or add it. For a `.loro` store, give the same lines to `ikb apply`.
+The examples repair the story that starts `ikb skill show main`. An `ikb` block shows the lines as they should read: put each in place of the line with the same ID, or add it.
 
 If every repair here would make the story say something the author did not mean, stop and ask the author.
 
@@ -12,7 +12,7 @@ If every repair here would make the story say something the author did not mean,
 
 A record points at something that is not there. `ref-missing`: no such ID. `ref-inactive`: it was superseded, shelved or rejected, or committed canon points at an idea. `ref-wrong-kind`: that relation or field takes another kind. `predecessor-unusable`: `supersedes` names a record that is missing or was set aside. `record-invalid`: a record, or a line of an `.ikb` or `.md` file, cannot be read.
 
-Create the target in the same batch, or point at the right one. When the source is only an idea, make it `tentative` too.
+Add the target, or point at the right one. When the source is only an idea, make it `tentative` too.
 
 ```ikb
 :: p:attic [Place committed] {"name":"Attic"}
@@ -28,7 +28,7 @@ delivery(c:ann, private_speech) ^told [committed] {"fact_id":"f:poison","speech"
 believes(c:ann, f:poison, knows_true) ^knows [committed] {"acquisition":"told_by","delivery_id":"^told"}
 ```
 
-`belief-on-hidden-secret` (warning, saved): a character suspects, doubts, disbelieves or misremembers a `secret` fact they do not know, so their own view cannot show what they think. Write what they think as its own `local` fact, in their words, and aim the belief at that:
+`belief-on-hidden-secret` (warning): a character suspects, doubts, disbelieves or misremembers a `secret` fact they do not know, so their own view cannot show what they think. Write what they think as its own `local` fact, in their words, and aim the belief at that:
 
 `:: f:hunch [Fact committed] {"text":"Something is wrong with the wine"}`, then `believes(c:ann, f:hunch, suspects) ^hunch [committed] {"acquisition":"inferred"}`.
 
@@ -40,9 +40,8 @@ You tried to do what only the author, or the text, may. Your records are `model_
 - `provenance-downgrade`: the author or the text said this. Put the record back and propose the change to the author.
 - `memory-committed`, `memory-replaced-ungrounded`: a `from_memory` record stays `tentative` until the text or the author confirms it.
 - `anachrony-unconfirmed`: remove `anachrony`, or fix the times.
-- `author-only-field-changed`, `author-only-status-changed`, `author-only-superseded`, `author-only-reused`, `protected-record-removed`: the author locked or formalized this. Leave it as it is.
+- `protected-record-removed`: the author or the text said this. Put the line back; to retire it, propose that to the author.
 - `visibility-lowered`: only the author may open a fact or thread to more people (`secret` to `local` or `common`, `local` to `common`). If one character learned it, record a delivery and a `knows_true` belief instead.
-- `binary-import-untrusted` (`.loro` store): import JSONL or DSL, not `.loro`.
 - `cannot-suppress-error`: an `@allow` names an error, and only warnings can be allowed. Delete it and repair the record.
 
 ```ikb
@@ -121,9 +120,10 @@ e:brew -caused_by-> e:toast ^back [rejected] {"disposition_reason":"The toast di
 
 ## `E4_KIND_IMMUTABILITY`
 
-A record keeps its kind for good. `id-in-two-maps`: two lines give the same ID, and the message names both; merge them, or give one a new ID. `kind-changed`: use a new ID. `delivery-rewritten`: what was said stays said, so supersede it.
+A record keeps its kind for good. `id-in-two-maps`: two lines give the same ID, and the message names both; merge them, or give one a new ID. `kind-changed`: use a new ID. `delivery-rewritten`: what was said stays said, so put the line back and supersede it.
 
 ```ikb
+delivery(c:ann, private_speech) ^told [committed] {"fact_id":"f:poison","speech":"Do not drink.","summary":"A warning"}
 delivery(c:ann, private_speech) ^told_2 [committed] {"supersedes":"^told","fact_id":"f:poison","speech":"Leave the wine alone.","summary":"A warning"}
 ```
 
@@ -141,22 +141,6 @@ delivery(c:ann, private_speech) ^told_2 [committed] {"supersedes":"^told","fact_
 
 ```ikb
 :: e:toast [Event committed] {"summary":"Bo proposes a toast","t_page":3,"t_story":3,"location_id":"p:hall","actors":["c:bo"],"observers":["c:ann"],"spans":[{"doc_id":"ch01.md","quote":"Bo raised the cup."}]}
-```
-
-## `DUPLICATE_ID`
-
-`duplicate-id` (`.loro` store): a batch writes the same record twice. Write the record once, with everything.
-
-```ikb
-:: c:ann [Char committed] {"name":"Ann","motive":"Her brother died here","social_role":"Guest"}
-```
-
-## `FRONTIER_CONFLICT`
-
-`frontier-conflict` (`.loro` store): someone else wrote to the branch after you read it. Read the record again and repeat the command.
-
-```bash
-ikb --kb story.loro recall c:ann
 ```
 
 ## `F1_HARD_CONSTRAINT_BREACH`
@@ -226,11 +210,11 @@ c:ann -controls-> p:cellar ^ann_runs [committed] {"props":{"exclusive":true},"va
 :: f:first [Fact committed] {"text":"Early draft"}
 ```
 
-## Merge conflicts
+## Only from the `.loro` library
 
-Only a `.loro` store has branches; in a text project git merges the lines, and `ikb check` reads the result. `ikb merge` stops when both branches changed one record (`key_conflict`) or replaced it differently (`lineage_conflict`). Decide which is right, make the branches agree, and merge again.
+A Python program that writes a `.loro` store through `iceberg.store_loro` can also get these. A write with an error is refused whole.
 
-```bash
-ikb --kb story.loro --branch what-if node c:ann --set "motive=Grief"
-ikb --kb story.loro merge what-if
-```
+- `duplicate-id`: a batch writes one record twice. Write it once, with everything.
+- `frontier-conflict`: the branch changed after it was read. Read it again, then repeat the write.
+- `binary-import-untrusted`: importing another store's bytes takes the author's trust.
+- `key_conflict`, `lineage_conflict`: both branches of a merge changed or replaced one record. Make them agree, then merge again.

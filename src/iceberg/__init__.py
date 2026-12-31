@@ -1,17 +1,13 @@
-"""Iceberg v0.7 — 4-layer multilingual story-graph IR.
+"""Iceberg v0.7: a plain-text story graph, its drift linter and its zero-leak views.
 
-Core exports only: never eagerly imports adapters, eval harnesses, or LLM clients.
+The `.loro` store is optional and is imported from `iceberg.store_loro`.
 """
 
 from __future__ import annotations
 
-from importlib import import_module
-from typing import Any
-
+from .dsl import DSLParseError, ParsedDSL, dsl_to_op_batch, parse_dsl, render_dsl, render_record
 from .ids import (
     MAX_ID_LENGTH,
-    decode_external_id,
-    encode_external_id,
     is_assertion_id,
     normalize_id,
     validate_any_id,
@@ -25,15 +21,13 @@ from .ops import (
     AssertSignalOp,
     RecordDeliveryOp,
     SetCanonStatusOp,
-    SetFormalSpecOp,
     SupersedeOp,
     UpsertNodeOp,
     WriteOp,
     WriteOpBatch,
-    export_write_op_schema,
-    extract_op_batch,
 )
-from .projection_types import GroundedSpanDTO, ProjectionKey
+from .projection_types import ProjectionKey
+from .projections import ObservableTrace, WorldItem, WorldViewPacket, build_world_packet, project_snapshot
 from .schema import (
     PROVENANCE_RANK,
     REOPENABLE_THREAD_STATUSES,
@@ -46,7 +40,6 @@ from .schema import (
     EdgeAssertion,
     Event,
     Fact,
-    FormalRuleSpec,
     Group,
     MergeConflict,
     MergePlanResult,
@@ -65,6 +58,21 @@ from .schema import (
     ValidationResult,
     ValidationSnapshot,
 )
+from .slices import (
+    DEFAULT_LIMIT,
+    MAX_HOPS_CAP,
+    SliceResult,
+    needs_plant,
+    open_setups,
+    reader_knows,
+    readiness,
+    relations,
+    sightlines,
+    trace_back,
+    trace_forward,
+    what_knows,
+)
+from .store import CommitResult, KBReader, KBStore, MapStore, MergeResult, TextKBStore
 from .validator import (
     ABI_VERSION,
     Pack,
@@ -73,55 +81,6 @@ from .validator import (
     validate_raw_maps,
     validate_transaction,
 )
-
-# Downstream modules migrated in Phases 2–3 are loaded lazily so importing core
-# Core modules (`schema`, `ops`, `validator`) never eagerly imports unmigrated code.
-_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
-    "CommitResult": (".store", "CommitResult"),
-    "BranchingStore": (".store", "BranchingStore"),
-    "KBReader": (".store", "KBReader"),
-    "KBStore": (".store", "KBStore"),
-    "KBWriter": (".store", "KBWriter"),
-    "LoroKBStore": (".store_loro", "LoroKBStore"),
-    "MapStore": (".store", "MapStore"),
-    "MemoryKBStore": (".store_loro", "MemoryKBStore"),
-    "TextKBStore": (".store", "TextKBStore"),
-    "MergeResult": (".store", "MergeResult"),
-    "DEFAULT_LIMIT": (".slices", "DEFAULT_LIMIT"),
-    "DSLParseError": (".dsl", "DSLParseError"),
-    "MAX_HOPS_CAP": (".slices", "MAX_HOPS_CAP"),
-    "ObservableTrace": (".projections", "ObservableTrace"),
-    "ParsedDSL": (".dsl", "ParsedDSL"),
-    "SliceResult": (".slices", "SliceResult"),
-    "WorldItem": (".projections", "WorldItem"),
-    "WorldViewPacket": (".projections", "WorldViewPacket"),
-    "build_world_packet": (".projections", "build_world_packet"),
-    "dsl_to_op_batch": (".dsl", "dsl_to_op_batch"),
-    "needs_plant": (".slices", "needs_plant"),
-    "open_setups": (".slices", "open_setups"),
-    "parse_dsl": (".dsl", "parse_dsl"),
-    "project_snapshot": (".projections", "project_snapshot"),
-    "reader_knows": (".slices", "reader_knows"),
-    "readiness": (".slices", "readiness"),
-    "relations": (".slices", "relations"),
-    "render_dsl": (".dsl", "render_dsl"),
-    "render_record": (".dsl", "render_record"),
-    "sightlines": (".slices", "sightlines"),
-    "trace_back": (".slices", "trace_back"),
-    "trace_forward": (".slices", "trace_forward"),
-    "what_knows": (".slices", "what_knows"),
-}
-
-
-def __getattr__(name: str) -> Any:
-    target = _LAZY_EXPORTS.get(name)
-    if target is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    mod_name, attr_name = target
-    value = getattr(import_module(mod_name, __name__), attr_name)
-    globals()[name] = value
-    return value
-
 
 __all__ = [
     "ABI_VERSION",
@@ -135,7 +94,6 @@ __all__ = [
     "AssertReaderKnowledgeOp",
     "AssertSignalOp",
     "BeliefAssertion",
-    "BranchingStore",
     "Char",
     "CommitContext",
     "CommitResult",
@@ -146,15 +104,10 @@ __all__ = [
     "EdgeAssertion",
     "Event",
     "Fact",
-    "FormalRuleSpec",
-    "GroundedSpanDTO",
     "Group",
     "KBReader",
     "KBStore",
-    "KBWriter",
-    "LoroKBStore",
     "MapStore",
-    "MemoryKBStore",
     "MergeConflict",
     "MergePlanResult",
     "MergeResult",
@@ -170,7 +123,6 @@ __all__ = [
     "Record",
     "RecordDeliveryOp",
     "SetCanonStatusOp",
-    "SetFormalSpecOp",
     "SignalAssertion",
     "SliceResult",
     "Snapshot",
@@ -188,11 +140,7 @@ __all__ = [
     "WriteOp",
     "WriteOpBatch",
     "build_world_packet",
-    "decode_external_id",
     "dsl_to_op_batch",
-    "encode_external_id",
-    "export_write_op_schema",
-    "extract_op_batch",
     "is_assertion_id",
     "needs_plant",
     "normalize_id",

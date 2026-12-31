@@ -63,6 +63,8 @@ jobs:
           ikb pov c:bo --format md
           ikb slice relations c:bo
           ikb find Bo
+          ikb recall c:bo
+          ikb mermaid
           ikb verify-spans
 
   python-windows:
@@ -78,20 +80,17 @@ jobs:
         run: |
           uv run --no-sync ikb --help
           uv run --no-sync python -c "
-          import pathlib, tempfile, iceberg
-          from iceberg.spans import ProseSource, apply_splices, verify_spans
-          from iceberg.store import LoroKBStore
+          import pathlib, tempfile
+          from iceberg.service import stamp_chapter
+          from iceberg.spans import ProseSource, verify_spans
+          from iceberg.store_loro import LoroKBStore
           with tempfile.TemporaryDirectory() as td:
               root = pathlib.Path(td)
               (root / 'ch1.md').write_text('Hello world', encoding='utf-8')
               with LoroKBStore(root / 'kb.loro') as store:
-                  assert verify_spans(store, ProseSource(root=root), update_stamps=True)['ok']
-              res = apply_splices(
-                  ProseSource(root=root),
-                  [{'doc_id': 'ch1.md', 'start': 0, 'end': 5, 'expected_old': 'Hello', 'new_text': 'Hi'}],
-              )
-              assert res['ok']
-              assert (root / 'ch1.md').read_text(encoding='utf-8') == 'Hi world'
+                  assert verify_spans(store, ProseSource(root=root))['ok']
+              assert stamp_chapter(root, 'ch1.md')['first']
+              assert not stamp_chapter(root, 'ch1.md')['first']
           "
 
   npm:
