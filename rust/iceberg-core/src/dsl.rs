@@ -99,6 +99,10 @@ const ID_FIELDS: &[&str] = &[
     "waiver_ref",
 ];
 
+pub(crate) fn is_id_field(name: &str) -> bool {
+    ID_FIELDS.contains(&name)
+}
+
 const RECORD_ADVICE: &str =
     "Write it in one of the forms that 'iceberg skill show schema' lists, on one line";
 
@@ -280,7 +284,7 @@ fn normalize_ids(fields: &mut Map<String, Value>) {
     for (key, value) in fields.iter_mut() {
         match value {
             Value::Object(inner) if key == "stakes" || key == "props" => normalize_ids(inner),
-            _ if ID_FIELDS.contains(&key.as_str()) => normalize(value),
+            _ if is_id_field(key) => normalize(value),
             _ => {}
         }
     }

@@ -1,5 +1,6 @@
 use core_lib::{
-    AllowDirective, CommitContext, Historical, Pack, RawKbMaps, Strings, ABI_VERSION, CODES,
+    AllowDirective, CommitContext, ContentRating, Historical, MermaidOptions, Pack, ProjectionKey,
+    RawKbMaps, Slice, SliceOptions, Strings, ABI_VERSION, CODES, MAX_LIMIT,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -35,6 +36,34 @@ struct MergeOptions {
     source_texts: Option<Strings>,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct PovOptions {
+    as_of_story: Option<i64>,
+    as_of_page: Option<i64>,
+    include_tentative: bool,
+    include_undated_reveals: bool,
+    max_content_rating: Option<ContentRating>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ReaderOptions {
+    as_of_story: Option<i64>,
+    include_tentative: bool,
+    include_undated_reveals: bool,
+    include_quotes: bool,
+    max_content_rating: Option<ContentRating>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct FindOptions {
+    kinds: Option<Vec<String>>,
+    limit: Option<usize>,
+    offset: usize,
+}
+
 fn error(name: &str, e: impl std::fmt::Display) -> JsError {
     JsError::new(&format!("{name}: {e}"))
 }
@@ -47,11 +76,15 @@ fn read<T: DeserializeOwned>(name: &str, value: &JsValue) -> Result<T, JsError> 
     serde_json::from_str(&json).map_err(|e| error(name, e))
 }
 
-fn options<T: DeserializeOwned + Default>(value: &JsValue) -> Result<T, JsError> {
+fn optional<T: DeserializeOwned + Default>(name: &str, value: &JsValue) -> Result<T, JsError> {
     if value.is_undefined() {
         return Ok(T::default());
     }
-    read("options", value)
+    read(name, value)
+}
+
+fn options<T: DeserializeOwned + Default>(value: &JsValue) -> Result<T, JsError> {
+    optional("options", value)
 }
 
 fn write(value: &impl Serialize) -> Result<JsValue, JsError> {
@@ -151,4 +184,108 @@ pub fn apply_allows(
         &read("kb", kb)?,
         &read::<Vec<AllowDirective>>("allows", allows)?,
     ))
+}
+
+/// What one character may see.
+#[wasm_bindgen(js_name = projectPov, unchecked_return_type = "Snapshot")]
+pub fn project_pov(
+    #[wasm_bindgen(unchecked_param_type = "KbMaps")] kb: &JsValue,
+    #[wasm_bindgen(js_name = charId)] char_id: &str,
+    #[wasm_bindgen(js_name = options, unchecked_optional_param_type = "PovOptions")] opts: &JsValue,
+) -> Result<JsValue, JsError> {
+    let o: PovOptions = options(opts)?;
+    let key = ProjectionKey {
+        as_of_story: o.as_of_story,
+        as_of_page: o.as_of_page,
+        include_tentative: o.include_tentative,
+        include_undated_reveals: o.include_undated_reveals,
+        max_content_rating: o.max_content_rating,
+        ..ProjectionKey::pov(char_id)
+    };
+    write(&core_lib::project_snapshot(&read("kb", kb)?, &key)?)
+}
+
+/// What a reader who has finished `page` has been shown.
+#[wasm_bindgen(js_name = projectReader, unchecked_return_type = "Snapshot")]
+pub fn project_reader(
+    #[wasm_bindgen(unchecked_param_type = "KbMaps")] kb: &JsValue,
+    page: i32,
+    #[wasm_bindgen(js_name = options, unchecked_optional_param_type = "ReaderOptions")]
+    opts: &JsValue,
+) -> Result<JsValue, JsError> {
+    let o: ReaderOptions = options(opts)?;
+    let key = ProjectionKey {
+        as_of_story: o.as_of_story,
+        include_tentative: o.include_tentative,
+        include_undated_reveals: o.include_undated_reveals,
+        include_quotes: o.include_quotes,
+        max_content_rating: o.max_content_rating,
+        ..ProjectionKey::reader(page.into())
+    };
+    write(&core_lib::project_snapshot(&read("kb", kb)?, &key)?)
+}
+
+/// The nodes of one view whose text holds the most words of `query`.
+#[wasm_bindgen(js_name = findRecords, unchecked_return_type = "FoundNodes")]
+pub fn find_records(
+    #[wasm_bindgen(unchecked_param_type = "KbMaps")] kb: &JsValue,
+    #[wasm_bindgen(unchecked_param_type = "ProjectionKey")] key: &JsValue,
+    query: &str,
+    #[wasm_bindgen(js_name = options, unchecked_optional_param_type = "FindOptions")]
+    opts: &JsValue,
+) -> Result<JsValue, JsError> {
+    let o: FindOptions = options(opts)?;
+    write(&core_lib::find_records(
+        &read("kb", kb)?,
+        &read("key", key)?,
+        query,
+        o.kinds.as_deref(),
+        o.limit.unwrap_or(MAX_LIMIT),
+        o.offset,
+    )?)
+}
+
+/// Run one author-side slice. `target` is the record to start from, for the slices that need one.
+#[wasm_bindgen(js_name = runSlice, unchecked_return_type = "SliceReport")]
+pub fn run_slice(
+    #[wasm_bindgen(unchecked_param_type = "KbMaps")] kb: &JsValue,
+    #[wasm_bindgen(unchecked_param_type = "SliceName")] slice: &JsValue,
+    target: Option<String>,
+    #[wasm_bindgen(js_name = options, unchecked_optional_param_type = "SliceOptions")]
+    opts: &JsValue,
+) -> Result<JsValue, JsError> {
+    write(&core_lib::run_slice(
+        &read("kb", kb)?,
+        read::<Slice>("slice", slice)?,
+        target.as_deref(),
+        &options::<SliceOptions>(opts)?,
+    )?)
+}
+
+/// A Mermaid diagram of one view.
+#[wasm_bindgen(js_name = toMermaid)]
+pub fn to_mermaid(
+    #[wasm_bindgen(unchecked_param_type = "KbMaps")] kb: &JsValue,
+    #[wasm_bindgen(unchecked_param_type = "ProjectionKey")] key: &JsValue,
+    #[wasm_bindgen(js_name = options, unchecked_optional_param_type = "MermaidOptions")]
+    opts: &JsValue,
+) -> Result<String, JsError> {
+    Ok(core_lib::to_mermaid(
+        &read("kb", kb)?,
+        &read("key", key)?,
+        &options::<MermaidOptions>(opts)?,
+    )?)
+}
+
+/// The whole project as Markdown for its author, secrets included, with a link and a passage for every source.
+#[wasm_bindgen(js_name = renderProjectMarkdown)]
+pub fn render_project_markdown(
+    #[wasm_bindgen(unchecked_param_type = "KbMaps")] kb: &JsValue,
+    #[wasm_bindgen(js_name = sourceTexts, unchecked_optional_param_type = "Record<string, string>")]
+    source_texts: &JsValue,
+) -> Result<String, JsError> {
+    Ok(core_lib::render_project_markdown(
+        &read("kb", kb)?,
+        &optional::<Strings>("sourceTexts", source_texts)?,
+    )?)
 }

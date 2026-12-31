@@ -9,13 +9,21 @@ The author and the agent edit the text; Iceberg checks it. The CLI and the MCP s
 
 ## Layout
 
-- `rust/iceberg-core/` — pure Rust validator (`meridian-iceberg-core`), transaction gate, and 3-way merge planner.
+- `rust/iceberg-core/` — pure Rust validator (`meridian-iceberg-core`), transaction gate, 3-way merge planner, and
+  the views, slices and rendering.
   Must remain `wasm32-unknown-unknown` clean (no OS filesystem/threading dependencies).
   - `dsl.rs` — the only Line-DSL parser, for `*.ikb` text and fenced `ikb` blocks of `.md` files. It checks syntax,
     header/body conflicts, intervals and duplicate IDs; the record schema is the validator's and the models' to check.
     A new field that holds a record ID goes in `ID_FIELDS`, or an NFD spelling of it dangles.
   - `allow.rs` — `@allow` hashes and suppression. The hash covers records as written, so a text store must not fill in
     defaults, and a new warning must list what it rests on in `witness_ids`, which `refs` is matched against.
+  - `schema.rs` — every record type, typed. Fields are in the order a brief lists them, which Python shares.
+  - `snapshot.rs`, `redaction.rs`, `projections.rs`, `slices.rs`, `mermaid.rs`, `dsl_render.rs`, `markdown.rs` — the
+    same reads as the Python modules below, over `RawKbMaps`. Until Python is removed, a change to one goes in both.
+    A new field stays out of a restricted or redacted view until `View::public` and `redaction::body` list it: both
+    fill the rest with `..Default::default()`, so do not copy a record there with `..x`.
+  - `markdown.rs` also has `render_project_markdown`, the whole project in words with a link and a passage for every
+    span. It is the author's view and shows every secret.
 - `rust/iceberg-py/` — PyO3 `abi3-py310` bindings (`meridian-iceberg-py`) exposing `iceberg_core` (built by root
   `pyproject.toml` (`meridian-iceberg`) via `maturin`; do not add a separate `rust/iceberg-py/pyproject.toml`).
 - `rust/iceberg-wasm/` — `wasm-bindgen` bindings, published to npm as `meridian-iceberg` (the crate itself is not

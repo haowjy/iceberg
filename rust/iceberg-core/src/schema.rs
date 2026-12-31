@@ -1,6 +1,18 @@
 use super::*;
 use serde_json::Value;
 
+/// In the order that rendered text lists them.
+pub const NODE_KINDS: &[&str] = &[
+    "Char",
+    "Place",
+    "Object",
+    "Event",
+    "Thread",
+    "Fact",
+    "Group",
+    "Constraint",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Provenance {
@@ -13,7 +25,7 @@ pub enum Provenance {
 }
 
 impl Provenance {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Provenance::FromMemory => "from_memory",
             Provenance::ReaderAssumed => "reader_assumed",
@@ -24,9 +36,9 @@ impl Provenance {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Status {
+pub enum Status {
     #[default]
     Committed,
     Tentative,
@@ -47,9 +59,9 @@ impl Status {
 }
 
 /// Who may know of a Fact or Thread, from the most guarded to the most open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Visibility {
+pub enum Visibility {
     Secret,
     #[default]
     Local,
@@ -78,7 +90,7 @@ pub struct RawKbMaps {
 }
 
 impl RawKbMaps {
-    pub(crate) fn map_mut(&mut self, name: &str) -> &mut Strings {
+    pub fn map_mut(&mut self, name: &str) -> &mut Strings {
         match name {
             "nodes" => &mut self.nodes,
             "edges" => &mut self.edges,
@@ -89,7 +101,7 @@ impl RawKbMaps {
             _ => unreachable!(),
         }
     }
-    pub(crate) fn maps(&self) -> [(&'static str, &Strings); 6] {
+    pub fn maps(&self) -> [(&'static str, &Strings); 6] {
         [
             ("nodes", &self.nodes),
             ("edges", &self.edges),
@@ -101,47 +113,83 @@ impl RawKbMaps {
     }
 }
 
-#[derive(Deserialize)]
+/// Where a record was found. Offsets count characters, or UTF-16 units in a Flow block (`block_id` set).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct SourceSpan {
+pub struct SourceSpan {
     pub doc_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub block_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub start: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub end: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cursor_start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cursor_end: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
-    #[serde(rename = "sha256")]
-    _sha256: Option<String>,
-    #[serde(rename = "uri")]
-    _uri: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uri: Option<String>,
 }
 
-#[derive(Deserialize, Default)]
+impl SourceSpan {
+    /// The document or Flow block it points into. A block is keyed by its ID, alone or as `doc_id:block_id`.
+    pub fn text<'a>(&self, texts: &'a Strings) -> Option<&'a String> {
+        self.block_id
+            .as_ref()
+            .and_then(|block| {
+                texts
+                    .get(block)
+                    .or_else(|| texts.get(&format!("{}:{block}", self.doc_id)))
+            })
+            .or_else(|| texts.get(&self.doc_id))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(deny_unknown_fields, default)]
-pub(crate) struct Stakes {
+pub struct Stakes {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub at_risk: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub for_char: Vec<String>,
-    #[serde(rename = "cost_if_fail")]
-    _cost: String,
-    #[serde(rename = "gain_if_succeed")]
-    _gain: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cost_if_fail: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub gain_if_succeed: String,
 }
 
-#[derive(Deserialize)]
-pub(crate) struct Record {
-    pub id: String,
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct Lang(pub String);
+
+impl Default for Lang {
+    fn default() -> Self {
+        Self("en".into())
+    }
+}
+
+/// One record. Its fields, and those of each body, are in the order that a brief lists them.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct Record {
+    pub frame_id: Option<String>,
     #[serde(default)]
     pub canon_status: Status,
-    #[serde(default, rename = "disposition_reason")]
-    _disposition_reason: String,
+    #[serde(default)]
+    pub disposition_reason: String,
     #[serde(default)]
     pub scaffolding: bool,
-    #[serde(default, rename = "content_rating")]
-    _content_rating: ContentRating,
+    #[serde(default)]
+    pub content_rating: ContentRating,
     #[serde(default)]
     pub provenance: Provenance,
-    pub frame_id: Option<String>,
+    #[serde(default)]
+    pub variance: Variance,
+    pub attestation: Option<Attestation>,
     pub valid_from_story: Option<i64>,
     pub valid_until_story: Option<i64>,
     pub valid_from_page: Option<i64>,
@@ -149,27 +197,24 @@ pub(crate) struct Record {
     pub supersedes: Option<String>,
     #[serde(default)]
     pub spans: Vec<SourceSpan>,
-    #[serde(default, rename = "meta")]
-    _meta: BTreeMap<String, Value>,
-    #[serde(rename = "attestation")]
-    _attestation: Option<Attestation>,
-    #[serde(default, rename = "variance")]
-    _variance: Variance,
+    #[serde(default)]
+    pub meta: BTreeMap<String, Value>,
+    pub id: String,
     #[serde(flatten)]
     pub body: Body,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Variance {
+pub enum Variance {
     #[default]
     Canonical,
     Perspectival,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum ContentRating {
+pub enum ContentRating {
     #[default]
     General,
     Teen,
@@ -177,9 +222,9 @@ enum ContentRating {
     Explicit,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Attestation {
+pub enum Attestation {
     Attested,
     Disputed,
     ArchivalSilence,
@@ -187,9 +232,9 @@ enum Attestation {
     DeliberatelyBent,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Truth {
+pub enum Truth {
     #[default]
     Settled,
     OpenSlot,
@@ -197,9 +242,9 @@ pub(crate) enum Truth {
     Superposed,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Track {
+pub enum Track {
     External,
     Internal,
     Relational,
@@ -207,9 +252,9 @@ pub(crate) enum Track {
     Ritual,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Lifecycle {
+pub enum Lifecycle {
     #[default]
     Alive,
     Dead,
@@ -218,9 +263,9 @@ pub(crate) enum Lifecycle {
     Unborn,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Condition {
+pub enum Condition {
     #[default]
     Intact,
     Damaged,
@@ -228,17 +273,17 @@ pub(crate) enum Condition {
     Lost,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum EventRole {
+pub enum EventRole {
     #[default]
     TurningPoint,
     Texture,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum FactRole {
+pub enum FactRole {
     Background,
     Clue,
     RedHerring,
@@ -251,18 +296,18 @@ pub(crate) enum FactRole {
     Tombstone,
 }
 
-#[derive(Deserialize, Default, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Mutability {
+pub enum Mutability {
     Invariant,
     #[default]
     Evolving,
     Conditional,
 }
 
-#[derive(Deserialize, Default, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum StagingMode {
+pub enum StagingMode {
     #[default]
     Diegetic,
     Flashback,
@@ -271,27 +316,27 @@ pub(crate) enum StagingMode {
     Frame,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Commitment {
+pub enum Commitment {
     Promised,
     #[default]
     Ambient,
     Dropped,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Turn {
+pub enum Turn {
     Conflict,
     Juxtaposition,
     Revelation,
     Decision,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum ThreadStatus {
+pub enum ThreadStatus {
     Planted,
     #[default]
     Open,
@@ -302,9 +347,9 @@ pub(crate) enum ThreadStatus {
     Parked,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Affect {
+pub enum Affect {
     Suspense,
     Curiosity,
     Surprise,
@@ -314,36 +359,36 @@ pub(crate) enum Affect {
     Comfort,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Mode {
+pub enum Mode {
     #[default]
     Linear,
     Recurring,
     Ritual,
 }
 
-#[derive(Deserialize, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Layer {
+pub enum Layer {
     #[default]
     Diegetic,
     Norm,
     Contract,
 }
 
-#[derive(Deserialize, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Rigor {
+pub enum Rigor {
     #[default]
     Hard,
     Soft,
     Opaque,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Reliability {
+pub enum Reliability {
     #[default]
     Reliable,
     Misreport,
@@ -351,9 +396,9 @@ pub(crate) enum Reliability {
     Ambiguous,
 }
 
-#[derive(Deserialize, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Exposure {
+pub enum Exposure {
     Withheld,
     Buried,
     #[default]
@@ -361,9 +406,9 @@ pub(crate) enum Exposure {
     Flagged,
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Channel {
+pub enum Channel {
     VisualAction,
     AudibleSpeech,
     PrivateSpeech,
@@ -372,9 +417,9 @@ pub(crate) enum Channel {
     SystemNotice,
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Epistemic {
+pub enum Epistemic {
     KnowsTrue,
     BelievesFalse,
     Suspects,
@@ -383,9 +428,9 @@ pub(crate) enum Epistemic {
     Misremembers,
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Acquisition {
+pub enum Acquisition {
     Observed,
     ToldBy,
     Inferred,
@@ -394,17 +439,17 @@ pub(crate) enum Acquisition {
     Initial,
 }
 
-#[derive(Deserialize, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Modality {
+pub enum Modality {
     #[default]
     Factual,
     Lens,
 }
 
-#[derive(Deserialize, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Rel {
+pub enum Rel {
     LocatedAt,
     Contains,
     ConnectedTo,
@@ -431,12 +476,62 @@ pub(crate) enum Rel {
     Implies,
 }
 
-#[derive(Deserialize)]
+/// What a known prop of an edge may hold.
+#[derive(PartialEq)]
+pub(crate) enum Prop {
+    Flag,
+    Text,
+    NodeId,
+    Count,
+    Scale,
+    OneOf(&'static [&'static str]),
+}
+
+impl Prop {
+    /// `None` for a prop that nothing defines: it is accepted unchecked, and no restricted view shows it.
+    pub fn of(rel: Rel, key: &str) -> Option<Self> {
+        use Rel::*;
+        Some(match (rel, key) {
+            (_, "anachrony")
+            | (BoundBy, "exempt")
+            | (Violates, "detected" | "cost_paid" | "public")
+            | (Controls, "exclusive")
+            | (MemberOf, "covert")
+            | (RelatesTo, "public") => Prop::Flag,
+            (ConnectedTo, "door") => Prop::OneOf(&["open", "closed", "locked"]),
+            (ConnectedTo, "distance_band") => {
+                Prop::OneOf(&["adjacent", "local", "regional", "distant"])
+            }
+            (ConnectedTo, "travel_time") => Prop::Count,
+            (Hinders, "severity") => Prop::OneOf(&["partial", "full"]),
+            (RelatesTo, "trust" | "power" | "warmth" | "intimacy" | "friction") => Prop::Scale,
+            (RelatesTo, "status_label" | "frame")
+            | (MemberOf, "role")
+            | (DisposedBy, "reason")
+            | (Violates, "waiver_scope" | "cost_note") => Prop::Text,
+            (Violates, "waiver_ref") => Prop::NodeId,
+            (DisposedBy, "decision") => Prop::OneOf(&["adopt", "reject"]),
+            _ => return None,
+        })
+    }
+    fn accepts(&self, v: &Value) -> bool {
+        match self {
+            Prop::Flag => v.is_boolean(),
+            Prop::Text => v.is_string(),
+            Prop::NodeId => v.as_str().is_some_and(|s| valid_id(s, false)),
+            Prop::Count => v.is_u64(),
+            Prop::Scale => matches!(v.as_i64(), Some(-2..=2)),
+            Prop::OneOf(words) => v.as_str().is_some_and(|s| words.contains(&s)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Edge {
+pub struct Edge {
     pub src: String,
-    pub dst: String,
     pub rel: Rel,
+    pub dst: String,
     #[serde(default)]
     pub props: BTreeMap<String, Value>,
 }
@@ -451,44 +546,20 @@ impl Edge {
         self.props.get(key).and_then(Value::as_bool) == Some(true)
     }
     fn check(&self) -> Result<(), String> {
-        use Rel::*;
-        for (key, v) in &self.props {
-            let ok = match (self.rel, key.as_str()) {
-                (_, "anachrony")
-                | (BoundBy, "exempt")
-                | (Violates, "detected" | "cost_paid" | "public")
-                | (Controls, "exclusive")
-                | (MemberOf, "covert")
-                | (RelatesTo, "public") => v.is_boolean(),
-                (ConnectedTo, "door") => matches!(v.as_str(), Some("open" | "closed" | "locked")),
-                (ConnectedTo, "distance_band") => matches!(
-                    v.as_str(),
-                    Some("adjacent" | "local" | "regional" | "distant")
-                ),
-                (ConnectedTo, "travel_time") => v.is_u64(),
-                (Hinders, "severity") => matches!(v.as_str(), Some("partial" | "full")),
-                (RelatesTo, "trust" | "power" | "warmth" | "intimacy" | "friction") => {
-                    matches!(v.as_i64(), Some(-2..=2))
-                }
-                (RelatesTo, "status_label" | "frame")
-                | (MemberOf, "role")
-                | (DisposedBy, "reason")
-                | (Violates, "waiver_scope" | "cost_note") => v.is_string(),
-                (Violates, "waiver_ref") => v.as_str().is_some_and(|s| valid_id(s, false)),
-                (DisposedBy, "decision") => matches!(v.as_str(), Some("adopt" | "reject")),
-                _ => true,
-            };
-            if !ok {
-                return Err(format!("Invalid props.{key}: {v}"));
-            }
+        match self
+            .props
+            .iter()
+            .find(|(key, v)| Prop::of(self.rel, key).is_some_and(|p| !p.accepts(v)))
+        {
+            Some((key, v)) => Err(format!("Invalid props.{key}: {v}")),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Delivery {
+pub struct Delivery {
     pub recipient_id: String,
     pub event_id: Option<String>,
     pub fact_id: Option<String>,
@@ -496,255 +567,329 @@ pub(crate) struct Delivery {
     pub summary: String,
     pub speech: Option<String>,
     pub t_story: Option<i64>,
-    #[serde(default, rename = "seq")]
-    _seq: i64,
-    #[serde(default, rename = "addressed_to")]
-    _addressed_to: Vec<String>,
+    #[serde(default)]
+    pub seq: i64,
+    #[serde(default)]
+    pub addressed_to: Vec<String>,
 }
-#[derive(Deserialize)]
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Belief {
+pub struct Belief {
     pub holder: String,
     pub target: String,
     pub epistemic_state: Epistemic,
+    #[serde(default)]
+    pub value: Value,
     pub acquisition: Acquisition,
     #[serde(default)]
     pub modality: Modality,
     pub origin_event_id: Option<String>,
     pub source_event: Option<String>,
     pub delivery_id: Option<String>,
-    #[serde(default)]
-    pub value: Value,
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "kind", deny_unknown_fields)]
-#[allow(dead_code)] // Non-graph fields are still type checked on ingestion.
-pub(crate) enum Body {
-    Char {
-        name: String,
-        #[serde(default)]
-        public_name: String,
-        #[serde(default)]
-        aliases: Vec<String>,
-        #[serde(default)]
-        lang: String,
-        #[serde(default)]
-        lifecycle: Lifecycle,
-        #[serde(default)]
-        skills_and_limits: Vec<String>,
-        #[serde(default)]
-        wants: Vec<String>,
-        #[serde(default)]
-        boundaries: Vec<String>,
-        #[serde(default)]
-        voice_notes: Vec<String>,
-        #[serde(default)]
-        motive: String,
-        #[serde(default)]
-        wound: String,
-        #[serde(default)]
-        social_role: String,
-        #[serde(default)]
-        public_role: String,
-        #[serde(default)]
-        blind_spots: Vec<String>,
-        #[serde(default)]
-        tags: Vec<String>,
-        external_id: Option<String>,
-        #[serde(default)]
-        description: String,
-    },
-    Place {
-        name: String,
-        #[serde(default)]
-        aliases: Vec<String>,
-        #[serde(default)]
-        lang: String,
-        parent_place_id: Option<String>,
-        #[serde(default)]
-        description: String,
-        #[serde(default)]
-        tags: Vec<String>,
-        external_id: Option<String>,
-    },
-    Object {
-        name: String,
-        #[serde(default)]
-        aliases: Vec<String>,
-        #[serde(default)]
-        lang: String,
-        #[serde(default)]
-        unique: bool,
-        #[serde(default)]
-        concealed: bool,
-        #[serde(default)]
-        condition: Condition,
-        quantity: Option<i64>,
-        #[serde(default)]
-        description: String,
-        #[serde(default)]
-        tags: Vec<String>,
-        external_id: Option<String>,
-    },
-    Event {
-        summary: String,
-        t_story: Option<i64>,
-        t_page: Option<i64>,
-        location_id: Option<String>,
-        #[serde(default)]
-        role: EventRole,
-        track: Option<Track>,
-        turn_type: Option<Turn>,
-        #[serde(default)]
-        actors: Vec<String>,
-        #[serde(default)]
-        participants: Vec<String>,
-        #[serde(default)]
-        observers: Vec<String>,
-        #[serde(default)]
-        kills: Vec<String>,
-        #[serde(default)]
-        posthumous_actors: Vec<String>,
-        #[serde(default)]
-        mentions: Vec<String>,
-        staging_pos: Option<i64>,
-        #[serde(default)]
-        staging_mode: StagingMode,
-        referenced_event_id: Option<String>,
-        temporal_rel: Option<String>,
-        duration_mode: Option<String>,
-        external_id: Option<String>,
-        #[serde(default)]
-        tags: Vec<String>,
-        #[serde(default)]
-        description: String,
-    },
-    Thread {
-        summary: String,
-        #[serde(default)]
-        status: ThreadStatus,
-        affect_type: Option<Affect>,
-        #[serde(default)]
-        mode: Mode,
-        #[serde(default)]
-        truth_mode: Truth,
-        track: Option<Track>,
-        parent_id: Option<String>,
-        setup_event_id: Option<String>,
-        payoff_event_id: Option<String>,
-        deadline: Option<i64>,
-        #[serde(default)]
-        projected_outcome: String,
-        #[serde(default)]
-        visible_sign: String,
-        #[serde(default)]
-        visibility: Visibility,
-        stakes: Option<Stakes>,
-        #[serde(default)]
-        tags: Vec<String>,
-        #[serde(default)]
-        description: String,
-        #[serde(default)]
-        closure_note: String,
-        #[serde(default)]
-        closed_by: Vec<String>,
-        #[serde(default)]
-        commitment: Commitment,
-        target_payoff_page: Option<i64>,
-        last_touched_page: Option<i64>,
-        needs_plant_before_page: Option<i64>,
-    },
-    Fact {
-        text: String,
-        #[serde(default)]
-        visibility: Visibility,
-        #[serde(default)]
-        truth_mode: Truth,
-        #[serde(default)]
-        observable_sign: String,
-        role: Option<FactRole>,
-        #[serde(default)]
-        mutability: Mutability,
-        decay_after_story: Option<u64>,
-        #[serde(default)]
-        tags: Vec<String>,
-        #[serde(default)]
-        description: String,
-    },
-    Group {
-        name: String,
-        #[serde(default)]
-        aliases: Vec<String>,
-        #[serde(default)]
-        lang: String,
-        #[serde(default)]
-        group_kind: String,
-        #[serde(default)]
-        public_face: String,
-        #[serde(default)]
-        impulse: String,
-        leader_id: Option<String>,
-        home_place_id: Option<String>,
-        #[serde(default)]
-        dissolved: bool,
-        #[serde(default)]
-        tags: Vec<String>,
-        #[serde(default)]
-        description: String,
-    },
-    Constraint {
-        name: String,
-        #[serde(default)]
-        layer: Layer,
-        #[serde(default)]
-        rigor: Rigor,
-        statement: String,
-        #[serde(default)]
-        cost_or_consequence: String,
-        enforced_by: Option<String>,
-        #[serde(default)]
-        observable_sign: String,
-        #[serde(default)]
-        exception_or_dissent: String,
-        #[serde(default)]
-        forbids_tags: Vec<String>,
-        #[serde(default)]
-        tags: Vec<String>,
-        #[serde(default)]
-        description: String,
-    },
-    Reader {
-        target: String,
-        revealed_at_page: Option<i64>,
-        #[serde(default)]
-        reliability: Reliability,
-        #[serde(default)]
-        exposure: Exposure,
-        #[serde(default)]
-        framing: String,
-        #[serde(default)]
-        omitted_by_narrator: bool,
-        narrator_id: Option<String>,
-    },
-    Signal {
-        concept: String,
-        target: Option<String>,
-        t_page: Option<i64>,
-        t_story: Option<i64>,
-        value: f64,
-        phase: Option<f64>,
-        #[serde(default)]
-        phase_label: String,
-        cycle: Option<u64>,
-        #[serde(default)]
-        note: String,
-        #[serde(default)]
-        secret: bool,
-    },
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Char {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub name: String,
+    #[serde(default)]
+    pub public_name: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    #[serde(default)]
+    pub lang: Lang,
+    #[serde(default)]
+    pub lifecycle: Lifecycle,
+    #[serde(default)]
+    pub skills_and_limits: Vec<String>,
+    #[serde(default)]
+    pub wants: Vec<String>,
+    #[serde(default)]
+    pub boundaries: Vec<String>,
+    #[serde(default)]
+    pub voice_notes: Vec<String>,
+    #[serde(default)]
+    pub motive: String,
+    #[serde(default)]
+    pub wound: String,
+    #[serde(default)]
+    pub social_role: String,
+    #[serde(default)]
+    pub public_role: String,
+    #[serde(default)]
+    pub blind_spots: Vec<String>,
+    pub external_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Place {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub name: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    #[serde(default)]
+    pub lang: Lang,
+    pub parent_place_id: Option<String>,
+    pub external_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Object {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub name: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    #[serde(default)]
+    pub lang: Lang,
+    #[serde(default)]
+    pub unique: bool,
+    #[serde(default)]
+    pub concealed: bool,
+    #[serde(default)]
+    pub condition: Condition,
+    pub quantity: Option<i64>,
+    pub external_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Event {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub summary: String,
+    pub t_story: Option<i64>,
+    pub t_page: Option<i64>,
+    pub location_id: Option<String>,
+    #[serde(default)]
+    pub role: EventRole,
+    pub track: Option<Track>,
+    pub turn_type: Option<Turn>,
+    #[serde(default)]
+    pub actors: Vec<String>,
+    #[serde(default)]
+    pub participants: Vec<String>,
+    #[serde(default)]
+    pub observers: Vec<String>,
+    #[serde(default)]
+    pub kills: Vec<String>,
+    #[serde(default)]
+    pub posthumous_actors: Vec<String>,
+    #[serde(default)]
+    pub mentions: Vec<String>,
+    pub staging_pos: Option<i64>,
+    #[serde(default)]
+    pub staging_mode: StagingMode,
+    pub referenced_event_id: Option<String>,
+    pub temporal_rel: Option<String>,
+    pub duration_mode: Option<String>,
+    pub external_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Thread {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub summary: String,
+    #[serde(default)]
+    pub status: ThreadStatus,
+    pub affect_type: Option<Affect>,
+    #[serde(default)]
+    pub mode: Mode,
+    #[serde(default)]
+    pub truth_mode: Truth,
+    pub track: Option<Track>,
+    pub parent_id: Option<String>,
+    pub setup_event_id: Option<String>,
+    pub payoff_event_id: Option<String>,
+    pub deadline: Option<i64>,
+    #[serde(default)]
+    pub projected_outcome: String,
+    #[serde(default)]
+    pub visible_sign: String,
+    #[serde(default)]
+    pub visibility: Visibility,
+    #[serde(default)]
+    pub closed_by: Vec<String>,
+    #[serde(default)]
+    pub closure_note: String,
+    pub stakes: Option<Stakes>,
+    #[serde(default)]
+    pub commitment: Commitment,
+    pub target_payoff_page: Option<i64>,
+    pub last_touched_page: Option<i64>,
+    pub needs_plant_before_page: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fact {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub text: String,
+    #[serde(default)]
+    pub visibility: Visibility,
+    #[serde(default)]
+    pub truth_mode: Truth,
+    #[serde(default)]
+    pub observable_sign: String,
+    pub role: Option<FactRole>,
+    #[serde(default)]
+    pub mutability: Mutability,
+    pub decay_after_story: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Group {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub name: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    #[serde(default)]
+    pub lang: Lang,
+    #[serde(default)]
+    pub group_kind: String,
+    #[serde(default)]
+    pub public_face: String,
+    #[serde(default)]
+    pub impulse: String,
+    pub leader_id: Option<String>,
+    pub home_place_id: Option<String>,
+    #[serde(default)]
+    pub dissolved: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Constraint {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub name: String,
+    #[serde(default)]
+    pub layer: Layer,
+    #[serde(default)]
+    pub rigor: Rigor,
+    pub statement: String,
+    #[serde(default)]
+    pub cost_or_consequence: String,
+    pub enforced_by: Option<String>,
+    #[serde(default)]
+    pub observable_sign: String,
+    #[serde(default)]
+    pub exception_or_dissent: String,
+    #[serde(default)]
+    pub forbids_tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reader {
+    pub target: String,
+    pub revealed_at_page: Option<i64>,
+    #[serde(default)]
+    pub reliability: Reliability,
+    #[serde(default)]
+    pub exposure: Exposure,
+    #[serde(default)]
+    pub framing: String,
+    #[serde(default)]
+    pub omitted_by_narrator: bool,
+    pub narrator_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Signal {
+    pub concept: String,
+    pub target: Option<String>,
+    pub t_page: Option<i64>,
+    pub t_story: Option<i64>,
+    pub value: f64,
+    pub phase: Option<f64>,
+    #[serde(default)]
+    pub phase_label: String,
+    pub cycle: Option<u64>,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub secret: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind")]
+pub enum Body {
+    Char(Char),
+    Place(Place),
+    Object(Object),
+    Event(Event),
+    Thread(Thread),
+    Fact(Fact),
+    Group(Group),
+    Constraint(Constraint),
     Edge(Edge),
     Delivery(Delivery),
     Belief(Belief),
+    Reader(Reader),
+    Signal(Signal),
+}
+
+/// As it is stored: only a node says its kind.
+impl Serialize for Body {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Node<'a, T> {
+            kind: &'static str,
+            #[serde(flatten)]
+            fields: &'a T,
+        }
+        fn node<T: Serialize, S: serde::Serializer>(
+            kind: &'static str,
+            fields: &T,
+            s: S,
+        ) -> Result<S::Ok, S::Error> {
+            Node { kind, fields }.serialize(s)
+        }
+        match self {
+            Body::Char(x) => node("Char", x, s),
+            Body::Place(x) => node("Place", x, s),
+            Body::Object(x) => node("Object", x, s),
+            Body::Event(x) => node("Event", x, s),
+            Body::Thread(x) => node("Thread", x, s),
+            Body::Fact(x) => node("Fact", x, s),
+            Body::Group(x) => node("Group", x, s),
+            Body::Constraint(x) => node("Constraint", x, s),
+            Body::Edge(x) => x.serialize(s),
+            Body::Delivery(x) => x.serialize(s),
+            Body::Belief(x) => x.serialize(s),
+            Body::Reader(x) => x.serialize(s),
+            Body::Signal(x) => x.serialize(s),
+        }
+    }
 }
 
 fn valid_id(id: &str, assertion: bool) -> bool {
@@ -769,22 +914,49 @@ fn valid_id(id: &str, assertion: bool) -> bool {
 
 impl Record {
     pub fn kind(&self) -> &'static str {
-        use Body::*;
         match &self.body {
-            Char { .. } => "Char",
-            Place { .. } => "Place",
-            Object { .. } => "Object",
-            Group { .. } => "Group",
-            Event { .. } => "Event",
-            Thread { .. } => "Thread",
-            Fact { .. } => "Fact",
-            Constraint { .. } => "Constraint",
-            Edge(_) => "Edge",
-            Delivery(_) => "Delivery",
-            Belief(_) => "Belief",
-            Reader { .. } => "Reader",
-            Signal { .. } => "Signal",
+            Body::Char(_) => "Char",
+            Body::Place(_) => "Place",
+            Body::Object(_) => "Object",
+            Body::Group(_) => "Group",
+            Body::Event(_) => "Event",
+            Body::Thread(_) => "Thread",
+            Body::Fact(_) => "Fact",
+            Body::Constraint(_) => "Constraint",
+            Body::Edge(_) => "Edge",
+            Body::Delivery(_) => "Delivery",
+            Body::Belief(_) => "Belief",
+            Body::Reader(_) => "Reader",
+            Body::Signal(_) => "Signal",
         }
+    }
+    pub fn is_node(&self) -> bool {
+        self.map() == "nodes"
+    }
+    /// The map of `RawKbMaps` that holds it.
+    pub fn map(&self) -> &'static str {
+        match &self.body {
+            Body::Edge(_) => "edges",
+            Body::Delivery(_) => "deliveries",
+            Body::Belief(_) => "beliefs",
+            Body::Reader(_) => "reader",
+            Body::Signal(_) => "signals",
+            _ => "nodes",
+        }
+    }
+    /// What a node is called: its name, a Fact's text, or the summary of an Event or Thread.
+    pub fn label(&self) -> Option<&str> {
+        Some(match &self.body {
+            Body::Char(x) => &x.name,
+            Body::Place(x) => &x.name,
+            Body::Object(x) => &x.name,
+            Body::Group(x) => &x.name,
+            Body::Constraint(x) => &x.name,
+            Body::Event(x) => &x.summary,
+            Body::Thread(x) => &x.summary,
+            Body::Fact(x) => &x.text,
+            _ => return None,
+        })
     }
     pub fn view(&self) -> &'static str {
         if self.canon_status == Status::Hypothetical {
@@ -792,14 +964,16 @@ impl Record {
         }
         match self.body {
             Body::Delivery(_) | Body::Belief(_) => "B",
-            Body::Reader { .. } => "R",
-            Body::Thread { .. } | Body::Signal { .. } => "D",
+            Body::Reader(_) => "R",
+            Body::Thread(_) | Body::Signal(_) => "D",
             _ => "W",
         }
     }
     pub fn visibility(&self) -> Option<Visibility> {
         match self.body {
-            Body::Fact { visibility, .. } | Body::Thread { visibility, .. } => Some(visibility),
+            Body::Fact(Fact { visibility, .. }) | Body::Thread(Thread { visibility, .. }) => {
+                Some(visibility)
+            }
             _ => None,
         }
     }
@@ -807,10 +981,10 @@ impl Record {
         self.canon_status == Status::Committed
             && matches!(
                 self.body,
-                Body::Fact {
+                Body::Fact(Fact {
                     mutability: Mutability::Invariant,
                     ..
-                }
+                })
             )
     }
     pub fn invalid_field<'a>(map: &'a str, json: &str) -> &'a str {
@@ -874,36 +1048,23 @@ impl Record {
         {
             return Err(format!("Invalid {map} key or mismatched id: {}", r.id));
         }
-        use Body::*;
         let label = match &r.body {
-            Char { name, .. } | Group { name, .. } | Object { name, .. } | Place { name, .. } => {
-                name
-            }
-            Constraint {
-                name, statement, ..
-            } => {
-                if statement.is_empty() {
-                    return Err("Empty statement".into());
-                }
-                name
-            }
-            Thread { summary, .. } | Event { summary, .. } => summary,
-            Fact { text, .. } => text,
-            _ if kind.is_none() => return Err("Expected node kind".into()),
-            Edge(e) => {
+            Body::Constraint(c) if c.statement.is_empty() => return Err("Empty statement".into()),
+            Body::Edge(e) => {
                 e.check()?;
                 id
             }
-            Belief(b) if b.value.is_array() || b.value.is_object() => {
+            Body::Belief(b) if b.value.is_array() || b.value.is_object() => {
                 return Err("Expected scalar belief value".into())
             }
-            Delivery(d) => &d.summary,
-            Signal { concept, phase, .. } => {
-                if phase.is_some_and(|p| !(0.0..1.0).contains(&p)) {
+            Body::Delivery(d) => &d.summary,
+            Body::Signal(s) => {
+                if s.phase.is_some_and(|p| !(0.0..1.0).contains(&p)) {
                     return Err("Invalid signal phase".into());
                 }
-                concept
+                &s.concept
             }
+            _ if kind.is_none() => r.label().ok_or("Expected node kind")?,
             _ => id,
         };
         if label.is_empty() {
