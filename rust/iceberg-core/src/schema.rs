@@ -78,6 +78,17 @@ pub struct RawKbMaps {
 }
 
 impl RawKbMaps {
+    pub(crate) fn map_mut(&mut self, name: &str) -> &mut Strings {
+        match name {
+            "nodes" => &mut self.nodes,
+            "edges" => &mut self.edges,
+            "deliveries" => &mut self.deliveries,
+            "beliefs" => &mut self.beliefs,
+            "reader" => &mut self.reader,
+            "signals" => &mut self.signals,
+            _ => unreachable!(),
+        }
+    }
     pub(crate) fn maps(&self) -> [(&'static str, &Strings); 6] {
         [
             ("nodes", &self.nodes),

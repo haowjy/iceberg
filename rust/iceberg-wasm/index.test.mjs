@@ -24,6 +24,28 @@ test("transactions match Rust and Python", () => {
   }
 });
 
+test("Line-DSL files match Rust and Python", () => {
+  const filled = (maps) => Object.fromEntries(Object.entries(maps).filter(([, m]) => Object.keys(m).length));
+  for (const { name, files, maps, locations, stamps, allows, errors } of fixtures.dsl) {
+    const got = iceberg.parseDslFiles(files);
+    assert.deepEqual(filled(got.maps), maps, name);
+    const at = Object.fromEntries(Object.entries(got.locations).map(([id, l]) => [id, [l.file, l.line]]));
+    assert.deepEqual(at, locations, name);
+    assert.deepEqual([got.stamps, got.allows], [stamps, allows], name);
+    assert.deepEqual(got.errors.map((e) => [e.file, e.line, e.code]), errors, name);
+  }
+});
+
+test("allowed warnings match Rust and Python", () => {
+  for (const { name, files, active, suppressed } of fixtures.allows) {
+    const { maps, allows } = iceberg.parseDslFiles(files);
+    const got = iceberg.applyAllows(iceberg.validate(maps).diagnostics, maps, allows);
+    assert.deepEqual(got.active.map((d) => [d.code, d.severity, d.subject_id]), active, name);
+    const aside = got.suppressed.map((s) => [s.diagnostic.code, s.diagnostic.subject_id, s.allow.line]);
+    assert.deepEqual(aside, suppressed, name);
+  }
+});
+
 test("a merge keeps both sides and reports a conflict", () => {
   const node = (name) => JSON.stringify({ id: "c:a", kind: "Char", name });
   const base = { nodes: { "c:a": node("A") } };

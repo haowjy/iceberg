@@ -34,7 +34,7 @@ from ..schema import (
     ReaderAssertion,
     SignalAssertion,
 )
-from ..store import KBStore
+from ..store import BranchingStore, KBReader, KBStore
 from ..viz_api import diff_projections, get_dynamics_curves
 from ._common import (
     _bad_dsl,
@@ -45,11 +45,11 @@ from ._common import (
 )
 
 
-def list_kb_branches(store: KBStore) -> dict[str, Any]:
+def list_kb_branches(store: BranchingStore) -> dict[str, Any]:
     return {"branches": store.list_branches()}
 
 
-def create_kb_branch(store: KBStore, name: str, *, from_branch: str = "main") -> dict[str, Any]:
+def create_kb_branch(store: BranchingStore, name: str, *, from_branch: str = "main") -> dict[str, Any]:
     try:
         frontier = store.create_branch(name, from_branch=from_branch)
     except ValueError as exc:
@@ -58,7 +58,7 @@ def create_kb_branch(store: KBStore, name: str, *, from_branch: str = "main") ->
 
 
 def diff_branches(
-    store: KBStore,
+    store: KBReader,
     branch_a: str,
     branch_b: str,
     *,
@@ -146,7 +146,7 @@ def diff_branches(
 
 
 def merge_kb_branch(
-    store: KBStore,
+    store: BranchingStore,
     source_branch: str,
     *,
     into_branch: str = "main",

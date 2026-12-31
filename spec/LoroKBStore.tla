@@ -4,7 +4,7 @@
   concurrency, branching/merge, and CommitContext trust-boundary layer.
 
   Maps directly to:
-    - src/iceberg/store.py       (_Store.commit, create_branch, merge_branch, commit_loro_bytes)
+    - src/iceberg/store_loro.py  (_Store.commit, create_branch, merge_branch, commit_loro_bytes)
     - src/iceberg/_ancestry.py   (merge base)
     - rust/iceberg-core/src/merge.rs       (3-way merge_map + conflict detection)
     - rust/iceberg-core/src/transaction.rs (CommitContext trust envelope)
@@ -192,7 +192,7 @@ OneSidedEditsPreserved(dst, src, afterMap) ==
         IN /\ (dstEdits \subseteq srcEdits => afterMap[k] = MapAt(s)[k])
            /\ (srcEdits \subseteq dstEdits => afterMap[k] = MapAt(d)[k])
 
-\* Ancestor lineage walk (store.py:merge_branch)
+\* Ancestor lineage walk (store_loro.py:merge_branch)
 IsAncestor(dst, src) ==
     /\ branchExists[dst]
     /\ branchExists[src]
@@ -279,7 +279,7 @@ CreateBranch(child, parent) ==
        /\ history' = [history EXCEPT ![child][0] = snap]
        /\ UNCHANGED <<mergeOf, peerRead, violated>>
 
-\* 4. Strict 3-way semantic merge under flock (store.py:merge_branch + merge.rs:plan_merge)
+\* 4. Strict 3-way semantic merge under flock (store_loro.py:merge_branch + merge.rs:plan_merge)
 MergeBranch(p, src, dst, trust, useCas) ==
     /\ IsAncestor(dst, src)
     /\ (~useCas \/ (peerRead[p].active /\ peerRead[p].branch = dst))
@@ -310,7 +310,7 @@ MergeBranch(p, src, dst, trust, useCas) ==
        /\ peerRead' = IF useCas THEN [peerRead EXCEPT ![p].active = FALSE] ELSE peerRead
        /\ UNCHANGED <<branchExists, parentBranch, forkFrontier>>
 
-\* 5. Binary .loro import under flock (store.py:commit_loro_bytes). Live replication between trusted
+\* 5. Binary .loro import under flock (store_loro.py:commit_loro_bytes). Live replication between trusted
 \* peers (import_loro_bytes) takes no context and is not modelled.
 ImportLoro(p, b, k, incomingRec, trust, useCas) ==
     /\ branchExists[b]

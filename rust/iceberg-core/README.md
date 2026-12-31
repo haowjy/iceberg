@@ -6,6 +6,8 @@ contradict each other.
 
 - `validate_raw_maps` checks a whole knowledge base.
 - `validate_transaction` compares two versions and says which errors the change introduced.
+- `parse_dsl_files` reads records from `*.ikb` text and fenced `ikb` blocks in Markdown, with the line each came from.
+- `apply_allows` sets aside the warnings an `@allow` line accepts, until a record it names changes.
 - `plan_merge` merges two branches from a common base and lists the conflicts.
 
 It is pure Rust, does no I/O and compiles to `wasm32-unknown-unknown`. The storage layer, command line and MCP server are

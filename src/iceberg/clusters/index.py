@@ -46,7 +46,7 @@ from ..schema import (
     ValidationSnapshot,
     _StrictModel,
 )
-from ..store import KBStore
+from ..store import KBReader
 from ..validator import Pack, validate
 
 Lens = Literal["place", "group", "arc"]
@@ -278,7 +278,7 @@ def is_open_thread(n: Node) -> bool:
     return isinstance(n, Thread) and n.commitment == "promised" and n.status in OPEN_THREAD_STATUSES
 
 
-def _load_history(store: KBStore, projection: ProjectionKey) -> dict[str, HistoricalStatus]:
+def _load_history(store: KBReader, projection: ProjectionKey) -> dict[str, HistoricalStatus]:
     full = store.snapshot(
         QueryContext(
             branch_id=projection.branch_id,
@@ -302,7 +302,7 @@ def _load_history(store: KBStore, projection: ProjectionKey) -> dict[str, Histor
     return out
 
 
-def project_graph(store: KBStore, projection: ProjectionKey) -> ProjectedGraph:
+def project_graph(store: KBReader, projection: ProjectionKey) -> ProjectedGraph:
     """Apply the permission filter. Every endpoint starts here and never reads `store` again
     unless author-mode `diagnostics` lazily loads historical status for this pinned frontier."""
     try:
@@ -454,7 +454,7 @@ class ClusterIndex:
         return ClusterUnion(tuple(sorted(nodes)), tuple(sorted(edges)))
 
 
-def build_cluster_index(store: KBStore, projection: ProjectionKey, lens: Lens) -> ClusterIndex:
+def build_cluster_index(store: KBReader, projection: ProjectionKey, lens: Lens) -> ClusterIndex:
     """Cluster what `projection` may see through one lens."""
     return index_graph(project_graph(store, projection), lens)
 

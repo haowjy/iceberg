@@ -6,9 +6,13 @@ from collections.abc import Mapping, Sequence
 from typing import Literal
 
 import iceberg_core
+from pydantic import TypeAdapter
 
 from .schema import (
+    AllowDirective,
+    AllowResult,
     CommitContext,
+    Diagnostic,
     MergePlanResult,
     Snapshot,
     TransactionValidationResult,
@@ -19,6 +23,8 @@ from .schema import (
 ABI_VERSION: int = iceberg_core.abi_version()
 Pack = Literal["core", "fiction"]
 
+_DIAGNOSTICS = TypeAdapter(tuple[Diagnostic, ...])
+_ALLOWS = TypeAdapter(tuple[AllowDirective, ...])
 _MAP_KEYS = ("nodes", "edges", "deliveries", "beliefs", "reader", "signals")
 
 
@@ -122,3 +128,17 @@ def plan_merge(
         source_texts=None if source_texts is None else dict(source_texts),
     )
     return MergePlanResult.model_validate_json(raw)
+
+
+def apply_allows(
+    diagnostics: Sequence[Diagnostic],
+    maps: Mapping[str, Mapping[str, str]],
+    allows: Sequence[AllowDirective],
+) -> AllowResult:
+    """Set aside the warnings a current `@allow` covers, and report each `@allow` that is stale or names an error."""
+    raw = iceberg_core.apply_allows(
+        _DIAGNOSTICS.dump_json(tuple(diagnostics)).decode(),
+        _normalize_maps(maps),
+        _ALLOWS.dump_json(tuple(allows)).decode(),
+    )
+    return AllowResult.model_validate_json(raw)

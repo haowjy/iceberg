@@ -26,6 +26,8 @@ diagnostics[0].advice; // what to change
 | `validate(kb, options?)` | Checks a whole knowledge base |
 | `validateTransaction(before, after, options?)` | Says which errors a change introduced |
 | `planMerge(base, target, branch, options?)` | Merges two branches and lists the conflicts |
+| `parseDslFiles(files)` | Reads records from `[path, text]` pairs: `.ikb` files and fenced `ikb` blocks in `.md` files |
+| `applyAllows(diagnostics, kb, allows)` | Sets aside the warnings an `@allow` line accepts |
 | `diagnosticCodes()` | Lists every rule and code |
 | `abiVersion()` | The validator's format version |
 
@@ -34,7 +36,7 @@ record as a JSON string. Field and option names are the same as in the Python an
 included.
 
 It works in browsers and in Node 22.12 or later, with `import` or `require`. The WebAssembly is embedded, so there is
-nothing to load first; it adds about 430 KB compressed to a bundle. A page with a content security policy must allow
+nothing to load first; it adds about 610 KB compressed to a bundle. A page with a content security policy must allow
 `'wasm-unsafe-eval'`. Hosts that forbid compiling WebAssembly at run time, such as Cloudflare Workers, can't use it.
 
 Storage, the command line and the MCP server are in the

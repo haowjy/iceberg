@@ -7,12 +7,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import loro
-
 from ._store_format import LegacyCommitment
 from .errors import IcebergServiceError
 from .schema import ValidationResult
-from .store import MIGRATE_FLAGS, _branch_directory, _registry, _upgrade_doc, decoding, store_path
+from .store import MIGRATE_FLAGS, _branch_directory, store_path
+from .store_loro import _registry, _upgrade_doc, decoding, loro
 from .validator import validate_raw_maps
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, Unpack, get_args
 
@@ -12,6 +12,7 @@ from ..clusters.tools import ViewQuery, expand_cluster, find_nodes, list_cluster
 from ..dsl import Detail, render_dsl, render_record
 from ..errors import IcebergServiceError
 from ..ids import validate_any_id, validate_node_id
+from ..markdown import records_brief
 from ..projection_types import ProjectionKey
 from ..projections import NOT_FOUND_OR_HIDDEN, build_world_packet, project_snapshot
 from ..schema import (
@@ -24,7 +25,7 @@ from ..schema import (
     SourceSpan,
     Thread,
 )
-from ..store import KBStore
+from ..store import KBReader
 from ..viz_api import ACHMatrixDTO, get_ach_matrix, to_mermaid
 from ._common import (
     _EVERY_STATUS,
@@ -37,15 +38,26 @@ from ._common import (
 )
 
 
-def _pov_snapshot(store: KBStore, key: ProjectionKey) -> Snapshot:
+def _pov_snapshot(store: KBReader, key: ProjectionKey) -> Snapshot:
     try:
         return project_snapshot(store, key)
     except LookupError as exc:
         raise IcebergServiceError(str(exc)) from exc
 
 
+def _pov_brief(
+    records: Iterable[Record], cid: str, key: ProjectionKey, detail: Detail, traces: Sequence[str] = ()
+) -> str:
+    records = list(records)
+    who = next((_label(r) for r in records if r.id == cid), cid)
+    cuts = {"page": key.as_of_syuzhet_page, "story time": key.as_of_fabula_story}
+    when = ", ".join(f"{clock} {at}" for clock, at in cuts.items() if at is not None)
+    title = f"What {who} may know{f', as of {when}' if when else ''}"
+    return records_brief(title, records, notes=traces, names_only=detail == "names_only")
+
+
 def get_pov(
-    store: KBStore,
+    store: KBReader,
     char_id: str,
     *,
     place_id: str | None = None,
@@ -59,8 +71,11 @@ def get_pov(
     detail: Detail = "full",
     limit: int = slices.DEFAULT_LIMIT,
     known_scene_only: bool = False,
+    markdown: bool = False,
 ) -> dict[str, Any]:
     """What one character may see. Below `full` detail only the rendered text comes back.
+
+    `markdown` renders a brief instead of Line-DSL. It holds nothing the Line-DSL does not.
 
     `place_id` and `char_ids` put the character in front of things they may never have met. Pass
     `known_scene_only` when the caller is not trusted to choose those.
@@ -114,7 +129,9 @@ def get_pov(
         payload = {
             "mode": "world_packet",
             **({"packet": packet.model_dump(mode="json")} if detail == "full" else {}),
-            "rendered": packet.render(detail),
+            "rendered": _pov_brief([i.record for i in packet.items], cid, key, detail, [t.text for t in packet.traces])
+            if markdown
+            else packet.render(detail),
         }
         return _with_budget(payload, returned=len(packet.items), truncated=packet.truncated)
 
@@ -122,7 +139,9 @@ def get_pov(
     payload = {
         "mode": "snapshot",
         **({"snapshot": snap.model_dump(mode="json")} if detail == "full" else {}),
-        "rendered": render_dsl(snap, detail, stance=True),
+        "rendered": _pov_brief(snap.records.values(), cid, key, detail)
+        if markdown
+        else render_dsl(snap, detail, stance=True),
     }
     return _with_budget(payload, returned=len(snap.records), truncated=False)
 
@@ -136,7 +155,7 @@ def _check_kinds(kinds: Sequence[str] | None) -> None:
 
 
 def find_in_kb(
-    store: KBStore,
+    store: KBReader,
     query_text: str,
     *,
     kinds: Sequence[NodeKind] | None = None,
@@ -153,7 +172,7 @@ def find_in_kb(
 
 
 def list_kb_clusters(
-    store: KBStore,
+    store: KBReader,
     *,
     lens: Lens = "place",
     page_size: int = 25,
@@ -168,7 +187,7 @@ def list_kb_clusters(
 
 
 def expand_kb_cluster(
-    store: KBStore,
+    store: KBReader,
     cluster_id: str,
     *,
     kinds: Sequence[NodeKind] | None = None,
@@ -209,7 +228,7 @@ SLICE_NAMES = tuple(_SLICES)
 
 
 def run_slice(
-    store: KBStore,
+    store: KBReader,
     slice_name: str,
     target_id: str | None = None,
     *,
@@ -321,7 +340,7 @@ def _plants(snap: Snapshot, rec: Record) -> list[dict[str, Any]]:
 
 
 def recall_record(
-    store: KBStore,
+    store: KBReader,
     record_id: str,
     *,
     root: str | Path | None = None,
@@ -377,7 +396,7 @@ def recall_record(
 
 
 def get_ach(
-    store: KBStore,
+    store: KBReader,
     hypotheses: Sequence[str],
     *,
     diagnostic_only: bool = False,
@@ -413,7 +432,7 @@ def format_ach_table(matrix: ACHMatrixDTO) -> str:
 
 
 def export_mermaid(
-    store: KBStore,
+    store: KBReader,
     *,
     view: Literal["cluster", "causal", "dynamics"] = "cluster",
     cluster_id: str | None = None,

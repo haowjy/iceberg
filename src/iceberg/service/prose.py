@@ -8,11 +8,11 @@ from typing import Any
 
 from .. import spans
 from ..errors import IcebergServiceError, IcebergValidationError
-from ..store import KBStore
+from ..store import KBReader
 
 
 def verify_spans(
-    store: KBStore,
+    store: KBReader,
     *,
     root: str | Path | None = None,
     texts: Mapping[str, str] | None = None,
@@ -40,7 +40,7 @@ def verify_spans(
 
 
 def verify_agency(
-    store: KBStore,
+    store: KBReader,
     *,
     root: str | Path | None = None,
     texts: Mapping[str, str] | None = None,

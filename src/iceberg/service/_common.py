@@ -8,28 +8,33 @@ import os
 import shutil
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal, TypedDict, Unpack
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, Unpack
 
-import loro
 from pydantic import ValidationError
 
+from .._store_format import MAP_NAMES, Maps
 from ..dsl import DSLParseError, node_label, render_brief
 from ..errors import IcebergServiceError, IcebergValidationError, dump_diagnostics, invalid
 from ..ops import WriteOpBatch
+from ..project import find_root
 from ..projection_types import ProjectionKey, ProjectionMode
 from ..schema import (
     NODE_TYPES,
     CommitContext,
     ContentRating,
+    ParseDiagnostic,
     Record,
     SourceSpan,
     TransactionValidationResult,
 )
-from ..store import MAP_NAMES, CommitResult, KBStore, LoroKBStore, Maps, _branch_directory, decoding, store_path
+from ..store import CommitResult, KBReader, KBWriter, TextKBStore, _branch_directory, store_path
 from ..validator import Pack
 
+if TYPE_CHECKING:
+    from ..store_loro import LoroKBStore
+
 McpProfile = Literal["compact", "pov-read", "author", "full"]
-DEFAULT_KB_REL_PATH = Path(".iceberg/main.loro")
 
 # These grow with the whole branch, so their size would say something about hidden records.
 BRANCH_POSITION = {"frontier", "pinned_frontier", "next_cursor"}
@@ -44,22 +49,59 @@ _EVERY_STATUS = {
 _SET_ASIDE = ("shelved", "rejected")
 
 
+def discover_project_root(root: str | Path | None = None) -> Path:
+    """The folder of a plain-text project: `root`, or the nearest one up from here with `iceberg.toml` or `.git`."""
+    if root is not None:
+        if not Path(root).is_dir():
+            raise IcebergServiceError(f"Not a folder: {root}", advice="Name the project folder in --root")
+        return Path(root).resolve()
+    if (found := find_root(Path.cwd())) is None:
+        raise IcebergServiceError(
+            f"No project folder at or above {Path.cwd()}",
+            advice="Run inside a git repo, add an iceberg.toml at the project root, or pass --root DIR",
+        )
+    return found
+
+
+def _named(kb_path: str | Path | None) -> str:
+    return str(kb_path or os.environ.get("IKB_PATH") or "").strip()
+
+
+def resolve_kb(kb_path: str | Path | None = None, root: str | Path | None = None) -> Path:
+    """What to read: the `.loro` file that `kb_path` or `IKB_PATH` names, else the folder of a text project."""
+    named = _named(kb_path)
+    if not named:
+        return discover_project_root(root)
+    return Path(named).resolve() if Path(named).is_dir() else store_path(named)
+
+
+def _old_default(folder: Path) -> str | None:
+    """The store that `ikb` opened by itself before v0.7, which must not be mistaken for an empty project."""
+    path = folder / ".iceberg" / "main.loro"
+    return str(path) if path.exists() else None
+
+
 def resolve_kb_path(kb_path: str | Path | None = None) -> Path:
-    """Resolve the `.loro` KB path: explicit arg -> `IKB_PATH` env var -> `./.iceberg/main.loro`."""
-    if kb_path is not None and str(kb_path).strip():
-        return store_path(kb_path)
-    env_path = os.environ.get("IKB_PATH")
-    if env_path and env_path.strip():
-        return store_path(env_path)
-    return Path.cwd() / DEFAULT_KB_REL_PATH
+    """The `.loro` file to write to: the argument, or `IKB_PATH`."""
+    if named := _named(kb_path):
+        return store_path(named)
+    raise IcebergServiceError(
+        "This command works on a .loro store, and none was named",
+        advice=f"Pass --kb {_old_default(Path.cwd()) or 'FILE.loro'}, or in a text project edit the .ikb files "
+        "and run 'ikb check'",
+    )
+
+
+def _loro() -> ModuleType:
+    try:
+        from .. import store_loro
+    except ImportError as exc:
+        raise IcebergServiceError(str(exc), advice="Run pip install 'meridian-iceberg[loro]'") from exc
+    return store_loro
 
 
 def _detect_pack(path: Path) -> Pack:
-    doc = loro.LoroDoc()
-    with decoding(path):
-        doc.import_(path.read_bytes())
-    meta = doc.get_map("meta").get_value()
-    pack = meta.get("pack", "fiction")
+    pack = _loro().read_meta(path).get("pack", "fiction")
     if pack not in ("core", "fiction"):
         raise IcebergServiceError(f"Unsupported pack in {path}: {pack!r}")
     return pack
@@ -74,18 +116,50 @@ def open_store(kb_path: str | Path | None = None, *, pack: Pack | None = None) -
             advice=f"Run 'ikb init --kb {path}', or pass --kb (or set IKB_PATH) to an existing KB",
         )
     detected = pack or _detect_pack(path)
-    return LoroKBStore(path, pack=detected)
+    return _loro().LoroKBStore(path, pack=detected)
+
+
+def open_project(root: str | Path | None = None, *, pack: Pack | None = None) -> TextKBStore:
+    """Open a text project. Lines that cannot be read are in `parse_errors`; `open_reader` refuses them."""
+    folder = discover_project_root(root)
+    store = TextKBStore(folder, pack=pack)
+    if not (store.locations or store.parse_errors) and (old := _old_default(folder)):
+        raise IcebergServiceError(
+            f"{folder} has no records in text files, and an older store at {old}",
+            advice=f"Pass --kb {old}, or copy it to text with 'ikb export --from-loro {old} --out DIR'",
+        )
+    return store
+
+
+def refuse_unread(errors: Sequence[ParseDiagnostic]) -> None:
+    """A line that was dropped may be the one that hides or corrects a record, so nothing is answered without it."""
+    if errors:
+        raise IcebergValidationError({
+            "ok": False,
+            "advice": errors[0].advice,
+            "error": f"{len(errors)} line(s) cannot be read",
+            "diagnostics": [{"severity": "error", "subject_id": None, **e.model_dump(mode="json")} for e in errors],
+        })
+
+
+def open_reader(
+    kb_path: str | Path | None = None, *, root: str | Path | None = None, pack: Pack | None = None
+) -> KBReader:
+    """Open what `resolve_kb` finds for reading. Refuses a text project with a line that cannot be read."""
+    source = resolve_kb(kb_path, root)
+    if not source.is_dir():
+        return open_store(source, pack=pack)
+    store = open_project(source, pack=pack)
+    refuse_unread(store.parse_errors)
+    return store
 
 
 def _project_id(path: Path) -> str | None:
     """The project a store file of any version belongs to, or None if it cannot be read as one."""
-    doc = loro.LoroDoc()
     try:
-        with decoding(path):
-            doc.import_(path.read_bytes())
+        return _loro().read_meta(path).get("project_id")
     except (OSError, ValueError):
         return None
-    return doc.get_map("meta").get_value().get("project_id")
 
 
 def _check_own_branches(path: Path, branches_dir: Path) -> None:
@@ -107,6 +181,7 @@ def init_kb(
     force: bool = False,
 ) -> dict[str, Any]:
     path = resolve_kb_path(kb_path)
+    store_loro = _loro()
     if path.exists():
         if not force:
             raise IcebergServiceError(f"KB already exists at {path} (pass --force to overwrite)")
@@ -115,7 +190,7 @@ def init_kb(
             _check_own_branches(path, branches_dir)
             shutil.rmtree(branches_dir)
         path.unlink()
-    store = LoroKBStore(path, pack=pack)
+    store = store_loro.LoroKBStore(path, pack=pack)
     return {
         "ok": True,
         "kb_path": str(path),
@@ -127,29 +202,21 @@ def init_kb(
 def build_commit_context(
     branch_id: str = "main",
     *,
-    force_agent_restricted: bool = False,
+    as_author: bool | None = None,
     expected_frontier: str | None = None,
 ) -> CommitContext:
-    """Construct a caller-owned `CommitContext`.
+    """What this caller may change. Without `as_author`, `IKB_TRUST_MODE=author` decides.
 
-    Author override is enabled ONLY when `IKB_TRUST_MODE=author` AND `force_agent_restricted=False`.
-    MCP servers must always pass `force_agent_restricted=True`.
+    A server, whose callers are agents, must always pass `as_author=False`.
     """
-    if not force_agent_restricted and os.environ.get("IKB_TRUST_MODE") == "author":
-        return CommitContext(
-            branch_id=branch_id,
-            max_provenance="author_stated",
-            allow_trust_override=True,
-            allow_formal_spec_write=True,
-            allow_anachrony_exemption=True,
-            expected_frontier=expected_frontier,
-        )
+    if as_author is None:
+        as_author = os.environ.get("IKB_TRUST_MODE") == "author"
     return CommitContext(
         branch_id=branch_id,
-        max_provenance="model_inferred",
-        allow_trust_override=False,
-        allow_formal_spec_write=False,
-        allow_anachrony_exemption=False,
+        max_provenance="author_stated" if as_author else "model_inferred",
+        allow_trust_override=as_author,
+        allow_formal_spec_write=as_author,
+        allow_anachrony_exemption=as_author,
         expected_frontier=expected_frontier,
     )
 
@@ -225,7 +292,7 @@ class ScopeArgs(TypedDict, total=False):
     max_content_rating: ContentRating | None
 
 
-def _projection(store: KBStore, **scope: Unpack[ScopeArgs]) -> ProjectionKey:
+def _projection(store: KBReader, **scope: Unpack[ScopeArgs]) -> ProjectionKey:
     branch = scope.get("branch", "main")
     try:
         return ProjectionKey(
@@ -290,7 +357,7 @@ def _context(branch: str, commit_ctx: CommitContext | None) -> CommitContext:
     return commit_ctx
 
 
-def _pinned(store: KBStore, branch: str, commit_ctx: CommitContext | None) -> tuple[CommitContext, str]:
+def _pinned(store: KBWriter, branch: str, commit_ctx: CommitContext | None) -> tuple[CommitContext, str]:
     """A context that refuses the write if the branch moves after it was read at the returned head."""
     ctx = _context(branch, commit_ctx)
     head = store.head_frontier(ctx.branch_id)
@@ -300,7 +367,7 @@ def _pinned(store: KBStore, branch: str, commit_ctx: CommitContext | None) -> tu
 
 
 def _commit_or_raise(
-    store: KBStore,
+    store: KBWriter,
     batch: WriteOpBatch,
     ctx: CommitContext,
     *,

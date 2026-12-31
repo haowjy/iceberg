@@ -1,4 +1,4 @@
-//! The cases `tests/test_v06_validator_parity.py` runs through the Python bindings.
+//! The cases `tests/test_v06_validator_parity.py` and `tests/test_v07_text_store.py` run through the Python bindings.
 use iceberg_core::*;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,6 +8,8 @@ struct Fixtures {
     cases: Vec<Case>,
     transactions: Vec<Transaction>,
     wire: Vec<Wire>,
+    dsl: Vec<Dsl>,
+    allows: Vec<Allows>,
 }
 #[derive(Deserialize)]
 struct Case {
@@ -31,6 +33,23 @@ struct Wire {
     map: String,
     record: String,
     valid: bool,
+}
+#[derive(Deserialize)]
+struct Dsl {
+    name: String,
+    files: Vec<(String, String)>,
+    maps: RawKbMaps,
+    locations: BTreeMap<String, (String, usize)>,
+    stamps: Vec<ReviewedAtDirective>,
+    allows: Vec<AllowDirective>,
+    errors: Vec<(String, usize, String)>,
+}
+#[derive(Deserialize)]
+struct Allows {
+    name: String,
+    files: Vec<(String, String)>,
+    active: Vec<(String, String, String)>,
+    suppressed: Vec<(String, String, usize)>,
 }
 
 fn fixtures() -> Fixtures {
@@ -109,6 +128,49 @@ fn wire_records() {
             .iter()
             .any(|d| d.code == "record-invalid");
         assert_eq!(!rejected, w.valid, "{}", w.record);
+    }
+}
+
+#[test]
+fn dsl_files() {
+    for c in fixtures().dsl {
+        let got = parse_dsl_files(&c.files);
+        let locations = got
+            .locations
+            .into_iter()
+            .map(|(id, at)| (id, (at.file, at.line)))
+            .collect();
+        let errors: Vec<_> = got
+            .errors
+            .into_iter()
+            .map(|e| (e.file, e.line, e.code))
+            .collect();
+        assert_eq!(got.maps, c.maps, "{}", c.name);
+        assert_eq!(c.locations, locations, "{}", c.name);
+        assert_eq!(got.stamps, c.stamps, "{}", c.name);
+        assert_eq!(got.allows, c.allows, "{}", c.name);
+        assert_eq!(errors, c.errors, "{}", c.name);
+    }
+}
+
+#[test]
+fn allow_directives() {
+    for c in fixtures().allows {
+        let parsed = parse_dsl_files(&c.files);
+        let found = validate_raw_maps(&parsed.maps, Pack::Fiction, None, None, None).diagnostics;
+        let got = apply_allows(found, &parsed.maps, &parsed.allows);
+        let active: Vec<_> = got
+            .active
+            .into_iter()
+            .map(|d| (d.code, d.severity, d.subject_id))
+            .collect();
+        let suppressed: Vec<_> = got
+            .suppressed
+            .into_iter()
+            .map(|s| (s.diagnostic.code, s.diagnostic.subject_id, s.allow.line))
+            .collect();
+        assert_eq!(active, c.active, "{}", c.name);
+        assert_eq!(suppressed, c.suppressed, "{}", c.name);
     }
 }
 

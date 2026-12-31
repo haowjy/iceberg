@@ -1,12 +1,19 @@
 #![doc = include_str!("../README.md")]
+mod allow;
 mod codes;
+mod dsl;
 mod graph;
 mod merge;
 mod schema;
 mod transaction;
 
+pub use allow::*;
 use codes::*;
 pub use codes::{Code, CODES};
+pub use dsl::{
+    parse_dsl_files, AllowDirective, AllowedBy, ParseDiagnostic, ParseResult, ReviewedAtDirective,
+    SourceLocation,
+};
 pub use merge::*;
 use schema::{Body, Record, Status};
 pub use schema::{Provenance, RawKbMaps};

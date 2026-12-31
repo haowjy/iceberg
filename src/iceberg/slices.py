@@ -28,7 +28,7 @@ from .schema import (
     Snapshot,
     Thread,
 )
-from .store import KBStore
+from .store import KBReader
 
 MAX_HOPS_CAP = 4
 DEFAULT_LIMIT = 15
@@ -95,7 +95,7 @@ def _hot_notes(snap: Snapshot) -> set[str]:
     return {n.id for n in snap.nodes.values() if isinstance(n, Fact) and n.role == "hot_note"}
 
 
-def _snap_ctx(store: KBStore, ctx: QueryContext | None) -> tuple[QueryContext, Snapshot]:
+def _snap_ctx(store: KBReader, ctx: QueryContext | None) -> tuple[QueryContext, Snapshot]:
     q = ctx or QueryContext()
     snap = store.snapshot(q)
     return q.model_copy(update={"as_of_frontier": snap.frontier}), snap
@@ -126,7 +126,7 @@ def _bounded(ctx: QueryContext, limit: int, records: Iterable[Record]) -> SliceR
 
 
 def what_knows(
-    store: KBStore,
+    store: KBReader,
     char_id: str,
     ctx: QueryContext | None = None,
     *,
@@ -204,7 +204,7 @@ def what_knows(
 
 
 def sightlines(
-    store: KBStore,
+    store: KBReader,
     place_id: str,
     ctx: QueryContext | None = None,
     *,
@@ -283,7 +283,7 @@ def last_touched_pages(snap: Snapshot, page: int | None = None) -> dict[str, int
 
 
 def open_setups(
-    store: KBStore,
+    store: KBReader,
     ctx: QueryContext | None = None,
     *,
     statuses: Collection[str] = OPEN_THREAD_STATUSES,
@@ -345,7 +345,7 @@ def _whole_plan(ctx: QueryContext | None, name: str) -> QueryContext:
 
 
 def needs_plant(
-    store: KBStore,
+    store: KBReader,
     ctx: QueryContext | None = None,
     *,
     before_page: int | None = None,
@@ -405,7 +405,7 @@ def _told(snap: Snapshot, char_id: str, fact_id: str, by_story: int | None) -> b
 
 
 def readiness(
-    store: KBStore,
+    store: KBReader,
     ctx: QueryContext | None = None,
     *,
     limit: int = DEFAULT_LIMIT,
@@ -472,7 +472,7 @@ def readiness(
 
 
 def reader_knows(
-    store: KBStore,
+    store: KBReader,
     ctx: QueryContext | None = None,
     *,
     limit: int = DEFAULT_LIMIT,
@@ -569,7 +569,7 @@ def trace_snapshot(
 
 
 def trace_back(
-    store: KBStore,
+    store: KBReader,
     target_id: str,
     ctx: QueryContext | None = None,
     *,
@@ -582,7 +582,7 @@ def trace_back(
 
 
 def trace_forward(
-    store: KBStore,
+    store: KBReader,
     target_id: str,
     ctx: QueryContext | None = None,
     *,
@@ -595,7 +595,7 @@ def trace_forward(
 
 
 def relations(
-    store: KBStore,
+    store: KBReader,
     entity_id: str,
     ctx: QueryContext | None = None,
     *,

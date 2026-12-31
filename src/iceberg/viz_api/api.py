@@ -54,7 +54,7 @@ from ..schema import (
     _StrictModel,
 )
 from ..slices import last_touched_pages
-from ..store import KBStore
+from ..store import KBReader
 
 MAX_TIMELINE = 200
 MAX_ROWS = 100
@@ -193,7 +193,7 @@ def _coord_status(e: Event) -> str:
 
 
 def get_timeline_projection(
-    store: KBStore,
+    store: KBReader,
     query: ViewQuery,
     limit: int = MAX_TIMELINE,
     cursor: str | None = None,
@@ -393,7 +393,7 @@ def _learned_at(graph: ProjectedGraph, b: BeliefAssertion) -> tuple[set[int], se
 
 
 def get_epistemic_matrix(
-    store: KBStore,
+    store: KBReader,
     query: ViewQuery,
     cluster_id: str | None = None,
     group_by: Literal["thread", "reveal_page"] = "thread",
@@ -601,7 +601,7 @@ def _bridge_paths(index: ClusterIndex, src: str, dst: str, max_hops: int) -> Ite
 
 
 def trace_bridge(
-    store: KBStore,
+    store: KBReader,
     query: ViewQuery,
     src_cluster_id: str,
     dst_cluster_id: str,
@@ -652,7 +652,7 @@ class BranchDiffDTO(_Response):
 
 
 def diff_projections(
-    store: KBStore,
+    store: KBReader,
     base: ProjectionKey,
     compare: ProjectionKey,
     limit: int = MAX_DIFF,
@@ -706,7 +706,7 @@ class DynamicsCurvesDTO(_Response):
 
 
 def get_dynamics_curves(
-    store: KBStore,
+    store: KBReader,
     query: ViewQuery,
     *,
     concept: str | None = None,
@@ -829,7 +829,7 @@ class ACHMatrixDTO(_Response):
 
 
 def get_ach_matrix(
-    store: KBStore,
+    store: KBReader,
     query: ViewQuery,
     hypotheses: Sequence[str],
     *,
@@ -987,7 +987,7 @@ def _mermaid_label(text: str, max_len: int = 64) -> str:
 
 
 def to_mermaid(
-    store: KBStore,
+    store: KBReader,
     query: ViewQuery,
     *,
     view: Literal["cluster", "causal", "dynamics"] = "cluster",

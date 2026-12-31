@@ -21,7 +21,7 @@ except ModuleNotFoundError as exc:
 
 from . import service, spans
 from .errors import IcebergServiceError, describe
-from .store import KBStore
+from .store import KBReader
 
 SliceName = Literal[*service.SLICE_NAMES]
 
@@ -50,6 +50,11 @@ AUTHOR = (
 )
 FULL = (*AUTHOR, "ikb_signal", "ikb_clusters", "ikb_expand", "ikb_ach", "ikb_diff", "ikb_merge", "ikb_mermaid")
 _OPEN_PROFILES = {"compact": COMPACT, "author": AUTHOR, "full": FULL}
+# Text files are edited as files, so a server over them only reads.
+_READS = {
+    "ikb_find", "ikb_pov", "ikb_slice", "ikb_check", "ikb_verify_spans", "ikb_recall", "ikb_clusters", "ikb_expand",
+    "ikb_ach", "ikb_mermaid",
+}
 
 
 def create_mcp_server(
@@ -65,13 +70,18 @@ def create_mcp_server(
     max_content_rating: service.ContentRating | None = None,
     root_dir: str | Path | None = None,
 ) -> FastMCP:
-    """Create a FastMCP server bound to `kb_path`.
+    """Create a FastMCP server bound to `kb_path`: a `.loro` file, or the folder of a text project.
+
+    Without `kb_path` it is the text project at `root_dir`, or the one around the current folder.
 
     `branch` is the default branch, and the only one a `pov-read` server reads. The locks,
-    `include_quotes` and `max_content_rating` belong to `pov-read` alone. `root_dir` is the only
-    folder `ikb_verify_spans` reads; without it that tool takes texts.
+    `include_quotes` and `max_content_rating` belong to `pov-read` alone. For a `.loro` file `root_dir` is the
+    only folder `ikb_verify_spans` reads; without it that tool takes texts.
     """
-    resolved = service.resolve_kb_path(kb_path)
+    resolved = service.resolve_kb(kb_path, root_dir)
+    is_text = resolved.is_dir()
+    if is_text:
+        root_dir = None
     if profile == "pov-read":
         if root_dir is not None:
             raise IcebergServiceError("profile pov-read reads no prose", advice="Leave out --root")
@@ -89,9 +99,14 @@ def create_mcp_server(
             f"profile {profile} can write, so a lock on it would not hold",
             advice="Use --profile pov-read with locks, or leave the lock options out",
         )
+    tools = _OPEN_PROFILES[profile]
+    if is_text:
+        # Fail now if this is no project.
+        service.open_project(resolved)
+        return _open_server(resolved, tuple(t for t in tools if t in _READS), branch, resolved)
     if root_dir is not None:
         spans.ProseSource(root=root_dir)
-    return _open_server(resolved, _OPEN_PROFILES[profile], branch, root_dir)
+    return _open_server(resolved, tools, branch, root_dir)
 
 
 def _view_lock(
@@ -131,7 +146,7 @@ def _locked_server(path: Path, view: service.ScopeArgs) -> FastMCP:
     char = view["pov"]
     # Fail now, where the operator sees why. Callers get no reason.
     try:
-        service.find_in_kb(service.open_store(path), "x", **view)
+        service.find_in_kb(service.open_reader(path), "x", **view)
     except IcebergServiceError as exc:
         if char is not None and "NOT_FOUND_OR_HIDDEN" in str(exc):
             raise IcebergServiceError(
@@ -141,9 +156,9 @@ def _locked_server(path: Path, view: service.ScopeArgs) -> FastMCP:
     whose = "a reader has it so far" if char is None else f"{char} knows it"
     mcp = FastMCP("iceberg", instructions=f"The story as {whose}. Read-only.", mask_error_details=True)
 
-    def _answer(read: Callable[[KBStore], dict[str, Any]]) -> dict[str, Any]:
+    def _answer(read: Callable[[KBReader], dict[str, Any]]) -> dict[str, Any]:
         try:
-            store = service.open_store(path)
+            store = service.open_reader(path)
             store.head_frontier(view["branch"])
         except Exception:
             return {"ok": False, "error": "The story cannot be read right now"}
@@ -214,7 +229,10 @@ def _open_server(
 ) -> FastMCP:
     mcp = FastMCP(
         "iceberg",
-        instructions="A story knowledge base. Find records before you write, and run ikb_check when you finish. "
+        instructions="A story knowledge base in .ikb files and the ikb blocks of .md files. Edit those files to change "
+        "it, and run ikb_check when you finish. Never weaken a rule or a secret to get past an error."
+        if resolved.is_dir()
+        else "A story knowledge base. Find records before you write, and run ikb_check when you finish. "
         "A refused write returns `advice`: do that, and never weaken a rule or a secret to get past it.",
     )
 
@@ -224,7 +242,7 @@ def _open_server(
         return fn
 
     def _ctx(branch: str) -> service.CommitContext:
-        return service.build_commit_context(branch, force_agent_restricted=True)
+        return service.build_commit_context(branch, as_author=False)
 
     def _run(fn: Callable[[], Any]) -> Any:
         try:
@@ -526,7 +544,9 @@ def _open_server(
 
     @tool
     def ikb_check(branch: str = default_branch, pack: service.Pack | None = None) -> dict[str, Any]:
-        """Validate the KB branch via iceberg-core."""
+        """Check the whole story for contradictions. A text project is also compared with its last commit."""
+        if resolved.is_dir():
+            return _run(lambda: service.check_project(service.open_project(resolved), pack=pack, as_author=False))
         return _run(lambda: service.check_kb(service.open_store(resolved), branch=branch, pack=pack))
 
     @tool
@@ -549,7 +569,7 @@ def _open_server(
         """
         return _run(
             lambda: service.get_pov(
-                service.open_store(resolved),
+                service.open_reader(resolved),
                 char_id,
                 place_id=place_id,
                 char_ids=char_ids,
@@ -585,7 +605,7 @@ def _open_server(
         """
         return _run(
             lambda: service.find_in_kb(
-                service.open_store(resolved),
+                service.open_reader(resolved),
                 query,
                 kinds=kinds,
                 limit=limit,
@@ -619,7 +639,7 @@ def _open_server(
         """
         return _run(
             lambda: service.recall_record(
-                service.open_store(resolved),
+                service.open_reader(resolved),
                 record_id,
                 include_quotes=include_quotes,
                 mode=mode,
@@ -649,7 +669,7 @@ def _open_server(
         """List clusters through a lens (place, group, arc)."""
         return _run(
             lambda: service.list_kb_clusters(
-                service.open_store(resolved),
+                service.open_reader(resolved),
                 lens=lens,
                 page_size=page_size,
                 mode=mode,
@@ -682,7 +702,7 @@ def _open_server(
         """Expand one cluster into its member cards and relations."""
         return _run(
             lambda: service.expand_kb_cluster(
-                service.open_store(resolved),
+                service.open_reader(resolved),
                 cluster_id,
                 kinds=kinds,
                 detail=detail,
@@ -725,7 +745,7 @@ def _open_server(
         """
         return _run(
             lambda: service.run_slice(
-                service.open_store(resolved),
+                service.open_reader(resolved),
                 slice_name,
                 target_id,
                 branch=branch,
@@ -761,7 +781,7 @@ def _open_server(
                     "This server was started without a manuscript folder", advice="Pass the prose in texts"
                 )
             return service.verify_spans(
-                service.open_store(resolved),
+                service.open_reader(resolved),
                 root=root_dir if texts is None else None,
                 texts=texts,
                 doc_ids=doc_ids,
@@ -787,7 +807,7 @@ def _open_server(
         """Compute the Heuer ACH diagnosticity matrix."""
         return _run(
             lambda: service.get_ach(
-                service.open_store(resolved),
+                service.open_reader(resolved),
                 hypotheses,
                 diagnostic_only=diagnostic_only,
                 mode=mode,
@@ -874,7 +894,7 @@ def _open_server(
                 "ok": True,
                 "view": view,
                 "mermaid": service.export_mermaid(
-                    service.open_store(resolved),
+                    service.open_reader(resolved),
                     view=view,
                     cluster_id=cluster_id,
                     center_id=center_id,

@@ -30,7 +30,7 @@ from . import slices
 from ._locks import exclusive_dir_lock
 from .ids import locked_speaker
 from .schema import Constraint, DeliveryRecord, Event, QueryContext, Record, Snapshot, SourceSpan
-from .store import KBStore, LoroKBStore, deserialize_record, serialize_record
+from .store import KBReader, deserialize_record, serialize_record
 
 SpanStatus = Literal["clean", "drifted", "orphaned", "unverifiable"]
 MARKDOWN_SUFFIXES = frozenset({".md", ".markdown"})
@@ -139,6 +139,13 @@ class _Prose:
             hits.append((at, at + len(quote)))
             at = self.text.find(quote, at + 1)
         return hits
+
+    def closest(self, quote: str, start: int) -> tuple[int, int]:
+        """The copy of `quote`, which must be in the text, that begins nearest to `start`."""
+        before = self.text.rfind(quote, 0, start + len(quote))
+        after = self.text.find(quote, start)
+        at = min((x for x in (before, after) if x >= 0), key=lambda x: abs(x - start))
+        return at, at + len(quote)
 
     def nearest(self, quote: str) -> tuple[int, int] | None:
         """The passage that looks like an edited version of `quote`."""
@@ -297,18 +304,30 @@ def _diff(old: str, new: str) -> str:
     return out if len(out) <= _MAX_DIFF_CHARS else out[:_MAX_DIFF_CHARS] + "\n…"
 
 
-def _check_span(prose: _Prose | str, span: SourceSpan) -> _Check:
+def _clean(prose: _Prose, at: tuple[int, int], span: SourceSpan) -> _Check:
+    """A quote found in the prose. The offsets it has now are suggested when the span lacks them."""
+    anchor = _anchor(prose.text, at, utf16=span.block_id is not None)
+    moved = (span.start, span.end) != (anchor["start"], anchor["end"])
+    return _Check("clean", ranges=[at], detail={"suggested_anchor": anchor} if moved else {})
+
+
+def _check_span(prose: _Prose | str, span: SourceSpan, *, exact: bool = False) -> _Check:
+    """Find a span's text. A quote is enough: offsets only choose between copies of it.
+
+    `exact` is for speech an author confirmed at one place, whose offsets are part of what they confirmed.
+    """
     if isinstance(prose, str):
         return _Check("unverifiable" if prose == "unreadable" else "orphaned", prose)
     utf16 = span.block_id is not None
     text, quote = prose.text, span.quote or None
     hits = prose.find(quote) if quote else []
-    contradictory = quote is not None and span.sha256 not in (None, _sha(quote))
-    candidates = [_anchor(text, h, utf16=utf16) for h in hits]
+    if quote is not None and span.sha256 not in (None, _sha(quote)):
+        return _Check("drifted", "quote_hash_mismatch", hits)
 
+    live, reason, at = None, "text_changed", []
     if span.start is not None and span.end is not None:
-        live, reason = prose.slice(span.start, span.end, utf16=utf16)
-        at = []
+        live, why = prose.slice(span.start, span.end, utf16=utf16)
+        reason = why or reason
         if live is not None:
             first = len(text.encode("utf-16-le")[: span.start * 2].decode("utf-16-le")) if utf16 else span.start
             at = [(first, first + len(live))]
@@ -317,23 +336,20 @@ def _check_span(prose: _Prose | str, span: SourceSpan) -> _Check:
                 return _Check("unverifiable", "no_quote_or_hash", at, {"suggested_anchor": anchor})
             if quote in (None, live) and span.sha256 in (None, _sha(live)):
                 return _Check("clean", ranges=at)
-            reason = "text_changed"
-        if contradictory:
-            return _Check("drifted", "quote_hash_mismatch", at)
-        if len(hits) == 1:
-            return _Check("drifted", "moved", hits, {"suggested_anchor": candidates[0]})
+        if hits and exact:
+            candidates = [_anchor(text, h, utf16=utf16) for h in hits]
+            detail = {"suggested_anchor": candidates[0]} if len(hits) == 1 else {"candidates": candidates}
+            return _Check("drifted", "moved", hits, detail)
         if hits:
-            return _Check("drifted", "moved", hits, {"candidates": candidates})
-    else:
-        if quote is None:
-            return _Check("unverifiable", "no_offsets_or_quote")
-        if contradictory:
-            return _Check("drifted", "quote_hash_mismatch", hits)
-        if len(hits) == 1:
-            return _Check("clean", ranges=hits, detail={"suggested_anchor": candidates[0]})
-        if hits:
-            return _Check("unverifiable", "quote_not_unique", hits, {"candidates": candidates})
-        live, reason, at = None, "text_changed", []
+            start = len(text.encode("utf-16-le")[: span.start * 2].decode("utf-16-le", "ignore")) if utf16 else span.start
+            return _clean(prose, prose.closest(quote, start), span)
+    elif quote is None:
+        return _Check("unverifiable", "no_offsets_or_quote")
+    elif len(hits) == 1:
+        return _clean(prose, hits[0], span)
+    elif hits:
+        candidates = [_anchor(text, h, utf16=utf16) for h in hits]
+        return _Check("unverifiable", "quote_not_unique", hits, {"candidates": candidates})
 
     # The recorded text is gone. Show what replaced it when something recognisably did.
     near = prose.nearest(quote) if quote else None
@@ -362,7 +378,7 @@ def locate(source: ProseSource, span: SourceSpan) -> dict[str, Any]:
     }
 
 
-def live_snapshot(store: KBStore, branch: str = "main") -> Snapshot:
+def live_snapshot(store: KBReader, branch: str = "main") -> Snapshot:
     """Committed and tentative records. Only a committed record retires the one it supersedes,
     so a tentative replacement cannot hide a committed record's spans from a check."""
     snap = store.snapshot(QueryContext(branch_id=branch, include_tentative=True, include_superseded=True))
@@ -377,7 +393,7 @@ type _Shard = tuple[str, str | None]
 
 
 def verify_spans(
-    store: KBStore,
+    store: KBReader,
     source: ProseSource,
     *,
     branch: str = "main",
@@ -389,7 +405,7 @@ def verify_spans(
 ) -> dict[str, Any]:
     """Check every span of every live record against live prose.
 
-    `ok` is true only when every span is clean and, with `check_coverage`, every shard's stamp is
+    A quote may move freely, except in speech that `verify_agency` locks: its offsets must hold too. `ok` is true only when every span is clean and, with `check_coverage`, every shard's stamp is
     current. `doc_ids` limits the check to those documents. Stamps are updated before coverage is
     checked, and only shards whose spans are all clean are stamped.
     """
@@ -405,6 +421,7 @@ def verify_spans(
         linked = [x for x in linked if source.doc_key(x[2].doc_id) in scope]
         documents = sorted(scope & {*documents, *(d for d in scope if isinstance(source.load(d), _Prose))})
 
+    locked = {r.id for _, _, speech in _speech_locks(store, snap, []) for r, _ in speech}
     counts = dict.fromkeys(("clean", "drifted", "orphaned", "unverifiable"), 0)
     findings: list[dict[str, Any]] = []
     suggestions: list[dict[str, Any]] = []
@@ -416,7 +433,7 @@ def verify_spans(
     for rec, i, span in linked:
         doc = source.doc_key(span.doc_id)
         shard = (doc, span.block_id)
-        check = _check_span(source.load(span.doc_id, span.block_id), span)
+        check = _check_span(source.load(span.doc_id, span.block_id), span, exact=rec.id in locked)
         counts[check.status] += 1
         shards.setdefault(shard, {}).setdefault(rec.id, "")
         if span.block_id is None:
@@ -532,14 +549,15 @@ def _stamp(source: ProseSource, shard: _Shard, record_hashes: Iterable[str]) -> 
     return _sha(json.dumps(framed, separators=(",", ":"), ensure_ascii=False))
 
 
-def _stamps_path(store: KBStore, explicit: str | Path | None) -> Path:
+def _stamps_path(store: KBReader, explicit: str | Path | None) -> Path:
     if explicit is not None:
         return Path(explicit)
-    if not isinstance(store, LoroKBStore):
-        raise SpanError("stamps_path is required for a KB that is not stored in a file")
+    path: Path | None = getattr(store, "path", None)
+    if path is None:
+        raise SpanError("stamps.json belongs to a .loro store; stamp a chapter of a text project with 'ikb stamp'")
     # Same rule as the store's branch folder: other KBs in the folder keep their own file.
-    name = "stamps.json" if store.path.name == "main.loro" else f"{store.path.stem}.stamps.json"
-    return store.path.parent / name
+    name = "stamps.json" if path.name == "main.loro" else f"{path.stem}.stamps.json"
+    return path.parent / name
 
 
 def _read_stamps(path: Path) -> dict[str, dict[_Shard, str]]:
@@ -797,27 +815,21 @@ def agency_hash(constraint_id: str, char_id: str, key: str, exact_text: str) -> 
     return _sha(f"{constraint_id}\0{char_id}\0{key}\0{exact_text}")
 
 
-def verify_agency(store: KBStore, source: ProseSource, *, branch: str = "main") -> dict[str, Any]:
+def verify_agency(store: KBReader, source: ProseSource, *, branch: str = "main") -> dict[str, Any]:
     """Check that every passage speaking for a locked character is one the author confirmed.
 
     Fails closed: speech with no span, a span with no exact range, a lock no linked passage uses
     and a constraint with nothing to check are all failures.
     """
     snap = live_snapshot(store, branch)
-    events = _speech_by_event(store, snap)
-    locks: list[dict[str, Any]] = []
     ignored: list[dict[str, Any]] = []
-    for c in (n for n in snap.nodes.values() if isinstance(n, Constraint)):
-        chars = sorted({char for t in c.forbids_tags if (char := locked_speaker(t)) is not None})
-        if not chars:
-            continue
-        if c.canon_status != "committed" or c.layer != "contract" or c.rigor != "hard":
-            reason = "not_committed" if c.canon_status != "committed" else "not_a_hard_contract"
-            ignored.append({"constraint_id": c.id, "char_ids": chars, "reason": reason})
-            continue
-        rows = [_agency_row(_speech_records(snap, events, char), source, c, char) for char in chars]
+    by_lock: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    locks: list[dict[str, Any]] = []
+    for c, char, speech in _speech_locks(store, snap, ignored):
+        by_lock[c.id].append(_agency_row(speech, source, c, char))
+    for cid, rows in by_lock.items():
         used = {check["span_key"] for row in rows for check in row["checks"]}
-        for key in sorted(c.locked_hashes.keys() - used):
+        for key in sorted(snap.nodes[cid].locked_hashes.keys() - used):
             rows[0]["checks"].append({"span_key": key, "status": "unlinked_lock"})
         for row in rows:
             row["ok"] = bool(row["checks"]) and all(x["status"] == "confirmed" for x in row["checks"])
@@ -831,6 +843,24 @@ def verify_agency(store: KBStore, source: ProseSource, *, branch: str = "main") 
         "locks": locks,
         "ignored_constraints": ignored,
     }
+
+
+def _speech_locks(
+    store: KBReader, snap: Snapshot, ignored: list[dict[str, Any]]
+) -> Iterator[tuple[Constraint, str, list[tuple[Record, bool]]]]:
+    """Each lock on a character's speech, with the records that speak for them. Adds to `ignored` what locks nothing."""
+    events = None
+    for c in (n for n in snap.nodes.values() if isinstance(n, Constraint)):
+        chars = sorted({char for t in c.forbids_tags if (char := locked_speaker(t)) is not None})
+        if not chars:
+            continue
+        if c.canon_status != "committed" or c.layer != "contract" or c.rigor != "hard":
+            reason = "not_committed" if c.canon_status != "committed" else "not_a_hard_contract"
+            ignored.append({"constraint_id": c.id, "char_ids": chars, "reason": reason})
+            continue
+        if events is None:
+            events = _speech_by_event(store, snap)
+        yield from ((c, char, list(_speech_records(snap, events, char))) for char in chars)
 
 
 def _agency_row(
@@ -864,7 +894,7 @@ def _agency_row(
     return {"constraint_id": c.id, "char_id": char, "checks": checks, "live_hashes": live_hashes}
 
 
-def _speech_by_event(store: KBStore, snap: Snapshot) -> list[tuple[Event, list[DeliveryRecord]]]:
+def _speech_by_event(store: KBReader, snap: Snapshot) -> list[tuple[Event, list[DeliveryRecord]]]:
     """Every live event, and each superseded one that live speech still hangs on: superseding an
     event must not take its speech out of the gate."""
     speech = defaultdict(list)

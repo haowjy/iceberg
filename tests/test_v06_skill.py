@@ -50,8 +50,10 @@ def _sections(text: str) -> dict[str, str]:
     return {title.strip("`"): body for title, body in zip(parts[1::2], parts[2::2], strict=True)}
 
 
-def _bash(script: str, cwd: Path) -> subprocess.CompletedProcess[str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("IKB_")}
+def _bash(script: str, cwd: Path, kb: str = "") -> subprocess.CompletedProcess[str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("IKB_", "GIT_"))}
+    env |= {f"GIT_{who}_{what}": "ann@example.org" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
+    env["IKB_PATH"] = kb
     env["PATH"] = f"{Path(sys.executable).parent}:{env['PATH']}"
     return subprocess.run(
         ["bash", "-euo", "pipefail", "-c", script], cwd=cwd, env=env, capture_output=True, text=True
@@ -60,14 +62,14 @@ def _bash(script: str, cwd: Path) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture
 def bash(tmp_path):
-    return lambda script: _bash(script, tmp_path)
+    return lambda script, kb="story.loro": _bash(script, tmp_path, kb)
 
 
 @pytest.fixture(scope="module")
 def opening(tmp_path_factory) -> Path:
-    """The story the skill starts with."""
+    """The story the skill starts with, as text and in a store."""
     home = tmp_path_factory.mktemp("opening")
-    done = _bash(_blocks(MAIN)[0], home)
+    done = _bash(_blocks(MAIN)[0] + "ikb --kb story.loro init\nikb --kb story.loro apply --file world.ikb\n", home)
     assert done.returncode == 0, done.stderr
     return home
 
@@ -86,7 +88,7 @@ def _main(args: list[str]) -> int:
 
 def test_every_command_in_the_skill_runs_in_order(bash):
     for block in _blocks(MAIN):
-        done = bash(block)
+        done = bash(block, kb="")
         assert done.returncode == 0, f"{block}\n{done.stderr}"
 
 
@@ -209,7 +211,8 @@ def test_each_repair_clears_its_rule(story, bash, rule):
     if breaks:
         broken = bash(breaks)
         assert shown in broken.stdout + broken.stderr
-    (repair,) = _blocks(_sections(ERRORS)[rule])
+    entry = _sections(ERRORS)[rule]
+    (repair,) = [*_blocks(entry), *(f"ikb apply <<'IKB'\n{lines}IKB\n" for lines in _blocks(entry, "ikb"))]
     fixed = bash(repair)
     assert fixed.returncode == 0, fixed.stderr
     after = bash("ikb check")
@@ -323,7 +326,7 @@ def test_skill_show_and_path_need_no_knowledge_base(page, text, tmp_path, monkey
 )
 def test_an_error_leads_with_what_to_do(story, monkeypatch, capsys, args, code, option):
     monkeypatch.chdir(story)
-    monkeypatch.delenv("IKB_PATH", raising=False)
+    monkeypatch.setenv("IKB_PATH", "story.loro")
     assert _main([*args, "--json"]) == code
     payload = json.loads(capsys.readouterr().out)
     lead = [k for k in payload if k != "ok"][0]
