@@ -55,6 +55,8 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
     [--default-commitment promised|ambient]` copies a store nothing is writing to onto a new path. History stays in the
     v0.5 encoding, and the store converts an old checkout in memory. Rule findings are reported and do not fail it; a
     record v0.6 cannot represent does.
+- `mars.toml` and `skills/ikb/` — Mars package manifest and repo-root skill entry (`SKILL.md` and `references` symlink
+  to `src/iceberg/skills/` so Mars/GitHub installs stay single-sourced with the Python wheel).
 - `spec/` — TLA+/TLC formal protocol specification (`LoroKBStore.tla`, `LoroKBStoreNested.tla`, `run_tlc.sh`, and
   mutations that must fail). A change to merging or to the trust gate goes in the model too.
 - `tests/` — pytest suite and fixtures (`fixtures/familiar_media_pd/`, validator parity fixtures).
@@ -119,7 +121,7 @@ or approve a run without Jimmy's go-ahead.
 
 1. In a PR, set the version in `rust/Cargo.toml` (`[workspace.package]`; the crates and the Python package read it) and
    run `cargo update --manifest-path rust/Cargo.toml --workspace`. In `rust/iceberg-wasm`, run
-   `npm version X.Y.Z --no-git-tag-version`. `STORE_SCHEMA_VERSION` in `store.py` is the file format, not the release.
+   `npm version X.Y.Z --no-git-tag-version`, and update `[package].version` in `mars.toml`. `STORE_SCHEMA_VERSION` in `store.py` is the file format, not the release.
 2. After the merge, tag that commit on `main` `vX.Y.Z` and push the tag.
 3. Approve the run on GitHub. If a publish fails, rerun the failed jobs: a version already up is skipped.
 

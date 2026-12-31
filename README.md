@@ -1,13 +1,132 @@
-# Meridian Iceberg (`meridian-iceberg`)
+# Meridian Iceberg
 
-Iceberg (`v0.6`) keeps a long story consistent. It stores characters, places, events, facts, promises and
-who knows what as small linked records, and refuses a write that contradicts them: a dead character acting,
-someone knowing a secret nobody told them, a payoff before its setup. It works in any language.
+**A continuity checker for long fiction.**
 
-It comes as a CLI (`ikb` or `iceberg`), a Python package and an optional MCP server, over a Loro CRDT store and a
-validator in Rust that also compiles to WASM. It has no machine-learning dependencies.
+[Get started](#get-started) · [Examples](#examples) · [MCP server](#mcp-server) · [Packages & development](#packages--development)
 
-## Package & Crate Names
+> [!WARNING]
+> **Iceberg is early (pre-1.0) and will change a lot, with no backward compatibility before `1.0`.**
+> A new version may not open your `.loro` story file from an older one — keep a backup before you upgrade. It is experimental and has not yet been proven to help write a full story.
+
+Iceberg stores a story's hard continuity facts as linked records and refuses to record claims that contradict them. It works with stories in any human language, makes no model calls, and needs no API keys.
+
+- **Catches contradictions on write.** Models characters, places, objects, events, facts, promises, and hard world rules, and blocks writes that break them — a dead character acting, someone knowing a secret nobody told them, two people holding one unique object, or a payoff before its setup.
+- **Who knows what, without leaks.** Query `ikb pov` for what one character knows up to a given chapter or page, or `ikb find --mode reader` for what the reader knows so far. You can also start a locked MCP server (`ikb mcp --profile pov-read`) so an agent playing a character or reading blind cannot see anything outside that view.
+- **Tracks setups, payoffs, and retcons.** Mark reader-owed questions as `promised` with target payoff pages, ask what is overdue (`open_setups`) or what a planned scene still lacks (`readiness`), and trace what rests on an earlier fact (`trace_forward`) before you change it.
+- **Branches and merges for what-ifs.** Try a plot change on a branch, inspect the diff, and merge it back with three-way conflict detection over a local Loro CRDT store.
+- **Links records to your manuscript.** Attach exact prose quotes to records and run `ikb verify-spans` after editing chapters to find quotes that no longer match — or run `ikb splice` to apply exact text replacements (such as character renames) across chapters.
+- **Complements Markdown story notes.** Keep voice guides, character depth, worldbuilding prose, and outlines in plain Markdown; keep the checked continuity layer in Iceberg.
+- **Local CLI, Python, MCP, Rust, and WebAssembly.** Runs locally as `ikb` / `iceberg` with zero ML dependencies, serves optional stdio MCP tools, and ships a pure-Rust validator (`meridian-iceberg-core`) compiled to WebAssembly (`meridian-iceberg` on npm).
+
+## Get started
+
+Install the `ikb` command (`ikb` and `iceberg` are the same command):
+
+```sh
+uv tool install meridian-iceberg
+# or with pip:
+pip install meridian-iceberg
+```
+
+### Use with an AI agent (experimental skill)
+
+Install the experimental `/ikb` skill into your story project with [Mars](https://github.com/haowjy/mars-agents) (skip `mars init` if your project already has a `mars.toml`, and replace `claude` with your agent's folder such as `codex`):
+
+```sh
+mars init --link claude
+mars add haowjy/iceberg
+```
+
+*(With Meridian CLI, prefix those commands with `meridian`, e.g. `meridian mars add haowjy/iceberg`.)*
+
+The skill is manual-only where your agent supports it: your agent won't invoke it on its own; type `/ikb` when you want it to set up, update, or query your Iceberg records.
+
+Without Mars, print the bundled guide directly from the installed CLI:
+
+```sh
+ikb skill show
+ikb skill show errors
+ikb skill show schema
+```
+
+| Platform | Needs |
+|---|---|
+| macOS / Linux | Python `>=3.12` (prebuilt wheels include the Rust extension) |
+| Windows | Use WSL (`store.py` and `ikb splice` rely on POSIX `fcntl`) |
+| Hosted / browser-only agents | Not supported — requires a local shell and Python |
+
+## Examples
+
+### Catch a secret leak
+
+In a folder for your novel, record one small scene: Alice is in the hall, a letter is forged (marked `secret=true`), and Bo tells Alice it is a forgery. Prefixes like `c:`, `p:`, and `f:` name characters, places, and facts; `^` labels an assertion you want to cite later.
+
+```sh
+export IKB_PATH=story.loro
+ikb init
+ikb node c:alice --kind Char --set name=Alice
+ikb node p:hall --kind Place --set name=Hall
+ikb node f:letter --kind Fact --set "text=The letter is forged" --set secret=true
+ikb edge c:alice located_at p:hall --id ^loc_a
+```
+
+Try recording that Alice knows the secret before anyone tells her — Iceberg refuses (exit code `2`) and prints what to fix:
+
+```sh
+ikb belief c:alice knows_true f:letter --via told_by
+```
+
+Record the conversation (`delivery`) where Bo tells her, then record the belief again and check what Alice is allowed to know:
+
+```sh
+ikb delivery c:alice private_speech --id ^told --fact f:letter --speech "It is a forgery." --summary "Bo tells Alice"
+ikb belief c:alice knows_true f:letter --via told_by --delivery ^told
+ikb pov c:alice
+ikb check
+```
+
+`ikb pov c:alice` shows only what Alice may know; `ikb check` reports any remaining contradictions or warnings (exit code `0` when clean). Your AI agent runs these commands for you through `/ikb`. Run `ikb --help` for every command.
+
+### Check quotes and edit manuscript files
+
+Run `ikb verify-spans --root <manuscript-dir>` after editing chapters to list any linked quotes that no longer match.
+
+Iceberg only modifies prose files if you explicitly run `ikb splice`. Do not save the same chapter in an editor while `splice` runs: it refuses if a file changed during its checks, but a save in the instant before it writes can be lost, and if killed mid-run across multiple files it leaves no journal (earlier files stay changed and temporary `.<file>.*` files may remain).
+
+## MCP server
+
+To let a local agent connect over stdio MCP instead of shell commands, install the `[mcp]` extra (`pip install 'meridian-iceberg[mcp]'`) and run `ikb mcp`. Writes through MCP are always marked as agent-entered rather than author-confirmed.
+
+| `--profile` | What the agent may do |
+|---|---|
+| `compact` (default) | Search, view, write, and check (8 tools) |
+| `author` | `compact`, plus per-assertion tools, branches, and workshop (18 tools) |
+| `full` | `author`, plus signals, clusters, merges, diffs, and diagrams (25 tools) |
+| `pov-read` | Read-only, locked at startup to one character's or a reader's view |
+
+Use `pov-read` for an agent playing one character or reading blind:
+
+```sh
+ikb mcp --profile pov-read --lock-mode pov --lock-pov c:alice --kb story.loro
+ikb mcp --profile pov-read --lock-mode reader --lock-page 40 --include-quotes --max-content-rating teen --kb story.loro
+```
+
+The lock is fixed at startup: the agent cannot switch views, pages, or branches, and hidden records look identical to missing ones. The agent must reach the store only through this server — anyone who can open the `.loro` file on disk can read all of it.
+
+## Upgrading an older store
+
+Back up your store first and stop anything writing to it. Migration writes a new `.loro` file and leaves the source untouched.
+
+```sh
+# from v0.5
+iceberg migrate --from-v05 OLD.loro NEW.loro [--default-commitment promised|ambient]
+# from v0.4 (SQLite), straight to the current format
+python -m iceberg.migrate_v04_to_v05 OLD.sqlite NEW.loro
+```
+
+A store file must be named `*.loro` (an older file with another name can be migrated as is; the new path needs `.loro`). The v0.5 migration brings every branch; old threads default to `promised` unless you pass `--default-commitment ambient`, and parked threads become `ambient`. New rule findings are printed without failing the migration so you can repair them in the new store.
+
+## Packages & development
 
 | Ecosystem | Package / Crate | Import / CLI |
 |---|---|---|
@@ -16,153 +135,65 @@ validator in Rust that also compiles to WASM. It has no machine-learning depende
 | npm (WASM) | `meridian-iceberg` | `import { validate } from "meridian-iceberg"` |
 | Rust (PyO3) | `meridian-iceberg-py` | `iceberg_core` Python extension |
 
-## Install
+Optional Python extras (`mcp` for `ikb mcp`, `formal` for the `clingo` + `z3-solver` Python API in `iceberg.formal`):
 
-Core package (Python + bundled `iceberg_core` Rust extension, zero ML dependencies):
-
-```bash
-pip install meridian-iceberg
-# or from source:
-uv pip install .
-# or as a standalone CLI tool:
-uv tool install .
-```
-
-Optional extras:
-
-```bash
-pip install 'meridian-iceberg[formal]'        # clingo + z3-solver for iceberg.formal
-pip install 'meridian-iceberg[mcp]'           # fastmcp for iceberg.mcp_server
+```sh
+pip install 'meridian-iceberg[mcp]'
+pip install 'meridian-iceberg[formal]'
 pip install 'meridian-iceberg[formal,mcp]'
 ```
 
-Development environment:
+### Errors and exit codes
 
-```bash
+CLI errors lead with actionable advice. With `--json`, errors return `{"ok": false, "advice": ..., "error": ...}`, plus `valid_options` for invalid choices and `diagnostics` when a rule refuses a write.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Success (warnings included; inspect with `ikb check`) |
+| 1 | Bad usage, an unknown ID or branch, or a file problem |
+| 2 | A rule refused the write, a merge conflicts, or a check failed |
+| 3 | Reserved for an inconclusive formal check; no command returns it yet |
+
+### Platform notes
+
+- Requires Python `>=3.12` (the bundled `iceberg_core` Rust extension targets `abi3-py310`).
+- `LoroKBStore` and `ikb splice` use POSIX `fcntl` file locking; bounded `clingo` execution in `iceberg.formal.runner` uses Linux `resource.prlimit`.
+- `ikb verify-spans --check-coverage` also lists every changed file stamped by `splice`.
+
+### Building & testing
+
+From a local checkout:
+
+```sh
+uv pip install .
+uv tool install .
 uv sync --group dev
 uv run pytest
 ```
 
-## CLI Usage
+Rust workspace under `rust/` (`meridian-iceberg-core`, `meridian-iceberg-py`, and `meridian-iceberg-wasm`):
 
-```bash
-export IKB_PATH=story.loro        # or pass --kb; the default is ./.iceberg/main.loro
-ikb init
-ikb node c:alice --kind Char --set name=Alice
-ikb node p:hall --kind Place --set name=Hall
-ikb node f:letter --kind Fact --set "text=The letter is forged" --set secret=true
-ikb edge c:alice located_at p:hall --id ^loc_a
-ikb belief c:alice knows_true f:letter --via told_by      # refused: nobody has told her
-ikb delivery c:alice private_speech --id ^told --fact f:letter --speech "It is a forgery." --summary "Bo tells Alice"
-ikb belief c:alice knows_true f:letter --via told_by --delivery ^told
-ikb pov c:alice                                           # only what Alice may know
-ikb check
-```
-
-`ikb --help` lists every command, among them views by character or by page, planning queries, branches and merges,
-a workshop for ideas set aside, and checks that quotes still match the manuscript.
-
-### Errors and exit codes
-
-An error starts with what to do about it. With `--json` it is `{"ok": false, "advice": ..., "error": ...}`, plus
-`valid_options` when a value was not one of the allowed ones and `diagnostics` when a rule refused the write.
-
-| Exit | Meaning |
-|---|---|
-| 0 | Success, warnings included |
-| 1 | Bad usage, an unknown ID or branch, or a file problem |
-| 2 | A rule refused the write, a merge conflicts, or a check failed |
-| 3 | Reserved for a formal check that reaches no answer; no command returns it yet |
-
-## For Agents
-
-The package carries a guide written for an agent that has never seen Iceberg:
-
-```bash
-iceberg skill show            # the guide
-iceberg skill show errors     # every rule, why it fires and a repair
-iceberg skill show schema     # every record, field and relation
-iceberg skill path            # the folder, to link into an agent's skills directory
-```
-
-### MCP server
-
-`ikb mcp` serves a knowledge base over stdio (needs the `mcp` extra). Pick a profile for the caller:
-
-| `--profile` | Tools |
-|---|---|
-| `compact` (default) | Search, view, write and check: 8 tools |
-| `author` | `compact`, plus one tool per kind of assertion, branches and the workshop: 18 |
-| `full` | `author`, plus signals, clusters, merges, diffs and diagrams: 25 |
-| `pov-read` | Read only, fixed to one character's or a reader's view |
-
-Writes through MCP are always an agent's: they cannot claim the author's authority.
-
-A `pov-read` server is for a caller that must not learn what it is not shown, such as an agent playing one
-character or a test reader:
-
-```bash
-ikb mcp --profile pov-read --lock-mode pov --lock-pov c:alice --kb story.loro
-ikb mcp --profile pov-read --lock-mode reader --lock-page 40 --include-quotes --max-content-rating teen --kb story.loro
-```
-
-The lock is set when the server starts. No tool takes a view, page or branch, and a hidden record gets the same answer
-as one that does not exist. The caller must reach the store only through this server: anyone who can open the
-`.loro` file can read all of it.
-
-## Upgrading a Knowledge Base
-
-Stop anything that writes to the old store, then copy it to a new path. The source is left as it was.
-
-```bash
-# from v0.5
-iceberg migrate --from-v05 OLD.loro NEW.loro [--default-commitment promised|ambient]
-# from v0.4 (SQLite), straight to the current format
-python -m iceberg.migrate_v04_to_v05 OLD.sqlite NEW.loro
-```
-
-A store file must be named `*.loro`. An older one with another name can be migrated as it is; the new path needs the
-extension.
-
-The v0.5 migration brings every branch. Threads now say whether the reader is owed an answer: old ones become
-`promised` unless you choose `ambient`, and parked ones are always `ambient`. It prints what the new rules find in
-the story, and those findings do not fail the migration. Repair them in the new store.
-
-## Platform Notes
-
-- Requires Python `>=3.12` (the bundled `iceberg_core` Rust extension targets `abi3-py310`).
-- `LoroKBStore` and `ikb splice` file locking uses POSIX `fcntl`; bounded `clingo` execution in `iceberg.formal.runner` uses Linux `resource.prlimit`.
-- `ikb splice` puts files back if a write fails, but it keeps no journal. If the process is killed between two files, the
-  earlier ones stay changed and hidden `.<file>.*` copies may be left beside them. `ikb verify-spans` lists the linked
-  passages that no longer match; with `--check-coverage` it also lists every changed file that had been stamped.
-- Splices given the same `--root` take turns. An editor does not take that lock: `splice` refuses if a file was saved
-  while it ran, but a save in the instant between that last check and the write is lost.
-
-## Rust, WASM & TLA+ Verification
-
-The Rust workspace lives under `rust/` (`meridian-iceberg-core`, `meridian-iceberg-py` and `meridian-iceberg-wasm`):
-
-```bash
+```sh
 cargo test --manifest-path rust/Cargo.toml
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 cargo check --manifest-path rust/Cargo.toml -p meridian-iceberg-core --target wasm32-unknown-unknown
 ```
 
-Build and test the npm package (needs Node 22.12 or later):
+npm WASM package (requires Node `>=22.12`):
 
-```bash
+```sh
 cd rust/iceberg-wasm && npm ci && npm run build && npm test
 ```
 
-Build a release Python wheel (`abi3-py310`, bundling both `iceberg` and `iceberg_core`):
+Release Python wheel (`abi3-py310`, bundling both `iceberg` and `iceberg_core`):
 
-```bash
+```sh
 uv run maturin build --release
 ```
 
-Run the TLA+/TLC protocol model checker (`spec/LoroKBStore.tla` + intentional-bug mutation check):
+TLA+/TLC protocol model checker (`spec/LoroKBStore.tla` + intentional-bug mutation check):
 
-```bash
+```sh
 ./spec/run_tlc.sh
 ```
 

@@ -1,0 +1,1 @@
+../../src/iceberg/skills/SKILL.md
