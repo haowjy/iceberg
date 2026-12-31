@@ -71,7 +71,7 @@ ikb reader f:poison --page 12
 **Secrets & POV limits:**
 - Unmarked facts and threads are common knowledge and appear in every `ikb pov` view; set `secret=true` on anything not public.
 - `ikb pov` takes a `Char` ID (not `Group`), requires `--page N` so later chapters don't leak, and shows a `secret=true` fact only on `knows_true` (`suspects`, `uncertain`, `believes_false` stay hidden; inspect them with `ikb recall`).
-- Silent secret acts cannot use `observed` yet (`R6_EPISTEMIC_LEAK` requires speech or `initial_fact`); leave the belief unrecorded rather than inventing speech.
+- Silent secret acts can use `--via observed --source-event e:...` when the character is in the non-dream event's `actors`, `participants`, or `observers`, the secret fact has an `about` edge to that event, and the belief does not predate the event.
 
 ## When a write is refused
 

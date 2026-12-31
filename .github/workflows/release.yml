@@ -29,8 +29,9 @@ jobs:
           fi
           crate=$(cargo metadata --manifest-path rust/Cargo.toml --no-deps --format-version 1 | jq -r '.packages[0].version')
           npm=$(jq -r .version rust/iceberg-wasm/package.json)
-          if [[ "$crate" != "$version" || "$npm" != "$version" ]]; then
-            echo "::error::Tag is $version, rust/Cargo.toml is $crate, package.json is $npm"
+          mars=$(python3 -c 'import tomllib; print(tomllib.load(open("mars.toml","rb"))["package"]["version"])')
+          if [[ "$crate" != "$version" || "$npm" != "$version" || "$mars" != "$version" ]]; then
+            echo "::error::Tag is $version, rust/Cargo.toml is $crate, package.json is $npm, mars.toml is $mars"
             exit 1
           fi
           if ! git merge-base --is-ancestor HEAD origin/main; then

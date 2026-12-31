@@ -162,6 +162,9 @@ ascent! {
     dead_actor(e,c) <-- acting(e,c,f,t), death(c,f,d), if t>d, !posthumous(e,c);
 
     relation observation(&'a str,&'a str,&'a str);
+    relation present(&'a str,&'a str);
+    relation secret_obs(&'a str,&'a str,&'a str,&'a str);
+    relation about_event(&'a str,&'a str);
     relation scene(&'a str,&'a str,Option<i64>);
     relation at(&'a str,&'a str,Interval);
     relation path(&'a str,&'a str,bool,Interval);
@@ -172,6 +175,8 @@ ascent! {
     relation leak(&'a str);
     relation candidate(&'a str,&'a str,&'a str,Option<i64>);
     candidate(b,h,l,t) <-- observation(b,c,e), scene(e,l,t), at(c,h,p), if current(*p,*t);
+    authorized(b) <-- observation(b,c,e), present(e,c);
+    authorized(b) <-- secret_obs(b,c,f,e), present(e,c), about_event(f,e);
     authorized(b) <-- candidate(b,h,l,_), if h==l;
     blocked(h,l,a,t) <-- candidate(_,h,l,t), door(h,l,a,p), if current(*p,*t);
     authorized(b) <-- candidate(b,h,l,t), path(h,l,a,p), if current(*p,*t), !blocked(h,l,a,t);
@@ -428,6 +433,17 @@ impl<'a> Rules<'a> {
                     self.authorized.push((id,));
                 }
             }
+        } else if secret && b.epistemic_state == Epistemic::KnowsTrue {
+            if b.acquisition == Acquisition::Observed {
+                if let Some(source) = &b.source_event {
+                    if let Some(ev) = g.live.get(source.as_str()) {
+                        if !matches!((ev.event_time(), r.valid_from_story), (Some(et), Some(bt)) if et > bt)
+                        {
+                            self.secret_obs.push((id, &b.holder, &b.target, source));
+                        }
+                    }
+                }
+            }
         } else if !secret && (!event || b.source_event.as_ref() == Some(&b.target)) {
             if let Some(source) = &b.source_event {
                 self.observation.push((id, &b.holder, source));
@@ -611,6 +627,11 @@ pub(super) fn validate(
                 for m in mentions {
                     check("mentions", m, NODES);
                 }
+                if *staging_mode != StagingMode::Dream {
+                    for c in actors.iter().chain(participants).chain(observers) {
+                        rules.present.push((id, c));
+                    }
+                }
                 if let Some(loc) = location_id {
                     check("location_id", loc, &["Place"]);
                     // Nobody is really there to see a dream.
@@ -757,6 +778,49 @@ pub(super) fn validate(
                             }
                         }
                     }
+                    About
+                        if matches!(src.body, Fact { .. }) && matches!(dst.body, Event { .. }) =>
+                    {
+                        rules.about_event.push((a, b));
+                    }
+                    Refutes => {
+                        if let (Fact { role: src_role, .. }, Fact { role: dst_role, .. }) =
+                            (&src.body, &dst.body)
+                        {
+                            let non_canon = |role: &Option<FactRole>| {
+                                matches!(
+                                    role,
+                                    Some(
+                                        FactRole::Claim
+                                            | FactRole::Alibi
+                                            | FactRole::RedHerring
+                                            | FactRole::Evidence
+                                            | FactRole::HotNote
+                                            | FactRole::Tombstone
+                                    )
+                                )
+                            };
+                            if r.canon_status == Status::Committed
+                                && src.canon_status == Status::Committed
+                                && dst.canon_status == Status::Committed
+                                && !non_canon(src_role)
+                                && !non_canon(dst_role)
+                                && overlaps(src.span(), dst.span())
+                                && src.frame_id == dst.frame_id
+                            {
+                                report.emit(
+                                    UNRESOLVED_REFUTATION,
+                                    id,
+                                    "rel",
+                                    &[a, b],
+                                    "Live committed canon facts refute each other",
+                                    format!(
+                                        "Supersede or demote {a} or {b}, separate their valid_from_story/valid_until_story spans, or mark one as a claim or alibi"
+                                    ),
+                                );
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -796,8 +860,8 @@ pub(super) fn validate(
                 {
                     (
                         LEAK_SECRET,
-                        "Secret fact requires a DeliveryRecord (fact_id) via channel 'initial_fact' or 'private_speech'/'audible_speech' with non-empty speech",
-                        format!("Record a delivery to {holder} with fact_id {target} via 'initial_fact', or 'private_speech' with its speech, and set delivery_id on {id}"),
+                        "Secret fact requires a DeliveryRecord (fact_id) via channel 'initial_fact' or 'private_speech'/'audible_speech' with non-empty speech, or direct observation of an event the secret fact is about",
+                        format!("Record a delivery to {holder} with fact_id {target} via 'initial_fact', or 'private_speech' with its speech, and set delivery_id on {id}; or set acquisition='observed' with a source_event where {holder} is present and {target} is about it"),
                     )
                 } else {
                     (

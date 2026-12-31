@@ -8,7 +8,6 @@ Flat documents use code-point offsets into the raw text (`\\r` and a BOM count);
 from __future__ import annotations
 
 import difflib
-import fcntl
 import hashlib
 import json
 import os
@@ -28,6 +27,7 @@ import regex
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
 from . import slices
+from ._locks import exclusive_dir_lock
 from .ids import locked_speaker
 from .schema import Constraint, DeliveryRecord, Event, QueryContext, Record, Snapshot, SourceSpan
 from .store import KBStore, LoroKBStore, deserialize_record, serialize_record
@@ -564,13 +564,9 @@ def _write_stamps(path: Path, stamps: dict[str, dict[_Shard, str]]) -> None:
 
 @contextmanager
 def _locked(folder: Path) -> Iterator[None]:
-    """Keep other writers out of `folder`. Locks the folder itself, so no lock file lands in a manuscript."""
-    fd = os.open(folder, os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    """Keep other writers out of `folder`."""
+    with exclusive_dir_lock(folder):
         yield
-    finally:
-        os.close(fd)
 
 
 def _write_all(files: Mapping[Path, bytes], originals: Mapping[Path, bytes] | None = None) -> list[str]:

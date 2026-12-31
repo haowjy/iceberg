@@ -163,6 +163,15 @@ def what_knows(
                     yield Place(id=place.id, name=place.name, description=place.description)
                     yield EdgeAssertion(id=e.id, src=e.src, rel=e.rel, dst=e.dst)
 
+        held: set[str] = set()
+        for e in edges:
+            if e.rel == "holds" and e.src == cid:
+                obj = snap.nodes.get(e.dst)
+                if isinstance(obj, Object):
+                    held.add(obj.id)
+                    yield Object(id=obj.id, name=obj.name, description=obj.description)
+                    yield EdgeAssertion(id=e.id, src=e.src, rel=e.rel, dst=e.dst)
+
         visible = set(current)
         for e in edges:
             if e.rel == "connected_to" and (e.src in current or e.dst in current):
@@ -179,8 +188,6 @@ def what_knows(
                 props = {"door": e.props["door"]} if e.rel == "connected_to" and "door" in e.props else {}
                 yield EdgeAssertion(id=e.id, src=e.src, rel=e.rel, dst=e.dst, props=props)
 
-        held = {e.dst for e in edges if e.rel == "holds" and e.src == cid}
-        objects = set(held)
         for e in edges:
             if e.rel != "located_at" or e.dst not in visible or e.src == cid:
                 continue
@@ -188,17 +195,10 @@ def what_knows(
             if isinstance(who, Char) and who.lifecycle not in ("absent", "unborn"):
                 yield Char(id=who.id, name=who.name)
             elif isinstance(who, Object) and (not who.concealed or who.id in held):
-                objects.add(who.id)
                 yield Object(id=who.id, name=who.name, description=who.description)
             else:
                 continue
             yield EdgeAssertion(id=e.id, src=e.src, rel=e.rel, dst=e.dst)
-        for e in edges:
-            if e.rel == "holds" and e.dst in objects and isinstance(snap.nodes.get(e.src), Char):
-                obj = snap.nodes.get(e.dst)
-                if isinstance(obj, Object):
-                    yield Object(id=obj.id, name=obj.name, description=obj.description)
-                    yield EdgeAssertion(id=e.id, src=e.src, rel=e.rel, dst=e.dst)
 
     return _bounded(q, limit, observations())
 

@@ -171,3 +171,36 @@ def test_all_seven_bounded_slices_and_caps():
             sightlines(store, "p:hall", max_hops=5)
     finally:
         store.close()
+
+
+def test_what_knows_excludes_other_characters_holds_edges() -> None:
+    store = MemoryKBStore()
+    try:
+        ops: list[object] = [
+            UpsertNodeOp(node=Char(id="c:alice", name="Alice")),
+            UpsertNodeOp(node=Char(id="c:bob", name="Bob")),
+            UpsertNodeOp(node=Place(id="p:room", name="Room")),
+            AssertEdgeOp(edge=EdgeAssertion(id="^loc_a", src="c:alice", rel="located_at", dst="p:room")),
+            AssertEdgeOp(edge=EdgeAssertion(id="^loc_b", src="c:bob", rel="located_at", dst="p:room")),
+            UpsertNodeOp(node=Object(id="o:bob_key", name="Bob's Key")),
+            AssertEdgeOp(edge=EdgeAssertion(id="^hold_bob", src="c:bob", rel="holds", dst="o:bob_key")),
+            AssertEdgeOp(edge=EdgeAssertion(id="^loc_bob_key", src="o:bob_key", rel="located_at", dst="p:room")),
+        ]
+        for i in range(16):
+            oid = f"o:alice_item_{i:02d}"
+            ops.extend([
+                UpsertNodeOp(node=Object(id=oid, name=f"Alice Item {i}")),
+                AssertEdgeOp(edge=EdgeAssertion(id=f"^hold_a_{i:02d}", src="c:alice", rel="holds", dst=oid)),
+                AssertEdgeOp(edge=EdgeAssertion(id=f"^loc_a_{i:02d}", src=oid, rel="located_at", dst="p:room")),
+            ])
+        assert store.commit(WriteOpBatch(ops=tuple(ops)), CommitContext(max_provenance="author_stated")).ok
+
+        wk = what_knows(store, "c:bob")
+        holds_edges = [e for e in wk.edges.values() if e.rel == "holds"]
+        assert all(e.src == "c:bob" for e in holds_edges)
+        assert "^hold_bob" in wk.edges
+        assert "o:bob_key" in wk.nodes
+        assert "c:bob" in wk.nodes
+        assert "^loc_b" in wk.edges
+    finally:
+        store.close()

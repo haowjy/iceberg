@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -20,6 +19,7 @@ import loro
 
 from . import validator
 from ._ancestry import Ancestry
+from ._locks import exclusive_file_lock
 from ._store_format import (
     MAP_NAMES,
     V05_COMMITMENT_KEY,
@@ -881,8 +881,7 @@ class LoroKBStore(_Store):
 
     @contextmanager
     def _lock(self) -> Iterator[None]:
-        with open(f"{self.path}.lock", "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with exclusive_file_lock(f"{self.path}.lock"):
             yield
 
     def _path(self, branch: str) -> Path:

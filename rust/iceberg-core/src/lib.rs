@@ -177,18 +177,19 @@ fn ingest(maps: &RawKbMaps, texts: Option<&Strings>, report: &mut Report) -> Rec
                 }
             };
             for (i, s) in r.spans.iter().enumerate() {
+                let resolved_text = texts.map(|texts| {
+                    s.block_id
+                        .as_ref()
+                        .and_then(|block| {
+                            texts
+                                .get(block)
+                                .or_else(|| texts.get(&format!("{}:{block}", s.doc_id)))
+                        })
+                        .or_else(|| texts.get(&s.doc_id))
+                });
                 let offsets = match (s.start, s.end) {
                     (None, None) => true,
-                    (Some(a), Some(b)) if a >= 0 && a < b => texts.is_none_or(|texts| {
-                        let text = s
-                            .block_id
-                            .as_ref()
-                            .and_then(|block| {
-                                texts
-                                    .get(block)
-                                    .or_else(|| texts.get(&format!("{}:{block}", s.doc_id)))
-                            })
-                            .or_else(|| texts.get(&s.doc_id));
+                    (Some(a), Some(b)) if a >= 0 && a < b => resolved_text.is_none_or(|text| {
                         text.is_some_and(|text| {
                             let size = lengths
                                 .entry((text.as_ptr(), s.block_id.is_some()))
@@ -204,6 +205,21 @@ fn ingest(maps: &RawKbMaps, texts: Option<&Strings>, report: &mut Report) -> Rec
                     }),
                     _ => false,
                 };
+                let quote_ok = match (resolved_text, s.quote.as_deref().filter(|q| !q.is_empty())) {
+                    (Some(text), Some(q)) => text.is_some_and(|text| match (s.start, s.end) {
+                        (Some(a), Some(b)) if offsets => {
+                            let (a, b) = (a as usize, b as usize);
+                            if s.block_id.is_some() {
+                                text.encode_utf16().skip(a).take(b - a).eq(q.encode_utf16())
+                            } else {
+                                text.chars().skip(a).take(b - a).eq(q.chars())
+                            }
+                        }
+                        (None, None) => text.contains(q),
+                        _ => false,
+                    }),
+                    _ => true,
+                };
                 let cursors = match (&s.cursor_start, &s.cursor_end) {
                     (None, None) => true,
                     (Some(a), Some(b)) => !a.is_empty() && !b.is_empty(),
@@ -211,6 +227,7 @@ fn ingest(maps: &RawKbMaps, texts: Option<&Strings>, report: &mut Report) -> Rec
                 };
                 if s.doc_id.is_empty()
                     || !offsets
+                    || !quote_ok
                     || !cursors
                     || (s.start.is_none()
                         && s.cursor_start.is_none()

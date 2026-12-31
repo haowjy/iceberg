@@ -130,6 +130,10 @@ BREAKS: dict[str, tuple[str, str]] = {
         """ --set 'closed_by=["f:alibi"]'""",
         'ikb retract f:alibi --reason "He lied"; ikb check',
     ),
+    "R7_UNRESOLVED_CONTRADICTION": (
+        'ikb node f:clean_wine --kind Fact --set "text=The wine was never poisoned"',
+        "ikb edge f:clean_wine refutes f:poison --id ^contradicts; ikb check",
+    ),
     "R2_CAUSAL_CYCLE": (
         'ikb node e:brew --kind Event --set "summary=Bo brews the poison"\n'
         "ikb edge e:brew caused_by e:toast --id ^back",
