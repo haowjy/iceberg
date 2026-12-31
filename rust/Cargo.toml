@@ -1,5 +1,5 @@
 [workspace]
-members = ["iceberg-cli", "iceberg-core", "iceberg-py", "iceberg-wasm"]
+members = ["iceberg-cli", "iceberg-core", "iceberg-wasm"]
 resolver = "2"
 
 [workspace.package]

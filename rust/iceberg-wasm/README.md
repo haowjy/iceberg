@@ -42,16 +42,17 @@ view leaves out what it hides without a trace: asking for a hidden record fails 
 not exist. `runSlice` and `renderProjectMarkdown` are for the author only.
 
 A knowledge base is up to six maps (`nodes`, `edges`, `deliveries`, `beliefs`, `reader`, `signals`) from record ID to the
-record as a JSON string. Field and option names are the same as in the Python and Rust packages. TypeScript types are
+record as a JSON string. Field and option names are the same as in the Rust crate and CLI. TypeScript types are
 included.
 
 It works in browsers and in Node 22.12 or later, with `import` or `require`. The WebAssembly is embedded, so there is
 nothing to load first; it adds about 940 KB compressed to a bundle. A page with a content security policy must allow
 `'wasm-unsafe-eval'`. Hosts that forbid compiling WebAssembly at run time, such as Cloudflare Workers, can't use it.
 
-Storage, the command line and the MCP server are in the
-[Python package](https://pypi.org/project/meridian-iceberg/). Every rule and how to repair it is in
-[errors.md](https://github.com/haowjy/iceberg/blob/main/src/iceberg/skills/references/errors.md).
+The native CLI (`ikb` / `iceberg`) and MCP server are in
+[`meridian-iceberg-cli`](https://crates.io/crates/meridian-iceberg-cli) (also distributed as a binary wheel on
+[PyPI](https://pypi.org/project/meridian-iceberg/)). Every rule and how to repair it is in
+[errors.md](https://github.com/haowjy/iceberg/blob/main/rust/iceberg-cli/skills/references/errors.md).
 
 ## License
 

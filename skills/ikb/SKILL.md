@@ -12,11 +12,11 @@ metadata:
 
 ## Setup & Mechanics
 
-Runs locally on macOS or Linux (WSL on Windows) with Python `>=3.12` (not browser-only or hosted agents).
+Runs locally as a native binary on macOS, Linux, or Windows (not browser-only or hosted agents).
 
-1. Check `command -v ikb`. If missing, **ask before installing** (`uv tool install meridian-iceberg` or `pip install meridian-iceberg`). A `.loro` store from an older project can only be read: install `'meridian-iceberg[loro]'` and copy it to text with `ikb export --from-loro FILE.loro --out DIR`.
+1. Check `command -v ikb`. If missing, **ask before installing**: download a prebuilt binary from [GitHub Releases](https://github.com/haowjy/iceberg/releases), run `cargo install meridian-iceberg-cli`, or install the native binary wheel via `uv tool install meridian-iceberg` / `pip install meridian-iceberg`. To convert an older `.loro` store to plain text, run `ikb export --from-loro FILE.loro --out DIR` (or point `iceberg.toml` at it with `kb = "FILE.loro"`).
 2. Before your first `ikb` write or query in a session, load the installed binary's exact rules and CLI mechanics:
-   - `ikb skill show` — data model, commands, Line-DSL, POV/secret limits, and what to do about errors
+   - `ikb skill show` — data model, commands (including `ikb render` for a readable Markdown view), Line-DSL, POV/secret limits, and what to do about errors
    - `ikb skill show schema` — every node kind, field, and relation (before writing a new record type)
    - `ikb skill show errors` — every validation rule and repair (when `ikb check` reports an error)
 
@@ -25,7 +25,7 @@ Runs locally on macOS or Linux (WSL on Windows) with Python `>=3.12` (not browse
 Yield to the project's `AGENTS.md`, layout, and author instructions first. Do not edit prose chapters or existing `kb/` notes unless asked. Put records in `.ikb` files, a chapter's in `CHAPTER.md.ikb` beside it; put a fenced `ikb` block in a `kb/` note only if the author wants records there, and never in a chapter.
 
 - **Markdown owns prose notes; Iceberg owns checked invariants.** When a project keeps `kb/`, outlines, inline comments, or work notes, keep voice guides, character depth (`wants`, `motive`, `wound`, `voice_notes`), worldbuilding prose, summaries, brainstorms, and session state there — do not duplicate them in Iceberg. Record only what benefits from graph checking or POV filtering, aligned to scene boundaries: thin entities (`Char`, `Place`, `Object`, `Group`), key `Event` records and causal links, secrets + deliveries + beliefs + reader reveals (facts and threads start `visibility=local`, seen only by those with a reason to know; mark world basics `common` and guarded ones `secret`), `promised` threads, hard `Constraint` rules, and unique custody/locations. *(Projects with no Markdown notes may use Iceberg more broadly.)*
-- **Run at natural checkpoints, not mid-draft.** After an accepted chapter or edit, run `ikb check CHAPTER.md`, read the paragraphs it lists, update the records, then run `ikb stamp CHAPTER.md` and `ikb verify-spans`. Run `ikb check` before a commit, before a retcon, and at arc planning. Only the author may pass `--as author`.
+- **Run at natural checkpoints, not mid-draft.** After an accepted chapter or edit, run `ikb check CHAPTER.md`, read the paragraphs it lists, update the records, then run `ikb stamp CHAPTER.md` and `ikb verify-spans`. Run `ikb check` before a commit, before a retcon, and at arc planning. Use `ikb render --out notes.md` when the author wants a readable Markdown translation with clickable `.md` links and inline passage previews. Only the author may pass `--as author`.
 - **Accepted prose is ground truth.** When prose, `kb/`, and Iceberg disagree, check accepted chapters and flag the contradiction to the author.
 - **State actual coverage.** `ikb check` returning `OK` only checks recorded facts, and a current stamp only says the notes were reviewed — name which chapters or scope have records.
 

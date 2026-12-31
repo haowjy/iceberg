@@ -24,76 +24,21 @@ jobs:
       - run: cargo fmt --manifest-path rust/Cargo.toml --all --check
       - run: cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked --manifest-path rust/Cargo.toml
-      - run: cargo check --manifest-path rust/Cargo.toml -p meridian-iceberg-core --target wasm32-unknown-unknown
       # A text project needs no Loro.
       - run: cargo test --locked --manifest-path rust/Cargo.toml -p meridian-iceberg-cli --no-default-features
+      - run: cargo check --manifest-path rust/Cargo.toml -p meridian-iceberg-core --target wasm32-unknown-unknown
       # Compiles the crates from their packages, as crates.io users will.
       - run: cargo package --locked --manifest-path rust/Cargo.toml -p meridian-iceberg-core -p meridian-iceberg-cli
 
-  python:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: astral-sh/setup-uv@v7
-        with:
-          python-version: "3.12"
-      - run: uv sync --locked --group dev
-      - run: uv run --no-sync pytest -q
-
-  # What `pip install meridian-iceberg` gives: a text project must work with no extra installed.
-  python-no-loro:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: astral-sh/setup-uv@v7
-        with:
-          python-version: "3.12"
-      - run: uv sync --locked --no-dev
-      - run: |
-          if uv run --no-sync python -c "import loro"; then exit 1; fi
-          mkdir -p /tmp/story/story && cd /tmp/story && touch iceberg.toml
-          printf 'Bo waited.\n' > story/ch01.md
-          echo ':: c:bo [Char committed] {"name":"Bo","spans":[{"doc_id":"story/ch01.md","quote":"Bo waited."}]}' > story/ch01.md.ikb
-          ikb() { uv run --no-sync --project "$GITHUB_WORKSPACE" ikb "$@"; }
-          ikb --help
-          ikb stamp story/ch01.md
-          ikb fmt
-          ikb check story/ch01.md
-          ikb warnings
-          ikb pov c:bo --format md
-          ikb slice relations c:bo
-          ikb find Bo
-          ikb recall c:bo
-          ikb mermaid
-          ikb verify-spans
-
-  python-windows:
+  rust-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: astral-sh/setup-uv@v7
+      - uses: Swatinem/rust-cache@v2
         with:
-          python-version: "3.12"
-      - run: uv sync --locked --no-dev --extra loro
-      - shell: bash
-        run: |
-          uv run --no-sync ikb --help
-          uv run --no-sync python -c "
-          import pathlib, tempfile
-          from iceberg.service import stamp_chapter
-          from iceberg.spans import ProseSource, verify_spans
-          from iceberg.store_loro import LoroKBStore
-          with tempfile.TemporaryDirectory() as td:
-              root = pathlib.Path(td)
-              (root / 'ch1.md').write_text('Hello world', encoding='utf-8')
-              with LoroKBStore(root / 'kb.loro') as store:
-                  assert verify_spans(store, ProseSource(root=root))['ok']
-              assert stamp_chapter(root, 'ch1.md')['first']
-              assert not stamp_chapter(root, 'ch1.md')['first']
-          "
+          workspaces: rust
+      - run: cargo test --locked --manifest-path rust/Cargo.toml -p meridian-iceberg-cli
 
   npm:
     runs-on: ubuntu-latest
@@ -116,3 +61,23 @@ jobs:
           name: npm
           path: rust/iceberg-wasm/*.tgz
           if-no-files-found: error
+
+  wheel-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+      - run: uvx --from 'maturin>=1.7,<2' maturin build --release --out dist
+      - run: |
+          uv venv /tmp/wheel-smoke
+          uv pip install --python /tmp/wheel-smoke/bin/python dist/*.whl
+          /tmp/wheel-smoke/bin/ikb --version
+          /tmp/wheel-smoke/bin/iceberg --version
+          /tmp/wheel-smoke/bin/ikb --help
+          /tmp/wheel-smoke/bin/ikb skill show >/dev/null
