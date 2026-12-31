@@ -1,6 +1,6 @@
 ----------------------- MODULE LoroKBStoreStaleBase -----------------------
 (*
-  Intentional-bug mutation: the merge base the store used before `_ancestry.py`. It borrowed the
+  Intentional-bug mutation: an older merge base calculation borrowed the
   version of the source's ancestor that the target last merged, even when the source had forked
   before that version, so what the ancestor wrote in between looked like something the source removed.
 *)
