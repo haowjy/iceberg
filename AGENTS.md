@@ -14,6 +14,9 @@ compatibility: an older format is refused, not migrated.
 - `rust/iceberg-core/` — pure Rust library (`meridian-iceberg-core`): Line-DSL parser, validator, transaction gate, 3-way
   merge planner, projections, slices, Mermaid diagrams, and Markdown rendering.
   Must remain `wasm32-unknown-unknown` clean (no OS filesystem/threading dependencies).
+  - `docs.rs` and `docs/` (`schema.md`, `errors.md`) — single source of truth for the schema and error repair guides,
+    with deterministic filtered lookups (`lookup_schema`, `lookup_error`, `skill_help`) shared by `ikb skill show`,
+    the `read` MCP `ikb_help` tool, and WASM `skillHelp`.
   - `dsl.rs` — the only Line-DSL parser, for `*.ikb` text and fenced `ikb` blocks of `.md` files. It checks syntax,
     header/body conflicts, intervals and duplicate IDs; the record schema is the validator's to check.
     A new field that holds a record ID goes in `ID_FIELDS`, or an NFD spelling of it dangles.
@@ -47,8 +50,9 @@ compatibility: an older format is refused, not migrated.
     (`--no-default-features`).
   - `mcp.rs` — JSON-RPC by hand over stdio. `view_tools` is what a locked `pov-read` server offers. A new argument there
     must choose only within the view, and `tests/mcp.rs` must send it with and without hidden records.
-  - `skills/` — `SKILL.md` and `references/` (`errors.md`, `schema.md`), built into the binary and printed by
-    `ikb skill show`. `tests/skill.rs` runs the commands in order and applies every repair in `errors.md`.
+  - `skills/SKILL.md` — CLI mechanics guide, built into the binary and printed by `ikb skill show` (which also
+    serves filtered `schema` and `errors` lookups from `iceberg-core`). `tests/skill.rs` runs the commands in order
+    and applies every repair in `rust/iceberg-core/docs/errors.md`.
 - `rust/iceberg-wasm/` — `wasm-bindgen` bindings, published to npm as `meridian-iceberg` (the crate itself is not
   published). `build.mjs` embeds the WASM in `dist/`, so one import works in Node and the browser with no loading step.
   `src/types.d.ts` is written by hand: change it with the Rust types it describes.
@@ -77,7 +81,7 @@ of lines.
   consumers (`meridian-flow`, `writing-assistant`).
 - **Text projects need no Loro.** `meridian-iceberg-cli` must compile and pass tests with `--no-default-features`.
 - **Diagnostic codes.** Every rule emits a code from `rust/iceberg-core/src/codes.rs`. Each `rule_id` needs a section in
-  `rust/iceberg-cli/skills/references/errors.md` that names all its codes and repairs one (`tests/skill.rs` enforces it).
+  `rust/iceberg-core/docs/errors.md` that names all its codes and repairs one (`tests/skill.rs` enforces it).
 - **Parity fixtures.** Schema or rule changes in `rust/iceberg-core` require matching updates in
   `tests/fixtures/v06_validator_parity_fixtures.json`, which both `rust/iceberg-core` and `rust/iceberg-wasm` test.
 - **POV is deny-by-default.** A Fact or Thread enters a character's view because it is `common`, they know it, or it is

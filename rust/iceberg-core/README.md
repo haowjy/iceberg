@@ -15,6 +15,8 @@ contradict each other.
 - `render_dsl` writes records back as Line-DSL, and `render_project_markdown` writes a whole project as a page for its
   author, with a link and a quote for every source.
 - `plan_merge` merges two branches from a common base and lists the conflicts.
+- `skill_help`, `lookup_schema`, and `lookup_error` return targeted sections of the embedded `schema.md` and
+  `errors.md` guides.
 
 It is pure Rust, does no I/O and compiles to `wasm32-unknown-unknown`. The command line and MCP server are in
 `meridian-iceberg-cli`.
@@ -33,7 +35,7 @@ assert_eq!(report.diagnostics[0].rule_id, "R1_DANGLING_REF"); // there is no p:h
 ```
 
 Every rule and how to repair it is in
-[errors.md](https://github.com/haowjy/iceberg/blob/main/rust/iceberg-cli/skills/references/errors.md).
+[errors.md](https://github.com/haowjy/iceberg/blob/main/rust/iceberg-core/docs/errors.md).
 
 ## License
 

@@ -1,12 +1,12 @@
 //! The guide that `ikb skill show` prints: its commands run, its examples check, and every repair in errors.md works.
 mod common;
 use common::Dir;
-use iceberg_core::CODES;
+use iceberg_core::{CODES, ERRORS_MD, SCHEMA_MD};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAIN: &str = include_str!("../skills/SKILL.md");
-const ERRORS: &str = include_str!("../skills/references/errors.md");
-const SCHEMA: &str = include_str!("../skills/references/schema.md");
+const ERRORS: &str = ERRORS_MD;
+const SCHEMA: &str = SCHEMA_MD;
 
 fn blocks<'a>(text: &'a str, lang: &str) -> Vec<&'a str> {
     let tag = format!("```{lang}");
@@ -271,4 +271,65 @@ fn the_schema_examples_check() {
         "{:?}",
         parsed.errors
     );
+}
+
+#[test]
+fn skill_show_filters_schema_and_errors() {
+    let dir = Dir::new(&[]);
+
+    // Full pages still work
+    dir.ikb(&["skill", "show"])
+        .exits(0)
+        .has("# Iceberg CLI Mechanics");
+    dir.ikb(&["skill", "show", "schema"])
+        .exits(0)
+        .has("## Relations");
+    dir.ikb(&["skill", "show", "errors"])
+        .exits(0)
+        .has("## `R1_DANGLING_REF`");
+
+    // Filtered schema lookup
+    let event = dir.ikb(&["skill", "show", "schema", "Event"]).exits(0);
+    event
+        .has("| `Event` |")
+        .has("`track`:")
+        .lacks("| `Char` |")
+        .lacks("## Relations");
+
+    let directives = dir.ikb(&["skill", "show", "schema", "directives"]).exits(0);
+    directives.has("@reviewed-at").has("@allow");
+
+    // Filtered error lookup by rule ID and by diagnostic code
+    let by_rule = dir
+        .ikb(&["skill", "show", "errors", "R6_EPISTEMIC_LEAK"])
+        .exits(0);
+    let by_code = dir
+        .ikb(&["skill", "show", "errors", "epistemic-leak-secret"])
+        .exits(0);
+    assert_eq!(by_rule.stdout, by_code.stdout);
+    by_code
+        .has("## `R6_EPISTEMIC_LEAK`")
+        .lacks("## `R1_DANGLING_REF`");
+
+    // JSON mode works with filters
+    let as_json = dir
+        .ikb(&["skill", "show", "errors", "epistemic-leak-secret", "--json"])
+        .exits(0)
+        .json();
+    assert_eq!(as_json["ok"], true);
+    assert!(as_json["content"]
+        .as_str()
+        .unwrap()
+        .starts_with("## `R6_EPISTEMIC_LEAK`"));
+
+    // Unknown filters exit 1 with valid options
+    dir.ikb(&["skill", "show", "schema", "NotAKind"])
+        .exits(1)
+        .has("valid options:")
+        .has("Event");
+    dir.ikb(&["skill", "show", "errors", "not-a-code"])
+        .exits(1)
+        .has("valid options:")
+        .has("R6_EPISTEMIC_LEAK");
+    dir.ikb(&["skill", "show", "main", "Event"]).exits(1);
 }

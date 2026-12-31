@@ -22,7 +22,7 @@ ikb check                  # an error: nobody told Ann
 ikb pov c:bo --format md   # what Bo may know, to paste into a prompt
 ```
 
-`ikb skill show` prints the whole guide, and `ikb skill show errors` every rule with how to repair it.
+`ikb skill show` prints the guide; `ikb skill show schema [KIND]` and `ikb skill show errors [CODE|RULE]` print either the full reference or one targeted section.
 
 ## For agents
 

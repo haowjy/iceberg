@@ -35,6 +35,7 @@ diagnostics[0].advice; // what to change
 | `toMermaid(kb, key, options?)` | Draws one view as a Mermaid diagram |
 | `renderProjectMarkdown(kb, sourceTexts?)` | Writes the whole project as Markdown for its author, secrets included, with links and quotes |
 | `diagnosticCodes()` | Lists every rule and code |
+| `skillHelp(topic)` | Returns a section of the schema or error repair guide (`"schema:Event"`, `"errors:epistemic-leak-secret"`) |
 | `abiVersion()` | The validator's format version |
 
 A `key` says who is looking: `{ mode: "author" }`, `{ mode: "pov", pov_char_id }` or `{ mode: "reader", as_of_page }`. A
@@ -52,7 +53,7 @@ nothing to load first; it adds about 940 KB compressed to a bundle. A page with 
 The native CLI (`ikb` / `iceberg`) and MCP server are in
 [`meridian-iceberg-cli`](https://crates.io/crates/meridian-iceberg-cli) (also distributed as a binary wheel on
 [PyPI](https://pypi.org/project/meridian-iceberg/)). Every rule and how to repair it is in
-[errors.md](https://github.com/haowjy/iceberg/blob/main/rust/iceberg-cli/skills/references/errors.md).
+[errors.md](https://github.com/haowjy/iceberg/blob/main/rust/iceberg-core/docs/errors.md).
 
 ## License
 

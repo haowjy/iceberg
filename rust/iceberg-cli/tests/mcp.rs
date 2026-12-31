@@ -175,6 +175,7 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("ikb_mermaid", json!({"view": "causal"})),
         ("ikb_check", json!({})),
         ("ikb_verify_spans", json!({})),
+        ("ikb_help", json!({"topic": "schema:Event"})),
         (
             "ikb_slice",
             json!({"slice_name": "open_setups", "commitment": "all"}),
@@ -324,7 +325,7 @@ fn a_locked_server_offers_no_choice_of_view() {
                 );
             }
         }
-        for name in ["ikb_check", "ikb_verify_spans"] {
+        for name in ["ikb_check", "ikb_verify_spans", "ikb_help"] {
             assert_eq!(server.call(name, json!({}))["code"], -32602);
         }
     }
@@ -430,6 +431,7 @@ fn the_read_profile_answers_every_tool_and_changes_nothing() {
     let calls = [
         ("ikb_check", json!({})),
         ("ikb_find", json!({"query": "killer"})),
+        ("ikb_help", json!({"topic": "errors:epistemic-leak-secret"})),
         ("ikb_mermaid", json!({"mode": "pov", "pov": "c:ann"})),
         ("ikb_pov", json!({"char_id": "c:ann", "page": 5})),
         ("ikb_recall", json!({"record_id": "f:unseen_shelved"})),
@@ -477,6 +479,16 @@ fn the_read_profile_answers_every_tool_and_changes_nothing() {
         (&checked["ok"], &checked["diagnostics"][0]["file"]),
         (&json!(false), &json!("story.ikb"))
     );
+    // ikb_help still works when a .ikb file has syntax errors, and rejects unknown topics cleanly.
+    let help = server.call("ikb_help", json!({"topic": "schema:Event"}));
+    assert_eq!(help["ok"], true);
+    assert!(help["content"].as_str().unwrap().contains("| `Event` |"));
+    let bad_help = server.call("ikb_help", json!({"topic": "errors:no-such-code"}));
+    assert_eq!(bad_help["ok"], false);
+    assert!(bad_help["valid_options"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("R6_EPISTEMIC_LEAK")));
     assert_eq!(dir.read("story.ikb"), world + "nonsense\n");
 }
 

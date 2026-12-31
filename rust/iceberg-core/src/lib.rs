@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 mod allow;
 mod codes;
+mod docs;
 mod dsl;
 mod dsl_render;
 mod graph;
@@ -17,6 +18,9 @@ mod transaction;
 pub use allow::*;
 use codes::*;
 pub use codes::{Code, CODES};
+pub use docs::{
+    error_rules, lookup_error, lookup_schema, skill_help, ERRORS_MD, SCHEMA_MD, SCHEMA_TOPICS,
+};
 pub use dsl::{
     nfc, parse_dsl_files, AllowDirective, AllowedBy, ParseDiagnostic, ParseResult,
     ReviewedAtDirective, SourceLocation,
