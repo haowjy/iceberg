@@ -1,7 +1,7 @@
 ---
 name: ikb
 description: |
-  CLI reference for Meridian Iceberg (`ikb` / `iceberg`, `.loro` store): data model, commands, Line-DSL, workflows, quote verification, and common mistakes. Served by `ikb skill show`.
+  CLI reference for Iceberg (`ikb` / `iceberg`, `.loro` store): data model, commands, Line-DSL, workflows, quote verification, and common mistakes. Served by `ikb skill show`.
 ---
 
 # Iceberg CLI Mechanics (`ikb`)

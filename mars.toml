@@ -2,7 +2,7 @@
 name = "iceberg"
 version = "0.6.1"
 schema = 1
-description = "Experimental skill (/ikb) for Meridian Iceberg: machine-checked story continuity, who-knows-what, and setups/payoffs"
+description = "Experimental skill (/ikb) for Iceberg: machine-checked story continuity, who-knows-what, and setups/payoffs"
 license = "Apache-2.0"
 homepage = "https://github.com/haowjy/iceberg"
 repository = "https://github.com/haowjy/iceberg"

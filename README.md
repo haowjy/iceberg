@@ -1,4 +1,4 @@
-# Meridian Iceberg
+# Iceberg
 
 **A continuity checker for long fiction.**
 
