@@ -51,6 +51,7 @@ codes! {
     STALE_DEPENDENT = "R7_STALE_DEPENDENCY" "stale-dependent" "warning";
     STALE_WARRANT = "R7_STALE_DEPENDENCY" "stale-warrant" "warning";
     REOPENABLE = "R7_REOPENABLE_BRANCH" "thread-reopenable" "warning";
+    UNRESOLVED_REFUTATION = "R7_UNRESOLVED_CONTRADICTION" "unresolved-refutation" "warning";
     TWO_HOLDERS = "R8_DUPLICATE_UNIQUE_CUSTODY" "overlapping-custody" "error";
     TWO_SUCCESSORS = "R9_DUPLICATE_SUCCESSOR" "duplicate-successor" "error";
     SUPERSESSION_CYCLE = "R9_SUPERSESSION_CYCLE" "supersession-cycle" "error";

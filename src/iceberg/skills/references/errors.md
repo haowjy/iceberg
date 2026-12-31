@@ -21,7 +21,7 @@ DSL
 
 ## `R6_EPISTEMIC_LEAK`
 
-Someone knows what they had no way to learn. `epistemic-leak-secret`: `knows_true` on a `secret` fact needs a delivery to that character with the same `fact_id`, by `initial_fact`, or by `private_speech` or `audible_speech` with the words in `speech`. `epistemic-leak-unobserved`: an `observed` belief needs a delivery, or a `source_event` where the character was within sight or hearing.
+Someone knows what they had no way to learn. `epistemic-leak-secret`: `knows_true` on a `secret` fact needs a delivery to that character with the same `fact_id`, by `initial_fact`, or by `private_speech` or `audible_speech` with the words in `speech`, or direct `observed` presence at a non-dream `source_event` that the secret fact is `about`. `epistemic-leak-unobserved`: an `observed` belief needs a delivery, or a `source_event` where the character was present or within sight or hearing.
 
 ```bash
 ikb delivery c:ann private_speech --id ^told --fact f:poison --speech "Do not drink." --summary "The cook warns Ann"
@@ -101,6 +101,14 @@ A warning, `thread-reopenable`: a `blocked` or `refuted` thread was closed by so
 
 ```bash
 ikb node t:wine --set status=open --set 'closed_by=[]'
+```
+
+## `R7_UNRESOLVED_CONTRADICTION`
+
+A warning, `unresolved-refutation`: two live committed canon facts overlap in the same frame and one `refutes` the other. Supersede or demote one, separate their story-time spans, or mark one with an epistemic role (`claim`, `alibi`, `red_herring`, `evidence`, `tombstone`).
+
+```bash
+ikb node f:clean_wine --set role=alibi
 ```
 
 ## `R2_CAUSAL_CYCLE`

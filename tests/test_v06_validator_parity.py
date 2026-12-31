@@ -61,7 +61,7 @@ def _char_json(
 
 def test_parity_fixture_count() -> None:
     assert _FIXTURES_DATA["version"] == "0.6.0"
-    assert len(_PARITY_CASES) == 111
+    assert len(_PARITY_CASES) == 114
     assert len(_FIXTURES_DATA["transactions"]) == 57
     assert len(_FIXTURES_DATA["wire"]) == 42
 

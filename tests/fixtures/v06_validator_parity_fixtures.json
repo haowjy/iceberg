@@ -2843,6 +2843,104 @@
         ]
       ],
       "notes": "speak_for: entries are left to verify-agency."
+    },
+    {
+      "name": "r6_direct_presence_and_silent_secret_observation",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:alice": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:alice\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "c:bob": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:bob\",\"kind\":\"Char\",\"name\":\"Bob\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "e:vault": "{\"actors\":[\"c:alice\"],\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:vault\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Alice enters vault\",\"t_story\":30,\"tags\":[]}",
+          "e:other": "{\"actors\":[\"c:bob\"],\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:other\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Bob walks past\",\"t_story\":30,\"tags\":[]}",
+          "f:ledger": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ledger\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"secret\":true,\"tags\":[],\"text\":\"Ledger page is torn\"}"
+        },
+        "edges": {
+          "^about": "{\"canon_status\":\"committed\",\"dst\":\"e:vault\",\"id\":\"^about\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"about\",\"src\":\"f:ledger\"}"
+        },
+        "deliveries": {},
+        "beliefs": {
+          "^b_ok": "{\"acquisition\":\"observed\",\"canon_status\":\"committed\",\"epistemic_state\":\"knows_true\",\"holder\":\"c:alice\",\"id\":\"^b_ok\",\"modality\":\"factual\",\"provenance\":\"author_stated\",\"source_event\":\"e:vault\",\"target\":\"f:ledger\",\"valid_from_story\":30}",
+          "^b_early": "{\"acquisition\":\"observed\",\"canon_status\":\"committed\",\"epistemic_state\":\"knows_true\",\"holder\":\"c:alice\",\"id\":\"^b_early\",\"modality\":\"factual\",\"provenance\":\"author_stated\",\"source_event\":\"e:vault\",\"target\":\"f:ledger\",\"valid_from_story\":29}",
+          "^b_no_about": "{\"acquisition\":\"observed\",\"canon_status\":\"committed\",\"epistemic_state\":\"knows_true\",\"holder\":\"c:bob\",\"id\":\"^b_no_about\",\"modality\":\"factual\",\"provenance\":\"author_stated\",\"source_event\":\"e:other\",\"target\":\"f:ledger\",\"valid_from_story\":30}"
+        },
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R6_EPISTEMIC_LEAK",
+          "error",
+          "^b_early"
+        ],
+        [
+          "R6_EPISTEMIC_LEAK",
+          "error",
+          "^b_no_about"
+        ]
+      ],
+      "notes": "Direct presence authorizes secret observation only when Fact -about-> Event holds and valid_from_story >= event t_story."
+    },
+    {
+      "name": "r7_unresolved_contradiction_on_committed_canon_facts",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "f:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:a\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"tags\":[],\"text\":\"Door was locked\"}",
+          "f:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:b\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"tags\":[],\"text\":\"Door was open\"}",
+          "f:c": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:c\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"role\":\"alibi\",\"tags\":[],\"text\":\"Suspect claims door was open\"}"
+        },
+        "edges": {
+          "^ref_warn": "{\"canon_status\":\"committed\",\"dst\":\"f:b\",\"id\":\"^ref_warn\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"refutes\",\"src\":\"f:a\"}",
+          "^ref_ok": "{\"canon_status\":\"committed\",\"dst\":\"f:c\",\"id\":\"^ref_ok\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"refutes\",\"src\":\"f:a\"}"
+        },
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R7_UNRESOLVED_CONTRADICTION",
+          "warning",
+          "^ref_warn"
+        ]
+      ],
+      "notes": "Two live committed overlapping same-frame canon Facts joined by refutes emit unresolved-refutation; alibi role does not."
+    },
+    {
+      "name": "e2_invalid_span_quote_verification",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "f:ok_cp": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ok_cp\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"end\":2,\"quote\":\"a😀\",\"start\":0}],\"tags\":[],\"text\":\"Matching code-point quote\"}",
+          "f:ok_u16": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ok_u16\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"block_id\":\"blk:1\",\"doc_id\":\"doc:1\",\"end\":3,\"quote\":\"😀\",\"start\":1}],\"tags\":[],\"text\":\"Matching UTF-16 quote\"}",
+          "f:ok_qonly": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ok_qonly\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"quote\":\"😀b\"}],\"tags\":[],\"text\":\"Matching quote-only\"}",
+          "f:bad_off": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:bad_off\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"end\":2,\"quote\":\"wrong\",\"start\":0}],\"tags\":[],\"text\":\"Mismatched quote at offsets\"}",
+          "f:bad_qonly": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:bad_qonly\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"quote\":\"missing\"}],\"tags\":[],\"text\":\"Missing quote-only\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "E2_INVALID_SPAN",
+          "error",
+          "f:bad_off"
+        ],
+        [
+          "E2_INVALID_SPAN",
+          "error",
+          "f:bad_qonly"
+        ]
+      ],
+      "notes": "When source_texts are supplied, spans with quotes must match the literal substring at offsets or exist in the text.",
+      "source_texts": {
+        "doc:1": "a😀b"
+      }
     }
   ],
   "transactions": [
