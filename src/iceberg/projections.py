@@ -56,8 +56,8 @@ def project_snapshot(store: KBReader, projection: ProjectionKey) -> Snapshot:
     query = QueryContext(
         branch_id=projection.branch_id,
         as_of_frontier=projection.frontier,
-        as_of_story=projection.as_of_fabula_story,
-        as_of_page=projection.as_of_syuzhet_page,
+        as_of_story=projection.as_of_story,
+        as_of_page=projection.as_of_page,
         include_tentative=projection.include_tentative,
         include_undated_reveals=projection.include_undated_reveals,
         max_content_rating=projection.max_content_rating,
@@ -67,10 +67,10 @@ def project_snapshot(store: KBReader, projection: ProjectionKey) -> Snapshot:
         assert projection.pov_char_id is not None
         return project_pov(snap, projection.pov_char_id, undated=undated_ids(snap, floors, query))
     if projection.projection_mode == "reader":
-        assert projection.as_of_syuzhet_page is not None
+        assert projection.as_of_page is not None
         return _project_reader(
             snap,
-            projection.as_of_syuzhet_page,
+            projection.as_of_page,
             # A reader follows the pages, so what has a page needs no story time.
             undated=undated_ids(snap, floors, query.model_copy(update={"as_of_story": None})),
             include_undated_reveals=projection.include_undated_reveals,

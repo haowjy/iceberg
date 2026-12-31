@@ -109,7 +109,7 @@ Triage every error against accepted prose:
 
 Never bypass a rule by distorting truth: don't lower `visibility`, soften `Constraint.rigor`, claim `author_stated`/`text_explicit` for inferences, or pass `--as author`.
 
-**Accepting a warning.** `ikb warnings` prints an `@allow(...)` line under each warning. Give it a real `reason` and put it in any `.ikb` file. It lapses when a record it names changes. Errors cannot be accepted. `ikb warnings --suppressed` lists what was accepted and why.
+**Suppressing a warning.** `ikb warnings` prints an `@allow(...)` line under each warning. Give it a real `reason` and put it in any `.ikb` file. It lapses when a record it names changes. Errors cannot be suppressed. `ikb warnings --suppressed` lists what was suppressed and why.
 
 ## Chapters
 

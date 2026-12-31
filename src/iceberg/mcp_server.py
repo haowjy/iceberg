@@ -139,9 +139,14 @@ def _locked_server(path: Path, view: service.ScopeArgs) -> FastMCP:
         return {k: v for k, v in result.items() if k not in service.BRANCH_POSITION}
 
     @mcp.tool()
-    def ikb_find(query: str, kinds: list[service.NodeKind] | None = None, limit: int = 15) -> dict[str, Any]:
-        """Search the story by words; returns IDs. `limit` is at most 15."""
-        return _answer(lambda store: service.find_in_kb(store, query, kinds=kinds, limit=limit, **view))
+    def ikb_find(
+        query: str,
+        kinds: list[service.NodeKind] | None = None,
+        limit: int = 15,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Search the story by words; returns IDs. `limit` is at most 15; `offset` skips the first matches."""
+        return _answer(lambda store: service.find_in_kb(store, query, kinds=kinds, limit=limit, offset=offset, **view))
 
     if char is None:
 
@@ -242,6 +247,7 @@ def _open_server(resolved: Path, default_branch: str, root_dir: str | Path | Non
         query: str,
         kinds: list[service.NodeKind] | None = None,
         limit: int = 15,
+        offset: int = 0,
         mode: service.ProjectionMode = "author",
         pov: str | None = None,
         page: int | None = None,
@@ -254,7 +260,7 @@ def _open_server(resolved: Path, default_branch: str, root_dir: str | Path | Non
         """Search nodes by words. Look here before creating one.
 
         `mode` "pov" (with `pov`) or "reader" (with `page`) shows only what they know. `page` and
-        `story` stop at a page or story time.
+        `story` stop at a page or story time. `offset` skips the first matches.
         """
         return _run(
             lambda: service.find_in_kb(
@@ -262,6 +268,7 @@ def _open_server(resolved: Path, default_branch: str, root_dir: str | Path | Non
                 query,
                 kinds=kinds,
                 limit=limit,
+                offset=offset,
                 mode=mode,
                 pov=pov,
                 page=page,

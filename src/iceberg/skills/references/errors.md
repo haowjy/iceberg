@@ -2,7 +2,7 @@
 
 `ikb check` puts the code of each problem in brackets, as in `world.ikb:7: error [epistemic-leak-secret]: …`, and ends the line with what to change. Look the code up here for the rule behind it and what a repair looks like. Most common first.
 
-An error fails the check. A warning does not: reread what it names, then correct it, or accept it with the `@allow` line that `ikb warnings` prints.
+An error fails the check. A warning does not: reread what it names, then correct it, or suppress it with the `@allow` line that `ikb warnings` prints.
 
 The examples repair the story that starts `ikb skill show main`. An `ikb` block shows the lines as they should read: put each in place of the line with the same ID, or add it.
 
@@ -42,7 +42,7 @@ You tried to do what only the author, or the text, may. Your records are `model_
 - `anachrony-unconfirmed`: remove `anachrony`, or fix the times.
 - `protected-record-removed`: the author or the text said this. Put the line back; to retire it, propose that to the author.
 - `visibility-lowered`: only the author may open a fact or thread to more people (`secret` to `local` or `common`, `local` to `common`). If one character learned it, record a delivery and a `knows_true` belief instead.
-- `cannot-suppress-error`: an `@allow` names an error, and only warnings can be allowed. Delete it and repair the record.
+- `cannot-suppress-error`: an `@allow` names an error, and only warnings can be suppressed. Delete it and repair the record.
 
 ```ikb
 :: f:cook [Fact tentative] {"text":"The cook knew"}
@@ -86,7 +86,7 @@ c:ann -holds-> o:cup ^ann_cup [committed] {"valid_from_story":3}
 
 ## `R7_STALE_DEPENDENCY`
 
-A warning: something this rests on changed or left canon. `stale-belief`, `stale-dependent` and `stale-warrant` name the record to reread. If it still holds, point it at what replaced the old record, or accept the warning with `@allow`. If not, correct or supersede it. In a text project these last until you commit, so settle them first.
+A warning: something this rests on changed or left canon. `stale-belief`, `stale-dependent` and `stale-warrant` name the record to reread. If it still holds, point it at what replaced the old record, or suppress the warning with `@allow`. If not, correct or supersede it. In a text project these last until you commit, so settle them first.
 
 `suppression-stale`: a record that an `@allow` names changed or is gone, so the warning it covered is back. Reread the records, then set the hash the advice gives, or delete the `@allow`.
 

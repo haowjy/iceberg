@@ -51,7 +51,7 @@ def _pov_brief(
 ) -> str:
     records = list(records)
     who = next((_label(r) for r in records if r.id == cid), cid)
-    cuts = {"page": key.as_of_syuzhet_page, "story time": key.as_of_fabula_story}
+    cuts = {"page": key.as_of_page, "story time": key.as_of_story}
     when = ", ".join(f"{clock} {at}" for clock, at in cuts.items() if at is not None)
     title = f"What {who} may know{f', as of {when}' if when else ''}"
     return records_brief(title, records, notes=traces, names_only=detail == "names_only")
@@ -170,6 +170,7 @@ def find_in_kb(
     *,
     kinds: Sequence[NodeKind] | None = None,
     limit: int = DEFAULT_LIMIT,
+    offset: int = 0,
     **scope: Unpack[ScopeArgs],
 ) -> dict[str, Any]:
     """The nodes whose visible text holds the most words of the query, each word matched anywhere in it."""
@@ -179,18 +180,21 @@ def find_in_kb(
         check_limit(limit)
     except ValueError as exc:
         raise IcebergServiceError(str(exc)) from exc
+    if type(offset) is not int or offset < 0:
+        raise IcebergServiceError(f"offset must be a non-negative integer, got {offset}")
     terms = set(_folded(query_text).split())
-    # Only the projected nodes are read, so a hidden one cannot change a match, the order or `truncated`.
+    # Only the projected nodes are read, so a hidden one cannot change a match, the order, pagination or `truncated`.
     ranked = []
     for nid, n in _pov_snapshot(store, key).nodes.items():
         text = _searchable(n)
         if (kinds is None or n.kind in kinds) and (hits := sum(term in text for term in terms)):
             ranked.append((-hits, nid, n))
     ranked.sort(key=lambda r: r[:2])
+    page = ranked[offset : offset + limit]
     return {
         "frontier": key.frontier,
-        "truncated": len(ranked) > limit,
-        "nodes": [{"node_id": nid, "kind": n.kind, "label": node_label(n)} for _, nid, n in ranked[:limit]],
+        "truncated": len(ranked) > offset + limit,
+        "nodes": [{"node_id": nid, "kind": n.kind, "label": node_label(n)} for _, nid, n in page],
     }
 
 
@@ -342,8 +346,8 @@ def recall_record(
                 QueryContext(
                     branch_id=key.branch_id,
                     as_of_frontier=key.frontier,
-                    as_of_page=key.as_of_syuzhet_page,
-                    as_of_story=key.as_of_fabula_story,
+                    as_of_page=key.as_of_page,
+                    as_of_story=key.as_of_story,
                     include_undated_reveals=key.include_undated_reveals,
                     max_content_rating=key.max_content_rating,
                     **_EVERY_STATUS,

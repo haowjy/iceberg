@@ -145,6 +145,10 @@ def _transcript(store, **scope):
     for text in ("lamp", "lamp p", "Ann Bob Cat Hall", "UNSEEN killer knife lair cult", "e:", "t:a_plot", ""):
         for limit in (1, 3, 15):
             log["find", text, limit] = _respond(service.find_in_kb, store, text, limit=limit, **scope)
+        for offset in (0, 1, 3, 20):
+            log["find_offset", text, offset] = _respond(
+                service.find_in_kb, store, text, limit=2, offset=offset, **scope
+            )
         log["find_kinds", text] = _respond(service.find_in_kb, store, text, kinds=("Fact", "Object"), limit=1, **scope)
     for view in ("cluster", "causal", "dynamics"):
         for max_nodes in (2, 35):
@@ -238,10 +242,45 @@ c:ann -member_of-> g:guild ^ann_guild [committed] {}
 c:bob -member_of-> g:guild ^bob_guild [committed] {}
 """)
         undated = {"e:undated", "f:undated", "^sig_undated"}
-        reader = {"mode": "reader", "as_of_syuzhet_page": 1}
+        reader = {"mode": "reader", "as_of_page": 1}
         assert not undated & project_snapshot(store, _key(store, **reader)).records.keys()
         assert undated <= project_snapshot(store, _key(store, include_undated_reveals=True, **reader)).records.keys()
 
         ann = project_snapshot(store, _key(store, "pov", pov_char_id="c:ann")).edges
         assert "^v_group_public" in ann and not {"^v_char_covert", "^v_group_default"} & ann.keys()
         assert "^v_char_covert" in project_snapshot(store, _key(store, "pov", pov_char_id="c:bob")).edges
+
+
+def test_find_pagination_and_zero_leak_parity(stores):
+    # Check offset + limit slicing, truncated flag, past-end offset, and negative offset rejection.
+    public = stores["public"]
+    full = service.find_in_kb(public, "Ann Bob Cat Hall", limit=15)
+    ids = [n["node_id"] for n in full["nodes"]]
+    assert len(ids) >= 3 and full["truncated"] is False
+
+    page1 = service.find_in_kb(public, "Ann Bob Cat Hall", limit=2, offset=0)
+    assert [n["node_id"] for n in page1["nodes"]] == ids[:2] and page1["truncated"] is True
+
+    page2 = service.find_in_kb(public, "Ann Bob Cat Hall", limit=2, offset=2)
+    assert [n["node_id"] for n in page2["nodes"]] == ids[2:4]
+    assert page2["truncated"] is (len(ids) > 4)
+
+    past = service.find_in_kb(public, "Ann Bob Cat Hall", limit=2, offset=len(ids))
+    assert past["nodes"] == [] and past["truncated"] is False
+
+    with pytest.raises(IcebergServiceError, match="offset"):
+        service.find_in_kb(public, "Ann", offset=-1)
+    with pytest.raises(IcebergServiceError, match="offset"):
+        service.find_in_kb(public, "Ann", offset=True)
+
+    # Hidden records must not affect offset, limit, items, or truncated under any restricted scope.
+    for mode, scope in RESTRICTED.items():
+        base = [
+            service.find_in_kb(public, "Ann Bob Cat Hall", limit=1, offset=i, **scope)
+            for i in range(4)
+        ]
+        hidden = [
+            service.find_in_kb(stores["all_classes"], "Ann Bob Cat Hall", limit=1, offset=i, **scope)
+            for i in range(4)
+        ]
+        assert hidden == base, f"pagination leaked hidden records in {mode}"

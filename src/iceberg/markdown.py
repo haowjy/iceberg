@@ -105,8 +105,8 @@ def stamps_line(stamps: Mapping[str, Any]) -> str:
     behind = [f"{name}: {', '.join(docs)}" for name, docs in (("stale", stale), ("unstamped", stamps["unstamped"])) if docs]
     listed = f" ({'; '.join(behind)})" if behind else ""
     return (
-        f"stamps: {len(stamps['current'])}/{stamps['total']} chapters current{listed}"
-        " — note: stamps track review against prose, not extraction completeness"
+        f"reviewed: {len(stamps['current'])}/{stamps['total']} chapters current{listed}"
+        " — note: @reviewed-at tracks review against prose, not extraction completeness"
     )
 
 
@@ -130,7 +130,7 @@ def check_brief(result: Mapping[str, Any]) -> str:
                 f". *To do:* {_one_line(r['advice'])}" if r["advice"] else ""
             ) for r in group]
     if suppressed := result.get("suppressed"):
-        lines += ["", "## Accepted warnings", "", *(f"- {suppressed_line(s)}" for s in suppressed)]
+        lines += ["", "## Suppressed warnings", "", *(f"- {suppressed_line(s)}" for s in suppressed)]
     if chapter := result.get("chapter"):
         lines += ["", f"## `{chapter['doc_id']}`: {chapter['status']}", ""]
         lines += [f"- {line}" for line in chapter_lines(chapter)]

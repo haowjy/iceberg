@@ -136,7 +136,7 @@ def _chapter(store: TextKBStore, source: spans.ProseSource, doc: str) -> dict[st
 
 
 def list_warnings(store: TextKBStore, *, suppressed: bool = False, **check: Any) -> dict[str, Any]:
-    """The warnings in force, each with the `@allow` that would accept it, or those already accepted."""
+    """The warnings in force, each with the `@allow` that would suppress it, or those already suppressed."""
     refuse_unread(store.parse_errors)
     result = check_project(store, include_suppressed=True, **check)
     if suppressed:

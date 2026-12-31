@@ -259,7 +259,7 @@ def test_hot_notes_reach_no_character_and_no_reader(store) -> None:
     )
     kw = {"branch_id": "main", "frontier": store.head_frontier(), "include_tentative": True}
     for mode in ({"projection_mode": "pov", "pov_char_id": "c:a"},
-                 {"projection_mode": "reader", "as_of_syuzhet_page": 5, "include_undated_reveals": True}):
+                 {"projection_mode": "reader", "as_of_page": 5, "include_undated_reveals": True}):
         view = project_snapshot(store, ProjectionKey(**kw, **mode)).model_dump_json()
         assert HOT not in view and "f:hot" not in view
     q = QueryContext(include_tentative=True)
@@ -289,7 +289,7 @@ def test_reader_quotes_come_only_from_records_dated_by_the_page(store) -> None:
         SignalAssertion(id="^s", concept="dread", value=0.5, t_page=1, spans=spans("cold on 1")),
         SignalAssertion(id="^su", concept="dread", value=0.5, spans=spans("LATER undated signal")),
     )
-    kw = {"branch_id": "main", "frontier": store.head_frontier(), "projection_mode": "reader", "as_of_syuzhet_page": 5}
+    kw = {"branch_id": "main", "frontier": store.head_frontier(), "projection_mode": "reader", "as_of_page": 5}
     for undated in (False, True):
         view = project_snapshot(store, ProjectionKey(**kw, include_undated_reveals=undated, include_quotes=True))
         quotes = {s.quote for r in view.records.values() for s in r.spans if s.quote}

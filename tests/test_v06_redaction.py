@@ -277,7 +277,7 @@ def test_ceiling_holds_on_every_read_path(store) -> None:
     assert PROSE not in snap.model_dump_json()
     assert PROSE in store.snapshot(QueryContext(max_content_rating="explicit")).model_dump_json()
     assert PROSE in store.snapshot().model_dump_json()
-    for mode in ({"mode": "author"}, {"mode": "pov", "pov_char_id": "c:a"}, {"mode": "reader", "as_of_syuzhet_page": 5}):
+    for mode in ({"mode": "author"}, {"mode": "pov", "pov_char_id": "c:a"}, {"mode": "reader", "as_of_page": 5}):
         view = project_snapshot(store, _key(store, **mode, **ceiling))
         assert view.nodes and PROSE not in view.model_dump_json()
     packet = build_world_packet(store, "p:1", ("c:a",), QueryContext(**ceiling), pov_char_id="c:a")
@@ -307,7 +307,7 @@ def test_restricted_views_hide_planning_and_hidden_references(store) -> None:
         EdgeAssertion(id="^v2", src="c:a", rel="violates", dst="k:1", valid_from_page=2,
                       props={"waiver_ref": "k:1", "cost_note": "an arm"}),
     )
-    for mode in ({"mode": "pov", "pov_char_id": "c:a"}, {"mode": "reader", "as_of_syuzhet_page": 9}):
+    for mode in ({"mode": "pov", "pov_char_id": "c:a"}, {"mode": "reader", "as_of_page": 9}):
         view = project_snapshot(store, _key(store, **mode))
         text = view.model_dump_json()
         assert PROSE not in text and "f:secret" not in text
@@ -322,7 +322,7 @@ def test_restricted_views_hide_planning_and_hidden_references(store) -> None:
     assert pov.nodes["f:rots"].decay_after_story is None
 
 
-@pytest.mark.parametrize("mode", [{"mode": "pov", "pov_char_id": "c:a"}, {"mode": "reader", "as_of_syuzhet_page": 9}])
+@pytest.mark.parametrize("mode", [{"mode": "pov", "pov_char_id": "c:a"}, {"mode": "reader", "as_of_page": 9}])
 def test_tags_and_frames_name_no_hidden_record(store, mode) -> None:
     shown = {"t_story": 1, "t_page": 2, "actors": ("c:a",)}
     law = Constraint(id="k:1", name="Law", statement="No", layer="contract", rigor="soft",

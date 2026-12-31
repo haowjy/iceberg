@@ -127,9 +127,9 @@ ikb verify-spans           # every quote in the project
 
 If paragraphs changed and no record did, `ikb stamp` refuses until you pass `--unchanged` to say you read them. A stamp says the notes were reviewed against the text, not that they are complete.
 
-### Accept a warning
+### Suppress a warning
 
-`ikb warnings` prints an `@allow(...)` line for each warning. Put it in any `.ikb` file with your reason, and the warning stays quiet until a record it names changes. `ikb warnings --suppressed` lists what was accepted. Errors cannot be accepted.
+`ikb warnings` prints an `@allow(...)` line for each warning. Put it in any `.ikb` file with your reason, and the warning stays quiet until a record it names changes. `ikb warnings --suppressed` lists what was suppressed. Errors cannot be suppressed.
 
 ### Draw the story
 

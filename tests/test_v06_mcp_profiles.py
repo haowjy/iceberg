@@ -129,7 +129,7 @@ async def test_a_locked_server_can_only_read_and_never_names_its_lock(tmp_path, 
         tools = {t.name: t for t in await client.list_tools()}
         assert set(tools) == {"ikb_find", "ikb_recall" if lock == "reader" else "ikb_pov"}
         offered = {p for t in tools.values() for p in t.input_schema["properties"]}
-        assert offered <= {"query", "kinds", "limit", "record_id", "detail", "place_id", "char_ids"}
+        assert offered <= {"query", "kinds", "limit", "offset", "record_id", "detail", "place_id", "char_ids"}
         for name in ("ikb_slice", "ikb_check", "ikb_mermaid"):
             with pytest.raises(ToolError, match="Unknown tool"):
                 await client.call_tool(name, {})

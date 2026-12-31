@@ -54,7 +54,7 @@ def _common_flags() -> argparse.ArgumentParser:
 
 def _add_read_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--page", type=int, default=None, help="Page cutoff (syuzhet)")
-    parser.add_argument("--story", type=int, default=None, help="World-time cutoff (fabula)")
+    parser.add_argument("--story", type=int, default=None, help="Story-time cutoff (fabula)")
     parser.add_argument("--include-tentative", action="store_true", default=False)
     parser.add_argument("--include-undated", action="store_true", default=False)
     _add_rating_flag(parser)
@@ -327,7 +327,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
         print(
             f"{'OK' if result['ok'] else 'FAILED'}: {result['records']} record(s) in {result['files']} file(s), "
             f"{result['error_count']} error(s), {result['warning_count']} warning(s), "
-            f"{result['suppressed_count']} accepted"
+            f"{result['suppressed_count']} suppressed"
         )
     return 0 if result["ok"] else 2
 
@@ -371,7 +371,7 @@ def _cmd_warnings(args: argparse.Namespace) -> int:
         for row in result["warnings"]:
             print(diagnostic_line(row))
             if "allow" in row:
-                print(f"  to accept it: {row['allow']}")
+                print(f"  to suppress it: {row['allow']}")
     print(base_line(result))
     return 0
 
@@ -430,6 +430,7 @@ def _cmd_find(args: argparse.Namespace, store: KBReader) -> int:
         args.query,
         kinds=_split_csv(args.kinds),  # type: ignore[arg-type]
         limit=args.limit,
+        offset=args.offset,
         **_scope(args),
     )
     if args.json:
@@ -546,13 +547,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Also list what changed in this chapter since its notes were stamped, and quotes it no longer holds",
     )
     p_chk.add_argument("--pack", choices=("fiction", "core"), default=None)
-    p_chk.add_argument("--include-suppressed", action="store_true", default=False, help="Also list accepted warnings")
+    p_chk.add_argument("--include-suppressed", action="store_true", default=False, help="Also list suppressed warnings")
     _add_base_flags(p_chk)
     _add_format_flag(p_chk)
     p_chk.set_defaults(handler=_cmd_check)
 
-    p_warn = sub.add_parser("warnings", parents=[common], help="List warnings, and the @allow line that accepts each")
-    p_warn.add_argument("--suppressed", action="store_true", default=False, help="List the ones already accepted")
+    p_warn = sub.add_parser("warnings", parents=[common], help="List warnings, and the @allow line that suppresses each")
+    p_warn.add_argument("--suppressed", action="store_true", default=False, help="List warnings suppressed by @allow")
     _add_base_flags(p_warn)
     p_warn.set_defaults(handler=_cmd_warnings)
 
@@ -584,6 +585,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_find.add_argument("query", help="Search query text")
     p_find.add_argument("--kinds", default=None, help="Comma-separated node kinds")
     p_find.add_argument("--limit", type=int, default=15)
+    p_find.add_argument("--offset", type=int, default=0, help="Skip the first N visible matches")
     _add_projection_flags(p_find)
     p_find.set_defaults(handler=_cmd_find)
 

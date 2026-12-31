@@ -24,8 +24,8 @@ class ProjectionKey(_StrictModel):
     frontier: str = ""
     projection_mode: ProjectionMode
     pov_char_id: str | None = None
-    as_of_syuzhet_page: int | None = None
-    as_of_fabula_story: int | None = None
+    as_of_page: int | None = None
+    as_of_story: int | None = None
     include_tentative: bool = False
     include_undated_reveals: bool = False
     max_content_rating: ContentRating | None = None
@@ -42,8 +42,8 @@ class ProjectionKey(_StrictModel):
     def _check_mode(self) -> ProjectionKey:
         if (self.pov_char_id is not None) != (self.projection_mode == "pov"):
             raise ValueError("pov_char_id is required in pov mode and must be None otherwise")
-        if self.projection_mode == "reader" and self.as_of_syuzhet_page is None:
-            raise ValueError("PROJECTION_CURSOR_REQUIRED: reader mode requires as_of_syuzhet_page")
+        if self.projection_mode == "reader" and self.as_of_page is None:
+            raise ValueError("PROJECTION_CURSOR_REQUIRED: reader mode requires as_of_page")
         if self.include_quotes and self.projection_mode != "reader":
             raise ValueError("include_quotes is for reader mode only: author views always quote, pov views never do")
         return self

@@ -143,7 +143,7 @@ def test_pov_sees_only_their_own_side(store):
 
 
 def test_reader_sees_only_what_the_pages_showed(store):
-    snap = _project(store, "reader", as_of_syuzhet_page=10)
+    snap = _project(store, "reader", as_of_page=10)
     assert set(snap.nodes) == {
         "c:ann", "c:bob", "p:hall", "f:shown", "t:open", "k:law", "e:meet", "e:solo",
     }
@@ -157,9 +157,9 @@ def test_reader_sees_only_what_the_pages_showed(store):
 
 
 def test_reader_cutoffs_intersect(store):
-    snap = _project(store, "reader", as_of_syuzhet_page=30, as_of_fabula_story=2)
+    snap = _project(store, "reader", as_of_page=30, as_of_story=2)
     assert {n for n in snap.nodes if n.startswith("e:")} == {"e:meet"}
-    late = _project(store, "reader", as_of_syuzhet_page=30)
+    late = _project(store, "reader", as_of_page=30)
     assert {"e:end", "f:late", "p:lair"} <= set(late.nodes)
     assert late.nodes["t:open"].status == "resolved"
     assert late.nodes["t:open"].closure_note == ""
@@ -240,7 +240,7 @@ def test_hidden_reader_edge_cannot_introduce_its_endpoints():
             _shown("^late", "^private", 5),
         )), CommitContext())
         assert res.ok, res.diagnostics
-        reader = _project(st, "reader", as_of_syuzhet_page=1)
+        reader = _project(st, "reader", as_of_page=1)
         assert not reader.nodes and not reader.edges and not reader.reader_assertions
 
 
@@ -263,14 +263,14 @@ def test_revealed_covert_violates_and_private_relates_to_are_preserved():
         assert res.ok, res.diagnostics
 
         # Reader at page 1 sees revealed covert violates (^v1), not page-2 ^rel1.
-        r1 = _project(st, "reader", as_of_syuzhet_page=1)
+        r1 = _project(st, "reader", as_of_page=1)
         assert set(r1.edges) == {"^v1"}
         assert set(r1.reader_assertions) == {"^r_v1"}
         assert {"c:b", "k:oath"} <= set(r1.nodes)
         assert "c:c" not in r1.nodes
 
         # Reader at page 2 sees both explicitly revealed covert edges.
-        r2 = _project(st, "reader", as_of_syuzhet_page=2)
+        r2 = _project(st, "reader", as_of_page=2)
         assert set(r2.edges) == {"^v1", "^rel1"}
         assert {"c:b", "c:c", "k:oath"} <= set(r2.nodes)
 
@@ -327,7 +327,7 @@ def test_restricted_projections_clear_description_and_tags_across_all_8_node_kin
 
         for snap in (
             _project(st, "pov", pov_char_id="c:ann"),
-            _project(st, "reader", as_of_syuzhet_page=1),
+            _project(st, "reader", as_of_page=1),
         ):
             assert len(snap.nodes) == 9
             dumped = snap.model_dump_json()

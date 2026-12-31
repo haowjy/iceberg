@@ -79,9 +79,9 @@ reader_knows(t:question, 2, reliable) ^r1 [committed] {}
 reader_knows(t:other, 2, reliable) ^r2 [committed] {}
 """)
     revealed = {"t:question", "t:other", "^r1", "^r2"}
-    assert not revealed & _ids(_view(store, "reader", as_of_syuzhet_page=1))
-    assert revealed <= _ids(_view(store, "reader", as_of_syuzhet_page=2))
-    assert not revealed & _ids(_view(store, as_of_syuzhet_page=2))
+    assert not revealed & _ids(_view(store, "reader", as_of_page=1))
+    assert revealed <= _ids(_view(store, "reader", as_of_page=2))
+    assert not revealed & _ids(_view(store, as_of_page=2))
 
 
 def test_other_characters_get_the_public_name_and_role_only(story):
@@ -91,7 +91,7 @@ c:amber -located_at-> p:hall ^at [committed] {"valid_from_page":1}
 c:bob -located_at-> p:hall ^bob_at [committed] {"valid_from_page":1}
 reader_knows(c:amber, 1, reliable) ^r [committed] {}
 """)
-    for view in (_view(store), _view(store, "reader", as_of_syuzhet_page=1)):
+    for view in (_view(store), _view(store, "reader", as_of_page=1)):
         amber = view.nodes["c:amber"]
         assert (amber.name, amber.public_role, amber.aliases) == ("Amber", "Clerk", ())
         assert "UNSEEN" not in view.model_dump_json()
@@ -155,7 +155,7 @@ believes(c:bob, f:secret, %s) ^b [committed] {"acquisition":"assumed"}
     assert codes("local") == []
 
 
-CUTS = {"page": {"as_of_syuzhet_page": 101}, "story": {"as_of_fabula_story": 101}}
+CUTS = {"page": {"as_of_page": 101}, "story": {"as_of_story": 101}}
 
 
 def test_a_record_waits_for_the_latest_of_its_dates(story):
@@ -169,7 +169,7 @@ reader_knows(f:told, 1, reliable) ^r [committed] {}
 """)
     late = {"e:late", "f:told", "t:late", "^d", "^b"}
     assert not late & _ids(_view(store, **CUTS["page"]))
-    assert late <= _ids(_view(store, as_of_syuzhet_page=301))
+    assert late <= _ids(_view(store, as_of_page=301))
     assert not {"e:late", "t:late"} & _ids(_view(store, "reader", **CUTS["page"]))
     assert not {"e:late", "t:late", "^d", "^b"} & _ids(store.snapshot(QueryContext(as_of_page=101)))
 

@@ -252,7 +252,7 @@ def test_a_paragraph_keeps_its_line_number_after_a_comment() -> None:
 
 
 def test_stamp_and_drift(project, ikb) -> None:
-    assert "stamps: 0/1 chapters current (unstamped: story/ch01.md)" in ikb("check")[1]
+    assert "reviewed: 0/1 chapters current (unstamped: story/ch01.md)" in ikb("check")[1]
     sidecar = project / "story" / "ch01.md.ikb"
     sidecar.write_text("# notes\n" + TOAST)
     assert ikb("stamp", "story/ch01.md", "--page", "4")[0] == 0
@@ -260,12 +260,12 @@ def test_stamp_and_drift(project, ikb) -> None:
     assert re.fullmatch(r"@reviewed-at page=4 records=[0-9a-f]{8} paragraphs=\[p1:[0-9a-f]{8}, p2:\w{8}, p3:\w{8}\]", stamp)
     assert rest == ["# notes", TOAST.strip()]
     out = ikb("check")[1]
-    assert "stamps: 1/1 chapters current — note: stamps track review against prose, not extraction" in out
+    assert "reviewed: 1/1 chapters current — note: @reviewed-at tracks review against prose, not extraction completeness" in out
 
     chapter = project / "story" / "ch01.md"
     chapter.write_text("# One\n\nAnn saw the cook smile.\n\nNobody drank.\n\nRain.\n")
     code, out = ikb("check", "story/ch01.md")
-    assert code == 0 and "stamps: 0/1 chapters current (stale: story/ch01.md)" in out
+    assert code == 0 and "reviewed: 0/1 chapters current (stale: story/ch01.md)" in out
     assert "story/ch01.md:3: edited p2: Ann saw the cook smile." in out and "story/ch01.md:7: added p4: Rain." in out
     assert "story/ch01.md.ikb:3: e:toast quotes text that is orphaned" in out or "e:toast quotes text that is drifted" in out
 
@@ -293,18 +293,18 @@ def rippled(committed) -> Path:
 
 def test_accepting_a_warning_until_its_record_changes(rippled, ikb) -> None:
     out = ikb("warnings")[1]
-    (allow,) = re.findall(r"to accept it: (@allow\(stale-dependent, target=f:fear.*)", out)
+    (allow,) = re.findall(r"to suppress it: (@allow\(stale-dependent, target=f:fear.*)", out)
     assert "refs=[f:poison]" in allow and "by=agent" in allow
     with (rippled / "world.ikb").open("a") as world:
         world.write(allow.replace("…", "SECRETREASON they fear it anyway") + "\n")
     out = ikb("check")[1]
-    assert "stale-dependent" not in out and "1 accepted" in out
+    assert "stale-dependent" not in out and "1 suppressed" in out
     assert "SECRETREASON" in ikb("check", "--include-suppressed")[1]
     out = ikb("warnings", "--suppressed")[1]
     assert re.search(r"world\.ikb:9: allowed \[stale-dependent\] on f:fear by agent \(hash=\w{8}\): SECRETREASON", out)
     # Formatting is not a change to a record.
     ikb("fmt")
-    assert "1 accepted" in ikb("check")[1]
+    assert "1 suppressed" in ikb("check")[1]
     for view in ("text", "json", "md"):
         assert "SECRETREASON" not in (seen := ikb("pov", "c:ann", "--format", view)[1]) and "@allow" not in seen
 
