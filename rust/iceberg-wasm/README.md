@@ -28,20 +28,31 @@ diagnostics[0].advice; // what to change
 | `planMerge(base, target, branch, options?)` | Merges two branches and lists the conflicts |
 | `parseDslFiles(files)` | Reads records from `[path, text]` pairs: `.ikb` files and fenced `ikb` blocks in `.md` files |
 | `applyAllows(diagnostics, kb, allows)` | Sets aside the warnings an `@allow` line suppresses |
+| `projectPov(kb, charId, options?)` | Returns only the records one character may know of |
+| `projectReader(kb, page, options?)` | Returns only the records a reader has been shown by a page |
+| `findRecords(kb, key, query, options?)` | Searches the records of one view |
+| `runSlice(kb, slice, target?, options?)` | Answers one author's question, such as which setups are still open |
+| `toMermaid(kb, key, options?)` | Draws one view as a Mermaid diagram |
+| `renderProjectMarkdown(kb, sourceTexts?)` | Writes the whole project as Markdown for its author, secrets included, with links and quotes |
 | `diagnosticCodes()` | Lists every rule and code |
 | `abiVersion()` | The validator's format version |
 
+A `key` says who is looking: `{ mode: "author" }`, `{ mode: "pov", pov_char_id }` or `{ mode: "reader", as_of_page }`. A
+view leaves out what it hides without a trace: asking for a hidden record fails exactly like asking for one that does
+not exist. `runSlice` and `renderProjectMarkdown` are for the author only.
+
 A knowledge base is up to six maps (`nodes`, `edges`, `deliveries`, `beliefs`, `reader`, `signals`) from record ID to the
-record as a JSON string. Field and option names are the same as in the Python and Rust packages. TypeScript types are
+record as a JSON string. Field and option names are the same as in the Rust crate and CLI. TypeScript types are
 included.
 
 It works in browsers and in Node 22.12 or later, with `import` or `require`. The WebAssembly is embedded, so there is
-nothing to load first; it adds about 610 KB compressed to a bundle. A page with a content security policy must allow
+nothing to load first; it adds about 940 KB compressed to a bundle. A page with a content security policy must allow
 `'wasm-unsafe-eval'`. Hosts that forbid compiling WebAssembly at run time, such as Cloudflare Workers, can't use it.
 
-Storage, the command line and the MCP server are in the
-[Python package](https://pypi.org/project/meridian-iceberg/). Every rule and how to repair it is in
-[errors.md](https://github.com/haowjy/iceberg/blob/main/src/iceberg/skills/references/errors.md).
+The native CLI (`ikb` / `iceberg`) and MCP server are in
+[`meridian-iceberg-cli`](https://crates.io/crates/meridian-iceberg-cli) (also distributed as a binary wheel on
+[PyPI](https://pypi.org/project/meridian-iceberg/)). Every rule and how to repair it is in
+[errors.md](https://github.com/haowjy/iceberg/blob/main/rust/iceberg-cli/skills/references/errors.md).
 
 ## License
 

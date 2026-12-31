@@ -8,10 +8,16 @@ contradict each other.
 - `validate_transaction` compares two versions and says which errors the change introduced.
 - `parse_dsl_files` reads records from `*.ikb` text and fenced `ikb` blocks in Markdown, with the line each came from.
 - `apply_allows` sets aside the warnings an `@allow` line suppresses, until a record it names changes.
+- `project_snapshot` keeps only the records that an author, one character or a reader may see. `build_world_packet`,
+  `find_records` and `to_mermaid` read such a view, so none of them shows that a record is hidden.
+- `run_slice` answers one question, such as which setups are still open or what depends on an event, from the
+  author's records or from such a view.
+- `render_dsl` writes records back as Line-DSL, and `render_project_markdown` writes a whole project as a page for its
+  author, with a link and a quote for every source.
 - `plan_merge` merges two branches from a common base and lists the conflicts.
 
-It is pure Rust, does no I/O and compiles to `wasm32-unknown-unknown`. The storage layer, command line and MCP server are
-in the Python package, `meridian-iceberg`.
+It is pure Rust, does no I/O and compiles to `wasm32-unknown-unknown`. The command line and MCP server are in
+`meridian-iceberg-cli`.
 
 ```rust
 use iceberg_core::{validate_raw_maps, Pack, RawKbMaps};
@@ -27,7 +33,7 @@ assert_eq!(report.diagnostics[0].rule_id, "R1_DANGLING_REF"); // there is no p:h
 ```
 
 Every rule and how to repair it is in
-[errors.md](https://github.com/haowjy/iceberg/blob/main/src/iceberg/skills/references/errors.md).
+[errors.md](https://github.com/haowjy/iceberg/blob/main/rust/iceberg-cli/skills/references/errors.md).
 
 ## License
 

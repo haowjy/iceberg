@@ -1,0 +1,1099 @@
+//! What an author, a character or a reader may see.
+//!
+//! The permission filter runs before anything counts, ranks or truncates records, and no surviving record keeps a
+//! reference to a hidden one.
+use super::*;
+use crate::dsl::nfc;
+use crate::schema::*;
+use crate::snapshot::{cut, load};
+use std::collections::VecDeque;
+
+/// The most records a bounded read returns.
+pub const MAX_LIMIT: usize = 15;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectionMode {
+    #[default]
+    Author,
+    Pov,
+    Reader,
+}
+
+/// Who is looking, and from where in the story.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectionKey {
+    pub mode: ProjectionMode,
+    pub pov_char_id: Option<String>,
+    pub as_of_story: Option<i64>,
+    pub as_of_page: Option<i64>,
+    #[serde(default)]
+    pub include_tentative: bool,
+    #[serde(default)]
+    pub include_undated_reveals: bool,
+    /// Reader mode only: quote the records dated on or before the page.
+    #[serde(default)]
+    pub include_quotes: bool,
+    pub max_content_rating: Option<ContentRating>,
+}
+
+impl ProjectionKey {
+    pub fn new(mode: ProjectionMode) -> Self {
+        Self {
+            mode,
+            pov_char_id: None,
+            as_of_story: None,
+            as_of_page: None,
+            include_tentative: false,
+            include_undated_reveals: false,
+            include_quotes: false,
+            max_content_rating: None,
+        }
+    }
+    pub fn author() -> Self {
+        Self::new(ProjectionMode::Author)
+    }
+    pub fn pov(char_id: &str) -> Self {
+        Self {
+            pov_char_id: Some(char_id.into()),
+            ..Self::new(ProjectionMode::Pov)
+        }
+    }
+    pub fn reader(page: i64) -> Self {
+        Self {
+            as_of_page: Some(page),
+            ..Self::new(ProjectionMode::Reader)
+        }
+    }
+
+    /// Whether its fields go together. Every read through a key checks it first.
+    pub fn check(&self) -> Result<(), ProjectionError> {
+        let problem = if self.pov_char_id.is_some() != (self.mode == ProjectionMode::Pov) {
+            "pov_char_id is required in pov mode and must be left out otherwise"
+        } else if self.mode == ProjectionMode::Reader && self.as_of_page.is_none() {
+            "PROJECTION_CURSOR_REQUIRED: reader mode requires as_of_page"
+        } else if self.include_quotes && self.mode != ProjectionMode::Reader {
+            "include_quotes is for reader mode only: author views always quote, pov views never do"
+        } else {
+            return Ok(());
+        };
+        Err(ProjectionError::Invalid(problem.into()))
+    }
+
+    fn query(&self) -> QueryContext {
+        QueryContext {
+            as_of_story: self.as_of_story,
+            as_of_page: self.as_of_page,
+            include_tentative: self.include_tentative,
+            include_undated_reveals: self.include_undated_reveals,
+            max_content_rating: self.max_content_rating,
+            ..Default::default()
+        }
+    }
+}
+
+pub(crate) fn check_limit(limit: usize) -> Result<(), ProjectionError> {
+    if (1..=MAX_LIMIT).contains(&limit) {
+        return Ok(());
+    }
+    Err(ProjectionError::Invalid(format!(
+        "limit must be in [1, {MAX_LIMIT}], got {limit}"
+    )))
+}
+
+/// Exactly what `key` may see.
+pub fn project_snapshot(
+    maps: &RawKbMaps,
+    key: &ProjectionKey,
+) -> Result<Snapshot, ProjectionError> {
+    project(maps, key, &[])
+}
+
+/// `scene` holds the entities that a caller places in front of a character.
+fn project(
+    maps: &RawKbMaps,
+    key: &ProjectionKey,
+    scene: &[&str],
+) -> Result<Snapshot, ProjectionError> {
+    key.check()?;
+    let mut q = key.query();
+    let (snap, dates) = cut(&load(maps)?, &q);
+    match (key.mode, &key.pov_char_id, key.as_of_page) {
+        (ProjectionMode::Pov, Some(pov), _) => {
+            project_pov(&snap, &nfc(pov), scene, &undated_ids(&snap, &dates, &q))
+        }
+        (ProjectionMode::Reader, _, Some(page)) => {
+            // A reader follows the pages, so what has a page needs no story time.
+            q.as_of_story = None;
+            Ok(project_reader(
+                &snap,
+                page,
+                &undated_ids(&snap, &dates, &q),
+                key,
+            ))
+        }
+        _ => Ok(snap),
+    }
+}
+
+type Ids<'a> = HashSet<&'a str>;
+pub(crate) type Links<'a> = HashMap<&'a str, BTreeSet<&'a str>>;
+
+/// The author's reminder about the next session. It is not part of the story.
+pub(crate) fn is_hot_note(rec: &Record) -> bool {
+    matches!(
+        rec.body,
+        Body::Fact(Fact {
+            role: Some(FactRole::HotNote),
+            ..
+        })
+    )
+}
+
+/// What may lie ahead of a cutoff for all anyone wrote down. Something dated must vouch for it.
+pub(crate) fn undated_ids<'a>(snap: &'a Snapshot, dates: &Dates, q: &QueryContext) -> Ids<'a> {
+    if q.include_undated_reveals {
+        return Ids::new();
+    }
+    let timeless = |r: &Record| {
+        // Entities and rules stand outside time: a view reaches them only through records that are dated.
+        matches!(
+            r.body,
+            Body::Char(_)
+                | Body::Place(_)
+                | Body::Object(_)
+                | Body::Group(_)
+                | Body::Constraint(_)
+                | Body::Fact(Fact {
+                    visibility: Visibility::Common,
+                    ..
+                })
+        )
+    };
+    snap.records
+        .values()
+        .filter(|r| !timeless(r))
+        .filter(|r| {
+            let at = dates[&r.id];
+            (q.as_of_page.is_some() && at.page.is_none())
+                || (q.as_of_story.is_some() && at.story.is_none())
+        })
+        .map(|r| r.id.as_str())
+        .collect()
+}
+
+/// Everyone present. `mentions` are only talked about, so they witness nothing.
+fn event_chars(e: &Event) -> impl Iterator<Item = &str> {
+    [
+        &e.actors,
+        &e.participants,
+        &e.observers,
+        &e.kills,
+        &e.posthumous_actors,
+    ]
+    .into_iter()
+    .flatten()
+    .map(String::as_str)
+}
+
+fn is_covert(e: &Edge) -> bool {
+    e.rel == Rel::MemberOf && e.flag("covert")
+}
+
+/// A relation is public unless marked otherwise; one involving a Group must say so.
+fn is_public_relation(e: &Edge, snap: &Snapshot) -> bool {
+    let public = e.props.get("public").and_then(|v| v.as_bool());
+    let group = |id: &str| matches!(snap.get(id), Some(r) if matches!(r.body, Body::Group(_)));
+    if group(&e.src) || group(&e.dst) {
+        public == Some(true)
+    } else {
+        public != Some(false)
+    }
+}
+
+/// What character `pov` may see.
+///
+/// A Fact or Thread needs a reason to be here: it is common, they know it, or it is theirs to guess at.
+pub(crate) fn project_pov(
+    snap: &Snapshot,
+    pov: &str,
+    scene: &[&str],
+    undated: &Ids,
+) -> Result<Snapshot, ProjectionError> {
+    use Epistemic::*;
+    if !matches!(snap.get(pov), Some(r) if matches!(r.body, Body::Char(_))) {
+        return Err(ProjectionError::NotFoundOrHidden);
+    }
+    let dated = |r: &Record| !undated.contains(r.id.as_str());
+    // Being unaware or misremembering is the author's verdict, which the character cannot be told.
+    let beliefs: Vec<_> = snap
+        .beliefs()
+        .filter(|(r, b)| {
+            b.holder == pov && dated(r) && !matches!(b.epistemic_state, Unaware | Misremembers)
+        })
+        .collect();
+    // Thinking something untrue gives no access to the record that says it is true.
+    let factual = || {
+        beliefs
+            .iter()
+            .map(|(_, b)| *b)
+            .filter(|b| b.modality == Modality::Factual && b.epistemic_state != BelievesFalse)
+    };
+    let targets = |sure: bool| -> Ids {
+        factual()
+            .filter(|b| (b.epistemic_state == KnowsTrue) == sure)
+            .map(|b| b.target.as_str())
+            .collect()
+    };
+    let (known, guessed) = (targets(true), targets(false));
+    let deliveries: Vec<_> = snap
+        .deliveries()
+        .filter(|(r, d)| d.recipient_id == pov && dated(r))
+        .collect();
+    let received: Ids = deliveries.iter().map(|(r, _)| r.id.as_str()).collect();
+    let observed = || factual().filter(|b| b.acquisition == Acquisition::Observed);
+    let disclosed: Ids = observed()
+        .filter(|b| b.epistemic_state == KnowsTrue)
+        .filter(|b| {
+            b.delivery_id
+                .as_deref()
+                .is_some_and(|d| received.contains(d))
+        })
+        .map(|b| b.target.as_str())
+        .collect();
+    let mut witnessed: Ids = deliveries
+        .iter()
+        .filter_map(|(_, d)| d.event_id.as_deref())
+        .collect();
+    for b in observed() {
+        witnessed.insert(&b.target);
+        witnessed.extend(b.source_event.as_deref());
+    }
+    let dated_edges: Vec<_> = snap
+        .edges()
+        .filter(|(r, _)| dated(r) || disclosed.contains(r.id.as_str()))
+        .collect();
+    let held: Ids = dated_edges
+        .iter()
+        .filter(|(_, e)| e.rel == Rel::Holds && e.src == pov)
+        .map(|(_, e)| e.dst.as_str())
+        .collect();
+
+    let grasped = |r: &Record, visibility| {
+        let id = r.id.as_str();
+        known.contains(id) || (visibility == Visibility::Local && guessed.contains(id))
+    };
+    let attended = |r: &Record| match &r.body {
+        Body::Event(e) => {
+            // Turning up in someone's dream is not being there.
+            let present = e.staging_mode != StagingMode::Dream && event_chars(e).any(|c| c == pov);
+            witnessed.contains(r.id.as_str()) || (present && dated(r))
+        }
+        _ => false,
+    };
+    let permitted = |r: &Record| match &r.body {
+        _ if is_hot_note(r) => false,
+        Body::Fact(f) => f.visibility == Visibility::Common || grasped(r, f.visibility),
+        Body::Thread(t) => {
+            let open_to_them = match t.visibility {
+                Visibility::Common => true,
+                Visibility::Local => t
+                    .setup_event_id
+                    .as_deref()
+                    .and_then(|id| snap.get(id))
+                    .is_some_and(attended),
+                Visibility::Secret => false,
+            };
+            grasped(r, t.visibility) || (open_to_them && dated(r))
+        }
+        Body::Object(o) => {
+            let id = r.id.as_str();
+            !o.concealed || held.contains(id) || known.contains(id)
+        }
+        Body::Event(_) => attended(r),
+        _ => true,
+    };
+    let edge_permitted = |r: &Record, e: &Edge| {
+        let told = disclosed.contains(r.id.as_str());
+        match e.rel {
+            _ if is_covert(e) => e.src == pov || told,
+            Rel::Violates => e.src == pov || is_public_relation(e, snap) || told,
+            Rel::RelatesTo => e.src == pov || e.dst == pov || is_public_relation(e, snap) || told,
+            _ => true,
+        }
+    };
+
+    let allowed: Ids = snap
+        .nodes()
+        .filter(|r| permitted(r))
+        .map(|r| r.id.as_str())
+        .collect();
+    let from_allowed = || {
+        dated_edges
+            .iter()
+            .copied()
+            .filter(|(r, e)| allowed.contains(e.src.as_str()) && edge_permitted(r, e))
+    };
+    let node_edges: Vec<_> = from_allowed()
+        .filter(|(_, e)| allowed.contains(e.dst.as_str()))
+        .collect();
+    let warrant_edges =
+        from_allowed().filter(|(_, e)| e.rel == Rel::Implies && snap.edge(&e.dst).is_some());
+    let edges: Vec<_> = node_edges.iter().copied().chain(warrant_edges).collect();
+
+    // An entity shows up only if something visible leads from `pov` to it, so an unlinked secret place or group
+    // leaves no trace. Everyone may know a rule, but sharing one with a hidden group must not reveal the group, so
+    // nothing is reached through a Constraint.
+    let is_rule =
+        |id: &str| matches!(snap.get(id), Some(r) if matches!(r.body, Body::Constraint(_)));
+    let mut links = Links::new();
+    let mut roots: BTreeSet<&str> = scene.iter().copied().chain([pov]).collect();
+    for (r, e) in &node_edges {
+        if !is_rule(&e.src) && !is_rule(&e.dst) {
+            links.entry(&e.src).or_default().insert(&e.dst);
+            links.entry(&e.dst).or_default().insert(&e.src);
+        }
+        if disclosed.contains(r.id.as_str()) {
+            roots.insert(&e.src);
+        }
+    }
+    for &id in &allowed {
+        match &snap.records[id].body {
+            Body::Event(e) => {
+                roots.insert(id);
+                links
+                    .entry(id)
+                    .or_default()
+                    .extend(event_chars(e).chain(e.location_id.as_deref()));
+            }
+            Body::Fact(_) | Body::Thread(_) => {
+                roots.insert(id);
+            }
+            Body::Object(_) if known.contains(id) => {
+                roots.insert(id);
+            }
+            Body::Place(p) => links
+                .entry(id)
+                .or_default()
+                .extend(p.parent_place_id.as_deref()),
+            _ => {}
+        }
+    }
+    let reached = distances(roots.into_iter().filter(|id| allowed.contains(id)), &links);
+    let visible = allowed
+        .iter()
+        .copied()
+        .filter(|id| reached.contains_key(id) || is_rule(id))
+        .collect();
+    let mut view = View::new(Some(pov), None);
+    view.add_nodes(snap, &visible);
+    view.add_edges(&edges);
+    view.add_deliveries(&deliveries);
+    view.add_beliefs(&beliefs);
+    Ok(view.snap)
+}
+
+/// What a reader who has finished `page` has been shown.
+///
+/// `snap` is already cut at `page`, so its reader assertions are disclosed and dated
+/// (or undated when `include_undated_reveals` is set).
+fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey) -> Snapshot {
+    let revealed: Ids = snap
+        .reader_assertions()
+        .map(|(_, r)| r.target.as_str())
+        .collect();
+    let shown = |t_page: Option<i64>| match t_page {
+        Some(at) => at <= page,
+        None => key.include_undated_reveals,
+    };
+    let edges: Vec<_> = snap
+        .edges()
+        .filter(|(r, e)| {
+            let told = revealed.contains(r.id.as_str());
+            let open = match e.rel {
+                _ if is_covert(e) => false,
+                Rel::RelatesTo | Rel::Violates => is_public_relation(e, snap),
+                _ => true,
+            };
+            told || (open && !undated.contains(r.id.as_str()))
+        })
+        .collect();
+    let on_page = |id: &str| snap.event(id).is_some_and(|e| shown(e.t_page));
+    let mut named = revealed.clone();
+    for (_, e) in snap.events().filter(|(_, e)| shown(e.t_page)) {
+        named.extend(event_chars(e).chain(e.location_id.as_deref()));
+    }
+    for (r, e) in &edges {
+        if revealed.contains(r.id.as_str()) {
+            named.extend([e.src.as_str(), e.dst.as_str()]);
+        } else if matches!(e.rel, Rel::Violates | Rel::BoundBy | Rel::Rationalizes)
+            && on_page(&e.src)
+        {
+            named.insert(&e.dst);
+        }
+    }
+    let permitted = |r: &Record| {
+        let told = revealed.contains(r.id.as_str());
+        match &r.body {
+            _ if is_hot_note(r) => false,
+            Body::Event(e) => shown(e.t_page),
+            Body::Thread(t) => {
+                told || (t.visibility != Visibility::Secret
+                    && t.setup_event_id.as_deref().is_some_and(on_page))
+            }
+            Body::Fact(f) if f.visibility == Visibility::Secret => told,
+            Body::Object(o) if o.concealed => told,
+            _ => named.contains(r.id.as_str()),
+        }
+    };
+    let visible = snap
+        .nodes()
+        .filter(|r| permitted(r))
+        .map(|r| r.id.as_str())
+        .collect();
+    let mut view = View::new(None, key.include_quotes.then_some(page));
+    view.add_nodes(snap, &visible);
+    view.add_edges(&edges);
+    let signals = snap
+        .signals()
+        .filter(|(_, s)| !s.secret && shown(s.t_page))
+        .map(|(r, s)| (r, s.target.as_deref()));
+    let readers = snap
+        .reader_assertions()
+        .map(|(r, x)| (r, Some(x.target.as_str())));
+    view.add_claims(&signals.chain(readers).collect::<Vec<_>>());
+    view.snap
+}
+
+/// The permitted records so far, with private fields and references to hidden records removed.
+struct View<'a> {
+    own_char: Option<&'a str>,
+    quote_page: Option<i64>,
+    ids: Ids<'a>,
+    snap: Snapshot,
+}
+
+impl<'a> View<'a> {
+    fn new(own_char: Option<&'a str>, quote_page: Option<i64>) -> Self {
+        Self {
+            own_char,
+            quote_page,
+            ids: Ids::new(),
+            snap: Snapshot::default(),
+        }
+    }
+
+    fn add_nodes(&mut self, snap: &'a Snapshot, visible: &Ids<'a>) {
+        self.ids = visible.clone();
+        for &id in visible {
+            self.keep(&snap.records[id]);
+        }
+    }
+
+    fn add_edges(&mut self, edges: &[(&'a Record, &'a Edge)]) {
+        let (mut warrants, plain): (Vec<_>, Vec<_>) = edges
+            .iter()
+            .filter(|(_, e)| self.ids.contains(e.src.as_str()))
+            .partition(|(_, e)| !self.ids.contains(e.dst.as_str()));
+        let mut kept: Vec<&'a Record> = plain.into_iter().map(|(r, _)| r).collect();
+        let mut shown: Ids = kept.iter().map(|r| r.id.as_str()).collect();
+        // A warrant can back another warrant, so each is shown once its target is.
+        loop {
+            let (ready, rest): (Vec<_>, Vec<_>) = warrants
+                .into_iter()
+                .partition(|(_, e)| e.rel == Rel::Implies && shown.contains(e.dst.as_str()));
+            if ready.is_empty() {
+                break;
+            }
+            shown.extend(ready.iter().map(|(r, _)| r.id.as_str()));
+            kept.extend(ready.iter().map(|(r, _)| *r));
+            warrants = rest;
+        }
+        for r in &kept {
+            self.keep(r);
+        }
+        self.ids.extend(shown);
+    }
+
+    /// A delivery's summary can quote its fact, so the two are hidden together.
+    fn add_deliveries(&mut self, deliveries: &[(&'a Record, &'a Delivery)]) {
+        let kept: Vec<_> = deliveries
+            .iter()
+            .filter(|(_, d)| d.fact_id.as_deref().is_none_or(|f| self.ids.contains(f)))
+            .map(|(r, _)| *r)
+            .collect();
+        for r in &kept {
+            self.keep(r);
+        }
+        self.ids.extend(kept.iter().map(|r| r.id.as_str()));
+    }
+
+    fn add_beliefs(&mut self, beliefs: &[(&'a Record, &'a Belief)]) {
+        for (r, b) in beliefs {
+            if self.ids.contains(b.target.as_str()) {
+                self.keep(r);
+            }
+        }
+    }
+
+    /// Records about a target. They follow it, never the reverse: a cycle cannot make itself visible.
+    fn add_claims(&mut self, claims: &[(&'a Record, Option<&'a str>)]) {
+        let mut dependents = Links::new();
+        for (r, target) in claims {
+            match target {
+                Some(target) => {
+                    dependents.entry(target).or_default().insert(&r.id);
+                }
+                None => {
+                    self.ids.insert(&r.id);
+                }
+            }
+        }
+        let reachable = distances(self.ids.iter().copied(), &dependents);
+        for (r, _) in claims {
+            if reachable.contains_key(r.id.as_str()) {
+                self.keep(r);
+            }
+        }
+    }
+
+    fn reference(&self, id: &Option<String>) -> Option<String> {
+        id.clone().filter(|id| self.ids.contains(id.as_str()))
+    }
+    fn references(&self, ids: &[String]) -> Vec<String> {
+        ids.iter()
+            .filter(|id| self.ids.contains(id.as_str()))
+            .cloned()
+            .collect()
+    }
+
+    /// Whether the record itself is dated, and by the page. Anything else may be quoted from later text.
+    fn quotable(&self, rec: &Record) -> bool {
+        let at = match &rec.body {
+            Body::Event(e) => e.t_page,
+            Body::Signal(s) => s.t_page,
+            Body::Reader(r) => r.revealed_at_page,
+            _ => None,
+        };
+        matches!((at, self.quote_page), (Some(at), Some(page)) if at <= page)
+    }
+
+    fn keep(&mut self, r: &Record) {
+        let group = matches!(r.body, Body::Group(_));
+        // A document's name can give away as much as its text, so a span stays only with a quote to show.
+        // Later spans are appended when the record comes up again, perhaps chapters further on.
+        let spans = r
+            .spans
+            .first()
+            .filter(|s| s.quote.is_some() && self.quotable(r))
+            .cloned();
+        let public = Record {
+            id: r.id.clone(),
+            canon_status: r.canon_status,
+            content_rating: r.content_rating,
+            provenance: r.provenance,
+            variance: if group {
+                Default::default()
+            } else {
+                r.variance
+            },
+            attestation: r.attestation.filter(|_| !group),
+            valid_from_story: r.valid_from_story.filter(|_| !group),
+            valid_until_story: r.valid_until_story.filter(|_| !group),
+            valid_from_page: r.valid_from_page.filter(|_| !group),
+            valid_until_page: r.valid_until_page.filter(|_| !group),
+            frame_id: self.reference(&r.frame_id).filter(|_| !group),
+            spans: spans.into_iter().collect(),
+            disposition_reason: String::new(),
+            scaffolding: false,
+            supersedes: None,
+            meta: Default::default(),
+            body: self.public(&r.id, r.body.clone()),
+        };
+        self.snap.records.insert(r.id.clone(), public);
+    }
+
+    /// Only the fields listed here are shown, so a new one stays hidden until someone decides who may see it.
+    /// A field that can hold a record ID goes through `reference`.
+    fn public(&self, id: &str, body: Body) -> Body {
+        match body {
+            Body::Char(x) => {
+                let own = self.own_char == Some(id);
+                let renamed = !x.public_name.is_empty();
+                // That a `public_name` was used at all would give away the other name.
+                let shown = Char {
+                    name: if renamed { x.public_name } else { x.name },
+                    aliases: if renamed { Vec::new() } else { x.aliases },
+                    lang: x.lang,
+                    lifecycle: x.lifecycle,
+                    public_role: x.public_role,
+                    external_id: x.external_id,
+                    ..Default::default()
+                };
+                Body::Char(if own {
+                    Char {
+                        wants: x.wants,
+                        motive: x.motive,
+                        wound: x.wound,
+                        blind_spots: x.blind_spots,
+                        skills_and_limits: x.skills_and_limits,
+                        boundaries: x.boundaries,
+                        voice_notes: x.voice_notes,
+                        ..shown
+                    }
+                } else {
+                    shown
+                })
+            }
+            Body::Place(x) => Body::Place(Place {
+                description: x.description,
+                name: x.name,
+                aliases: x.aliases,
+                lang: x.lang,
+                parent_place_id: self.reference(&x.parent_place_id),
+                external_id: x.external_id,
+                ..Default::default()
+            }),
+            Body::Object(x) => Body::Object(Object {
+                description: x.description,
+                name: x.name,
+                aliases: x.aliases,
+                lang: x.lang,
+                unique: x.unique,
+                concealed: x.concealed,
+                condition: x.condition,
+                quantity: x.quantity,
+                external_id: x.external_id,
+                ..Default::default()
+            }),
+            Body::Event(x) => Body::Event(Event {
+                summary: x.summary,
+                t_story: x.t_story,
+                t_page: x.t_page,
+                location_id: self.reference(&x.location_id),
+                role: x.role,
+                track: x.track,
+                turn_type: x.turn_type,
+                actors: self.references(&x.actors),
+                participants: self.references(&x.participants),
+                observers: self.references(&x.observers),
+                kills: self.references(&x.kills),
+                posthumous_actors: self.references(&x.posthumous_actors),
+                mentions: self.references(&x.mentions),
+                staging_pos: x.staging_pos,
+                staging_mode: x.staging_mode,
+                referenced_event_id: self.reference(&x.referenced_event_id),
+                temporal_rel: x.temporal_rel,
+                duration_mode: x.duration_mode,
+                external_id: x.external_id,
+                ..Default::default()
+            }),
+            Body::Thread(x) => {
+                // A thread still looks open to anyone who has not seen what ended it.
+                let unseen = x
+                    .payoff_event_id
+                    .iter()
+                    .chain(&x.closed_by)
+                    .any(|id| !self.ids.contains(id.as_str()));
+                Body::Thread(Thread {
+                    summary: x.summary,
+                    status: if unseen { ThreadStatus::Open } else { x.status },
+                    affect_type: x.affect_type,
+                    mode: x.mode,
+                    truth_mode: x.truth_mode,
+                    track: x.track,
+                    parent_id: self.reference(&x.parent_id),
+                    setup_event_id: self.reference(&x.setup_event_id),
+                    payoff_event_id: self.reference(&x.payoff_event_id),
+                    deadline: x.deadline,
+                    visible_sign: x.visible_sign,
+                    visibility: x.visibility,
+                    closed_by: if unseen { Vec::new() } else { x.closed_by },
+                    ..Default::default()
+                })
+            }
+            Body::Fact(x) => Body::Fact(Fact {
+                text: x.text,
+                visibility: x.visibility,
+                truth_mode: x.truth_mode,
+                observable_sign: x.observable_sign,
+                ..Default::default()
+            }),
+            Body::Group(x) => Body::Group(Group {
+                name: x.name,
+                group_kind: x.group_kind,
+                public_face: x.public_face,
+                ..Default::default()
+            }),
+            Body::Constraint(x) => Body::Constraint(Constraint {
+                description: x.description,
+                name: x.name,
+                layer: x.layer,
+                rigor: x.rigor,
+                statement: x.statement,
+                cost_or_consequence: x.cost_or_consequence,
+                enforced_by: self.reference(&x.enforced_by),
+                observable_sign: x.observable_sign,
+                exception_or_dissent: x.exception_or_dissent,
+                ..Default::default()
+            }),
+            Body::Edge(x) => {
+                let waiver_shown = x
+                    .props
+                    .get("waiver_ref")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|id| self.ids.contains(id));
+                let public = |key: &str| {
+                    Prop::of(x.rel, key).is_some()
+                        && (waiver_shown
+                            || !matches!(key, "waiver_ref" | "waiver_scope" | "cost_note"))
+                };
+                Body::Edge(Edge {
+                    props: x.props.into_iter().filter(|(key, _)| public(key)).collect(),
+                    src: x.src,
+                    rel: x.rel,
+                    dst: x.dst,
+                })
+            }
+            Body::Delivery(x) => Body::Delivery(Delivery {
+                recipient_id: x.recipient_id,
+                event_id: self.reference(&x.event_id),
+                fact_id: x.fact_id,
+                channel: x.channel,
+                summary: x.summary,
+                speech: x.speech,
+                t_story: x.t_story,
+                seq: x.seq,
+                addressed_to: self.references(&x.addressed_to),
+            }),
+            Body::Belief(x) => Body::Belief(Belief {
+                holder: x.holder,
+                target: x.target,
+                epistemic_state: x.epistemic_state,
+                value: x.value,
+                acquisition: x.acquisition,
+                modality: x.modality,
+                origin_event_id: self.reference(&x.origin_event_id),
+                source_event: self.reference(&x.source_event),
+                delivery_id: self.reference(&x.delivery_id),
+            }),
+            Body::Reader(x) => Body::Reader(Reader {
+                target: x.target,
+                revealed_at_page: x.revealed_at_page,
+                reliability: x.reliability,
+                exposure: x.exposure,
+                framing: x.framing,
+                omitted_by_narrator: x.omitted_by_narrator,
+                narrator_id: self.reference(&x.narrator_id),
+            }),
+            // Named one by one, so that a new field has to be decided on here.
+            Body::Signal(x) => Body::Signal(Signal {
+                concept: x.concept,
+                target: x.target,
+                t_page: x.t_page,
+                t_story: x.t_story,
+                value: x.value,
+                phase: x.phase,
+                phase_label: x.phase_label,
+                cycle: x.cycle,
+                note: x.note,
+                secret: x.secret,
+            }),
+        }
+    }
+}
+
+pub(crate) fn link<'a>(links: &mut Links<'a>, a: &'a str, b: &'a str) {
+    links.entry(a).or_default().insert(b);
+    links.entry(b).or_default().insert(a);
+}
+
+/// What each record is tied to, both ways, by an edge or by a field that names it.
+pub(crate) fn node_links(snap: &Snapshot) -> Links<'_> {
+    let mut links = Links::new();
+    for (_, e) in snap.edges() {
+        link(&mut links, &e.src, &e.dst);
+    }
+    for n in snap.nodes() {
+        let named: Vec<&Option<String>> = match &n.body {
+            Body::Event(e) => {
+                for c in event_chars(e) {
+                    link(&mut links, &n.id, c);
+                }
+                vec![&e.location_id]
+            }
+            Body::Thread(t) => vec![&t.setup_event_id, &t.payoff_event_id, &t.parent_id],
+            Body::Group(g) => vec![&g.leader_id, &g.home_place_id],
+            Body::Constraint(c) => vec![&c.enforced_by],
+            Body::Place(p) => vec![&p.parent_place_id],
+            _ => vec![],
+        };
+        for id in named.into_iter().flatten() {
+            link(&mut links, &n.id, id);
+        }
+    }
+    links
+}
+
+/// Hops from the nearest root to everything that `links` leads to.
+pub(crate) fn distances<'a>(
+    roots: impl IntoIterator<Item = &'a str>,
+    links: &Links<'a>,
+) -> HashMap<&'a str, usize> {
+    let mut dist: HashMap<_, _> = roots.into_iter().map(|id| (id, 0)).collect();
+    let mut queue: VecDeque<_> = dist.keys().copied().collect();
+    while let Some(id) = queue.pop_front() {
+        let next = dist[id] + 1;
+        for &to in links.get(id).into_iter().flatten() {
+            dist.entry(to).or_insert_with(|| {
+                queue.push_back(to);
+                next
+            });
+        }
+    }
+    dist
+}
+
+/// The outward sign of a Fact or Thread the character already knows of. A hidden one leaves none.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ObservableTrace {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WorldItem {
+    pub record: Record,
+    pub secret: bool,
+}
+
+/// Bounded scene context for a writer, nearest records first.
+///
+/// Without `pov_char_id` the packet is author-only and marks secret records. Never give that packet to a drafter
+/// writing from one character's point of view.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WorldViewPacket {
+    pub place_id: String,
+    pub char_ids: Vec<String>,
+    pub pov_char_id: Option<String>,
+    pub items: Vec<WorldItem>,
+    pub traces: Vec<ObservableTrace>,
+    pub truncated: bool,
+}
+
+impl WorldViewPacket {
+    pub fn render(&self, detail: Detail) -> String {
+        let items = self.items.iter().map(|i| {
+            let mark = if i.secret { "[SECRET] " } else { "" };
+            let line = render_record(&i.record, detail, self.pov_char_id.is_some());
+            format!("{mark}{line}")
+        });
+        let traces = self
+            .traces
+            .iter()
+            .map(|t| format!("observable: {}", t.text));
+        items.chain(traces).collect::<Vec<_>>().join("\n")
+    }
+}
+
+fn is_secret(rec: &Record) -> bool {
+    match &rec.body {
+        Body::Signal(s) => s.secret,
+        Body::Object(o) => o.concealed,
+        Body::Edge(e) => {
+            is_covert(e)
+                || (matches!(e.rel, Rel::RelatesTo | Rel::Violates)
+                    && e.props.get("public").and_then(|v| v.as_bool()) == Some(false))
+        }
+        _ => rec.visibility() == Some(Visibility::Secret),
+    }
+}
+
+/// The records nearest to a scene, filtered to what `key` may see. For author and pov mode.
+///
+/// The scene itself is shown to the character, unless `known_scene_only` refuses one they do not know: set it when
+/// the caller is not trusted to choose the scene.
+pub fn build_world_packet(
+    maps: &RawKbMaps,
+    key: &ProjectionKey,
+    place_id: &str,
+    char_ids: &[String],
+    known_scene_only: bool,
+    limit: usize,
+) -> Result<WorldViewPacket, ProjectionError> {
+    check_limit(limit)?;
+    if key.mode == ProjectionMode::Reader {
+        return Err(ProjectionError::Invalid(
+            "a scene is for author or pov mode".into(),
+        ));
+    }
+    let place = nfc(place_id);
+    let chars: Vec<_> = char_ids.iter().map(|c| nfc(c)).collect();
+    let pov = key.pov_char_id.as_deref().map(nfc);
+    let scene: Vec<&str> = chars
+        .iter()
+        .chain([&place])
+        .chain(&pov)
+        .map(String::as_str)
+        .collect();
+    let snap = project(maps, key, if known_scene_only { &[] } else { &scene })?;
+    if !scene.iter().all(|id| snap.node(id).is_some()) {
+        return Err(ProjectionError::NotFoundOrHidden);
+    }
+
+    enum Entry<'a> {
+        Item(&'a Record),
+        Trace(&'a str),
+    }
+    let links = node_links(&snap);
+    let hops = distances(scene.iter().copied(), &links);
+    let far = snap.nodes().count() + 1;
+    let hop = |id: &str| hops.get(id).copied().unwrap_or(far);
+    // Within a hop, nodes come first, then traces, then records that mention nodes.
+    let mut ranked: Vec<(usize, u8, &str, Entry)> = Vec::new();
+    for r in snap.records.values() {
+        let id = r.id.as_str();
+        let (order, at) = match &r.body {
+            Body::Edge(e) => (2, hop(&e.src).max(hop(&e.dst))),
+            Body::Delivery(d) => {
+                let about = d.event_id.as_ref().or(d.fact_id.as_ref());
+                (
+                    3,
+                    hop(&d.recipient_id).max(hop(about.unwrap_or(&d.recipient_id))),
+                )
+            }
+            Body::Belief(b) => (4, hop(&b.holder).max(hop(&b.target))),
+            Body::Reader(x) if x.exposure == Exposure::Withheld => continue,
+            Body::Reader(x) => (5, hop(&x.target)),
+            Body::Signal(s) => (6, s.target.as_deref().map_or(far, hop)),
+            _ => (0, hop(id)),
+        };
+        ranked.push((at, order, id, Entry::Item(r)));
+        let sign = match &r.body {
+            Body::Fact(f) => &f.observable_sign,
+            Body::Thread(t) => &t.visible_sign,
+            _ => "",
+        };
+        if pov.is_some() && !sign.is_empty() {
+            ranked.push((at, 1, id, Entry::Trace(sign)));
+        }
+    }
+    ranked.sort_by_key(|&(at, order, id, _)| (at, order, id));
+    let truncated = ranked.len() > limit;
+    let (mut items, mut traces) = (Vec::new(), Vec::new());
+    for (.., entry) in ranked.into_iter().take(limit) {
+        match entry {
+            Entry::Item(r) => items.push(WorldItem {
+                record: r.clone(),
+                secret: pov.is_none() && is_secret(r),
+            }),
+            Entry::Trace(text) => traces.push(ObservableTrace { text: text.into() }),
+        }
+    }
+    Ok(WorldViewPacket {
+        place_id: place,
+        char_ids: chars,
+        pov_char_id: pov,
+        items,
+        traces,
+        truncated,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FoundNode {
+    pub node_id: String,
+    pub kind: &'static str,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FoundNodes {
+    pub nodes: Vec<FoundNode>,
+    pub truncated: bool,
+}
+
+/// For matching whatever the case. Character by character, so a final sigma matches any other.
+fn folded(text: &str) -> String {
+    nfc(text)
+        .chars()
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The nodes whose visible text holds the most words of the query, each word matched anywhere in it.
+///
+/// Only projected nodes are read, so a hidden one cannot change a match, the order, the pages or `truncated`.
+pub fn find_records(
+    maps: &RawKbMaps,
+    key: &ProjectionKey,
+    query: &str,
+    kinds: Option<&[String]>,
+    limit: usize,
+    offset: usize,
+) -> Result<FoundNodes, ProjectionError> {
+    check_limit(limit)?;
+    if let Some(unknown) = kinds
+        .into_iter()
+        .flatten()
+        .find(|k| !NODE_KINDS.contains(&k.as_str()))
+    {
+        return Err(ProjectionError::Invalid(format!(
+            "Unknown node kind: {unknown}. Use {}",
+            NODE_KINDS.join(", ")
+        )));
+    }
+    let query = folded(query);
+    let terms: BTreeSet<_> = query.split_whitespace().collect();
+    let snap = project_snapshot(maps, key)?;
+    let mut ranked: Vec<_> = snap
+        .nodes()
+        .filter(|r| kinds.is_none_or(|kinds| kinds.iter().any(|k| k == r.kind())))
+        .filter_map(|r| {
+            let text = searchable(r);
+            let hits = terms.iter().filter(|term| text.contains(**term)).count();
+            (hits > 0).then_some((std::cmp::Reverse(hits), r))
+        })
+        .collect();
+    // Already in ID order, which a stable sort keeps within equal hits.
+    ranked.sort_by_key(|(hits, _)| *hits);
+    Ok(FoundNodes {
+        truncated: ranked.len() > offset.saturating_add(limit),
+        nodes: ranked
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .map(|(_, r)| FoundNode {
+                node_id: r.id.clone(),
+                kind: r.kind(),
+                label: r.label().unwrap_or_default().into(),
+            })
+            .collect(),
+    })
+}
+
+fn searchable(r: &Record) -> String {
+    let none: &[String] = &[];
+    let (more, aliases, tags, description): (&str, &[String], &[String], &str) = match &r.body {
+        Body::Char(x) => (&x.public_name, &x.aliases, &x.tags, &x.description),
+        Body::Place(x) => ("", &x.aliases, &x.tags, &x.description),
+        Body::Object(x) => ("", &x.aliases, &x.tags, &x.description),
+        Body::Group(x) => ("", &x.aliases, &x.tags, &x.description),
+        Body::Constraint(x) => (&x.statement, none, &x.tags, &x.description),
+        Body::Event(x) => ("", none, &x.tags, &x.description),
+        Body::Thread(x) => ("", none, &x.tags, &x.description),
+        Body::Fact(x) => ("", none, &x.tags, &x.description),
+        _ => ("", none, none, ""),
+    };
+    let parts: Vec<_> = [
+        r.id.as_str(),
+        r.label().unwrap_or_default(),
+        description,
+        more,
+    ]
+    .into_iter()
+    .chain(aliases.iter().chain(tags).map(String::as_str))
+    .collect();
+    folded(&parts.join("\n"))
+}

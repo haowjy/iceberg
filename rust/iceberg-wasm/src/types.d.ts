@@ -147,3 +147,126 @@ export interface MergePlan {
   conflicts: MergeConflict[];
   validation: TransactionResult;
 }
+
+export type ContentRating = "general" | "teen" | "mature" | "explicit";
+
+export interface PovOptions {
+  as_of_story?: number;
+  as_of_page?: number;
+  include_tentative?: boolean;
+  /** With a cutoff, also show what has no date to compare with it. */
+  include_undated_reveals?: boolean;
+  /** Records rated above this keep their structure and lose their prose. */
+  max_content_rating?: ContentRating;
+}
+
+export interface ReaderOptions extends Omit<PovOptions, "as_of_page"> {
+  /** Quote the records dated on or before the page. */
+  include_quotes?: boolean;
+}
+
+/** Who is looking. An `author` sees everything, secrets included. */
+export type ProjectionKey =
+  | ({ mode: "author" } & PovOptions)
+  | ({ mode: "pov"; pov_char_id: string } & PovOptions)
+  | ({ mode: "reader"; as_of_page: number } & ReaderOptions);
+
+export interface SourceSpan {
+  doc_id: string;
+  block_id?: string;
+  start?: number;
+  end?: number;
+  cursor_start?: string;
+  cursor_end?: string;
+  quote?: string;
+  sha256?: string;
+  uri?: string;
+}
+
+/** A record with every field, defaults included. The fields beyond these depend on its kind. */
+export interface KbRecord {
+  id: string;
+  canon_status: "committed" | "tentative" | "hypothetical" | "shelved" | "rejected";
+  content_rating: ContentRating;
+  provenance: Provenance;
+  spans: SourceSpan[];
+  [field: string]: unknown;
+}
+
+export type NodeKind = "Char" | "Place" | "Object" | "Event" | "Thread" | "Fact" | "Group" | "Constraint";
+
+/** Records by ID. */
+export interface Snapshot {
+  nodes: Record<string, KbRecord & { kind: NodeKind }>;
+  edges: Record<string, KbRecord>;
+  deliveries: Record<string, KbRecord>;
+  beliefs: Record<string, KbRecord>;
+  reader_assertions: Record<string, KbRecord>;
+  signals: Record<string, KbRecord>;
+}
+
+export interface FindOptions {
+  kinds?: NodeKind[];
+  /** 1 to 15, the default. */
+  limit?: number;
+  offset?: number;
+}
+
+export interface FoundNodes {
+  nodes: { node_id: string; kind: NodeKind; label: string }[];
+  /** Whether more nodes of this view match after these. */
+  truncated: boolean;
+}
+
+export type SliceName =
+  | "what_knows"
+  | "sightlines"
+  | "open_setups"
+  | "needs_plant"
+  | "readiness"
+  | "reader_knows"
+  | "trace_back"
+  | "trace_forward"
+  | "relations";
+
+/** `full` is Line-DSL; the others are for reading only. */
+export type Detail = "full" | "compact" | "names_only";
+
+export interface SliceOptions extends PovOptions {
+  /** Whose view to read: the author's by default. `needs_plant` and `readiness` are for the author only. */
+  mode?: "author" | "pov" | "reader";
+  /** The character, in `pov` mode. */
+  pov_char_id?: string;
+  /** `sightlines`, `trace_back` and `trace_forward`: 0 to 4. */
+  max_hops?: number;
+  /** `relations`: only edges of this relation, or whose props name this kind. */
+  kind?: string;
+  /** `open_setups`: `promised` by default. For the author only. */
+  commitment?: "promised" | "ambient" | "dropped" | "all";
+  /** `needs_plant`: only Threads that need their plant by this page. */
+  before_page?: number;
+  detail?: Detail;
+  /** 1 to 15, the default. */
+  limit?: number;
+}
+
+export interface SliceReport {
+  slice: SliceName;
+  truncated: boolean;
+  counts: Record<keyof Snapshot, number>;
+  totals: Record<string, number>;
+  /** What the slice worked out about the records it returns, by record ID. */
+  notes: Record<string, Record<string, unknown>>;
+  dsl: string;
+}
+
+export interface MermaidOptions {
+  view?: "cluster" | "causal" | "dynamics";
+  /** Draw only what lies within `hops` (2) of this node. */
+  center_id?: string;
+  hops?: number;
+  /** 35 by default. */
+  max_nodes?: number;
+  direction?: "LR" | "TD";
+  pack?: Pack;
+}

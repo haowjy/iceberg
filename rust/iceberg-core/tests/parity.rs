@@ -1,4 +1,4 @@
-//! The cases `tests/test_v06_validator_parity.py` and `tests/test_v07_text_store.py` run through the Python bindings.
+//! Validator and text fixtures shared with the WASM package.
 use iceberg_core::*;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};

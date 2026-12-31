@@ -3,9 +3,8 @@
   Formal TLA+ protocol specification for Iceberg v0.7's LoroKBStore
   concurrency, branching/merge, and CommitContext trust-boundary layer.
 
-  Maps directly to:
-    - src/iceberg/store_loro.py  (_Store.commit, create_branch, merge_branch, commit_loro_bytes)
-    - src/iceberg/_ancestry.py   (merge base)
+  The CLI only reads Loro stores. The model includes a writer and its branch history.
+  The core implements:
     - rust/iceberg-core/src/merge.rs       (3-way merge_map + conflict detection)
     - rust/iceberg-core/src/transaction.rs (CommitContext trust envelope)
 
@@ -155,7 +154,7 @@ TakenIn(v) == {v} \cup UNION {TakenIn(p): p \in Parents(v)}
 
 MapAt(v) == history[v[1]][v[2]]
 
-\* Merge base (_ancestry.py:merge_base): the newest versions both sides have taken in.
+\* Merge base: the newest versions both sides have taken in.
 MergeBaseMap(dst, src) ==
     LET shared == TakenIn(<<dst, head[dst]>>) \cap TakenIn(<<src, head[src]>>)
         newest == {v \in shared: \A u \in shared \ {v}: v \notin TakenIn(u)}
@@ -181,7 +180,7 @@ OneSidedEditsPreserved(dst, src, afterMap) ==
         IN /\ (dstEdits \subseteq srcEdits => afterMap[k] = MapAt(s)[k])
            /\ (srcEdits \subseteq dstEdits => afterMap[k] = MapAt(d)[k])
 
-\* Ancestor lineage walk (store_loro.py:merge_branch)
+\* Ancestor lineage walk
 IsAncestor(dst, src) ==
     /\ branchExists[dst]
     /\ branchExists[src]
@@ -268,7 +267,7 @@ CreateBranch(child, parent) ==
        /\ history' = [history EXCEPT ![child][0] = snap]
        /\ UNCHANGED <<mergeOf, peerRead, violated>>
 
-\* 4. Strict 3-way semantic merge under flock (store_loro.py:merge_branch + merge.rs:plan_merge)
+\* 4. Strict 3-way semantic merge under flock (merge.rs:plan_merge)
 MergeBranch(p, src, dst, trust, useCas) ==
     /\ IsAncestor(dst, src)
     /\ (~useCas \/ (peerRead[p].active /\ peerRead[p].branch = dst))
@@ -299,8 +298,7 @@ MergeBranch(p, src, dst, trust, useCas) ==
        /\ peerRead' = IF useCas THEN [peerRead EXCEPT ![p].active = FALSE] ELSE peerRead
        /\ UNCHANGED <<branchExists, parentBranch, forkFrontier>>
 
-\* 5. Binary .loro import under flock (store_loro.py:commit_loro_bytes). Live replication between trusted
-\* peers (import_loro_bytes) takes no context and is not modelled.
+\* 5. Binary .loro import under flock. Live replication between trusted peers takes no context and is not modelled.
 ImportLoro(p, b, k, incomingRec, trust, useCas) ==
     /\ branchExists[b]
     /\ (~useCas \/ (peerRead[p].active /\ peerRead[p].branch = b))

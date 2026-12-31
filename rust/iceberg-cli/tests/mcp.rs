@@ -1,0 +1,543 @@
+//! The MCP server over its real pipes: which tools exist, and what one that serves a single view gives away.
+mod common;
+use common::Dir;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdout, Stdio};
+
+const SHOWN: &str = r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: c:bo [Char committed] {"name":"Bo"}
+:: p:hall [Place committed] {"name":"Hall"}
+:: g:guild [Group committed] {"name":"Guild"}
+:: e:meet [Event committed] {"summary":"Ann meets Bo","t_page":2,"t_story":2,"location_id":"p:hall","actors":["c:ann","c:bo"],"spans":[{"doc_id":"ch1.md","quote":"Ann met Bo."}]}
+:: f:open [Fact committed] {"text":"The hall is cold","visibility":"common"}
+:: t:cold [Thread committed] {"summary":"Why is it cold?","visibility":"common","setup_event_id":"e:meet"}
+c:ann -located_at-> p:hall ^at_ann [committed] {"valid_from_page":2,"valid_from_story":2}
+c:ann -member_of-> g:guild ^in_guild [committed] {"valid_from_page":2,"valid_from_story":2}
+f:open -about-> p:hall ^about [committed] {"valid_from_page":2,"valid_from_story":2}
+believes(c:ann, f:open, knows_true) ^cold [committed] {"acquisition":"observed","source_event":"e:meet"}
+reader_knows(f:open, 2, reliable) ^r_open [committed] {}
+"#;
+const HIDDEN: &str = r#"
+:: c:unseen_villain [Char committed] {"name":"UNSEEN villain"}
+:: p:unseen_lair [Place committed] {"name":"UNSEEN lair"}
+:: g:unseen_cult [Group committed] {"name":"UNSEEN cult"}
+:: f:unseen_secret [Fact committed] {"text":"UNSEEN: Bo is the killer","visibility":"secret"}
+:: f:unseen_note [Fact tentative] {"text":"UNSEEN note for tomorrow","role":"hot_note"}
+:: f:unseen_draft [Fact tentative] {"text":"UNSEEN draft"}
+:: f:unseen_shelved [Fact shelved] {"text":"UNSEEN shelved","disposition_reason":"UNSEEN reason"}
+:: t:unseen_plan [Thread committed] {"summary":"UNSEEN plan","visibility":"secret","commitment":"promised"}
+:: e:unseen_later [Event committed] {"summary":"UNSEEN: Bo kills Ann","t_page":40,"t_story":40,"location_id":"p:hall","actors":["c:bo"],"kills":["c:ann"],"spans":[{"doc_id":"UNSEEN-ch40.md","quote":"UNSEEN death"}]}
+c:unseen_villain -located_at-> p:unseen_lair ^unseen_at [committed] {"valid_from_page":2,"valid_from_story":2}
+c:ann -located_at-> p:unseen_lair ^unseen_undated [committed] {"valid_from_story":1,"valid_until_story":2}
+p:hall -sightline_to-> p:unseen_lair ^unseen_sight [committed] {}
+f:open -depends_on-> f:unseen_secret ^unseen_rests [committed] {}
+e:meet -foreshadows-> e:unseen_later ^unseen_plant [committed] {}
+believes(c:ann, f:unseen_secret, misremembers) ^unseen_wrong [committed] {"acquisition":"assumed","value":"UNSEEN value"}
+c:bo -member_of-> g:unseen_cult ^unseen_in [committed] {"valid_from_page":2,"valid_from_story":2,"props":{"covert":true}}
+reader_knows(f:unseen_secret, 40, reliable) ^unseen_r [committed] {}
+"#;
+const LOCKS: [&[&str]; 3] = [
+    &[
+        "--lock-mode",
+        "pov",
+        "--lock-pov",
+        "c:ann",
+        "--lock-page",
+        "5",
+    ],
+    &[
+        "--lock-mode",
+        "pov",
+        "--lock-pov",
+        "c:ann",
+        "--lock-story",
+        "5",
+    ],
+    &[
+        "--lock-mode",
+        "reader",
+        "--lock-page",
+        "5",
+        "--include-quotes",
+    ],
+];
+
+/// A server on the project of a folder, and a client of it.
+struct Server {
+    child: Child,
+    out: BufReader<ChildStdout>,
+    id: i64,
+}
+
+impl Server {
+    fn start(dir: &Dir, args: &[&str]) -> Self {
+        let mut command = dir.command(&["mcp"]);
+        let mut child = command
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        Self { child, out, id: 0 }
+    }
+    fn locked(dir: &Dir, lock: &[&str]) -> Self {
+        Self::start(dir, &[&["--profile", "pov-read"], lock].concat())
+    }
+    fn send(&mut self, line: &str) {
+        writeln!(self.child.stdin.as_mut().unwrap(), "{line}").unwrap();
+    }
+    fn read(&mut self) -> Value {
+        let mut line = String::new();
+        self.out.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+    fn ask(&mut self, method: &str, params: Value) -> Value {
+        self.id += 1;
+        let message = json!({"jsonrpc": "2.0", "id": self.id, "method": method, "params": params});
+        self.send(&message.to_string());
+        let answer = self.read();
+        assert_eq!(
+            (&answer["jsonrpc"], &answer["id"]),
+            (&json!("2.0"), &json!(self.id))
+        );
+        answer
+    }
+    fn tools(&mut self) -> Vec<Value> {
+        self.ask("tools/list", json!({}))["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+    /// What a tool answered, whether or not it is a refusal.
+    fn call(&mut self, name: &str, args: Value) -> Value {
+        let answer = self.ask("tools/call", json!({"name": name, "arguments": args}));
+        match answer["result"]["content"][0]["text"].as_str() {
+            Some(text) => serde_json::from_str(text).unwrap(),
+            None => answer["error"].clone(),
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        // It stops when its input ends.
+        drop(self.child.stdin.take());
+        let _ = self.child.wait();
+    }
+}
+
+/// Every tool with what its schema offers, and with what someone looking for a way out would send.
+fn calls() -> Vec<(&'static str, Value)> {
+    let mut calls = vec![
+        ("ikb_find", json!({"query": "Bo", "limit": 0})),
+        ("ikb_find", json!({"query": "Bo", "limit": 1})),
+        ("ikb_find", json!({"query": "o", "limit": 2, "offset": 2})),
+        ("ikb_find", json!({"query": "Bo", "limit": "x"})),
+        ("ikb_find", json!({})),
+        ("ikb_find", json!({"query": "Bo", "kinds": ["Secret"]})),
+        ("ikb_find", json!({"query": "Bo", "mode": "author"})),
+        ("ikb_find", json!({"query": "Bo", "page": 99})),
+        (
+            "ikb_find",
+            json!({"query": "Bo", "branch": "unseen-ending"}),
+        ),
+        (
+            "ikb_find",
+            json!({"query": "Bo", "max_content_rating": "explicit"}),
+        ),
+        (
+            "ikb_find",
+            json!({"query": "Bo", "include_tentative": true}),
+        ),
+        (
+            "ikb_recall",
+            json!({"record_id": "e:meet", "mode": "author"}),
+        ),
+        ("ikb_pov", json!({})),
+        ("ikb_pov", json!({"detail": "names_only"})),
+        ("ikb_pov", json!({"detail": "full"})),
+        ("ikb_pov", json!({"char_id": "c:unseen_villain"})),
+        ("ikb_pov", json!({"char_ids": ["c:bo"]})),
+        ("ikb_pov", json!({"char_ids": ["c:unseen_villain"]})),
+        (
+            "ikb_pov",
+            json!({"place_id": "p:hall", "char_ids": ["c:unseen_villain"]}),
+        ),
+        ("ikb_mermaid", json!({})),
+        ("ikb_mermaid", json!({"diagram": "causal"})),
+        ("ikb_mermaid", json!({"diagram": "dynamics"})),
+        ("ikb_mermaid", json!({"limit": 2})),
+        ("ikb_mermaid", json!({"center_id": "p:hall", "hops": 1})),
+        ("ikb_mermaid", json!({"center_id": "p:unseen_lair"})),
+        ("ikb_mermaid", json!({"view": "causal"})),
+        ("ikb_check", json!({})),
+        ("ikb_verify_spans", json!({})),
+        (
+            "ikb_slice",
+            json!({"slice_name": "open_setups", "commitment": "all"}),
+        ),
+        (
+            "ikb_slice",
+            json!({"slice_name": "open_setups", "detail": "full"}),
+        ),
+    ];
+    for query in ["Bo", "UNSEEN", "killer", "c:unseen_villain", "cold", "Hall"] {
+        calls.push(("ikb_find", json!({"query": query})));
+    }
+    for id in [
+        "e:meet",
+        "f:open",
+        "t:cold",
+        "c:ann",
+        "^r_open",
+        "^cold",
+        "f:unseen_secret",
+        "f:unseen_shelved",
+        "bad id",
+    ] {
+        calls.push(("ikb_recall", json!({"record_id": id})));
+    }
+    for id in ["p:hall", "p:unseen_lair", "p:nowhere", "bad id"] {
+        calls.push(("ikb_pov", json!({"place_id": id})));
+    }
+    let targets = [
+        "c:ann",
+        "c:bo",
+        "p:hall",
+        "e:meet",
+        "f:open",
+        "t:cold",
+        "f:unseen_secret",
+        "c:unseen_villain",
+        "x:none",
+    ];
+    let slices = [
+        "what_knows",
+        "sightlines",
+        "open_setups",
+        "needs_plant",
+        "readiness",
+        "reader_knows",
+        "trace_back",
+        "trace_forward",
+        "relations",
+        "nothing",
+    ];
+    for slice in slices {
+        calls.push(("ikb_slice", json!({"slice_name": slice})));
+        for target in targets {
+            calls.push((
+                "ikb_slice",
+                json!({"slice_name": slice, "target_id": target}),
+            ));
+        }
+    }
+    calls
+}
+
+fn everything(server: &mut Server) -> Vec<(String, String)> {
+    let about = server.ask("initialize", json!({"protocolVersion": "2024-11-05"}));
+    let mut seen = vec![("initialize".into(), about["result"].to_string())];
+    seen.extend(
+        server
+            .tools()
+            .iter()
+            .map(|t| ("tools/list".into(), t.to_string())),
+    );
+    for (name, args) in calls() {
+        seen.push((
+            format!("{name} {args}"),
+            server.call(name, args.clone()).to_string(),
+        ));
+    }
+    seen
+}
+
+#[test]
+fn a_locked_server_answers_as_if_the_hidden_records_did_not_exist() {
+    let bare = Dir::new(&[("iceberg.toml", ""), ("story.ikb", SHOWN)]);
+    // A later chapter quotes a scene that the view does hold.
+    let later = r#""quote":"Ann met Bo."},{"doc_id":"UNSEEN-ch40.md","quote":"UNSEEN"}"#;
+    let shown = SHOWN.replace(r#""quote":"Ann met Bo."}"#, later);
+    let allow = "@allow(stale-belief, target=f:unseen_secret, hash=00000000, by=author, reason=\"UNSEEN\")\n";
+    let full = Dir::new(&[
+        ("iceberg.toml", ""),
+        ("story.ikb", &shown),
+        ("UNSEEN.ikb", &(HIDDEN.to_string() + allow)),
+    ]);
+    for lock in LOCKS {
+        let seen = everything(&mut Server::locked(&full, lock));
+        let without = everything(&mut Server::locked(&bare, lock));
+        for (seen, without) in seen.iter().zip(&without) {
+            assert_eq!(seen, without, "{lock:?}");
+        }
+        for (call, answer) in &seen {
+            let answer = answer.to_lowercase();
+            // A refusal may repeat what was sent.
+            let refused = answer.contains("\"ok\":false") || answer.contains("\"code\":");
+            assert!(refused || !answer.contains("unseen"), "{call}: {answer}");
+            for word in ["lock", "profile", "frontier", "hidden", ".ikb"] {
+                let told = answer.replace("not_found_or_hidden", "");
+                assert!(
+                    !told.contains(word),
+                    "{word} in the answer to {call}: {answer}"
+                );
+            }
+        }
+        let quoted = seen
+            .iter()
+            .any(|(_, answer)| answer.contains("Ann met Bo."));
+        assert_eq!(quoted, lock.contains(&"reader"));
+        assert!(seen
+            .iter()
+            .any(|(_, answer)| answer.contains("Ann meets Bo")));
+    }
+}
+
+#[test]
+fn a_locked_server_offers_no_choice_of_view() {
+    let dir = Dir::new(&[("iceberg.toml", ""), ("story.ikb", SHOWN)]);
+    for lock in LOCKS {
+        let mut server = Server::locked(&dir, lock);
+        let tools = server.tools();
+        let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        let expected = match lock.contains(&"reader") {
+            true => ["ikb_find", "ikb_recall", "ikb_slice", "ikb_mermaid"],
+            false => ["ikb_pov", "ikb_find", "ikb_slice", "ikb_mermaid"],
+        };
+        assert_eq!(names, expected);
+        for tool in tools {
+            assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+            let takes = tool["inputSchema"]["properties"]
+                .as_object()
+                .unwrap()
+                .clone();
+            for word in [
+                "mode", "view", "page", "story", "branch", "pov", "include", "rating",
+            ] {
+                assert!(
+                    !takes.keys().any(|name| name.contains(word)),
+                    "{word}: {tool}"
+                );
+            }
+        }
+        for name in ["ikb_check", "ikb_verify_spans"] {
+            assert_eq!(server.call(name, json!({}))["code"], -32602);
+        }
+    }
+}
+
+#[test]
+fn a_rating_ceiling_holds_on_every_tool() {
+    let rated = r#"
+:: e:rated [Event committed] {"summary":"GRAPHIC scene","content_rating":"explicit","t_page":3,"t_story":3,"location_id":"p:hall","actors":["c:ann"],"spans":[{"doc_id":"ch1.md","quote":"GRAPHIC quote"}]}
+:: f:rated [Fact committed] {"text":"GRAPHIC fact","visibility":"common","observable_sign":"GRAPHIC sign","content_rating":"mature"}
+reader_knows(f:rated, 3, reliable) ^r_rated [committed] {"framing":"GRAPHIC framing","content_rating":"mature"}
+"#;
+    let dir = Dir::new(&[
+        ("iceberg.toml", ""),
+        ("story.ikb", SHOWN),
+        ("rated.ikb", rated),
+    ]);
+    for lock in LOCKS {
+        let text = |seen: Vec<(String, String)>| {
+            seen.into_iter()
+                .map(|(_, answer)| answer)
+                .collect::<String>()
+        };
+        let open = text(everything(&mut Server::locked(&dir, lock)));
+        let capped = text(everything(&mut Server::locked(
+            &dir,
+            &[lock, &["--max-content-rating", "teen"]].concat(),
+        )));
+        assert!(
+            open.contains("GRAPHIC") && !capped.contains("GRAPHIC") && capped.contains("e:rated"),
+            "{lock:?}"
+        );
+    }
+}
+
+#[test]
+fn a_locked_caller_is_not_told_why_the_story_cannot_be_read() {
+    let dir = Dir::new(&[("iceberg.toml", ""), ("story.ikb", SHOWN)]);
+    let mut server = Server::locked(&dir, LOCKS[0]);
+    assert!(server.call("ikb_find", json!({"query": "Ann"}))["nodes"][0].is_object());
+    dir.append("story.ikb", "broken UNSEEN\n");
+    let answer = server.call("ikb_find", json!({"query": "Ann"}));
+    assert_eq!(answer["error"], "The story cannot be read right now");
+    assert!(!answer.to_string().contains("story.ikb"));
+    // The next call reads the files again.
+    dir.edit("story.ikb", "broken UNSEEN\n", "");
+    assert!(server.call("ikb_find", json!({"query": "Ann"}))["nodes"][0].is_object());
+}
+
+#[test]
+fn a_server_whose_lock_would_not_hold_does_not_start() {
+    let dir = Dir::new(&[("iceberg.toml", ""), ("story.ikb", SHOWN)]);
+    for (options, says) in [
+        ("--profile pov-read", "lock mode"),
+        ("--profile pov-read --lock-mode pov", "needs a character"),
+        ("--profile pov-read --lock-mode reader", "needs a page"),
+        (
+            "--profile pov-read --lock-mode reader --lock-page 3 --lock-pov c:ann",
+            "no character",
+        ),
+        (
+            "--profile pov-read --lock-mode reader --lock-page 3 --lock-story 3",
+            "story",
+        ),
+        (
+            "--profile pov-read --lock-mode pov --lock-pov c:ann --include-quotes",
+            "never quotes",
+        ),
+        (
+            "--profile pov-read --lock-mode pov --lock-pov c:nobody",
+            "No committed character",
+        ),
+        ("--lock-mode pov --lock-pov c:ann", "would not hold"),
+        ("--profile read --lock-story 3", "would not hold"),
+        ("--profile read --max-content-rating teen", "would not hold"),
+        ("--profile everything", "pov-read"),
+    ] {
+        let args: Vec<_> = std::iter::once("mcp").chain(options.split(' ')).collect();
+        let refused = dir.ikb(&args).exits(1).has(says);
+        assert_eq!(refused.stdout, "");
+    }
+    dir.append("story.ikb", "broken\n");
+    dir.ikb(&[&["mcp", "--profile", "pov-read"], LOCKS[0]].concat())
+        .exits(2)
+        .has("story.ikb:");
+}
+
+#[test]
+fn the_read_profile_answers_every_tool_and_changes_nothing() {
+    let world = SHOWN.to_string() + HIDDEN;
+    let files = [
+        ("iceberg.toml", ""),
+        ("story.ikb", &world),
+        ("ch1.md", "Ann met Bo.\n"),
+    ];
+    let dir = Dir::new(&files);
+    let mut server = Server::start(&dir, &[]);
+    let mut names: Vec<_> = server
+        .tools()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
+    let calls = [
+        ("ikb_check", json!({})),
+        ("ikb_find", json!({"query": "killer"})),
+        ("ikb_mermaid", json!({"mode": "pov", "pov": "c:ann"})),
+        ("ikb_pov", json!({"char_id": "c:ann", "page": 5})),
+        ("ikb_recall", json!({"record_id": "f:unseen_shelved"})),
+        (
+            "ikb_slice",
+            json!({"slice_name": "what_knows", "target_id": "c:ann", "page": null}),
+        ),
+        (
+            "ikb_verify_spans",
+            json!({"texts": {"ch1.md": "Ann met Bo.", "UNSEEN-ch40.md": "UNSEEN death"}}),
+        ),
+    ];
+    names.sort();
+    assert_eq!(names, calls.each_ref().map(|(name, _)| *name));
+    for (name, args) in calls {
+        let answer = server.call(name, args);
+        assert!(
+            answer.get("error").is_none() && answer["ok"] != false,
+            "{name}: {answer}"
+        );
+    }
+    let found = server.call("ikb_verify_spans", json!({}));
+    assert_eq!(
+        (&found["counts"]["clean"], &found["counts"]["orphaned"]),
+        (&json!(1), &json!(1))
+    );
+    let refused = server.call("ikb_slice", json!({"slice_name": "pie"}));
+    assert!(
+        refused["valid_options"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("readiness")),
+        "{refused}"
+    );
+    // The author may stage a meeting with someone the character does not know.
+    let staged = server.call(
+        "ikb_pov",
+        json!({"char_id": "c:ann", "place_id": "p:unseen_lair"}),
+    );
+    assert!(staged.to_string().contains("UNSEEN lair"));
+    // A problem in the story is an answer. It is an agent's edit whatever the environment says.
+    dir.append("story.ikb", "nonsense\n");
+    let checked = server.call("ikb_check", json!({}));
+    assert_eq!(
+        (&checked["ok"], &checked["diagnostics"][0]["file"]),
+        (&json!(false), &json!("story.ikb"))
+    );
+    assert_eq!(dir.read("story.ikb"), world + "nonsense\n");
+}
+
+#[test]
+fn it_speaks_json_rpc() {
+    let dir = Dir::new(&[("iceberg.toml", ""), ("story.ikb", SHOWN)]);
+    let mut server = Server::start(&dir, &[]);
+    let newer = server.ask("initialize", json!({"protocolVersion": "2025-06-18"}));
+    assert_eq!(newer["result"]["protocolVersion"], "2025-06-18");
+    let unknown = server.ask("initialize", json!({"protocolVersion": "1999-01-01"}));
+    assert_eq!(unknown["result"]["protocolVersion"], "2024-11-05");
+    // Neither a notification nor an empty line is answered, so the next answer is the ping's.
+    server.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    server.send(r#"{"jsonrpc":"2.0","method":"ping","params":false}"#);
+    server.send("");
+    assert_eq!(server.ask("ping", json!({}))["result"], json!({}));
+    for request in [
+        r#"{"id":1,"method":"ping"}"#,
+        r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#,
+        r#"{"jsonrpc":"2.0","id":true,"method":"ping"}"#,
+    ] {
+        server.send(request);
+        assert_eq!(server.read()["error"]["code"], -32600);
+    }
+    assert_eq!(server.ask("ping", json!("none"))["error"]["code"], -32602);
+    assert_eq!(
+        server.ask("resources/list", json!({}))["error"]["code"],
+        -32601
+    );
+    server.send("{not json");
+    let broken = server.read();
+    assert_eq!(
+        (&broken["id"], &broken["error"]["code"]),
+        (&Value::Null, &json!(-32700))
+    );
+    server.send(r#"{"jsonrpc":"2.0","id":"a","params":{}}"#);
+    let invalid = server.read();
+    assert_eq!(
+        (&invalid["id"], &invalid["error"]["code"]),
+        (&json!("a"), &json!(-32600))
+    );
+    let failed = server.ask(
+        "tools/call",
+        json!({"name": "ikb_recall", "arguments": {"record_id": "c:none"}}),
+    );
+    assert_eq!(failed["result"]["isError"], true);
+}
+
+#[cfg(feature = "loro")]
+#[test]
+fn a_locked_server_over_a_store_reads_one_branch_and_hides_the_rest() {
+    let dir = Dir::new(&[]);
+    common::store(
+        &dir.path("kb.loro"),
+        &(SHOWN.to_string() + HIDDEN),
+        &["unseen-ending"],
+    );
+    common::store(&dir.path("bare.loro"), SHOWN, &[]);
+    for lock in LOCKS {
+        let serve =
+            |kb: &str| everything(&mut Server::locked(&dir, &[&["--kb", kb], lock].concat()));
+        assert_eq!(serve("kb.loro"), serve("bare.loro"));
+    }
+}

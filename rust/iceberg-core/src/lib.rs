@@ -2,28 +2,41 @@
 mod allow;
 mod codes;
 mod dsl;
+mod dsl_render;
 mod graph;
+mod markdown;
 mod merge;
-mod schema;
+mod mermaid;
+mod projections;
+mod redaction;
+pub mod schema;
+mod slices;
+mod snapshot;
 mod transaction;
 
 pub use allow::*;
 use codes::*;
 pub use codes::{Code, CODES};
 pub use dsl::{
-    parse_dsl_files, AllowDirective, AllowedBy, ParseDiagnostic, ParseResult, ReviewedAtDirective,
-    SourceLocation,
+    nfc, parse_dsl_files, AllowDirective, AllowedBy, ParseDiagnostic, ParseResult,
+    ReviewedAtDirective, SourceLocation,
 };
+pub use dsl_render::*;
+pub use markdown::*;
 pub use merge::*;
+pub use mermaid::*;
+pub use projections::*;
+pub use redaction::*;
 use schema::{Body, Record, Status};
-pub use schema::{Provenance, RawKbMaps};
+pub use schema::{ContentRating, Provenance, RawKbMaps};
 use serde::{Deserialize, Serialize};
+pub use slices::*;
+pub use snapshot::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub use transaction::*;
 
 pub const ABI_VERSION: u32 = 6;
 pub type Strings = BTreeMap<String, String>;
-type Records = BTreeMap<String, Record>;
 type History = BTreeMap<String, Historical>;
 /// Fiction adds R4, R5, R6, R8, R10 decay and F1–F4 to the common envelope and graph rules.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Deserialize, Serialize)]
@@ -141,10 +154,103 @@ fn dedup(mut items: Vec<Diagnostic>) -> Vec<Diagnostic> {
     items
 }
 
+/// Text lengths already counted, by address and whether in UTF-16 units.
+type Lengths = HashMap<(*const u8, bool), usize>;
+
+/// What is wrong with a record by itself: a span with no usable anchor, or an interval that ends before it starts.
+fn check_record(r: &Record, texts: Option<&Strings>, lengths: &mut Lengths, report: &mut Report) {
+    let id = r.id.as_str();
+    for (i, s) in r.spans.iter().enumerate() {
+        let resolved_text = texts.map(|texts| s.text(texts));
+        let offsets = match (s.start, s.end) {
+            (None, None) => true,
+            (Some(a), Some(b)) if a >= 0 && a < b => resolved_text.is_none_or(|text| {
+                text.is_some_and(|text| {
+                    let size = lengths
+                        .entry((text.as_ptr(), s.block_id.is_some()))
+                        .or_insert_with(|| {
+                            if s.block_id.is_some() {
+                                text.encode_utf16().count()
+                            } else {
+                                text.chars().count()
+                            }
+                        });
+                    b <= *size as i64
+                })
+            }),
+            _ => false,
+        };
+        let quote_ok = match (resolved_text, s.quote.as_deref().filter(|q| !q.is_empty())) {
+            (Some(text), Some(q)) => text.is_some_and(|text| match (s.start, s.end) {
+                (Some(a), Some(b)) if offsets => {
+                    let (a, b) = (a as usize, b as usize);
+                    if s.block_id.is_some() {
+                        text.encode_utf16().skip(a).take(b - a).eq(q.encode_utf16())
+                    } else {
+                        text.chars().skip(a).take(b - a).eq(q.chars())
+                    }
+                }
+                (None, None) => text.contains(q),
+                _ => false,
+            }),
+            _ => true,
+        };
+        let cursors = match (&s.cursor_start, &s.cursor_end) {
+            (None, None) => true,
+            (Some(a), Some(b)) => !a.is_empty() && !b.is_empty(),
+            _ => false,
+        };
+        if s.doc_id.is_empty()
+            || !offsets
+            || !quote_ok
+            || !cursors
+            || (s.start.is_none()
+                && s.cursor_start.is_none()
+                && s.quote.as_deref().is_none_or(str::is_empty))
+        {
+            report.emit(
+                SPAN_INVALID,
+                id,
+                &format!("spans[{i}]"),
+                &[&s.doc_id],
+                "Span has no usable anchor",
+                format!("Set spans[{i}] on {id} to paired in-bounds start/end offsets, paired cursor_start/cursor_end or a quote from {}", s.doc_id),
+            );
+        }
+    }
+    for (from, field, a, b) in [
+        (
+            "valid_from_story",
+            "valid_until_story",
+            r.valid_from_story,
+            r.valid_until_story,
+        ),
+        (
+            "valid_from_page",
+            "valid_until_page",
+            r.valid_from_page,
+            r.valid_until_page,
+        ),
+    ] {
+        if let (Some(a), Some(b)) = (a, b) {
+            if a >= b {
+                report.emit(
+                    INTERVAL_INVERTED,
+                    id,
+                    field,
+                    &[],
+                    "Interval start must precede end",
+                    format!("Set {field} on {id} later than {from} ({a})"),
+                );
+            }
+        }
+    }
+}
+
 fn ingest(maps: &RawKbMaps, texts: Option<&Strings>, report: &mut Report) -> Records {
     let mut records = Records::new();
     let mut seen = HashMap::new();
-    let mut lengths = HashMap::new();
+    let mut lengths = Lengths::new();
     for (map, entries) in maps.maps() {
         for (id, json) in entries {
             if let Some(previous) = seen.insert(id, map) {
@@ -183,100 +289,7 @@ fn ingest(maps: &RawKbMaps, texts: Option<&Strings>, report: &mut Report) -> Rec
                     continue;
                 }
             };
-            for (i, s) in r.spans.iter().enumerate() {
-                let resolved_text = texts.map(|texts| {
-                    s.block_id
-                        .as_ref()
-                        .and_then(|block| {
-                            texts
-                                .get(block)
-                                .or_else(|| texts.get(&format!("{}:{block}", s.doc_id)))
-                        })
-                        .or_else(|| texts.get(&s.doc_id))
-                });
-                let offsets = match (s.start, s.end) {
-                    (None, None) => true,
-                    (Some(a), Some(b)) if a >= 0 && a < b => resolved_text.is_none_or(|text| {
-                        text.is_some_and(|text| {
-                            let size = lengths
-                                .entry((text.as_ptr(), s.block_id.is_some()))
-                                .or_insert_with(|| {
-                                    if s.block_id.is_some() {
-                                        text.encode_utf16().count()
-                                    } else {
-                                        text.chars().count()
-                                    }
-                                });
-                            b <= *size as i64
-                        })
-                    }),
-                    _ => false,
-                };
-                let quote_ok = match (resolved_text, s.quote.as_deref().filter(|q| !q.is_empty())) {
-                    (Some(text), Some(q)) => text.is_some_and(|text| match (s.start, s.end) {
-                        (Some(a), Some(b)) if offsets => {
-                            let (a, b) = (a as usize, b as usize);
-                            if s.block_id.is_some() {
-                                text.encode_utf16().skip(a).take(b - a).eq(q.encode_utf16())
-                            } else {
-                                text.chars().skip(a).take(b - a).eq(q.chars())
-                            }
-                        }
-                        (None, None) => text.contains(q),
-                        _ => false,
-                    }),
-                    _ => true,
-                };
-                let cursors = match (&s.cursor_start, &s.cursor_end) {
-                    (None, None) => true,
-                    (Some(a), Some(b)) => !a.is_empty() && !b.is_empty(),
-                    _ => false,
-                };
-                if s.doc_id.is_empty()
-                    || !offsets
-                    || !quote_ok
-                    || !cursors
-                    || (s.start.is_none()
-                        && s.cursor_start.is_none()
-                        && s.quote.as_deref().is_none_or(str::is_empty))
-                {
-                    report.emit(
-                        SPAN_INVALID,
-                        id,
-                        &format!("spans[{i}]"),
-                        &[&s.doc_id],
-                        "Span has no usable anchor",
-                        format!("Set spans[{i}] on {id} to paired in-bounds start/end offsets, paired cursor_start/cursor_end or a quote from {}", s.doc_id),
-                    );
-                }
-            }
-            for (from, field, a, b) in [
-                (
-                    "valid_from_story",
-                    "valid_until_story",
-                    r.valid_from_story,
-                    r.valid_until_story,
-                ),
-                (
-                    "valid_from_page",
-                    "valid_until_page",
-                    r.valid_from_page,
-                    r.valid_until_page,
-                ),
-            ] {
-                if let (Some(a), Some(b)) = (a, b) {
-                    if a >= b {
-                        report.emit(
-                            INTERVAL_INVERTED,
-                            id,
-                            field,
-                            &[],
-                            "Interval start must precede end",
-                            format!("Set {field} on {id} later than {from} ({a})"),
-                        );
-                    }
-                }
-            }
+            check_record(&r, texts, &mut lengths, report);
             records.insert(id.clone(), r);
         }
     }

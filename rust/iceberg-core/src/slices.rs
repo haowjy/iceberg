@@ -1,0 +1,808 @@
+//! Bounded reads of the author's records, or of what a character or a reader may see of them.
+//!
+//! A slice returns at most `MAX_LIMIT` records, so everything is filtered before `bounded`, never after.
+use super::*;
+use crate::dsl::nfc;
+use crate::projections::*;
+use crate::schema::*;
+use crate::snapshot::{cut, load};
+use serde_json::{json, Map, Value};
+use std::cmp::Reverse;
+use std::collections::VecDeque;
+
+const MAX_HOPS: usize = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Slice {
+    WhatKnows,
+    Sightlines,
+    OpenSetups,
+    NeedsPlant,
+    Readiness,
+    ReaderKnows,
+    TraceBack,
+    TraceForward,
+    Relations,
+}
+
+impl Slice {
+    pub const ALL: [Slice; 9] = [
+        Slice::WhatKnows,
+        Slice::Sightlines,
+        Slice::OpenSetups,
+        Slice::NeedsPlant,
+        Slice::Readiness,
+        Slice::ReaderKnows,
+        Slice::TraceBack,
+        Slice::TraceForward,
+        Slice::Relations,
+    ];
+    pub fn name(self) -> String {
+        word(&self)
+    }
+    /// The argument that names the record to start from, if the slice needs one.
+    pub fn target(self) -> Option<&'static str> {
+        match self {
+            Slice::WhatKnows => Some("char_id"),
+            Slice::Sightlines => Some("place_id"),
+            Slice::TraceBack | Slice::TraceForward => Some("target_id"),
+            Slice::Relations => Some("entity_id"),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tier {
+    Promised,
+    Ambient,
+    Dropped,
+    All,
+}
+
+impl Tier {
+    fn covers(self, c: Commitment) -> bool {
+        match self {
+            Tier::All => true,
+            Tier::Promised => c == Commitment::Promised,
+            Tier::Ambient => c == Commitment::Ambient,
+            Tier::Dropped => c == Commitment::Dropped,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SliceOptions {
+    /// Whose view to read. A restricted one is projected first, so nothing in the answer depends on what it hides.
+    pub mode: ProjectionMode,
+    pub pov_char_id: Option<String>,
+    pub as_of_story: Option<i64>,
+    /// For `readiness`, where the draft stands.
+    pub as_of_page: Option<i64>,
+    pub include_tentative: bool,
+    pub include_undated_reveals: bool,
+    pub max_content_rating: Option<ContentRating>,
+    /// `sightlines` and the traces.
+    pub max_hops: Option<usize>,
+    /// `relations`: only edges of this relation, or whose props name this kind.
+    pub kind: Option<String>,
+    /// `open_setups`; `promised` by default. For the author only: no view shows a commitment.
+    pub commitment: Option<Tier>,
+    /// `needs_plant`: only Threads that need their plant by this page.
+    pub before_page: Option<i64>,
+    pub detail: Detail,
+    pub limit: Option<usize>,
+}
+
+impl SliceOptions {
+    fn key(&self) -> ProjectionKey {
+        ProjectionKey {
+            pov_char_id: self.pov_char_id.clone(),
+            as_of_story: self.as_of_story,
+            as_of_page: self.as_of_page,
+            include_tentative: self.include_tentative,
+            include_undated_reveals: self.include_undated_reveals,
+            max_content_rating: self.max_content_rating,
+            ..ProjectionKey::new(self.mode)
+        }
+    }
+    fn query(&self) -> QueryContext {
+        QueryContext {
+            as_of_story: self.as_of_story,
+            as_of_page: self.as_of_page,
+            include_tentative: self.include_tentative,
+            include_undated_reveals: self.include_undated_reveals,
+            max_content_rating: self.max_content_rating,
+            ..Default::default()
+        }
+    }
+}
+
+type Notes = BTreeMap<String, Map<String, Value>>;
+
+/// A bounded read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SliceResult {
+    pub snapshot: Snapshot,
+    pub truncated: bool,
+    /// What the slice worked out about the records it returns, by record ID.
+    pub notes: Notes,
+    /// Whole-project counts, for slices whose point is how much is left.
+    pub totals: BTreeMap<&'static str, usize>,
+}
+
+impl SliceResult {
+    fn with_notes(mut self, notes: Notes) -> Self {
+        self.notes = notes
+            .into_iter()
+            .filter(|(id, note)| !note.is_empty() && self.snapshot.get(id).is_some())
+            .collect();
+        self
+    }
+}
+
+/// What `run_slice` answers with.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SliceReport {
+    pub slice: Slice,
+    pub truncated: bool,
+    pub counts: BTreeMap<&'static str, usize>,
+    pub totals: BTreeMap<&'static str, usize>,
+    pub notes: Notes,
+    pub dsl: String,
+}
+
+fn invalid<T>(message: impl Into<String>) -> Result<T, ProjectionError> {
+    Err(ProjectionError::Invalid(message.into()))
+}
+
+/// Run one slice. `target` is the record that `Slice::target` asks for.
+pub fn run_slice(
+    maps: &RawKbMaps,
+    slice: Slice,
+    target: Option<&str>,
+    options: &SliceOptions,
+) -> Result<SliceReport, ProjectionError> {
+    let res = slice_records(maps, slice, target, options)?;
+    let mut counts = BTreeMap::from([
+        ("nodes", 0),
+        ("edges", 0),
+        ("deliveries", 0),
+        ("beliefs", 0),
+        ("reader_assertions", 0),
+        ("signals", 0),
+    ]);
+    for r in res.snapshot.records.values() {
+        let map = match r.map() {
+            "reader" => "reader_assertions",
+            map => map,
+        };
+        *counts.get_mut(map).unwrap() += 1;
+    }
+    Ok(SliceReport {
+        slice,
+        truncated: res.truncated,
+        counts,
+        totals: res.totals,
+        notes: res.notes,
+        dsl: render_dsl(
+            res.snapshot.records.values(),
+            options.detail,
+            options.mode != ProjectionMode::Author,
+        ),
+    })
+}
+
+/// The records of one slice.
+pub fn slice_records(
+    maps: &RawKbMaps,
+    slice: Slice,
+    target: Option<&str>,
+    options: &SliceOptions,
+) -> Result<SliceResult, ProjectionError> {
+    let name = slice.name();
+    let target = match (slice.target(), target.filter(|t| !t.is_empty())) {
+        (Some(arg), None) => {
+            return invalid(format!(
+                "slice '{name}' needs {arg}, the record to start from"
+            ))
+        }
+        (None, Some(_)) => return invalid(format!("slice '{name}' takes no record to start from")),
+        (_, target) => target.map(nfc).unwrap_or_default(),
+    };
+    let hops = matches!(
+        slice,
+        Slice::Sightlines | Slice::TraceBack | Slice::TraceForward
+    );
+    for (option, given, taken) in [
+        ("max_hops", options.max_hops.is_some(), hops),
+        ("kind", options.kind.is_some(), slice == Slice::Relations),
+        (
+            "commitment",
+            options.commitment.is_some(),
+            slice == Slice::OpenSetups,
+        ),
+        (
+            "before_page",
+            options.before_page.is_some(),
+            slice == Slice::NeedsPlant,
+        ),
+    ] {
+        if given && !taken {
+            return invalid(format!("slice '{name}' does not take {option}"));
+        }
+    }
+    let limit = options.limit.unwrap_or(MAX_LIMIT);
+    check_limit(limit)?;
+    if let Some(hops) = options.max_hops.filter(|h| *h > MAX_HOPS) {
+        return invalid(format!("max_hops must be in [0, {MAX_HOPS}], got {hops}"));
+    }
+    // A cutoff would remove what these look for.
+    if matches!(slice, Slice::NeedsPlant | Slice::Readiness) && options.as_of_story.is_some() {
+        return invalid(format!(
+            "{name} reads the whole plan, so it takes no story-time cutoff"
+        ));
+    }
+    if slice == Slice::NeedsPlant && options.as_of_page.is_some() {
+        return invalid(
+            "needs_plant reads the whole plan; use before_page instead of a page cutoff",
+        );
+    }
+
+    let key = options.key();
+    key.check()?;
+    if options.mode != ProjectionMode::Author {
+        return slice_view(maps, slice, &target, options, &key);
+    }
+
+    let records = load(maps)?;
+    let mut q = options.query();
+    if slice == Slice::Readiness {
+        // The page says what counts as planned.
+        q.as_of_page = None;
+        q.include_tentative = true;
+    }
+    let (snap, dates) = cut(&records, &q);
+    Ok(match slice {
+        Slice::WhatKnows => {
+            match project_pov(&snap, &target, &[], &undated_ids(&snap, &dates, &q)) {
+                Ok(view) => what_knows(&view, &target, limit),
+                Err(_) => SliceResult::default(),
+            }
+        }
+        Slice::Sightlines => sightlines(&snap, &target, options.max_hops.unwrap_or(2), limit),
+        Slice::OpenSetups => {
+            let tier = options.commitment.unwrap_or(Tier::Promised);
+            open_setups(&snap, options.as_of_page, tier, limit)
+        }
+        Slice::NeedsPlant => needs_plant(&snap, options.before_page, limit),
+        Slice::Readiness => {
+            // Read apart: a hypothetical replacement must not hide the record it might replace.
+            q.include_hypothetical = true;
+            readiness(&snap, &cut(&records, &q).0, options.as_of_page, limit)
+        }
+        Slice::ReaderKnows => reader_knows(&snap, limit),
+        Slice::TraceBack | Slice::TraceForward => {
+            let links = dependency_links(&snap, slice == Slice::TraceForward);
+            let hops = options.max_hops.unwrap_or(MAX_HOPS);
+            trace(&snap, &target, &links, hops, limit)
+        }
+        Slice::Relations => relations(&snap, &target, options.kind.as_deref(), limit),
+    })
+}
+
+/// A slice of a restricted view. It reads the projected records and nothing else.
+fn slice_view(
+    maps: &RawKbMaps,
+    slice: Slice,
+    target: &str,
+    options: &SliceOptions,
+    key: &ProjectionKey,
+) -> Result<SliceResult, ProjectionError> {
+    let name = slice.name();
+    if matches!(slice, Slice::NeedsPlant | Slice::Readiness) {
+        return invalid(format!(
+            "{name} reads the whole plan, so it is for author mode only"
+        ));
+    }
+    if options.commitment.is_some() {
+        return invalid("commitment is for author mode only: no other view shows it");
+    }
+    let own = key.pov_char_id.as_deref().map(nfc);
+    if slice == Slice::WhatKnows && own.as_deref() != Some(target) {
+        return invalid("what_knows answers only for the character who is asking");
+    }
+    let view = project_snapshot(maps, key)?;
+    let limit = options.limit.unwrap_or(MAX_LIMIT);
+    let hops = options.max_hops;
+    Ok(match slice {
+        Slice::WhatKnows => what_knows(&view, target, limit),
+        Slice::Sightlines => sightlines(&view, target, hops.unwrap_or(2), limit),
+        Slice::OpenSetups => {
+            let mut res = open_setups(&view, options.as_of_page, Tier::All, limit);
+            // It would always say no: a view leaves the target page out.
+            for note in res.notes.values_mut() {
+                note.remove("overdue");
+            }
+            res.notes.retain(|_, note| !note.is_empty());
+            res
+        }
+        Slice::ReaderKnows => reader_knows(&view, limit),
+        Slice::TraceBack | Slice::TraceForward => {
+            let links = dependency_links(&view, slice == Slice::TraceForward);
+            trace(&view, target, &links, hops.unwrap_or(MAX_HOPS), limit)
+        }
+        Slice::Relations => relations(&view, target, options.kind.as_deref(), limit),
+        Slice::NeedsPlant | Slice::Readiness => unreachable!("refused above"),
+    })
+}
+
+/// What rests on a record of `snap`, itself first.
+pub fn dependents(snap: &Snapshot, id: &str) -> SliceResult {
+    trace(snap, id, &dependency_links(snap, true), MAX_HOPS, MAX_LIMIT)
+}
+
+/// The first `limit` distinct records.
+fn bounded<'a>(limit: usize, records: impl IntoIterator<Item = &'a Record>) -> SliceResult {
+    let mut result = SliceResult::default();
+    let kept = &mut result.snapshot.records;
+    for r in records {
+        if kept.contains_key(&r.id) {
+            continue;
+        }
+        if kept.len() == limit {
+            result.truncated = true;
+            break;
+        }
+        kept.insert(r.id.clone(), r.clone());
+    }
+    result
+}
+
+/// A character's own `view`: what they were told, what they believe, then what is nearest to them.
+fn what_knows(view: &Snapshot, char_id: &str, limit: usize) -> SliceResult {
+    let links = node_links(view);
+    let hops = distances([char_id], &links);
+    let hop = |id: &str| hops.get(id).copied().unwrap_or(hops.len());
+
+    let mut known: Vec<&Record> = view.get(char_id).into_iter().collect();
+    let mut told: Vec<_> = view.deliveries().collect();
+    told.sort_by_key(|(r, d)| Reverse((d.t_story, d.seq, &r.id)));
+    known.extend(told.into_iter().map(|(r, _)| r));
+    for (r, b) in view.beliefs() {
+        known.push(r);
+        known.extend(view.get(&b.target));
+    }
+    let nodes = view.nodes().map(|r| (hop(&r.id), 0, r));
+    let edges = view
+        .edges()
+        .map(|(r, e)| (hop(&e.src).max(hop(&e.dst)), 1, r));
+    let mut nearest: Vec<_> = nodes.chain(edges).collect();
+    nearest.sort_by_key(|&(hop, order, r)| (hop, order, &r.id));
+    known.extend(nearest.into_iter().map(|(.., r)| r));
+    bounded(limit, known)
+}
+
+fn sightlines(snap: &Snapshot, place_id: &str, max_hops: usize, limit: usize) -> SliceResult {
+    let place = |id: &str| snap.get(id).filter(|r| matches!(r.body, Body::Place(_)));
+    let Some(start) = place(place_id) else {
+        return SliceResult::default();
+    };
+    let doors: Vec<_> = snap
+        .edges()
+        .filter(|(_, e)| e.rel == Rel::ConnectedTo)
+        .collect();
+    let blocked: HashSet<(&str, &str)> = doors
+        .iter()
+        .filter(|(_, e)| {
+            matches!(
+                e.props.get("door").and_then(|v| v.as_str()),
+                Some("closed" | "locked")
+            )
+        })
+        .flat_map(|(_, e)| [(e.src.as_str(), e.dst.as_str()), (&e.dst, &e.src)])
+        .collect();
+    let mut outgoing: HashMap<&str, Vec<(&Record, &Edge)>> = HashMap::new();
+    for (r, e) in snap.edges() {
+        if e.rel == Rel::SoundBleedsTo
+            || (e.rel == Rel::SightlineTo && !blocked.contains(&(e.src.as_str(), e.dst.as_str())))
+        {
+            outgoing.entry(&e.src).or_default().push((r, e));
+        }
+    }
+    let mut found = vec![start];
+    let mut seen = HashSet::from([start.id.as_str()]);
+    let mut queue = VecDeque::from([(start.id.as_str(), 0)]);
+    while let Some((id, depth)) = queue.pop_front() {
+        if depth >= max_hops {
+            continue;
+        }
+        for &(r, e) in outgoing.get(id).into_iter().flatten() {
+            let Some(to) = place(&e.dst) else { continue };
+            found.push(r);
+            if seen.insert(&to.id) {
+                found.push(to);
+                queue.push_back((&to.id, depth + 1));
+            }
+        }
+    }
+    found.extend(
+        doors
+            .into_iter()
+            .filter(|(_, e)| seen.contains(e.src.as_str()) && seen.contains(e.dst.as_str()))
+            .map(|(r, _)| r),
+    );
+    bounded(limit, found)
+}
+
+/// The page each Thread last came up on, as of `page`. A Thread never touched is absent.
+///
+/// That is the author's `last_touched_page`, unless it is still ahead of `page`; otherwise the latest dated Event
+/// that the Thread names, that an edge ties to it, or that foreshadows or pays off its setup or payoff.
+fn last_touched_pages(snap: &Snapshot, page: Option<i64>) -> HashMap<&str, i64> {
+    let by_then = |at: &i64| page.is_none_or(|page| *at <= page);
+    let mut tied: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut echoes: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (_, e) in snap.edges() {
+        for (a, b) in [(&e.src, &e.dst), (&e.dst, &e.src)] {
+            tied.entry(a).or_default().push(b);
+            if matches!(e.rel, Rel::Foreshadows | Rel::PayoffFor) {
+                echoes.entry(a).or_default().push(b);
+            }
+        }
+    }
+    snap.threads()
+        .filter_map(|(r, t)| {
+            if let Some(at) = t.last_touched_page.filter(by_then) {
+                return Some((r.id.as_str(), at));
+            }
+            let ends = || {
+                [&t.setup_event_id, &t.payoff_event_id]
+                    .into_iter()
+                    .flatten()
+                    .map(String::as_str)
+            };
+            let linked = ends()
+                .chain(t.closed_by.iter().map(String::as_str))
+                .chain(tied.get(r.id.as_str()).into_iter().flatten().copied())
+                .chain(ends().filter_map(|x| echoes.get(x)).flatten().copied());
+            let last = linked
+                .filter_map(|x| snap.event(x)?.t_page)
+                .filter(by_then)
+                .max()?;
+            Some((r.id.as_str(), last))
+        })
+        .collect()
+}
+
+fn is_open(t: &Thread) -> bool {
+    use ThreadStatus::*;
+    matches!(t.status, Planted | Open | Advanced | Blocked)
+}
+
+/// Unresolved Threads of the given tier, and setups nothing has paid off, most pressing first.
+///
+/// A `foreshadows` edge belongs to the Thread at either end, or else to the Threads its source sets up, and is
+/// listed only with them. One that belongs to no Thread counts as promised.
+fn open_setups(snap: &Snapshot, page: Option<i64>, tier: Tier, limit: usize) -> SliceResult {
+    let mut set_up_by: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (r, t) in snap.threads().filter(|(r, _)| r.view() == "D") {
+        if let Some(setup) = &t.setup_event_id {
+            set_up_by.entry(setup).or_default().push(&r.id);
+        }
+    }
+    let touched = last_touched_pages(snap, page);
+    let mut notes = Notes::new();
+    let mut wanted = Vec::new();
+    for (r, t) in snap
+        .threads()
+        .filter(|(r, t)| r.view() == "D" && tier.covers(t.commitment) && is_open(t))
+    {
+        let note = notes.entry(r.id.clone()).or_default();
+        let last = touched.get(r.id.as_str());
+        if let Some(last) = last {
+            note.insert("last_touched_page".into(), json!(last));
+        }
+        let (mut overdue, mut stale) = (false, 0);
+        if let Some(page) = page {
+            if let Some(last) = last {
+                stale = page - last;
+                note.insert("stale_pages".into(), json!(stale));
+            }
+            let paid = t.payoff_event_id.as_deref().and_then(|id| snap.node(id));
+            overdue = t.target_payoff_page.is_some_and(|at| page > at) && paid.is_none();
+            note.insert("overdue".into(), json!(overdue));
+        }
+        wanted.push((!overdue, Reverse(stale), r));
+    }
+    wanted.sort_by_key(|&(on_time, stale, r)| (on_time, stale, &r.id));
+
+    let is_wanted = |id: &str| notes.contains_key(id);
+    let is_thread = |id: &str| matches!(snap.get(id), Some(r) if matches!(r.body, Body::Thread(_)));
+    let listed = |e: &Edge| {
+        if is_thread(&e.src) || is_thread(&e.dst) {
+            return is_wanted(&e.src) || is_wanted(&e.dst);
+        }
+        match set_up_by.get(e.src.as_str()) {
+            Some(owners) => owners.iter().any(|id| is_wanted(id)),
+            None => tier.covers(Commitment::Promised),
+        }
+    };
+    let paid: HashSet<(&str, &str)> = snap
+        .edges()
+        .filter(|(_, e)| e.rel == Rel::PayoffFor && snap.node(&e.src).is_some())
+        .map(|(_, e)| (e.dst.as_str(), e.src.as_str()))
+        .collect();
+    let mut found: Vec<_> = wanted.into_iter().map(|(.., r)| r).collect();
+    for (r, e) in snap.edges().filter(|(_, e)| e.rel == Rel::Foreshadows) {
+        if let Some(setup) = snap.node(&e.src) {
+            if !paid.contains(&(e.src.as_str(), e.dst.as_str())) && listed(e) {
+                found.extend([r, setup]);
+            }
+        }
+    }
+    bounded(limit, found).with_notes(notes)
+}
+
+/// Threads whose setup must still be planted in earlier pages, earliest deadline first.
+///
+/// A Thread whose payoff is already written still needs its plant; a dropped, parked or refuted one does not. A
+/// setup without a page is not planted yet.
+fn needs_plant(snap: &Snapshot, before_page: Option<i64>, limit: usize) -> SliceResult {
+    let mut queue = Vec::new();
+    let mut notes = Notes::new();
+    for (r, t) in snap.threads().filter(|(r, _)| r.view() == "D") {
+        let Some(cutoff) = t.needs_plant_before_page else {
+            continue;
+        };
+        if t.commitment == Commitment::Dropped
+            || matches!(t.status, ThreadStatus::Parked | ThreadStatus::Refuted)
+            || before_page.is_some_and(|page| cutoff > page)
+        {
+            continue;
+        }
+        let setup = t.setup_event_id.as_deref().and_then(|id| snap.node(id));
+        let page = setup.and_then(|s| snap.event(&s.id)?.t_page);
+        if page.is_some_and(|page| page < cutoff) {
+            continue;
+        }
+        let state = match (setup, page) {
+            (None, _) => "none".into(),
+            (_, None) => "no page".into(),
+            (_, Some(page)) => format!("page {page}"),
+        };
+        let note = notes.entry(r.id.clone()).or_default();
+        note.insert("plant_before_page".into(), json!(cutoff));
+        note.insert("setup".into(), json!(state));
+        queue.push((cutoff, r, setup));
+    }
+    queue.sort_by_key(|&(cutoff, r, _)| (cutoff, &r.id));
+    let threads = queue.iter().map(|&(_, r, _)| r);
+    let setups = queue.iter().filter_map(|&(.., setup)| setup);
+    bounded(limit, threads.chain(setups)).with_notes(notes)
+}
+
+/// Whether a delivery has let this character know or suspect the fact by then.
+fn told(snap: &Snapshot, char_id: &str, fact_id: &str, by_story: Option<i64>) -> bool {
+    snap.beliefs().any(|(r, b)| {
+        let delivery = b.delivery_id.as_deref().and_then(|id| snap.get(id));
+        let Some(Body::Delivery(d)) = delivery.map(|r| &r.body) else {
+            return false;
+        };
+        let when = r.valid_from_story.max(d.t_story);
+        b.holder == char_id
+            && b.target == fact_id
+            && !matches!(
+                b.epistemic_state,
+                Epistemic::Unaware | Epistemic::BelievesFalse
+            )
+            && d.recipient_id == char_id
+            && !matches!((when, by_story), (Some(when), Some(by)) if when > by)
+    })
+}
+
+/// Planned Events and Threads that are not ready to draft, then the scaffolding still standing.
+///
+/// Planned means tentative, or later than `page`: an Event past that page, or an unresolved Thread whose payoff is.
+/// A beat is not ready while it depends on an unsettled Fact, or while someone acts on a secret Fact that no
+/// delivery has told them. `what_if` also holds the hypothetical records.
+fn readiness(snap: &Snapshot, what_if: &Snapshot, page: Option<i64>, limit: usize) -> SliceResult {
+    let ahead = |at: Option<i64>| matches!((at, page), (Some(at), Some(page)) if at > page);
+    let t_page = |r: &Record| snap.event(&r.id).and_then(|e| e.t_page);
+    let tentative = |r: &Record| r.canon_status == Status::Tentative;
+    let planned = |r: &Record| match &r.body {
+        Body::Event(e) => tentative(r) || ahead(e.t_page),
+        Body::Thread(t) => {
+            let payoff = t.payoff_event_id.as_deref().and_then(|id| snap.event(id));
+            t.commitment != Commitment::Dropped
+                && is_open(t)
+                && (tentative(r)
+                    || ahead(t.target_payoff_page)
+                    || ahead(payoff.and_then(|e| e.t_page)))
+        }
+        _ => false,
+    };
+    let mut needs: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+    for (_, e) in snap.edges() {
+        match e.rel {
+            Rel::DependsOn | Rel::CausedBy => needs.entry(&e.src).or_default().insert(&e.dst),
+            Rel::Enables => needs.entry(&e.dst).or_default().insert(&e.src),
+            _ => continue,
+        };
+    }
+
+    let mut beats: Vec<_> = snap.nodes().filter(|r| planned(r)).collect();
+    beats.sort_by_key(|r| (t_page(r).is_none(), t_page(r), &r.id));
+    let mut notes = Notes::new();
+    let (mut not_ready, mut causes) = (Vec::new(), Vec::new());
+    for beat in beats {
+        let mut unsettled = Vec::new();
+        let mut untold = Map::new();
+        for &id in needs.get(beat.id.as_str()).into_iter().flatten() {
+            let Some(r) = snap.node(id).or_else(|| what_if.node(id)) else {
+                continue;
+            };
+            let Body::Fact(f) = &r.body else { continue };
+            let settled = r.canon_status == Status::Committed;
+            if !settled {
+                unsettled.push(id);
+            }
+            let mut unaware: Vec<&str> = Vec::new();
+            if let (Visibility::Secret, Body::Event(e)) = (f.visibility, &beat.body) {
+                if !matches!(e.staging_mode, StagingMode::Dream | StagingMode::Frame) {
+                    for c in &e.actors {
+                        if !unaware.contains(&c.as_str()) && !told(snap, c, id, e.t_story) {
+                            unaware.push(c);
+                        }
+                    }
+                }
+            }
+            if !settled || !unaware.is_empty() {
+                causes.push(r);
+            }
+            if !unaware.is_empty() {
+                untold.insert(id.into(), json!(unaware));
+            }
+        }
+        let mut note = Map::new();
+        if !unsettled.is_empty() {
+            note.insert("unsettled_facts".into(), json!(unsettled));
+        }
+        if !untold.is_empty() {
+            note.insert("never_told".into(), untold.into());
+        }
+        if !note.is_empty() {
+            notes.insert(beat.id.clone(), note);
+            not_ready.push(beat);
+        }
+    }
+    let standing: Vec<_> = snap.records.values().filter(|r| r.scaffolding).collect();
+    let totals = BTreeMap::from([
+        ("not_ready", not_ready.len()),
+        ("scaffolding", standing.len()),
+    ]);
+    let found = not_ready.into_iter().chain(causes).chain(standing);
+    SliceResult {
+        totals,
+        ..bounded(limit, found).with_notes(notes)
+    }
+}
+
+fn reader_knows(snap: &Snapshot, limit: usize) -> SliceResult {
+    let mut disclosed: Vec<_> = snap
+        .reader_assertions()
+        .filter(|(_, x)| x.exposure != Exposure::Withheld)
+        .filter(|(_, x)| !snap.get(&x.target).is_some_and(is_hot_note))
+        .collect();
+    disclosed.sort_by_key(|(r, x)| (x.revealed_at_page.is_none(), x.revealed_at_page, &r.id));
+    let found = disclosed
+        .into_iter()
+        .flat_map(|(r, x)| [Some(r), snap.get(&x.target)]);
+    bounded(limit, found.flatten())
+}
+
+type Dependencies<'a> = HashMap<&'a str, Vec<(&'a str, Option<&'a Record>)>>;
+
+/// Each record's direct dependents (`forward`) or dependencies, with the edge that says so.
+fn dependency_links(snap: &Snapshot, forward: bool) -> Dependencies<'_> {
+    let mut links = Dependencies::new();
+    let mut link = |parent: Option<&'_ String>, child, edge| {
+        // Borrowed again from the snapshot. A parent that is not in it leads nowhere.
+        if let Some(parent) = parent.and_then(|id| snap.get(id)) {
+            let parent = parent.id.as_str();
+            let (from, to) = if forward {
+                (parent, child)
+            } else {
+                (child, parent)
+            };
+            links.entry(from).or_default().push((to, edge));
+        }
+    };
+    for (r, e) in snap.edges() {
+        let (parent, child) = match e.rel {
+            Rel::CausedBy | Rel::DependsOn | Rel::PayoffFor => (&e.dst, &e.src),
+            Rel::Enables | Rel::Foreshadows => (&e.src, &e.dst),
+            _ => continue,
+        };
+        link(Some(parent), child.as_str(), Some(r));
+    }
+    for (r, b) in snap.beliefs() {
+        link(Some(&b.target), &r.id, None);
+        link(b.source_event.as_ref(), &r.id, None);
+        link(b.delivery_id.as_ref(), &r.id, None);
+    }
+    for (r, d) in snap.deliveries() {
+        link(d.event_id.as_ref(), &r.id, None);
+        link(d.fact_id.as_ref(), &r.id, None);
+    }
+    for (r, x) in snap.reader_assertions() {
+        link(Some(&x.target), &r.id, None);
+    }
+    for (r, s) in snap.signals() {
+        link(s.target.as_ref(), &r.id, None);
+    }
+    for (r, t) in snap.threads() {
+        for id in [&t.setup_event_id, &t.payoff_event_id, &t.parent_id] {
+            link(id.as_ref(), &r.id, None);
+        }
+        for id in &t.closed_by {
+            link(Some(id), &r.id, None);
+        }
+    }
+    links
+}
+
+/// Follow `links` from one record.
+fn trace(
+    snap: &Snapshot,
+    target: &str,
+    links: &Dependencies,
+    max_hops: usize,
+    limit: usize,
+) -> SliceResult {
+    let Some(root) = snap.get(target) else {
+        return SliceResult::default();
+    };
+    let mut found = vec![root];
+    let mut seen = HashSet::from([root.id.as_str()]);
+    let mut queue = VecDeque::from([(root.id.as_str(), 0)]);
+    while let Some((id, depth)) = queue.pop_front() {
+        if depth >= max_hops {
+            continue;
+        }
+        for &(to, edge) in links.get(id).into_iter().flatten() {
+            let Some(r) = snap.get(to) else { continue };
+            if seen.insert(&r.id) {
+                found.push(r);
+                queue.push_back((&r.id, depth + 1));
+            }
+            found.extend(edge);
+        }
+    }
+    bounded(limit, found)
+}
+
+fn relations(snap: &Snapshot, entity_id: &str, kind: Option<&str>, limit: usize) -> SliceResult {
+    let Some(root) = snap.get(entity_id) else {
+        return SliceResult::default();
+    };
+    let mut found = vec![root];
+    for (r, e) in snap.edges() {
+        if e.src != root.id && e.dst != root.id {
+            continue;
+        }
+        if let Some(kind) = kind {
+            if word(&e.rel) != kind && e.props.get("kind").and_then(|v| v.as_str()) != Some(kind) {
+                continue;
+            }
+        }
+        let other = if e.src == root.id { &e.dst } else { &e.src };
+        if let Some(other) = snap.get(other) {
+            found.extend([r, other]);
+        }
+    }
+    bounded(limit, found)
+}

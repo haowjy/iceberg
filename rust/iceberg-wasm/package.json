@@ -1,7 +1,7 @@
 {
   "name": "meridian-iceberg",
   "version": "0.6.1",
-  "description": "Validator, transaction gate and 3-way merge planner for Meridian Iceberg story graphs",
+  "description": "Validator, zero-leak views and 3-way merge planner for Meridian Iceberg story graphs",
   "keywords": [
     "story",
     "knowledge-graph",

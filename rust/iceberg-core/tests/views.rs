@@ -1,0 +1,896 @@
+//! What a view shows, and that a hidden record never changes a byte of it.
+use iceberg_core::schema::*;
+use iceberg_core::*;
+use serde_json::json;
+
+/// The records of some Line-DSL.
+fn kb(text: &str) -> RawKbMaps {
+    let parsed = parse_dsl_files(&[("story.ikb".into(), text.into())]);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    parsed.maps
+}
+fn view(text: &str, key: &ProjectionKey) -> Snapshot {
+    project_snapshot(&kb(text), key).unwrap()
+}
+fn ids(snap: &Snapshot) -> Vec<&str> {
+    snap.records.keys().map(String::as_str).collect()
+}
+fn at_page(page: i64, key: ProjectionKey) -> ProjectionKey {
+    ProjectionKey {
+        as_of_page: Some(page),
+        ..key
+    }
+}
+fn at_story(story: i64, key: ProjectionKey) -> ProjectionKey {
+    ProjectionKey {
+        as_of_story: Some(story),
+        ..key
+    }
+}
+
+const BASE: &str = r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: c:bob [Char committed] {"name":"Bob"}
+:: c:cat [Char committed] {"name":"Cat"}
+:: p:hall [Place committed] {"name":"Hall"}
+:: p:port [Place committed] {"name":"Port"}
+:: g:watch [Group committed] {"name":"Watch"}
+:: o:lamp [Object committed] {"name":"Lamp"}
+:: f:oil [Fact committed] {"spans":[{"doc_id":"ch1","end":4,"quote":"lamp","start":0}],"text":"The lamp burns oil"}
+:: f:tide [Fact committed] {"text":"The tide is out","visibility":"common"}
+:: t:who [Thread committed] {"setup_event_id":"e:meet","summary":"Who did it?"}
+:: e:meet [Event committed] {"actors":["c:ann","c:bob"],"location_id":"p:hall","summary":"They meet","t_page":2,"t_story":6}
+:: e:past [Event committed] {"actors":["c:ann"],"location_id":"p:port","summary":"Years before","t_page":3,"t_story":1}
+:: e:trip [Event committed] {"actors":["c:ann","c:cat"],"location_id":"p:port","summary":"They sail","t_page":4,"t_story":8}
+c:ann -located_at-> p:hall ^at_ann [committed] {"valid_from_page":1}
+c:bob -located_at-> p:hall ^at_bob [committed] {"valid_from_page":1}
+c:cat -located_at-> p:port ^at_cat [committed] {"valid_from_page":1}
+o:lamp -located_at-> p:hall ^lamp [committed] {"valid_from_page":1}
+p:hall -connected_to-> p:port ^road [committed] {"props":{"door":"open"},"valid_from_page":1}
+f:oil -about-> o:lamp ^oil [committed] {"valid_from_page":1}
+f:tide -about-> p:port ^tide [committed] {"valid_from_page":1}
+c:cat -member_of-> g:watch ^watch [committed] {"valid_from_page":1}
+e:meet -foreshadows-> e:trip ^sets_up [committed] {"valid_from_page":1}
+believes(c:ann, f:oil, knows_true) ^b_oil [committed] {"acquisition":"assumed","valid_from_page":1}
+believes(c:ann, f:tide, unaware) ^b_tide [committed] {"acquisition":"assumed","valid_from_page":1}
+reader_knows(f:oil, 3, reliable) ^r_oil [committed] {}
+reader_knows(f:tide, 4, reliable) ^r_tide [committed] {"exposure":"buried"}
+reader_knows(^road, 2, reliable) ^r_road [committed] {}
+reader_knows(o:lamp, 3, reliable) ^r_lamp [committed] {}
+signal(tension, -, 0.4) ^sig_tension [committed] {"note":"Meeting opens","t_page":2,"t_story":6}
+signal(fortune, c:ann, 0.7) ^sig_fortune [committed] {"note":"Ann gains footing","t_page":3,"t_story":1}
+"#;
+
+/// Each hidden record is tied to one that both views can see, so a filter that runs too late shows.
+const HIDDEN: &[(&str, &str)] = &[
+    (
+        "secret_fact",
+        r#"
+:: f:killer [Fact committed] {"observable_sign":"UNSEEN smell","text":"UNSEEN killer","visibility":"secret"}
+f:killer -about-> o:lamp ^killer [committed] {"valid_from_page":1}
+f:killer -about-> p:port ^killer_port [committed] {"valid_from_page":1}
+reader_knows(f:killer, 40, reliable) ^r_killer [committed] {}
+believes(c:ann, f:killer, suspects) ^guess [committed] {"acquisition":"assumed","valid_from_page":1}
+delivery(c:ann, private_speech) ^told [committed] {"fact_id":"f:killer","speech":"UNSEEN","summary":"UNSEEN","valid_from_page":1}
+"#,
+    ),
+    (
+        "secret_thread",
+        r#"
+:: t:a_plot [Thread committed] {"parent_id":"t:who","payoff_event_id":"e:trip","setup_event_id":"e:meet","summary":"UNSEEN plot","visibility":"secret"}
+t:a_plot -depends_on-> e:past ^plot [committed] {"valid_from_page":1}
+"#,
+    ),
+    (
+        "covert_and_private_ties",
+        r#"
+:: g:cult [Group committed] {"home_place_id":"p:hall","name":"UNSEEN Cult"}
+c:bob -member_of-> g:watch ^spy [committed] {"props":{"covert":true},"valid_from_page":1}
+c:bob -relates_to-> c:cat ^affair [committed] {"props":{"frame":"UNSEEN affair","public":false},"valid_from_page":1}
+"#,
+    ),
+    (
+        "concealed_object",
+        r#"
+:: o:knife [Object committed] {"concealed":true,"name":"UNSEEN knife"}
+c:bob -holds-> o:knife ^knife [committed] {"valid_from_page":1}
+o:knife -located_at-> p:port ^knife_at [committed] {"valid_from_page":1}
+f:oil -about-> o:knife ^oil_knife [committed] {"valid_from_page":1}
+"#,
+    ),
+    (
+        "unseen_events",
+        r#"
+:: e:draft [Event committed] {"actors":["c:bob"],"location_id":"p:hall","summary":"UNSEEN draft"}
+:: e:late [Event committed] {"actors":["c:bob"],"location_id":"p:port","summary":"UNSEEN future","t_page":50,"t_story":7}
+e:late -payoff_for-> e:meet ^late [committed] {"valid_from_page":1}
+reader_knows(f:oil, -, reliable) ^r_withheld [committed] {"exposure":"withheld"}
+reader_knows(f:oil, 45, reliable) ^r_later [committed] {"exposure":"flagged"}
+"#,
+    ),
+    (
+        "unreferenced_place",
+        r#"
+:: p:lair [Place committed] {"name":"UNSEEN Lair","parent_place_id":"p:hall"}
+"#,
+    ),
+    (
+        "hidden_signals",
+        r#"
+:: c:ghost [Char committed] {"name":"UNSEEN Ghost"}
+signal(tension, c:ann, 0.99) ^sig_secret [committed] {"note":"UNSEEN secret","secret":true,"t_page":2}
+signal(dread, -, 0.9) ^sig_secret_global [committed] {"note":"UNSEEN dread","secret":true,"t_page":2}
+signal(tension, c:ann, 0.95) ^sig_future [committed] {"note":"UNSEEN future","t_page":40}
+signal(tension, -, 0.5) ^sig_undated [committed] {"note":"UNSEEN undated","t_story":6}
+signal(fortune, c:ghost, -0.8) ^sig_ghost [committed] {"note":"UNSEEN ghost","t_page":2}
+"#,
+    ),
+    (
+        "local_records_of_others",
+        r#"
+:: f:a_local [Fact committed] {"observable_sign":"UNSEEN sign","text":"UNSEEN local fact"}
+f:a_local -about-> c:ann ^local [committed] {"valid_from_page":1}
+:: t:a_local [Thread committed] {"parent_id":"t:who","summary":"UNSEEN local thread","visible_sign":"UNSEEN sign"}
+believes(c:ann, f:a_local, unaware) ^b_local [committed] {"acquisition":"assumed","valid_from_page":1}
+believes(c:ann, t:a_local, misremembers) ^b_local_t [committed] {"acquisition":"assumed","valid_from_page":1}
+"#,
+    ),
+    (
+        "hot_note",
+        r#"
+:: f:a_note [Fact committed] {"observable_sign":"UNSEEN sign","role":"hot_note","text":"UNSEEN note","visibility":"common"}
+f:a_note -about-> o:lamp ^note [committed] {"valid_from_page":1}
+believes(c:ann, f:a_note, knows_true) ^b_note [committed] {"acquisition":"assumed","valid_from_page":1}
+reader_knows(f:a_note, 2, reliable) ^r_note [committed] {}
+"#,
+    ),
+];
+/// These leak only across the two audiences.
+const HIDDEN_FROM_ANN: &str = r#"
+:: f:irony [Fact committed] {"text":"UNSEEN irony","visibility":"secret"}
+reader_knows(f:irony, 3, reliable) ^r_irony [committed] {}
+reader_knows(f:oil, 5, reliable) ^r_oil2 [committed] {"exposure":"flagged"}
+believes(c:bob, f:oil, misremembers) ^b_bob [committed] {"acquisition":"assumed"}
+"#;
+const HIDDEN_FROM_READER: &str = r#"
+believes(c:bob, f:oil, misremembers) ^b_bob [committed] {"acquisition":"assumed"}
+believes(c:cat, f:tide, suspects) ^b_cat [committed] {"acquisition":"assumed"}
+"#;
+const HIDDEN_IDS: &[&str] = &[
+    "f:killer",
+    "t:a_plot",
+    "g:cult",
+    "o:knife",
+    "e:draft",
+    "e:late",
+    "p:lair",
+    "c:ghost",
+    "f:a_local",
+    "t:a_local",
+    "f:a_note",
+];
+
+/// Everything a caller could ask of one view, probes for hidden and missing IDs alike.
+fn transcript(maps: &RawKbMaps, key: &ProjectionKey) -> Vec<String> {
+    let mut log = Vec::new();
+    let mut say = |what: String, answer: Result<String, ProjectionError>| {
+        log.push(match answer {
+            Ok(answer) => format!("{what}: {answer}"),
+            Err(error) => format!("{what}: refused: {error}"),
+        });
+    };
+    let details = [Detail::Full, Detail::Compact, Detail::NamesOnly];
+    let snap = project_snapshot(maps, key).unwrap();
+    say("snapshot".into(), Ok(json!(snap).to_string()));
+    for detail in details {
+        say(
+            "dsl".into(),
+            Ok(render_dsl(snap.records.values(), detail, true)),
+        );
+    }
+    say(
+        "markdown".into(),
+        Ok(render_pov_markdown(key, snap.records.values(), &[], false)),
+    );
+
+    for text in [
+        "lamp",
+        "lamp p",
+        "Ann Bob Cat Hall",
+        "UNSEEN killer knife lair cult",
+        "e:",
+        "t:a_plot",
+        "",
+    ] {
+        for (limit, offset) in [(1, 0), (3, 0), (15, 0), (2, 1), (2, 3), (2, 20)] {
+            for kinds in [None, Some(["Fact".to_string(), "Object".to_string()])] {
+                let found = find_records(
+                    maps,
+                    key,
+                    text,
+                    kinds.as_ref().map(|k| &k[..]),
+                    limit,
+                    offset,
+                );
+                say(
+                    format!("find {text} {limit} {offset}"),
+                    found.map(|f| json!(f).to_string()),
+                );
+            }
+        }
+    }
+    let probes = [
+        "c:ann",
+        "c:bob",
+        "p:hall",
+        "o:lamp",
+        "e:meet",
+        "t:who",
+        "x:missing",
+    ];
+    let probes = || probes.iter().chain(HIDDEN_IDS);
+    for view in [
+        MermaidView::Cluster,
+        MermaidView::Causal,
+        MermaidView::Dynamics,
+    ] {
+        for max_nodes in [2, 35] {
+            let options = MermaidOptions {
+                view,
+                max_nodes,
+                ..Default::default()
+            };
+            say(
+                format!("{view:?} {max_nodes}"),
+                to_mermaid(maps, key, &options),
+            );
+        }
+        for center in probes() {
+            let options = MermaidOptions {
+                view,
+                center_id: Some(center.to_string()),
+                ..Default::default()
+            };
+            say(
+                format!("{view:?} {center}"),
+                to_mermaid(maps, key, &options),
+            );
+        }
+    }
+    if key.mode == ProjectionMode::Pov {
+        for place in ["p:hall", "p:port", "x:missing"] {
+            for limit in [1, 4, 15] {
+                for known in [true, false] {
+                    let chars = ["c:bob".to_string()];
+                    let packet = build_world_packet(maps, key, place, &chars, known, limit);
+                    let what = format!("scene {place} {limit} {known}");
+                    say(what.clone(), packet.clone().map(|p| json!(p).to_string()));
+                    for detail in details {
+                        say(what.clone(), packet.clone().map(|p| p.render(detail)));
+                    }
+                }
+            }
+        }
+        for hidden in probes() {
+            // A caller who may not choose the scene learns nothing by naming one.
+            let packet = build_world_packet(maps, key, hidden, &[], true, 15);
+            say(
+                format!("known scene {hidden}"),
+                packet.map(|p| json!(p).to_string()),
+            );
+        }
+        for limit in [1, 5, 6, 7, 15] {
+            let options = SliceOptions {
+                as_of_page: key.as_of_page,
+                max_content_rating: key.max_content_rating,
+                limit: Some(limit),
+                ..Default::default()
+            };
+            let known = run_slice(maps, Slice::WhatKnows, key.pov_char_id.as_deref(), &options);
+            say(
+                format!("what_knows {limit}"),
+                known.map(|k| json!(k).to_string()),
+            );
+        }
+    }
+    log
+}
+
+/// `hiding` must read exactly as `public`, a transcript, does.
+fn assert_same(hiding: &str, public: &[String], key: &ProjectionKey, case: &str) {
+    for (got, expected) in transcript(&kb(hiding), key).iter().zip(public) {
+        assert_eq!(got, expected, "{case}, {:?}", key.mode);
+        // A query can hold the word; no answer may.
+        assert!(!got.split_once(": ").unwrap().1.contains("UNSEEN"));
+    }
+}
+
+#[test]
+fn a_hidden_record_changes_nothing_in_a_restricted_view() {
+    let all: String = HIDDEN.iter().map(|(_, text)| *text).collect();
+    let quoting = ProjectionKey {
+        include_quotes: true,
+        ..ProjectionKey::reader(10)
+    };
+    let keys = [
+        (at_page(10, ProjectionKey::pov("c:ann")), HIDDEN_FROM_ANN),
+        (ProjectionKey::reader(10), HIDDEN_FROM_READER),
+        (quoting, HIDDEN_FROM_READER),
+    ];
+    for (key, other_audience) in keys {
+        let log = transcript(&kb(BASE), &key);
+        let more = [("all", all.as_str()), ("other audience", other_audience)];
+        for (case, hidden) in HIDDEN.iter().copied().chain(more) {
+            assert_same(&format!("{BASE}{hidden}"), &log, &key, case);
+        }
+        let answer = |what: &str| {
+            let found = log.iter().find(|line| line.starts_with(what)).unwrap();
+            found[what.len()..].to_string()
+        };
+        assert!(answer("Cluster 35").contains("c_ann"));
+        assert!(answer("find lamp 15").contains("o:lamp"));
+        for id in HIDDEN_IDS {
+            assert_eq!(
+                answer(&format!("Cluster {id}")),
+                answer("Cluster x:missing")
+            );
+        }
+    }
+}
+
+#[test]
+fn every_hidden_class_would_show_up_if_it_leaked() {
+    for (case, hidden) in HIDDEN {
+        let author = |text: &str| transcript(&kb(text), &ProjectionKey::author());
+        assert_ne!(author(&format!("{BASE}{hidden}")), author(BASE), "{case}");
+    }
+}
+
+#[test]
+fn rewording_what_only_the_author_sees_changes_nothing() {
+    let story = |word: &str| {
+        let private = r#"
+:: c:zed [Char committed] {"name":"@@","public_name":"Zed","aliases":["@@"],"social_role":"@@","description":"@@","tags":["@@"],"wound":"@@","voice_notes":["@@"],"disposition_reason":"@@","meta":{"n":"@@"}}
+c:zed -located_at-> p:hall ^at_zed [committed] {"valid_from_page":1,"props":{"custom":"@@"},"spans":[{"doc_id":"@@","quote":"@@"}]}
+:: k:law [Constraint committed] {"name":"Law","statement":"No fire","forbids_tags":["@@"]}
+:: t:open [Thread committed] {"summary":"Who is Zed?","visibility":"common","valid_from_page":1,"projected_outcome":"@@","closure_note":"@@","stakes":{"cost_if_fail":"@@"}}
+reader_knows(c:zed, 1, reliable) ^r_zed [committed] {}
+"#;
+        format!("{BASE}{}", private.replace("@@", word))
+    };
+    for key in [
+        at_page(10, ProjectionKey::pov("c:ann")),
+        ProjectionKey::reader(10),
+    ] {
+        let log = transcript(&kb(&story("UNSEEN")), &key);
+        assert_same(&story("UNSEEN and rather longer"), &log, &key, "reworded");
+        assert!(ids(&view(&story("x"), &key)).contains(&"c:zed"));
+    }
+}
+
+#[test]
+fn a_reference_to_a_hidden_record_reads_as_none() {
+    // Each `@{...}` is there only in the story that hides something.
+    let story = r#"
+:: k:law [Constraint committed] {"name":"Law","statement":"No fire"@{,"enforced_by":"c:ghost"}}
+:: t:open [Thread committed] {"summary":"Who?","setup_event_id":"e:meet"@{,"parent_id":"t:a_plot","payoff_event_id":"e:late","closed_by":["e:late"],"status":"resolved","frame_id":"g:cult"}}
+:: t:shut [Thread committed] {"summary":"When?","setup_event_id":"e:meet"@{,"closed_by":["e:late"],"status":"refuted"}}
+:: p:yard [Place committed] {"name":"Yard"}
+:: g:guild [Group committed] {"name":"Guild"@{,"leader_id":"c:ghost","home_place_id":"p:lair"}}
+:: e:again [Event committed] {"summary":"Again","t_page":3,"location_id":"p:yard","actors":["c:ann"]@{,"mentions":["c:ghost"],"referenced_event_id":"e:late"}}
+c:ann -member_of-> g:guild ^guild [committed] {"valid_from_page":1@{,"frame_id":"g:cult"}}
+e:again -violates-> k:law ^breach [committed] {"valid_from_page":1,"props":{"detected":true@{,"waiver_ref":"f:killer","waiver_scope":"UNSEEN","cost_note":"UNSEEN"}}}
+believes(c:ann, e:again, knows_true) ^b_again [committed] {"acquisition":"observed","valid_from_page":1@{,"origin_event_id":"e:late"}}
+reader_knows(g:guild, 3, reliable) ^r_guild [committed] {@{"narrator_id":"c:ghost"}}
+"#;
+    let (mut plain, mut naming) = (String::new(), String::new());
+    for (i, part) in story.split("@{").enumerate() {
+        // The braces of what follows balance, so its own closing one is the first left over.
+        let mut depth = 0;
+        let end = part.find(|c| {
+            depth += i32::from(c == '{') - i32::from(c == '}');
+            i > 0 && depth < 0
+        });
+        let (hidden, rest) = end.map_or(("", part), |end| (&part[..end], &part[end + 1..]));
+        naming += &format!("{hidden}{rest}");
+        plain += rest;
+    }
+    let hidden: String = HIDDEN.iter().map(|(_, text)| *text).collect();
+    for key in [
+        at_page(10, ProjectionKey::pov("c:ann")),
+        ProjectionKey::reader(10),
+    ] {
+        let log = transcript(&kb(&format!("{BASE}{plain}")), &key);
+        assert!(["t:open", "t:shut", "e:again", "g:guild", "^breach"]
+            .iter()
+            .all(|id| log[0].contains(id)));
+        assert_same(&format!("{BASE}{hidden}{naming}"), &log, &key, "naming");
+    }
+}
+
+#[test]
+fn a_character_sees_only_what_there_is_a_reason_to_show() {
+    let text = r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: c:bob [Char committed] {"name":"Bob"}
+:: f:local [Fact committed] {"text":"x"}
+:: f:common [Fact committed] {"text":"x","visibility":"common"}
+:: f:hunch [Fact committed] {"text":"x"}
+:: f:sure [Fact committed] {"text":"x","visibility":"secret"}
+:: f:secret_hunch [Fact committed] {"text":"x","visibility":"secret"}
+:: f:denied [Fact committed] {"text":"x"}
+:: e:elsewhere [Event committed] {"summary":"x","actors":["c:ann"]}
+:: e:here [Event committed] {"summary":"x","actors":["c:bob"]}
+:: e:dreamt [Event committed] {"summary":"x","actors":["c:bob"],"staging_mode":"dream"}
+:: t:local [Thread committed] {"summary":"x"}
+:: t:elsewhere [Thread committed] {"summary":"x","setup_event_id":"e:elsewhere"}
+:: t:witnessed [Thread committed] {"summary":"x","setup_event_id":"e:here"}
+:: t:secret [Thread committed] {"summary":"x","setup_event_id":"e:here","visibility":"secret"}
+:: t:common [Thread committed] {"summary":"x","visibility":"common"}
+believes(c:bob, f:hunch, suspects) ^b1 [committed] {"acquisition":"inferred"}
+believes(c:bob, f:sure, knows_true) ^b2 [committed] {"acquisition":"assumed"}
+believes(c:bob, f:secret_hunch, uncertain) ^b3 [committed] {"acquisition":"assumed"}
+believes(c:bob, f:denied, believes_false) ^b4 [committed] {"acquisition":"assumed"}
+"#;
+    let snap = view(text, &ProjectionKey::pov("c:bob"));
+    assert_eq!(
+        ids(&snap),
+        [
+            "^b1",
+            "^b2",
+            "c:bob",
+            "e:here",
+            "f:common",
+            "f:hunch",
+            "f:sure",
+            "t:common",
+            "t:witnessed"
+        ]
+    );
+    let brief = render_dsl(snap.records.values(), Detail::Compact, true);
+    assert!(brief.contains("believes(c:bob, f:sure, certain)") && !brief.contains("knows_true"));
+}
+
+#[test]
+fn a_character_knows_more_of_themselves_than_others_do() {
+    let text = r#"
+:: p:hall [Place committed] {"name":"Hall"}
+:: c:bob [Char committed] {"name":"Bob"}
+:: c:amber [Char committed] {"name":"UNSEEN","aliases":["UNSEEN"],"public_name":"Amber","public_role":"Clerk","social_role":"UNSEEN","skills_and_limits":["Forges"],"boundaries":["No blood"],"voice_notes":["Dry"]}
+c:amber -located_at-> p:hall ^a [committed] {}
+c:bob -located_at-> p:hall ^b [committed] {}
+"#;
+    let amber = |who: &str| match &view(text, &ProjectionKey::pov(who)).records["c:amber"].body {
+        Body::Char(c) => c.clone(),
+        _ => unreachable!(),
+    };
+    let seen = Char {
+        name: "Amber".into(),
+        public_role: "Clerk".into(),
+        ..Default::default()
+    };
+    assert_eq!(amber("c:bob"), seen);
+    let own = Char {
+        skills_and_limits: vec!["Forges".into()],
+        boundaries: vec!["No blood".into()],
+        voice_notes: vec!["Dry".into()],
+        ..seen
+    };
+    assert_eq!(amber("c:amber"), own);
+}
+
+#[test]
+fn a_reader_waits_for_the_reveal_and_reads_only_quotes_already_passed() {
+    let text = r#"
+:: e:setup [Event committed] {"summary":"Ann waits","t_page":1,"spans":[{"doc_id":"ch1","quote":"Ann waited"},{"doc_id":"ch9","quote":"LATER"}]}
+:: t:question [Thread committed] {"summary":"Who will arrive?","visibility":"secret","setup_event_id":"e:setup","spans":[{"doc_id":"ch9","quote":"LATER"}]}
+reader_knows(t:question, 2, reliable) ^r1 [committed] {}
+"#;
+    let reader = |page, include_quotes| {
+        let key = ProjectionKey {
+            include_quotes,
+            ..ProjectionKey::reader(page)
+        };
+        view(text, &key)
+    };
+    assert_eq!(ids(&reader(1, false)), ["e:setup"]);
+    let snap = reader(2, true);
+    assert_eq!(ids(&snap), ["^r1", "e:setup", "t:question"]);
+    assert_eq!(snap.records["e:setup"].spans.len(), 1);
+    assert!(!json!(snap).to_string().contains("LATER"));
+    assert!(!json!(reader(2, false)).to_string().contains("waited"));
+}
+
+#[test]
+fn hidden_and_missing_records_fail_alike() {
+    let maps = kb(BASE);
+    let missing = Err(ProjectionError::NotFoundOrHidden);
+    assert_eq!(
+        project_snapshot(&maps, &ProjectionKey::pov("c:nobody")),
+        missing
+    );
+    assert_eq!(
+        project_snapshot(&maps, &ProjectionKey::pov("p:hall")),
+        missing
+    );
+    assert_eq!(
+        ProjectionError::NotFoundOrHidden.to_string(),
+        "NOT_FOUND_OR_HIDDEN"
+    );
+}
+
+#[test]
+fn a_record_waits_for_the_latest_of_its_dates() {
+    let text = r#"
+:: c:bob [Char committed] {"name":"Bob"}
+:: e:seen [Event committed] {"summary":"x","actors":["c:bob"],"t_page":5,"t_story":3}
+:: e:early_note [Event committed] {"summary":"x","actors":["c:bob"],"valid_from_page":2,"t_page":6,"t_story":1}
+:: f:rain [Fact committed] {"text":"x","valid_from_page":2,"valid_from_story":1}
+:: t:why [Thread committed] {"summary":"x","setup_event_id":"e:seen","valid_from_page":1,"valid_from_story":1}
+delivery(c:bob, audible_speech) ^d [committed] {"event_id":"e:seen","fact_id":"f:rain","speech":"x","summary":"x","valid_from_page":1}
+believes(c:bob, f:rain, knows_true) ^b [committed] {"acquisition":"told_by","delivery_id":"^d","valid_from_page":1}
+"#;
+    let bob = || ProjectionKey::pov("c:bob");
+    assert_eq!(ids(&view(text, &at_page(4, bob()))), ["c:bob"]);
+    let by_five = ["^b", "^d", "c:bob", "e:seen", "f:rain", "t:why"];
+    assert_eq!(ids(&view(text, &at_page(5, bob()))), by_five);
+    assert_eq!(
+        ids(&view(text, &at_story(2, bob()))),
+        ["c:bob", "e:early_note"]
+    );
+}
+
+#[test]
+fn a_flashback_hides_what_was_learned_later_in_the_story() {
+    let text = r#"
+:: c:bob [Char committed] {"name":"Bob"}
+:: e:war [Event committed] {"summary":"x","actors":["c:bob"],"t_page":1,"t_story":100}
+:: e:youth [Event committed] {"summary":"x","actors":["c:bob"],"t_page":9,"t_story":1}
+:: f:betrayal [Fact committed] {"text":"x"}
+believes(c:bob, f:betrayal, knows_true) ^b [committed] {"acquisition":"observed","source_event":"e:war"}
+"#;
+    let bob = || ProjectionKey::pov("c:bob");
+    assert_eq!(ids(&view(text, &at_story(1, bob()))), ["c:bob", "e:youth"]);
+    let early = ["^b", "c:bob", "e:war", "f:betrayal"];
+    assert_eq!(ids(&view(text, &at_page(1, bob()))), early);
+}
+
+#[test]
+fn records_that_cite_each_other_are_still_dated() {
+    let text = r#"
+:: c:bob [Char committed] {"name":"Bob"}
+:: e:late [Event committed] {"summary":"x","actors":["c:bob"],"t_page":7}
+believes(c:bob, ^b2, knows_true) ^b1 [committed] {"acquisition":"observed","valid_from_page":1}
+believes(c:bob, ^b1, knows_true) ^b2 [committed] {"acquisition":"observed","source_event":"e:late"}
+"#;
+    let (snap, dates) = dated_snapshot(&kb(text), &QueryContext::default()).unwrap();
+    assert_eq!(snap.records.len(), 4);
+    assert_eq!((dates["^b1"].page, dates["^b2"].page), (Some(7), Some(7)));
+    let at_six = QueryContext {
+        as_of_page: Some(6),
+        ..Default::default()
+    };
+    assert_eq!(ids(&snapshot(&kb(text), &at_six).unwrap()), ["c:bob"]);
+}
+
+#[test]
+fn a_replacement_hides_the_old_record_only_while_it_stands() {
+    let text = r#"
+:: f:old [Fact committed] {"text":"x"}
+:: f:new [Fact tentative] {"text":"x","supersedes":"f:old"}
+:: f:cut [Fact shelved] {"text":"x","supersedes":"f:new"}
+"#;
+    let shown = |q: QueryContext| {
+        let snap = snapshot(&kb(text), &q).unwrap();
+        ids(&snap).join(" ")
+    };
+    let q = QueryContext::default;
+    assert_eq!(shown(q()), "f:old");
+    assert_eq!(
+        shown(QueryContext {
+            include_tentative: true,
+            ..q()
+        }),
+        "f:new"
+    );
+    let all = QueryContext {
+        include_tentative: true,
+        include_shelved: true,
+        ..q()
+    };
+    assert_eq!(shown(all.clone()), "f:cut f:new");
+    assert_eq!(
+        shown(QueryContext {
+            include_superseded: true,
+            ..all
+        }),
+        "f:cut f:new f:old"
+    );
+}
+
+#[test]
+fn a_rating_ceiling_clears_prose_and_keeps_structure() {
+    let text = r#"
+:: c:ann [Char committed] {"name":"Ann","content_rating":"mature","wound":"GORE","description":"GORE","tags":["t"]}
+:: e:fight [Event committed] {"summary":"GORE","content_rating":"mature","t_page":2,"actors":["c:ann"],"spans":[{"doc_id":"ch1","quote":"GORE"}],"meta":{"n":"GORE"}}
+:: t:end [Thread committed] {"summary":"GORE","content_rating":"mature","visible_sign":"GORE","stakes":{"at_risk":["c:ann"],"cost_if_fail":"GORE"}}
+c:ann -relates_to-> c:ann ^e [committed] {"content_rating":"mature","props":{"trust":1,"status_label":"GORE","custom":"GORE"}}
+delivery(c:ann, private_speech) ^d [committed] {"summary":"GORE","speech":" ","content_rating":"mature"}
+believes(c:ann, e:fight, suspects) ^b [committed] {"acquisition":"assumed","value":"GORE","content_rating":"mature"}
+"#;
+    let rated = |ceiling| {
+        let q = QueryContext {
+            max_content_rating: Some(ceiling),
+            ..Default::default()
+        };
+        snapshot(&kb(text), &q).unwrap()
+    };
+    assert_eq!(
+        rated(ContentRating::Mature),
+        snapshot(&kb(text), &QueryContext::default()).unwrap()
+    );
+    let snap = rated(ContentRating::Teen);
+    assert!(!json!(snap).to_string().contains("GORE"));
+    let event = snap.event("e:fight").unwrap();
+    assert_eq!((event.summary.as_str(), event.t_page), (REDACTED, Some(2)));
+    assert_eq!(event.actors, ["c:ann"]);
+    assert_eq!(
+        snap.edge("^e").unwrap().props,
+        [("trust".to_string(), json!(1))].into()
+    );
+    let Body::Delivery(d) = &snap.records["^d"].body else {
+        unreachable!()
+    };
+    assert_eq!((d.summary.as_str(), &d.speech), (REDACTED, &None));
+    let ceiling = |key: ProjectionKey| ProjectionKey {
+        max_content_rating: Some(ContentRating::General),
+        ..key
+    };
+    for key in [
+        ProjectionKey::author(),
+        ProjectionKey::pov("c:ann"),
+        ProjectionKey::reader(9),
+    ] {
+        let log = transcript(&kb(text), &ceiling(key));
+        assert_eq!(log.iter().find(|line| line.contains("GORE")), None);
+    }
+}
+
+#[test]
+fn a_redacted_record_breaks_the_same_rules() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        name: String,
+        pack: Pack,
+        maps: RawKbMaps,
+    }
+    #[derive(serde::Deserialize)]
+    struct Fixtures {
+        cases: Vec<Case>,
+    }
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/v06_validator_parity_fixtures.json"
+    );
+    let fixtures: Fixtures = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let every_status = QueryContext {
+        include_tentative: true,
+        include_hypothetical: true,
+        include_superseded: true,
+        include_rejected: true,
+        include_shelved: true,
+        ..Default::default()
+    };
+    let rules = |records: &[Record], pack| {
+        let mut maps = RawKbMaps::default();
+        for r in records {
+            maps.map_mut(r.map())
+                .insert(r.id.clone(), json!(r).to_string());
+        }
+        validate_raw_maps(&maps, pack, None, None, None).diagnostics
+    };
+    let mut checked = 0;
+    for case in fixtures.cases {
+        // A case with a record that cannot be read has no snapshot.
+        let Ok(snap) = snapshot(&case.maps, &every_status) else {
+            continue;
+        };
+        let rated = snap.records.into_values().map(|r| Record {
+            content_rating: ContentRating::Explicit,
+            // Spans are cleared, and so is what is wrong with them.
+            spans: vec![],
+            ..r
+        });
+        let rated: Vec<_> = rated.collect();
+        let redacted: Vec<_> = rated
+            .iter()
+            .map(|r| redact_for_rating(r, ContentRating::General))
+            .collect();
+        assert_eq!(
+            rules(&redacted, case.pack),
+            rules(&rated, case.pack),
+            "{}",
+            case.name
+        );
+        checked += 1;
+    }
+    assert!(checked > 20);
+}
+
+#[test]
+fn line_dsl_loses_nothing() {
+    let maps = kb(BASE);
+    let every = snapshot(&maps, &QueryContext::default()).unwrap();
+    let text = render_dsl(every.records.values(), Detail::Full, false);
+    assert_eq!(
+        snapshot(&kb(&text), &QueryContext::default()).unwrap(),
+        every
+    );
+}
+
+#[test]
+fn slices_answer_their_question() {
+    let maps = kb(r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: e:one [Event committed] {"summary":"x","t_page":1,"t_story":1}
+:: e:two [Event committed] {"summary":"x","t_page":8,"t_story":2,"actors":["c:ann"]}
+:: f:key [Fact committed] {"text":"x","visibility":"secret"}
+:: t:owed [Thread committed] {"summary":"x","setup_event_id":"e:one","commitment":"promised","target_payoff_page":4}
+:: t:loose [Thread committed] {"summary":"x"}
+:: t:unplanted [Thread committed] {"summary":"x","needs_plant_before_page":6}
+e:two -caused_by-> e:one ^cause [committed] {}
+e:two -depends_on-> f:key ^needs [committed] {}
+"#);
+    let run = |slice, target, options: SliceOptions| {
+        let result = slice_records(&maps, slice, target, &options).unwrap();
+        let ids = ids(&result.snapshot).join(" ");
+        (ids, json!(result.notes), result.truncated)
+    };
+    let page = |page| SliceOptions {
+        as_of_page: Some(page),
+        ..Default::default()
+    };
+    let overdue = json!({"t:owed": {"last_touched_page": 1, "stale_pages": 5, "overdue": true}});
+    assert_eq!(
+        run(Slice::OpenSetups, None, page(6)),
+        ("t:owed".into(), overdue, false)
+    );
+    let unplanted = json!({"t:unplanted": {"plant_before_page": 6, "setup": "none"}});
+    assert_eq!(
+        run(Slice::NeedsPlant, None, Default::default()),
+        ("t:unplanted".into(), unplanted, false)
+    );
+    let untold = json!({"e:two": {"never_told": {"f:key": ["c:ann"]}}});
+    assert_eq!(
+        run(Slice::Readiness, None, page(6)),
+        ("e:two f:key".into(), untold, false)
+    );
+    let (found, _, truncated) = run(Slice::TraceBack, Some("e:two"), Default::default());
+    assert_eq!(
+        (found.as_str(), truncated),
+        ("^cause ^needs e:one e:two f:key", false)
+    );
+    let one = SliceOptions {
+        limit: Some(1),
+        ..Default::default()
+    };
+    assert_eq!(
+        run(Slice::TraceBack, Some("e:two"), one),
+        ("e:two".into(), json!({}), true)
+    );
+
+    for (slice, target, options) in [
+        (Slice::Relations, None, SliceOptions::default()),
+        (
+            Slice::OpenSetups,
+            None,
+            SliceOptions {
+                max_hops: Some(1),
+                ..Default::default()
+            },
+        ),
+        (
+            Slice::TraceBack,
+            Some("e:two"),
+            SliceOptions {
+                max_hops: Some(5),
+                ..Default::default()
+            },
+        ),
+        (
+            Slice::OpenSetups,
+            None,
+            SliceOptions {
+                limit: Some(16),
+                ..Default::default()
+            },
+        ),
+        (Slice::NeedsPlant, None, page(3)),
+    ] {
+        let refused = run_slice(&maps, slice, target, &options);
+        assert!(
+            matches!(refused, Err(ProjectionError::Invalid(_))),
+            "{slice:?}"
+        );
+    }
+}
+
+#[test]
+fn a_project_page_links_and_quotes_every_source() {
+    let chapter =
+        "The bell had not rung.\n\nBo waited by the door, listening.\n\n“You're late,” she said.\n";
+    let maps = kb(r#"
+:: c:bo [Char committed] {"name":"Bo","spans":[{"doc_id":"story/ch03.md","quote":"waited by the door"}]}
+:: p:hall [Place committed] {"name":"Hall"}
+:: e:meet [Event committed] {"summary":"They meet","t_story":2,"location_id":"p:hall","actors":["c:bo"],"spans":[{"doc_id":"story/ch03.md","start":0,"end":8}]}
+:: e:before [Event tentative] {"summary":"Years before","t_story":1,"spans":[{"doc_id":"story/ch 04.md","quote":"Not in hand"}]}
+:: f:late [Fact committed] {"text":"She is late","visibility":"secret","spans":[{"doc_id":"story/ch03.md","quote":"since rewritten"}]}
+:: t:who [Thread committed] {"summary":"Who is she?","setup_event_id":"e:meet"}
+:: k:iron [Constraint committed] {"name":"Iron","statement":"Iron burns"}
+c:bo -located_at-> p:hall ^at [committed] {"spans":[{"doc_id":"story/ch03.md","quote":"“You're late,”"}]}
+believes(c:bo, f:late, suspects) ^b [committed] {"acquisition":"inferred"}
+:: f:cut [Fact rejected] {"text":"Set aside"}
+"#);
+    let texts = [("story/ch03.md".to_string(), chapter.to_string())].into();
+    let page = render_project_markdown(&maps, &texts, "").unwrap();
+    let headings: Vec<_> = page.lines().filter(|l| l.starts_with("## ")).collect();
+    assert_eq!(
+        headings,
+        [
+            "## Characters",
+            "## Places & Objects",
+            "## Groups & Rules",
+            "## Timeline",
+            "## Facts & Secrets",
+            "## Who Knows What",
+            "## Open Threads"
+        ]
+    );
+    for passage in [
+        // The line it is on, and the nearest one on each side.
+        "\n> The bell had not rung.\n>\n> Bo **waited by the door**, listening.\n>\n> “You're late,” she said.\n>\n> — [story/ch03.md](story/ch03.md)\n",
+        // By offsets.
+        "\n> **The bell** had not rung.\n>\n> Bo waited",
+        // On an edge, inside its bullet.
+        "- located at Hall\n\n  > Bo waited by the door, listening.\n  >\n  > **“You're late,”** she said.\n",
+        // The document is not in hand, or no longer says it.
+        "\n> Not in hand\n>\n> — [story/ch 04.md](<story/ch 04.md>)\n",
+        "\n> since rewritten\n>\n> *(not in the document as it stands)*\n",
+        "- **Location:** Hall\n",
+        "- suspects: She is late (acquisition: inferred)\n",
+        "`f:late` · secret\n",
+    ] {
+        assert!(page.contains(passage), "{passage}\n---\n{page}");
+    }
+    assert!(page.find("Years before") < page.find("They meet"));
+    assert!(!page.contains("Set aside"));
+}
+
+#[test]
+fn a_check_reads_as_markdown() {
+    let row = |severity: &str, rule: &str, advice: Option<&str>| CheckRow {
+        file: Some("a.ikb".into()),
+        line: Some(3),
+        severity: severity.into(),
+        rule_id: rule.into(),
+        code: "some-code".into(),
+        subject_id: Some("f:a".into()),
+        field: None,
+        witness_ids: vec![],
+        message: "It broke".into(),
+        advice: advice.map(str::to_string),
+    };
+    let report = CheckReport {
+        diagnostics: vec![
+            row("error", "R1", Some("Mend it")),
+            row("warning", "R7_STALE_DEPENDENCY", None),
+        ],
+        ..Default::default()
+    };
+    assert_eq!(
+        render_check_markdown(&report),
+        "# Continuity check: 1 error, 1 warning\n\nno base revision: ripple and trust-delta checks skipped\n\n\
+         ## Errors\n\n- `a.ikb:3` **some-code** It broke. *To do:* Mend it\n\n\
+         ## Ripple: reread these\n\n- `a.ikb:3` **some-code** It broke"
+    );
+}

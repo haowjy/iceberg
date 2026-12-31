@@ -3,16 +3,6 @@ use ascent::ascent;
 use schema::*;
 use std::{cmp::Reverse, collections::BinaryHeap};
 type Interval = (Option<i64>, Option<i64>);
-const NODES: &[&str] = &[
-    "Char",
-    "Place",
-    "Object",
-    "Event",
-    "Thread",
-    "Fact",
-    "Group",
-    "Constraint",
-];
 const WAIVERS: &[&str] = &["Fact", "Constraint"];
 
 type Scope<'a> = (&'a str, Option<&'a str>);
@@ -202,14 +192,14 @@ fn overlaps(a: Interval, b: Interval) -> bool {
 
 impl Record {
     fn event_time(&self) -> Option<i64> {
-        if let Body::Event { t_story, .. } = self.body {
+        if let Body::Event(Event { t_story, .. }) = self.body {
             t_story
         } else {
             None
         }
     }
     fn page(&self) -> Option<i64> {
-        if let Body::Event { t_page, .. } = self.body {
+        if let Body::Event(Event { t_page, .. }) = self.body {
             t_page
         } else {
             None
@@ -218,10 +208,10 @@ impl Record {
     fn secret_fact(&self) -> bool {
         matches!(
             self.body,
-            Body::Fact {
+            Body::Fact(Fact {
                 visibility: Visibility::Secret,
                 ..
-            }
+            })
         )
     }
     fn span(&self) -> Interval {
@@ -428,7 +418,7 @@ impl<'a> Rules<'a> {
         }
         let target = g.records.get(&b.target);
         let secret = target.is_some_and(Record::secret_fact);
-        let event = target.is_some_and(|t| matches!(t.body, Body::Event { .. }));
+        let event = target.is_some_and(|t| matches!(t.body, Body::Event(Event { .. })));
         if b.modality == Modality::Lens
             || !(b.acquisition == Acquisition::Observed
                 || (secret && b.epistemic_state == Epistemic::KnowsTrue))
@@ -468,7 +458,6 @@ pub(super) fn validate(
     seeds: &[String],
     report: &mut Report,
 ) {
-    use Body::*;
     use Rel::*;
     let graph = Graph::new(records, history, report.pass);
     let live = &graph.live;
@@ -507,14 +496,14 @@ pub(super) fn validate(
             graph.reference(report, id, field, target, expected, false)
         };
         match &r.body {
-            Place {
+            Body::Place(Place {
                 parent_place_id: Some(parent),
                 ..
-            } => {
+            }) => {
                 check("parent_place_id", parent, &["Place"]);
                 places.entry(frame).or_default().add(parent, id);
             }
-            Thread {
+            Body::Thread(Thread {
                 setup_event_id,
                 payoff_event_id,
                 parent_id,
@@ -523,7 +512,7 @@ pub(super) fn validate(
                 status,
                 target_payoff_page,
                 ..
-            } => {
+            }) => {
                 for (field, target) in [
                     ("setup_event_id", setup_event_id),
                     ("payoff_event_id", payoff_event_id),
@@ -587,11 +576,11 @@ pub(super) fn validate(
                     );
                 }
             }
-            Group {
+            Body::Group(Group {
                 leader_id,
                 home_place_id,
                 ..
-            } => {
+            }) => {
                 if let Some(t) = leader_id {
                     check("leader_id", t, &["Char"]);
                 }
@@ -599,18 +588,20 @@ pub(super) fn validate(
                     check("home_place_id", t, &["Place"]);
                 }
             }
-            Constraint {
+            Body::Constraint(Constraint {
                 enforced_by: Some(t),
                 ..
-            } => check("enforced_by", t, &["Char", "Group"]),
-            Char { lifecycle, .. } => {
+            }) => check("enforced_by", t, &["Char", "Group"]),
+            Body::Char(Char { lifecycle, .. }) => {
                 rules.exclusive.push((id, false));
                 if let (Lifecycle::Dead, Some(t)) = (lifecycle, r.valid_from_story) {
                     death(id, frame, t, r.canon_status);
                 }
             }
-            Object { unique: true, .. } => rules.exclusive.extend([(id, false), (id, true)]),
-            Event {
+            Body::Object(Object { unique: true, .. }) => {
+                rules.exclusive.extend([(id, false), (id, true)])
+            }
+            Body::Event(Event {
                 actors,
                 participants,
                 observers,
@@ -621,7 +612,7 @@ pub(super) fn validate(
                 t_story,
                 staging_mode,
                 ..
-            } => {
+            }) => {
                 for (field, chars) in [
                     ("actors", actors),
                     ("participants", participants),
@@ -634,7 +625,7 @@ pub(super) fn validate(
                     }
                 }
                 for m in mentions {
-                    check("mentions", m, NODES);
+                    check("mentions", m, NODE_KINDS);
                 }
                 if *staging_mode != StagingMode::Dream {
                     for c in actors.iter().chain(participants).chain(observers) {
@@ -661,7 +652,7 @@ pub(super) fn validate(
                     }
                 }
             }
-            Delivery(d) => {
+            Body::Delivery(d) => {
                 check("recipient_id", &d.recipient_id, &["Char"]);
                 if let Some(t) = &d.event_id {
                     graph.reference(report, id, "event_id", t, &["Event"], true);
@@ -670,7 +661,7 @@ pub(super) fn validate(
                     graph.reference(report, id, "fact_id", t, &["Fact"], true);
                 }
             }
-            Belief(b) => {
+            Body::Belief(b) => {
                 check("holder", &b.holder, &["Char"]);
                 let remembered =
                     matches!(b.acquisition, Acquisition::Observed | Acquisition::Initial);
@@ -686,24 +677,24 @@ pub(super) fn validate(
                 }
                 rules.belief(&graph, r, b);
             }
-            Reader {
+            Body::Reader(Reader {
                 target,
                 narrator_id,
                 ..
-            } => {
+            }) => {
                 if let Some(n) = narrator_id {
                     check("narrator_id", n, &["Char"]);
                 }
                 graph.reference(report, id, "target", target, &[], true);
                 rules.dependent.push((target, id));
             }
-            Signal {
+            Body::Signal(Signal {
                 target: Some(t), ..
-            } => {
+            }) => {
                 check("target", t, &[]);
                 rules.dependent.push((t, id));
             }
-            Edge(e) => {
+            Body::Edge(e) => {
                 let (a, b) = (e.src.as_str(), e.dst.as_str());
                 let (from, to) = endpoints(e.rel);
                 check("src", a, from);
@@ -788,13 +779,16 @@ pub(super) fn validate(
                         }
                     }
                     About
-                        if matches!(src.body, Fact { .. }) && matches!(dst.body, Event { .. }) =>
+                        if matches!(src.body, Body::Fact(Fact { .. }))
+                            && matches!(dst.body, Body::Event(Event { .. })) =>
                     {
                         rules.about_event.push((a, b));
                     }
                     Refutes => {
-                        if let (Fact { role: src_role, .. }, Fact { role: dst_role, .. }) =
-                            (&src.body, &dst.body)
+                        if let (
+                            Body::Fact(Fact { role: src_role, .. }),
+                            Body::Fact(Fact { role: dst_role, .. }),
+                        ) = (&src.body, &dst.body)
                         {
                             let non_canon = |role: &Option<FactRole>| {
                                 matches!(
@@ -860,7 +854,7 @@ pub(super) fn validate(
             );
         }
         for (id,) in rules.leak {
-            if let Belief(b) = &live[id].body {
+            if let Body::Belief(b) = &live[id].body {
                 let (holder, target) = (&b.holder, &b.target);
                 let (code, message, advice) = if b.epistemic_state == Epistemic::KnowsTrue
                     && live.get(b.target.as_str()).is_some_and(|r| r.secret_fact())
@@ -897,7 +891,7 @@ pub(super) fn validate(
     for (id,) in rules.stale {
         let witnesses: Vec<_> = causes[id].iter().copied().collect();
         let cause = witnesses.join(", ");
-        let (code, message, advice) = if let Belief(b) = &live[id].body {
+        let (code, message, advice) = if let Body::Belief(b) = &live[id].body {
             (
                 STALE_BELIEF,
                 "REMEMBERED_SUPERSEDED_FACT: check belief",
@@ -989,11 +983,10 @@ impl<'a> Canon<'a> {
     }
 
     fn new(canon: &[&'a Record]) -> Self {
-        use Body::*;
         let mut c = Self::default();
         for &r in canon {
             let tags = match &r.body {
-                Edge(e) => {
+                Body::Edge(e) => {
                     let pair = (e.src.as_str(), e.dst.as_str());
                     match e.rel {
                         Rel::BoundBy if e.flag("exempt") => {
@@ -1009,38 +1002,38 @@ impl<'a> Canon<'a> {
                     }
                     continue;
                 }
-                Reader {
+                Body::Reader(Reader {
                     target,
                     revealed_at_page: Some(page),
                     exposure,
                     omitted_by_narrator: false,
                     ..
-                } if *exposure != Exposure::Withheld => {
+                }) if *exposure != Exposure::Withheld => {
                     let first = c.shown.entry(target).or_insert(*page);
                     *first = (*first).min(*page);
                     continue;
                 }
-                Fact {
+                Body::Fact(Fact {
                     truth_mode: Truth::UnknowableByDesign,
                     ..
-                }
-                | Thread {
+                })
+                | Body::Thread(Thread {
                     truth_mode: Truth::UnknowableByDesign,
                     ..
-                } => continue,
-                Fact { tags, .. }
-                | Thread { tags, .. }
-                | Char { tags, .. }
-                | Object { tags, .. }
-                | Event { tags, .. }
-                | Group { tags, .. }
-                | Place { tags, .. } => tags,
+                }) => continue,
+                Body::Fact(Fact { tags, .. })
+                | Body::Thread(Thread { tags, .. })
+                | Body::Char(Char { tags, .. })
+                | Body::Object(Object { tags, .. })
+                | Body::Event(Event { tags, .. })
+                | Body::Group(Group { tags, .. })
+                | Body::Place(Place { tags, .. }) => tags,
                 _ => continue,
             };
             for tag in tags {
                 c.tagged.entry(tag).or_default().push(&r.id);
             }
-            if let Event {
+            if let Body::Event(Event {
                 t_story: Some(t),
                 staging_mode: StagingMode::Diegetic,
                 actors,
@@ -1051,7 +1044,7 @@ impl<'a> Canon<'a> {
                 location_id,
                 referenced_event_id,
                 ..
-            } = &r.body
+            }) = &r.body
             {
                 let refs = [actors, participants, observers, kills, posthumous_actors]
                     .into_iter()
@@ -1076,11 +1069,11 @@ impl<'a> Canon<'a> {
                 continue;
             };
             let (
-                Body::Fact {
+                Body::Fact(Fact {
                     mutability: Mutability::Evolving,
                     decay_after_story: Some(decay),
                     ..
-                },
+                }),
                 (Some(from), None),
             ) = (&fact.body, fact.span())
             else {
@@ -1107,7 +1100,6 @@ fn fiction(
     deaths: &HashMap<(&str, Option<&str>), i64>,
     report: &mut Report,
 ) {
-    use Body::*;
     use Rel::*;
     let mut claims = Vec::new();
     let committed = |r: &&Record| r.canon_status == Status::Committed;
@@ -1117,12 +1109,12 @@ fn fiction(
     for r in canon {
         let id = r.id.as_str();
         match &r.body {
-            Constraint {
+            Body::Constraint(Constraint {
                 rigor: Rigor::Hard,
                 forbids_tags,
                 layer,
                 ..
-            } => {
+            }) => {
                 let contract = *layer == Layer::Contract;
                 for &carrier in forbids_tags
                     .iter()
@@ -1149,11 +1141,11 @@ fn fiction(
                     }
                 }
             }
-            Group {
+            Body::Group(Group {
                 leader_id: Some(leader),
                 dissolved: false,
                 ..
-            } => {
+            }) => {
                 if deaths
                     .get(&(leader, r.frame_id.as_deref()))
                     .is_some_and(|&t| {
@@ -1171,7 +1163,7 @@ fn fiction(
                     );
                 }
             }
-            Edge(e) => {
+            Body::Edge(e) => {
                 let (a, b) = (e.src.as_str(), e.dst.as_str());
                 let (Some(src), Some(dst)) = (
                     live.get(a).filter(|r| committed(r)),
@@ -1193,10 +1185,10 @@ fn fiction(
                 };
                 if matches!(
                     group.body,
-                    Group {
+                    Body::Group(Group {
                         dissolved: true,
                         ..
-                    }
+                    })
                 ) && group.frame_id == r.frame_id
                     && overlaps(time, group.span())
                 {
@@ -1247,12 +1239,12 @@ fn breach(
     dst: &Record,
     report: &mut Report,
 ) {
-    let Body::Constraint {
+    let Body::Constraint(Constraint {
         rigor: Rigor::Hard,
         layer,
         cost_or_consequence,
         ..
-    } = &dst.body
+    }) = &dst.body
     else {
         return;
     };

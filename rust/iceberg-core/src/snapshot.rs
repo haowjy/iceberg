@@ -1,0 +1,305 @@
+//! The records that hold at a point in the story, and when each can first be known.
+use super::*;
+use crate::schema::*;
+use serde::ser::SerializeMap;
+
+pub type Records = BTreeMap<String, Record>;
+
+/// Which records a read takes, and from when.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct QueryContext {
+    pub as_of_story: Option<i64>,
+    pub as_of_page: Option<i64>,
+    pub include_tentative: bool,
+    pub include_hypothetical: bool,
+    pub include_superseded: bool,
+    pub include_rejected: bool,
+    pub include_shelved: bool,
+    pub include_undated_reveals: bool,
+    /// Records rated above this keep their structure and lose their prose.
+    pub max_content_rating: Option<ContentRating>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectionError {
+    /// Hidden and missing records fail alike, so an error never says that something is hidden.
+    NotFoundOrHidden,
+    /// A record that cannot be read may be the one that hides another, so nothing is answered without it.
+    Unreadable {
+        id: String,
+        problem: String,
+    },
+    Invalid(String),
+}
+
+impl std::fmt::Display for ProjectionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFoundOrHidden => f.write_str("NOT_FOUND_OR_HIDDEN"),
+            Self::Unreadable { id, problem } => write!(f, "cannot read record {id}: {problem}"),
+            Self::Invalid(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for ProjectionError {}
+
+/// Records by ID. Serialized, they are grouped as in `RawKbMaps`, each with every field.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Snapshot {
+    pub records: Records,
+}
+
+impl Serialize for Snapshot {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut out = s.serialize_map(Some(6))?;
+        for (name, map) in [
+            ("nodes", "nodes"),
+            ("edges", "edges"),
+            ("deliveries", "deliveries"),
+            ("beliefs", "beliefs"),
+            ("reader_assertions", "reader"),
+            ("signals", "signals"),
+        ] {
+            let group: BTreeMap<_, _> = self
+                .records
+                .iter()
+                .filter(|(_, r)| r.map() == map)
+                .collect();
+            out.serialize_entry(name, &group)?;
+        }
+        out.end()
+    }
+}
+
+macro_rules! bodies {
+    ($($name:ident: $kind:ident),*) => {
+        $(pub fn $name(&self) -> impl Iterator<Item = (&Record, &$kind)> {
+            self.records.values().filter_map(|r| match &r.body {
+                Body::$kind(x) => Some((r, x)),
+                _ => None,
+            })
+        })*
+    };
+}
+
+/// Each iterator is in ID order.
+impl Snapshot {
+    bodies!(edges: Edge, deliveries: Delivery, beliefs: Belief, reader_assertions: Reader, signals: Signal,
+        events: Event, threads: Thread);
+
+    pub fn nodes(&self) -> impl Iterator<Item = &Record> {
+        self.records.values().filter(|r| r.is_node())
+    }
+    pub fn get(&self, id: &str) -> Option<&Record> {
+        self.records.get(id)
+    }
+    pub fn node(&self, id: &str) -> Option<&Record> {
+        self.get(id).filter(|r| r.is_node())
+    }
+    pub fn event(&self, id: &str) -> Option<&Event> {
+        match &self.get(id)?.body {
+            Body::Event(e) => Some(e),
+            _ => None,
+        }
+    }
+    pub fn edge(&self, id: &str) -> Option<&Edge> {
+        match &self.get(id)?.body {
+            Body::Edge(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl Record {
+    /// What must have happened before this record can hold.
+    fn rests_on(&self) -> impl Iterator<Item = &str> {
+        let refs = match &self.body {
+            Body::Thread(t) => [t.setup_event_id.as_deref(), None, None],
+            Body::Delivery(d) => [d.event_id.as_deref(), None, None],
+            Body::Belief(b) => [
+                b.source_event.as_deref(),
+                b.delivery_id.as_deref(),
+                (b.acquisition == Acquisition::Observed).then_some(b.target.as_str()),
+            ],
+            _ => [None; 3],
+        };
+        refs.into_iter().flatten()
+    }
+    fn own_dates(&self) -> Floors {
+        let (page, story) = match &self.body {
+            Body::Event(e) => (e.t_page, e.t_story),
+            Body::Signal(s) => (s.t_page, s.t_story),
+            Body::Delivery(d) => (None, d.t_story),
+            Body::Reader(r) => (r.revealed_at_page, None),
+            _ => (None, None),
+        };
+        Floors {
+            page: self.valid_from_page.max(page),
+            story: self.valid_from_story.max(story),
+        }
+    }
+}
+
+/// The first page and story time a record can be known at: the latest of its own dates and of those of
+/// everything it rests on. `None` where nothing is dated.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Floors {
+    pub page: Option<i64>,
+    pub story: Option<i64>,
+}
+
+impl Floors {
+    /// `records` must hold superseded ones too, since evidence for a memory may have been replaced.
+    pub fn of(rec: &Record, records: &Records) -> Self {
+        let mut floors = Floors::default();
+        let mut seen = HashSet::from([rec.id.as_str()]);
+        let mut queue = vec![rec];
+        while let Some(r) = queue.pop() {
+            let own = r.own_dates();
+            floors.page = floors.page.max(own.page);
+            floors.story = floors.story.max(own.story);
+            queue.extend(
+                r.rests_on()
+                    .filter_map(|id| records.get(id))
+                    .filter(|r| seen.insert(&r.id)),
+            );
+        }
+        floors
+    }
+}
+
+/// When each record of a snapshot can first be known. The dates may come from records it leaves out.
+pub type Dates = BTreeMap<String, Floors>;
+
+pub(crate) fn load(maps: &RawKbMaps) -> Result<Records, ProjectionError> {
+    let mut records = Records::new();
+    for (map, entries) in maps.maps() {
+        for (id, json) in entries {
+            let unreadable = |problem| ProjectionError::Unreadable {
+                id: id.clone(),
+                problem,
+            };
+            let record = Record::parse(map, id, json).map_err(unreadable)?;
+            if records.insert(id.clone(), record).is_some() {
+                return Err(unreadable("its ID is used in two maps".into()));
+            }
+        }
+    }
+    Ok(records)
+}
+
+struct Cut<'a> {
+    records: &'a Records,
+    q: &'a QueryContext,
+    statuses: Vec<Status>,
+    replaced: HashSet<&'a str>,
+}
+
+impl<'a> Cut<'a> {
+    fn new(records: &'a Records, q: &'a QueryContext) -> Self {
+        let mut statuses = vec![Status::Committed];
+        statuses.extend(q.include_hypothetical.then_some(Status::Hypothetical));
+        statuses.extend(q.include_tentative.then_some(Status::Tentative));
+        let replaced = if q.include_superseded {
+            HashSet::new()
+        } else {
+            records
+                .values()
+                .filter(|r| statuses.contains(&r.canon_status))
+                .filter_map(|r| r.supersedes.as_deref())
+                .collect()
+        };
+        // Added after `replaced`: a replacement that was set aside hides nothing.
+        statuses.extend(q.include_shelved.then_some(Status::Shelved));
+        statuses.extend(q.include_rejected.then_some(Status::Rejected));
+        Self {
+            records,
+            q,
+            statuses,
+            replaced,
+        }
+    }
+
+    /// A page cutoff cannot tell whether something with no page has happened yet.
+    fn unplaced(&self, r: &Record) -> bool {
+        matches!(r.body, Body::Event(_) | Body::Reader(_) | Body::Signal(_))
+            && self.q.as_of_page.is_some()
+            && !self.q.include_undated_reveals
+            && Floors::of(r, self.records).page.is_none()
+    }
+
+    /// When the record can first be known, or `None` if this cut leaves it out.
+    fn visible(&self, r: &Record) -> Option<Floors> {
+        let q = self.q;
+        if self.replaced.contains(r.id.as_str()) || !self.statuses.contains(&r.canon_status) {
+            return None;
+        }
+        let floors = Floors::of(r, self.records);
+        let outside = |at: Option<i64>, from: Option<i64>, until: Option<i64>| {
+            at.is_some_and(|at| from.is_some_and(|t| t > at) || until.is_some_and(|t| at >= t))
+        };
+        if outside(q.as_of_page, floors.page, r.valid_until_page)
+            || outside(q.as_of_story, floors.story, r.valid_until_story)
+            || self.unplaced(r)
+        {
+            return None;
+        }
+        if q.as_of_page.is_some()
+            && matches!(&r.body, Body::Reader(x) if x.exposure == Exposure::Withheld)
+        {
+            return None;
+        }
+        // A planned Thread may still wait for its setup to be placed; evidence may not.
+        if !matches!(r.body, Body::Thread(_))
+            && r.rests_on()
+                .filter_map(|id| self.records.get(id))
+                .any(|x| self.unplaced(x))
+        {
+            return None;
+        }
+        if let Body::Belief(Belief {
+            delivery_id: Some(id),
+            ..
+        }) = &r.body
+        {
+            if q.as_of_story.is_some() || q.as_of_page.is_some() {
+                self.records
+                    .get(id)
+                    .filter(|d| matches!(d.body, Body::Delivery(_)))
+                    .and_then(|d| self.visible(d))?;
+            }
+        }
+        Some(floors)
+    }
+}
+
+pub(crate) fn cut(records: &Records, q: &QueryContext) -> (Snapshot, Dates) {
+    let cut = Cut::new(records, q);
+    let mut snap = Snapshot::default();
+    let mut dates = Dates::new();
+    for (id, r) in records {
+        if let Some(floors) = cut.visible(r) {
+            let shown = match q.max_content_rating {
+                Some(ceiling) => redact_for_rating(r, ceiling),
+                None => r.clone(),
+            };
+            snap.records.insert(id.clone(), shown);
+            dates.insert(id.clone(), floors);
+        }
+    }
+    (snap, dates)
+}
+
+/// The records that hold at `q`.
+pub fn snapshot(maps: &RawKbMaps, q: &QueryContext) -> Result<Snapshot, ProjectionError> {
+    Ok(dated_snapshot(maps, q)?.0)
+}
+
+pub fn dated_snapshot(
+    maps: &RawKbMaps,
+    q: &QueryContext,
+) -> Result<(Snapshot, Dates), ProjectionError> {
+    Ok(cut(&load(maps)?, q))
+}

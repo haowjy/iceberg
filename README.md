@@ -11,29 +11,34 @@
 Iceberg keeps a story's hard continuity facts as linked records, one per line in plain text files beside your manuscript, and reports what contradicts what. There is no database to set up. It works with stories in any human language, makes no model calls, and needs no API keys.
 
 - **Catches contradictions.** `ikb check` prints `file:line: error [code]: problem — what to do`, like a compiler. It models characters, places, objects, events, facts, promises, and hard world rules, and finds what breaks them — a dead character acting, someone knowing a secret nobody told them, two people holding one unique object, or a payoff before its setup.
-- **Character and reader views.** A fact or thread stays out of a character's `ikb pov` view until something gives them access: mark it `visibility=common` if everyone knows it and `visibility=secret` if knowing it takes a recorded disclosure. Query `ikb pov` for one character's view up to a given page (`--page`) or in-world time (`--story`), or `ikb find --mode reader` for what the reader knows so far. You can also lock an MCP server (`ikb mcp --profile pov-read`) to one character's or reader's view.
+- **Character and reader views.** A fact or thread stays out of a character's `ikb pov` view until something gives them access: mark it `visibility=common` if everyone knows it and `visibility=secret` if knowing it takes a recorded disclosure. Query `ikb pov` for one character's view up to a given page (`--page`) or in-world time (`--story`), or `ikb find --mode reader` for what the reader knows so far. You can also lock the built-in MCP server (`ikb mcp --profile pov-read`) to one character's or reader's view.
 - **Tracks setups, payoffs, and retcons.** Mark reader-owed questions as `promised` with target payoff pages, ask what is overdue (`open_setups`) or what a planned scene still lacks (`readiness`), and trace what rests on an earlier fact (`trace_forward`) before you change it.
 - **Shows the ripple of a change.** In a git repo, `ikb check` compares your edit with the last commit and lists the beliefs and facts that rested on what you changed. It also stops an agent from opening a secret, or removing what the author stated.
 - **Knows which chapters to reread.** `ikb stamp` records that a chapter's notes were reviewed; `ikb check CHAPTER.md` lists the paragraphs that changed since.
-- **Links records to your manuscript.** Attach exact prose quotes to records and run `ikb verify-spans` after editing chapters to find quotes that no longer match. Iceberg never edits your prose.
+- **Links records to your manuscript.** Attach exact prose quotes to records and run `ikb verify-spans` after editing chapters to find quotes that no longer match. `ikb render` translates the whole knowledge base into a readable Markdown page with clickable `.md` links and inline quoted passage previews. Iceberg never edits your prose.
 - **Complements Markdown story notes.** Keep voice guides, character depth, worldbuilding prose, and outlines in plain Markdown; keep the checked continuity layer in `.ikb` files, or in fenced `ikb` blocks inside the notes.
-- **Local CLI, Python, MCP, Rust, and WebAssembly.** Runs locally as `ikb` / `iceberg` with zero ML dependencies, serves optional stdio MCP tools, and ships a pure-Rust validator (`meridian-iceberg-core`) compiled to WebAssembly (`meridian-iceberg` on npm).
+- **Native CLI, MCP server, Rust crate, and WebAssembly.** Ships as a single native binary (`ikb` / `iceberg`) with built-in stdio MCP tools and zero runtime dependencies, plus a pure-Rust library (`meridian-iceberg-core`) compiled to WebAssembly (`meridian-iceberg` on npm).
 
 ## Get started
 
-### CLI & Python
+### Native CLI (`ikb` / `iceberg`)
 
-Install the `ikb` command (`ikb` and `iceberg` are the same command):
+Install the native binary (`ikb` and `iceberg` are the same program):
 
-```sh
-# Standalone CLI (uv)
-uv tool install meridian-iceberg
+- **Prebuilt binaries:** download `ikb-macos-arm64.tar.gz`, `ikb-macos-x64.tar.gz`, `ikb-linux-x64.tar.gz`, `ikb-linux-arm64.tar.gz`, or `ikb-windows-x64.zip` from [GitHub Releases](https://github.com/haowjy/iceberg/releases).
+- **Cargo (Rust):**
 
-# Or with pip (also installs the Python package)
-pip install meridian-iceberg
-```
+  ```sh
+  cargo install meridian-iceberg-cli
+  ```
 
-The optional `[loro]` extra adds [a CRDT store](#the-loro-store-optional) for Python programs.
+- **Python tooling (installs the native binary wheel — zero Python dependencies):**
+
+  ```sh
+  uv tool install meridian-iceberg
+  # or
+  pip install meridian-iceberg
+  ```
 
 ### Use with an AI agent (experimental skill)
 
@@ -59,23 +64,22 @@ ikb skill show errors
 ikb skill show schema
 ```
 
-### JavaScript / TypeScript & Rust (validator only)
+### JavaScript / TypeScript & Rust library
 
-The pure-Rust validator also ships on npm (WebAssembly, Node `>=22.12` and browsers; see [`rust/iceberg-wasm/README.md`](rust/iceberg-wasm/README.md)) and crates.io (see [`rust/iceberg-core/README.md`](rust/iceberg-core/README.md)):
+The pure-Rust engine (`meridian-iceberg-core`) ships on npm (WebAssembly, Node `>=22.12` and browsers; see [`rust/iceberg-wasm/README.md`](rust/iceberg-wasm/README.md)) and crates.io (see [`rust/iceberg-core/README.md`](rust/iceberg-core/README.md)):
 
 ```sh
-# npm (WASM validator)
+# npm (WASM validator, views, slices, rendering)
 npm install meridian-iceberg
 
-# Rust (validator crate)
+# Rust library crate
 cargo add meridian-iceberg-core
 ```
 
 | Platform | Needs |
 |---|---|
-| macOS / Linux (CLI / Python) | Python `>=3.12` (prebuilt wheels include the Rust extension) |
-| Windows (CLI / Python) | Use WSL (the CLI is tested on Windows only for a smoke run) |
-| Hosted / browser-only agents | CLI skill not supported — requires a local shell and Python (WASM validator works in browsers) |
+| macOS / Linux / Windows (CLI) | Native `ikb` binary (no Python or Node runtime required) |
+| Hosted / browser-only agents | CLI skill requires a local shell (WASM package works in browsers and Node) |
 
 ## Examples
 
@@ -127,6 +131,14 @@ ikb verify-spans           # every quote in the project
 
 If paragraphs changed and no record did, `ikb stamp` refuses until you pass `--unchanged` to say you read them. A stamp says the notes were reviewed against the text, not that they are complete.
 
+### Read the whole knowledge base as Markdown
+
+`ikb render` translates the project's records into a human-readable Markdown page for the author (secrets included), with clickable `.md` links and inline quoted passage previews from the manuscript:
+
+```sh
+ikb render --out notes.md
+```
+
 ### Suppress a warning
 
 `ikb warnings` prints an `@allow(...)` line for each warning. Put it in any `.ikb` file with your reason, and the warning stays quiet until a record it names changes. `ikb warnings --suppressed` lists what was suppressed. Errors cannot be suppressed.
@@ -139,24 +151,17 @@ If paragraphs changed and no record did, `ikb stamp` refuses until you pass `--u
 
 Each record is one line that stands on its own, so text merges work well: two people who add or edit different records merge without a conflict, in git or in a text CRDT.
 
-Meridian Flow keeps `*.ikb` files as `LoroText`, edited like any other text. Edits to different lines merge cleanly. Two edits to the same line can interleave into a line that is no longer a record, or leave two lines with one ID; `ikb check` reports either at its `file:line`, and every other reading command refuses to answer until it is fixed.
+Meridian Flow keeps `*.ikb` files as `LoroText` and runs the WASM `meridian-iceberg` package directly in the app. Edits to different lines merge cleanly. Two edits to the same line can interleave into a line that is no longer a record, or leave two lines with one ID; `ikb check` reports either at its `file:line`, and every other reading command refuses to answer until it is fixed.
 
-When whole records must merge, and not lines of text, the optional `meridian-iceberg[loro]` store keeps them in a `LoroMap` and checks each merge against the story. A plain-text project on your own machine needs neither `.loro` files nor the `loro` package.
+### Reading a `.loro` store (optional)
 
-### The `.loro` store (optional)
+For projects that store records in a `.loro` CRDT file instead of plain text, `ikb` reads `.loro` stores out of the box (built with the default `loro` Cargo feature). Point a project at a `.loro` store in `iceberg.toml`:
 
-`pip install 'meridian-iceberg[loro]'` adds `LoroKBStore`, a Python API with branches, three-way merges and a check on every write:
-
-```python
-from iceberg import CommitContext, dsl_to_op_batch
-from iceberg.store_loro import LoroKBStore
-
-with LoroKBStore("story.loro") as store:
-    result = store.commit(dsl_to_op_batch(':: c:alice [Char committed] {"name":"Alice"}'), CommitContext())
-    assert result.ok, result.diagnostics
+```toml
+kb = "story.loro"
 ```
 
-The `ikb` command only reads such a store. Name it with `--kb` (or `IKB_PATH`) on any reading command, or copy a branch of it to a new text project:
+Or pass `--kb` (or `IKB_PATH`) on any reading command, or export a branch to a plain-text project:
 
 ```sh
 ikb --kb story.loro pov c:alice
@@ -164,16 +169,16 @@ ikb export --from-loro story.loro --out notes
 ikb check --root notes --as author
 ```
 
-The export takes one branch (`--branch NAME`), records that were set aside included, and leaves the store as it was. A store that another version of the format wrote is refused.
+The export takes one branch (`--branch NAME`), records that were set aside included, and leaves the store as it was. A store written by another format version is refused. A plain-text project needs no `.loro` file.
 
 ## MCP server
 
-To let a local agent connect over stdio MCP instead of shell commands, install the `[mcp]` extra (`pip install 'meridian-iceberg[mcp]'`) and run `ikb mcp` in the project folder. The server only reads: the agent edits the text files itself and calls `ikb_check`.
+To let a local agent connect over stdio MCP instead of shell commands, run `ikb mcp` in the project folder. The server is built into `ikb` and only reads: the agent edits the text files itself and calls `ikb_check`.
 
 | `--profile` | What the agent may do |
 |---|---|
 | `read` (default) | Search, recall, views, slices, checks and diagrams (7 tools) |
-| `pov-read` | Search, and read one locked view: a character's (`ikb_pov`) or the reader's (`ikb_recall`) |
+| `pov-read` | Search, views, slices, and diagrams locked to one character's or reader's view |
 
 Use `pov-read` for an agent playing one character or reading blind:
 
@@ -186,19 +191,12 @@ The lock is fixed at startup: the agent cannot switch views, pages, or branches,
 
 ## Packages & development
 
-| Ecosystem | Package / Crate | Import / CLI |
+| Ecosystem | Package / Crate | Interface |
 |---|---|---|
-| PyPI | `meridian-iceberg` | `import iceberg`, `import iceberg_core`, `ikb`, `iceberg` |
-| Rust (core/WASM) | `meridian-iceberg-core` | `use iceberg_core::*` |
+| crates.io (CLI) | `meridian-iceberg-cli` | `ikb`, `iceberg` native binaries |
+| PyPI (binary wheel) | `meridian-iceberg` | `ikb`, `iceberg` native binaries (zero Python dependencies) |
+| crates.io (library) | `meridian-iceberg-core` | `use iceberg_core::*` (pure Rust, WASM-clean) |
 | npm (WASM) | `meridian-iceberg` | `import { validate } from "meridian-iceberg"` |
-| Rust (PyO3) | `meridian-iceberg-py` | `iceberg_core` Python extension |
-
-Optional Python extras (`loro` for the `.loro` store, `mcp` for `ikb mcp`):
-
-```sh
-pip install 'meridian-iceberg[mcp]'
-pip install 'meridian-iceberg[loro,mcp]'
-```
 
 ### Errors and exit codes
 
@@ -210,25 +208,13 @@ CLI errors lead with actionable advice. With `--json`, errors return `{"ok": fal
 | 1 | Bad usage, an unknown ID or branch, or a file problem |
 | 2 | A check failed, or a line cannot be read |
 
-### Platform notes
-
-- Requires Python `>=3.12` (the bundled `iceberg_core` Rust extension targets `abi3-py310`).
-
 ### Building & testing
 
-From a local checkout:
+Rust workspace under `rust/` (`meridian-iceberg-core`, `meridian-iceberg-cli`, and `meridian-iceberg-wasm`):
 
 ```sh
-uv pip install .
-uv tool install .
-uv sync --group dev
-uv run pytest
-```
-
-Rust workspace under `rust/` (`meridian-iceberg-core`, `meridian-iceberg-py`, and `meridian-iceberg-wasm`):
-
-```sh
-cargo test --manifest-path rust/Cargo.toml
+cargo test --locked --manifest-path rust/Cargo.toml
+cargo test --locked --manifest-path rust/Cargo.toml -p meridian-iceberg-cli --no-default-features
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 cargo check --manifest-path rust/Cargo.toml -p meridian-iceberg-core --target wasm32-unknown-unknown
 ```
@@ -239,10 +225,10 @@ npm WASM package (requires Node `>=22.12`):
 cd rust/iceberg-wasm && npm ci && npm run build && npm test
 ```
 
-Release Python wheel (`abi3-py310`, bundling both `iceberg` and `iceberg_core`):
+PyPI binary wheel (bundles native `ikb` and `iceberg` via `maturin` `bindings = "bin"`):
 
 ```sh
-uv run maturin build --release
+uvx --from 'maturin>=1.7,<2' maturin build --release
 ```
 
 TLA+/TLC protocol model checker (`spec/LoroKBStore.tla` + intentional-bug mutation check):
