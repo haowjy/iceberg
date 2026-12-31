@@ -1,41 +1,47 @@
-"""Schema 0.7.0 behaviour driven through real `.loro` files: commits, merges, reloads and reads."""
+"""The rules a write must keep, driven through real `.loro` files: commits, merges, reloads and reads."""
 
 from __future__ import annotations
 
-import json
-import subprocess
 
 import loro
 import pytest
+from pydantic import ValidationError
 
 from iceberg import (
     AssertEdgeOp,
+    AssertReaderKnowledgeOp,
+    Char,
     CommitContext,
     Constraint,
-    LoroKBStore,
+    DeliveryRecord,
+    EdgeAssertion,
+    Event,
+    Fact,
+    Group,
+    ProjectionKey,
     QueryContext,
+    ReaderAssertion,
     RecordDeliveryOp,
     SetCanonStatusOp,
     SupersedeOp,
+    Thread,
     UpsertNodeOp,
     WriteOpBatch,
-    export_write_op_schema,
+    parse_dsl,
+    reader_knows,
+    render_dsl,
+    service,
 )
-from iceberg.clusters.index import project_graph
-from iceberg.dsl import DSLParseError, dsl_to_op_batch, parse_dsl, render_dsl, render_record
-from iceberg.projection_types import ProjectionKey
-from iceberg.schema import Char, DeliveryRecord, EdgeAssertion, Event, Fact, Thread
 from iceberg.store import STORE_SCHEMA_VERSION
+from iceberg.store_loro import LoroKBStore
 
 AUTHOR = CommitContext(
     max_provenance="author_stated",
     allow_trust_override=True,
-    allow_formal_spec_write=True,
     allow_anachrony_exemption=True,
 )
 EXTRACTOR = CommitContext(max_provenance="text_explicit")
 AGENT = CommitContext()
-LOCK = {"ch1:0:3": "aa"}
 
 
 @pytest.fixture
@@ -103,8 +109,6 @@ def test_shelved_replacement_hides_nothing_and_frees_the_slot(store) -> None:
     assert _commit(store, SupersedeOp(target_id="f:1", replacement=Fact(id="f:3", text="three"))).ok
     revived = _commit(store, SetCanonStatusOp(target_id="f:2", canon_status="committed"))
     assert _codes(revived) == {"duplicate-successor"}
-    key = ProjectionKey(branch_id="main", frontier=store.head_frontier(), projection_mode="author")
-    assert project_graph(store, key).history == {"f:1": "superseded", "f:2": "shelved"}
 
 
 @pytest.mark.parametrize(
@@ -142,12 +146,6 @@ def test_invariant_needs_grounding_at_promotion(store) -> None:
     assert _commit(store, grounded, ctx=EXTRACTOR).ok
 
 
-def _lock(**kw):
-    # model_inferred: only the lock, not provenance, stands between an agent and this record.
-    return Constraint(**{"id": "k:1", "name": "Ann speaks for herself", "statement": "s", "layer": "contract",
-                         "forbids_tags": ("speak_for:c:a",), **kw})
-
-
 def test_an_agent_cannot_excuse_itself_from_a_contract(store) -> None:
     law = {"name": "n", "statement": "s", "provenance": "author_stated"}
     _put(
@@ -177,41 +175,7 @@ def test_an_agent_cannot_excuse_itself_from_a_contract(store) -> None:
         assert _commit(store, act, ctx=AGENT).ok
 
 
-def test_locked_hashes_are_the_authors_alone(store) -> None:
-    assert _codes(_commit(store, UpsertNodeOp(node=_lock(locked_hashes=LOCK)), ctx=AGENT)) == {"author-only-field-changed"}
-    _put(store, _lock(locked_hashes=LOCK))
-
-    def locks():
-        return store.snapshot().nodes["k:1"].locked_hashes
-
-    # Leaving the hashes out never clears them, whoever writes.
-    for ctx in (AGENT, AUTHOR):
-        _put(store, _lock(description="edited"), ctx=ctx)
-        assert locks() == LOCK
-    _put(store, _lock(locked_hashes={}), ctx=AGENT)
-    assert locks() == LOCK
-    for op in (
-        UpsertNodeOp(node=_lock(locked_hashes={"ch1:0:3": "bb"})),
-        UpsertNodeOp(node=_lock(forbids_tags=())),
-        UpsertNodeOp(node=_lock(layer="norm")),
-        UpsertNodeOp(node=_lock(rigor="soft")),
-        SetCanonStatusOp(target_id="k:1", canon_status="shelved"),
-        SupersedeOp(target_id="k:1", replacement=_lock(id="k:2")),
-    ):
-        refused = _commit(store, op, ctx=AGENT)
-        assert _codes(refused) & {"author-only-field-changed", "author-only-status-changed", "author-only-superseded"}
-        assert all(d.advice for d in refused.diagnostics)
-    store.create_branch("draft")
-    draft = AUTHOR.model_copy(update={"branch_id": "draft"})
-    assert _commit(store, UpsertNodeOp(node=_lock(locked_hashes={"ch1:0:3": "cc"})), ctx=draft).ok
-    assert not store.merge_branch("draft", commit_ctx=AGENT).ok
-    assert store.merge_branch("draft", commit_ctx=AUTHOR).ok
-    assert locks() == {"ch1:0:3": "cc"}
-    _put(store, _lock(locked_hashes={}))
-    assert locks() == {}
-
-
-def test_dsl_round_trips_new_fields_but_never_locks(store) -> None:
+def test_dsl_round_trips_every_field_group() -> None:
     records = (
         Char(id="c:a", name="Ann", content_rating="mature"),
         Fact(id="f:1", text="t", role="tombstone", mutability="conditional", scaffolding=True),
@@ -219,30 +183,17 @@ def test_dsl_round_trips_new_fields_but_never_locks(store) -> None:
         Event(id="e:1", summary="s", mentions=("c:a",), staging_pos=0, staging_mode="montage"),
         Thread(id="t:1", summary="t", commitment="promised", target_payoff_page=0, last_touched_page=1,
                needs_plant_before_page=2),
-        _lock(),
+        Constraint(id="k:1", name="K", statement="s", layer="contract", forbids_tags=("gun",)),
+        Group(id="g:a", name="Guild", impulse="grow", leader_id="c:a", tags=("trade",)),
         EdgeAssertion(id="^v", src="c:a", rel="violates", dst="k:1",
                       props={"waiver_ref": "f:1", "waiver_scope": "once", "cost_note": "an arm"}),
+        ReaderAssertion(id="^r", target="f:1", exposure="withheld"),
     )
     text = render_dsl(records)
     parsed = parse_dsl(text)
-    assert {**parsed.nodes, **parsed.edges} == {r.id: r for r in records}
+    assert {**parsed.nodes, **parsed.edges, **parsed.reader_assertions} == {r.id: r for r in records}
     assert render_dsl(parsed) == text
-    assert "locked_hashes" not in render_record(_lock(locked_hashes=LOCK))
-    with pytest.raises(DSLParseError, match="locked_hashes"):
-        parse_dsl(':: k:1 [Constraint committed] {"name":"K","statement":"s","locked_hashes":{}}')
-    # An author who exports DSL, edits and applies it keeps the locks.
-    _put(store, _lock(locked_hashes=LOCK))
-    assert store.commit(dsl_to_op_batch(render_dsl(store.snapshot())), AUTHOR).ok
-    assert store.snapshot().nodes["k:1"].locked_hashes == LOCK
-
-
-def test_model_schema_offers_new_fields_but_not_author_only_ones() -> None:
-    schema = export_write_op_schema()
-    assert "locked_hashes" not in json.dumps(schema) and "formal_spec" not in json.dumps(schema)
-    defs = schema["$defs"]
-    assert "reason" in defs["SetCanonStatusOp"]["properties"]
-    assert "shelved" in defs["SetCanonStatusOp"]["properties"]["canon_status"]["enum"]
-    assert {"commitment", "needs_plant_before_page"} <= defs["Thread"]["properties"].keys()
+    assert "reader_knows(f:1, -, reliable) ^r" in text
 
 
 def test_waiver_ref_is_normalized_like_every_reference(store) -> None:
@@ -286,54 +237,6 @@ def test_older_store_is_refused_by_version(path) -> None:
     path.write_bytes(doc.export(loro.ExportMode.Snapshot()))
     with pytest.raises(ValueError, match="0.5.0.*0.7.0"):
         LoroKBStore(path)
-
-
-def test_init_force_only_deletes_target_kb_branches(tmp_path) -> None:
-    from iceberg import service
-
-    main_kb = tmp_path / "main.loro"
-    side_kb = tmp_path / "side.loro"
-    service.init_kb(main_kb)
-    service.create_kb_branch(service.open_store(main_kb), "b1")
-    service.init_kb(side_kb)
-    service.create_kb_branch(service.open_store(side_kb), "s1")
-    assert (tmp_path / "branches" / "b1.loro").is_file()
-    assert (tmp_path / "side.branches" / "s1.loro").is_file()
-
-    # Re-initializing side.loro must remove side.branches/ and leave main.loro's branches/ intact.
-    service.init_kb(side_kb, force=True)
-    assert not (tmp_path / "side.branches").exists()
-    assert (tmp_path / "branches" / "b1.loro").is_file()
-    assert {b["branch_id"] for b in service.open_store(main_kb).list_branches()} == {"main", "b1"}
-    assert {b["branch_id"] for b in service.open_store(side_kb).list_branches()} == {"main"}
-
-    # Re-initializing main.loro must remove branches/ and leave side.loro's side.branches/ intact.
-    service.create_kb_branch(service.open_store(side_kb), "s2")
-    service.init_kb(main_kb, force=True)
-    assert not (tmp_path / "branches").exists()
-    assert (tmp_path / "side.branches" / "s2.loro").is_file()
-    assert {b["branch_id"] for b in service.open_store(side_kb).list_branches()} == {"main", "s2"}
-    assert {b["branch_id"] for b in service.open_store(main_kb).list_branches()} == {"main"}
-
-
-@pytest.mark.parametrize("stray", ["another project's", "unreadable"])
-def test_init_force_keeps_branch_files_that_are_not_the_stores_own(tmp_path, stray) -> None:
-    from iceberg import service
-
-    path, file = tmp_path / "main.loro", tmp_path / "branches/draft.loro"
-    LoroKBStore(path).create_branch("draft")
-    if stray == "unreadable":
-        file.write_bytes(b"not a store")
-    else:
-        path.unlink()
-    LoroKBStore(path).create_branch("own")
-    before = {p: p.read_bytes() for p in (path, file, tmp_path / "branches/own.loro")}
-    with pytest.raises(service.IcebergServiceError, match="draft.loro") as refused:
-        service.init_kb(path, force=True)
-    assert refused.value.advice and {p: p.read_bytes() for p in before} == before
-    file.unlink()
-    (tmp_path / "branches/own.loro.tmp.1.2").write_bytes(b"left by a killed write")
-    assert service.init_kb(path, force=True)["ok"] and not file.parent.exists()
 
 
 def test_advice_does_not_loop_under_agent_trust_ceiling(store) -> None:
@@ -403,112 +306,83 @@ def test_advice_does_not_loop_under_agent_trust_ceiling(store) -> None:
     )
 
 
-def test_import_service_refuses_a_stale_frontier(tmp_path) -> None:
-    from iceberg import service
-    from iceberg.errors import IcebergValidationError
-
-    store = LoroKBStore(tmp_path / "main.loro")
-    seen = store.head_frontier()
-    (tmp_path / "copy.loro").write_bytes(store.export_loro_bytes())
-    copy = LoroKBStore(tmp_path / "copy.loro")
-    _put(copy, Fact(id="f:copy", text="From the copy"))
-    _put(store, Fact(id="f:here", text="Written since"))
-    ctx = AUTHOR.model_copy(update={"expected_frontier": seen})
-    with pytest.raises(IcebergValidationError) as refused:
-        service.import_kb(store, copy.path, commit_ctx=ctx)
-    assert refused.value.payload["conflict"] and refused.value.payload["format"] == "loro"
-    assert set(store.snapshot().nodes) == {"f:here"}
-
-
-@pytest.mark.parametrize("fmt", ["loro", "jsonl", "dsl"])
-def test_import_refuses_a_context_for_another_branch(tmp_path, fmt) -> None:
-    from iceberg import service
-
-    store = LoroKBStore(tmp_path / "main.loro")
-    store.create_branch("draft")
-    (tmp_path / "copy.loro").write_bytes(store.export_loro_bytes())
-    copy = LoroKBStore(tmp_path / "copy.loro")
-    _put(copy, Fact(id="f:new", text="New"))
-    data = service.export_kb(copy, fmt=fmt)
-    file = tmp_path / f"in.{fmt}"
-    file.write_bytes(data if isinstance(data, bytes) else data.encode())
-    heads = [store.head_frontier(b) for b in ("main", "draft")]
-    with pytest.raises(service.IcebergServiceError, match="main.*draft"):
-        service.import_kb(store, file, branch="draft", commit_ctx=AUTHOR)
-    assert [store.head_frontier(b) for b in ("main", "draft")] == heads
-    ctx = AUTHOR.model_copy(update={"branch_id": "draft"})
-    assert service.import_kb(store, file, branch="draft", commit_ctx=ctx)["branch_id"] == "draft"
-    assert store.head_frontier() == heads[0] and "f:new" in store.raw_maps("draft")["nodes"]
-
-
-def test_no_service_write_takes_a_context_for_another_branch(store) -> None:
-    import inspect
-
-    from iceberg import service
-
-    _put(store, Fact(id="f:k", text="t", scaffolding=True), Char(id="c:a", name="Ann"))
-    store.create_branch("draft")
-    args = {
-        "import_kb": (__file__,),
-        "merge_kb_branch": ("draft",),
-        "upsert_node": ("f:k",),
-        "assert_edge": ("f:k", "about", "c:a"),
-        "assert_belief": ("c:a", "knows_true", "f:k"),
-        "record_delivery": ("c:a", "audible_speech"),
-        "assert_reader": ("f:k",),
-        "assert_signal": ("dread", 0.5),
-        "retract_record": ("f:k",),
-        "shelve_record": ("f:k",),
-        "revive_record": ("f:k",),
-        "dismantle_scaffolding": ("f:k",),
-        "supersede_record": ("f:k",),
-        "apply_batch": (":: f:new [Fact committed] {\"text\":\"t\"}",),
-    }
-    takes_both = {
-        name for name, f in inspect.getmembers(service, inspect.isfunction)
-        if not name.startswith("_") and "commit_ctx" in inspect.signature(f).parameters
-    }
-    assert takes_both == args.keys()
-    more = {"assert_belief": {"acquisition": "observed"}, "record_delivery": {"summary": "s"}}
-    heads = [store.head_frontier(b) for b in ("main", "draft")]
-    for name, given in args.items():
-        write = getattr(service, name)
-        branch = "into_branch" if name == "merge_kb_branch" else "branch"
-        with pytest.raises(service.IcebergServiceError, match="main.*draft"):
-            write(store, *given, **more.get(name, {}), **{branch: "draft"}, commit_ctx=AUTHOR)
-    assert [store.head_frontier(b) for b in ("main", "draft")] == heads
-
-
 def test_store_files_must_be_named_loro(tmp_path) -> None:
-    from iceberg import service
-    from iceberg.errors import describe
-    from iceberg.store import StoreNameError
-
-    def refusal(path):
-        for use in (LoroKBStore, service.open_store, lambda p: service.init_kb(p, force=True)):
-            with pytest.raises(StoreNameError) as exc:
-                use(path)
-        code, payload = describe(exc.value)
-        assert code == 1 and payload["advice"] in str(exc.value)
-        return payload["advice"]
-
-    assert refusal(tmp_path / "new") == f"Use {tmp_path / 'new.loro'}"
+    for use in (LoroKBStore, service.open_store):
+        with pytest.raises(ValueError, match=r"\*\.loro"):
+            use(tmp_path / "main.kb")
     assert list(tmp_path.iterdir()) == []
 
-    # A store and branch from before the extension was required.
-    made = LoroKBStore(tmp_path / "main-old.loro")
-    made.create_branch("draft")
-    old = tmp_path / "main.kb"
-    made.path.rename(old)
-    (tmp_path / "main-old.branches").rename(tmp_path / "main.branches")
-    before = old.read_bytes()
-    advice = refusal(old)
-    assert old.read_bytes() == before and (tmp_path / "main.branches/draft.loro").is_file()
-    subprocess.run(advice.removeprefix("Rename it: "), shell=True, check=True)
-    renamed = service.open_store(tmp_path / "main.loro")
-    assert renamed.head_frontier("draft")
 
-    # `foo.kb` shares `foo.branches` with `foo.loro`, so a rename would replace one of them.
-    LoroKBStore(tmp_path / "foo.loro")
-    (tmp_path / "foo.kb").write_bytes(before)
-    assert "folder of its own" in refusal(tmp_path / "foo.kb") and "mv" not in refusal(tmp_path / "foo.kb")
+def _ops(*ops):
+    return WriteOpBatch(ops=ops)
+
+
+def test_from_memory_is_never_canon_without_grounding(store):
+    with pytest.raises(ValidationError, match="from_memory"):
+        Fact(id="f:m", text="Ships need tar.", provenance="from_memory")
+    memory = Fact(id="f:m", text="Ships need tar.", provenance="from_memory", canon_status="tentative")
+    assert store.commit(_ops(UpsertNodeOp(node=memory)), CommitContext()).ok
+
+    def commit(status, provenance):
+        return store.commit(
+            _ops(SetCanonStatusOp(target_id="f:m", canon_status=status, provenance=provenance)), AUTHOR
+        )
+
+    laundered = memory.model_copy(update={"provenance": "model_inferred"})
+    assert not commit("committed", "model_inferred").ok
+    assert not store.commit(_ops(UpsertNodeOp(node=laundered)), CommitContext()).ok
+    assert commit("rejected", "model_inferred").ok
+    assert not commit("committed", "model_inferred").ok
+    assert commit("committed", "text_explicit").ok
+
+
+@pytest.mark.parametrize("status", ["planted", "open", "advanced", "resolved", "refuted", "parked", "blocked"])
+def test_thread_status_roundtrip(status):
+    thread = Thread(id="t:1", summary="q", status=status, closed_by=("e:1",), closure_note="proof")
+    assert parse_dsl(render_dsl([thread])).nodes[thread.id] == thread
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: EdgeAssertion(id="^c", src="p:a", rel="connected_to", dst="p:b", props={"door": "none"}),
+        lambda: EdgeAssertion(id="^c", src="p:a", rel="connected_to", dst="p:b", props={"travel_time": -1}),
+        lambda: EdgeAssertion(id="^r", src="c:a", rel="relates_to", dst="c:b", props={"warmth": 3}),
+        lambda: EdgeAssertion(id="^m", src="c:a", rel="member_of", dst="g:a", props={"covert": 1}),
+        lambda: ProjectionKey(branch_id="main", frontier="1:1", projection_mode="pov"),
+        lambda: ProjectionKey(branch_id="main", frontier="1:1", projection_mode="author", pov_char_id="c:a"),
+        lambda: ProjectionKey(branch_id="main", frontier="1:1", projection_mode="reader"),
+    ],
+)
+def test_invalid_values_are_rejected(build):
+    with pytest.raises(ValidationError):
+        build()
+
+
+def test_withheld_reader_assertion_is_not_a_disclosure(store):
+    assert store.commit(
+        _ops(
+            UpsertNodeOp(node=Fact(id="f:a", text="t")),
+            AssertReaderKnowledgeOp(
+                assertion=ReaderAssertion(id="^r", target="f:a", exposure="withheld", revealed_at_page=1)
+            ),
+        ), CommitContext()
+    ).ok
+    assert "^r" in store.snapshot().reader_assertions
+    assert not store.snapshot(QueryContext(as_of_page=9)).reader_assertions
+    assert not reader_knows(store).reader_assertions
+
+
+def test_only_grounded_replacement_can_supersede_memory(store):
+    memory = Fact(id="f:m", text="Rumor", provenance="from_memory", canon_status="tentative")
+    assert store.commit(_ops(UpsertNodeOp(node=memory)), CommitContext()).ok
+    new = Fact(id="f:new", text="Confirmed")
+    result = store.commit(_ops(SupersedeOp(target_id=memory.id, replacement=new)), CommitContext())
+    assert not result.ok
+    assert "E1_TRUST_VIOLATION" in {d.rule_id for d in result.diagnostics}
+    grounded = new.model_copy(update={"provenance": "text_explicit"})
+    assert store.commit(
+        _ops(SupersedeOp(target_id=memory.id, replacement=grounded)), AUTHOR
+    ).ok
+    assert store.snapshot().nodes[new.id].supersedes == memory.id
+    assert set(store.snapshot(QueryContext(include_tentative=True)).nodes) == {new.id}

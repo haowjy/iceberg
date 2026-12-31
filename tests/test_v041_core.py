@@ -8,7 +8,6 @@ from iceberg import (
     EdgeAssertion,
     Event,
     Fact,
-    MemoryKBStore,
     Group,
     Object,
     Place,
@@ -31,6 +30,7 @@ from iceberg import (
     trace_forward,
     validate,
 )
+from iceberg.store_loro import MemoryKBStore
 
 
 @pytest.mark.parametrize("bad", [
@@ -83,7 +83,7 @@ def test_dsl_and_projections():
         assert parse_dsl(render_dsl(snap)) == parsed
         key = dict(branch_id="main", frontier=snap.frontier)
         pov = project_snapshot(store, ProjectionKey(**key, projection_mode="pov", pov_char_id="a"))
-        reader = project_snapshot(store, ProjectionKey(**key, projection_mode="reader", as_of_syuzhet_page=2))
+        reader = project_snapshot(store, ProjectionKey(**key, projection_mode="reader", as_of_page=2))
         assert not pov.signals
         assert set(reader.signals) == {"^s", "^edge"}
         assert reader.signals["^s"].meta == {}
@@ -235,7 +235,7 @@ signal(risk, -, 1) ^later [committed] {"t_page":2}
 reader_knows(^later, 1, reliable) ^early [committed] {}
 """), CommitContext()).ok
         reader = project_snapshot(store, ProjectionKey(
-            branch_id="main", frontier=store.head_frontier(), projection_mode="reader", as_of_syuzhet_page=1,
+            branch_id="main", frontier=store.head_frontier(), projection_mode="reader", as_of_page=1,
         ))
         assert set(reader.signals) == {"^a", "^b", "^c"}
         assert set(reader.reader_assertions) == {"^r"}

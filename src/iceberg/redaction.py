@@ -60,10 +60,6 @@ def _stakes(value: Any, rec: Any) -> Any:
     return value and value.model_copy(update={"cost_if_fail": "", "gain_if_succeed": ""})
 
 
-def _spec(value: Any, rec: Any) -> Any:
-    return value and value.model_copy(update={"plain_english_gloss": REDACTED})
-
-
 def _value(value: Any, rec: Any) -> Any:
     return None if isinstance(value, str) else value
 
@@ -181,8 +177,7 @@ RATING_RULES: dict[type[BaseModel], dict[str, _Rule]] = {
         **_NODE,
         **_all(_keep, "name", "layer", "rigor", "enforced_by", "forbids_tags"),
         **_all(_stub, "statement", "cost_or_consequence"),
-        **_all(_clear, "observable_sign", "exception_or_dissent", "locked_hashes"),
-        "formal_spec": _spec,
+        **_all(_clear, "observable_sign", "exception_or_dissent"),
     },
     EdgeAssertion: {**_BASE, **_all(_keep, "src", "rel", "dst"), "props": _props},
     DeliveryRecord: {
@@ -232,9 +227,6 @@ def redact_for_rating(rec: Record, ceiling: ContentRating) -> Record:
     if ceiling == "explicit":
         return rec
     if CONTENT_RATING_RANK[rec.content_rating] <= CONTENT_RATING_RANK[ceiling]:
-        # A gloss spells out the summaries of the records its rule binds, whatever they are rated.
-        if isinstance(rec, Constraint) and rec.formal_spec is not None:
-            return rec.model_copy(update={"formal_spec": _spec(rec.formal_spec, rec)})
         return rec
     rules = RATING_RULES[type(rec)]
     changes = {}

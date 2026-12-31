@@ -15,8 +15,6 @@ from iceberg import (
     EdgeAssertion,
     Event,
     Fact,
-    MemoryKBStore,
-    LoroKBStore,
     Group,
     Object,
     Place,
@@ -30,6 +28,7 @@ from iceberg import (
     validate,
     validate_raw_maps,
 )
+from iceberg.store_loro import LoroKBStore, MemoryKBStore
 
 
 def _author_ctx() -> CommitContext:

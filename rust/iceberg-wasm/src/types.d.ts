@@ -23,7 +23,6 @@ export interface CommitContext {
   /** The most trusted provenance this writer may claim. Default `model_inferred`. */
   max_provenance?: Provenance;
   allow_trust_override?: boolean;
-  allow_formal_spec_write?: boolean;
   allow_anachrony_exemption?: boolean;
 }
 
@@ -72,7 +71,7 @@ export interface SourceLocation {
   line: number;
 }
 
-/** `@reviewed-at`, or its alias `@covers`. */
+/** `@reviewed-at`: what a chapter's notes were last checked against. */
 export interface ReviewedAtDirective extends SourceLocation {
   page: number | null;
   records: string | null;
@@ -80,7 +79,7 @@ export interface ReviewedAtDirective extends SourceLocation {
   paragraphs: [label: string, hash: string][];
 }
 
-/** `@allow(...)`: accepts one warning until `target` or a record in `refs` changes. */
+/** `@allow(...)`: suppresses one warning until `target` or a record in `refs` changes. */
 export interface AllowDirective extends SourceLocation {
   code: string;
   target: string;

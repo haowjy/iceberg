@@ -712,9 +712,6 @@ pub(crate) enum Body {
         #[serde(default)]
         tags: Vec<String>,
         #[serde(default)]
-        locked_hashes: Strings,
-        formal_spec: Option<FormalSpec>,
-        #[serde(default)]
         description: String,
     },
     Reader {
@@ -748,20 +745,6 @@ pub(crate) enum Body {
     Edge(Edge),
     Delivery(Delivery),
     Belief(Belief),
-}
-
-#[derive(Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct FormalSpec {
-    template_id: String,
-    template_version: String,
-    slot_bindings: BTreeMap<String, Value>,
-    confirmed_dep_hashes: Strings,
-    confirmed_rule_sha256: String,
-    plain_english_gloss: String,
-    state: String,
-    proposed_by: String,
-    confirmed_at_frontier: Option<String>,
 }
 
 fn valid_id(id: &str, assertion: bool) -> bool {
@@ -812,22 +795,6 @@ impl Record {
             Body::Reader { .. } => "R",
             Body::Thread { .. } | Body::Signal { .. } => "D",
             _ => "W",
-        }
-    }
-    pub fn formal(&self) -> Option<&FormalSpec> {
-        if let Body::Constraint { formal_spec, .. } = &self.body {
-            formal_spec.as_ref()
-        } else {
-            None
-        }
-    }
-    /// Text hashes an author signed; an empty map locks nothing.
-    pub fn locks(&self) -> Option<&Strings> {
-        match &self.body {
-            Body::Constraint { locked_hashes, .. } if !locked_hashes.is_empty() => {
-                Some(locked_hashes)
-            }
-            _ => None,
         }
     }
     pub fn visibility(&self) -> Option<Visibility> {
@@ -917,21 +884,6 @@ impl Record {
             } => {
                 if statement.is_empty() {
                     return Err("Empty statement".into());
-                }
-                if let Some(f) = r.formal() {
-                    if f.template_id.is_empty()
-                        || f.template_version.is_empty()
-                        || !matches!(f.state.as_str(), "active" | "proposed" | "suspended")
-                        || (f.state == "active" && f.confirmed_at_frontier.is_none())
-                        || !matches!(f.proposed_by.as_str(), "author" | "llm_extractor")
-                        || f.slot_bindings.values().any(|v| {
-                            !(v.is_string()
-                                || v.is_i64()
-                                || v.as_array().is_some_and(|a| a.iter().all(Value::is_string)))
-                        })
-                    {
-                        return Err("Invalid formal_spec".into());
-                    }
                 }
                 name
             }

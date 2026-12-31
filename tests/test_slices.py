@@ -15,7 +15,6 @@ from iceberg import (
     EdgeAssertion,
     Event,
     Fact,
-    MemoryKBStore,
     Object,
     Place,
     QueryContext,
@@ -33,6 +32,7 @@ from iceberg import (
     trace_forward,
     what_knows,
 )
+from iceberg.store_loro import MemoryKBStore
 
 
 def test_all_seven_bounded_slices_and_caps():
@@ -124,10 +124,10 @@ def test_all_seven_bounded_slices_and_caps():
             CommitContext(max_provenance="author_stated"),
         ).ok
 
-        # 1. what_knows: Alice sees Bob & Lantern in Garden via open door, NEVER Bob's concealed dagger or secret fact
+        # 1. what_knows: what is nearest to Alice, bounded, and never Bob's concealed dagger or the secret fact
         wk = what_knows(store, "c:alice")
-        assert "c:bob" in wk.nodes
-        assert "o:lantern" in wk.nodes
+        assert wk.truncated and len(wk.nodes) + len(wk.edges) + len(wk.deliveries) + len(wk.beliefs) == 15
+        assert {"c:bob", "p:hall", "p:garden", "e:1"} <= wk.nodes.keys()
         assert "o:dagger" not in wk.nodes
         assert "f:secret" not in wk.nodes
         assert "^d1" in wk.deliveries

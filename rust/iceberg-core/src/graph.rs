@@ -956,10 +956,6 @@ fn hidden_secrets(live: &HashMap<&str, &Record>, report: &mut Report) {
 
 type Frame<'a> = Option<&'a str>;
 
-/// `forbids_tags` entries with this prefix lock a character's speech. `verify-agency` checks them
-/// against `locked_hashes`, which it can do only if the tagged event may be committed.
-const SPEAK_FOR: &str = "speak_for:";
-
 /// What a later rule needs to know about the committed graph as a whole.
 #[derive(Default)]
 struct Canon<'a> {
@@ -1130,7 +1126,6 @@ fn fiction(
                 let contract = *layer == Layer::Contract;
                 for &carrier in forbids_tags
                     .iter()
-                    .filter(|tag| !tag.starts_with(SPEAK_FOR))
                     .filter_map(|tag| index.tagged.get(tag.as_str()))
                     .flatten()
                 {

@@ -9,6 +9,7 @@ from typing import Any
 
 from .dsl import Detail, ParsedDSL, render_dsl
 from .ids import normalize_id
+from .projections import DEFAULT_LIMIT, check_limit, distances, node_links, project_pov, undated_ids
 from .schema import (
     OPEN_THREAD_STATUSES,
     BeliefAssertion,
@@ -19,7 +20,6 @@ from .schema import (
     Event,
     Fact,
     Node,
-    Object,
     Place,
     QueryContext,
     ReaderAssertion,
@@ -31,12 +31,10 @@ from .schema import (
 from .store import KBReader
 
 MAX_HOPS_CAP = 4
-DEFAULT_LIMIT = 15
 
 
 def _validate_bounds(limit: int, max_hops: int | None = None) -> None:
-    if type(limit) is not int or not 1 <= limit <= DEFAULT_LIMIT:
-        raise ValueError(f"limit must be in [1, {DEFAULT_LIMIT}], got {limit}")
+    check_limit(limit)
     if max_hops is not None and (type(max_hops) is not int or not 0 <= max_hops <= MAX_HOPS_CAP):
         raise ValueError(f"max_hops must be in [0, {MAX_HOPS_CAP}], got {max_hops}")
 
@@ -132,75 +130,32 @@ def what_knows(
     *,
     limit: int = DEFAULT_LIMIT,
 ) -> SliceResult:
+    """The character's own view: what they were told, what they believe, then what is nearest to them."""
     _validate_bounds(limit)
-    q, snap = _snap_ctx(store, ctx)
+    q = ctx or QueryContext()
+    snap, floors = store.dated_snapshot(q)
+    q = q.model_copy(update={"as_of_frontier": snap.frontier})
     cid = normalize_id(char_id)
-    actor = snap.nodes.get(cid)
-    if not isinstance(actor, Char):
+    if not isinstance(snap.nodes.get(cid), Char):
         return SliceResult(q)
-    hot_notes = _hot_notes(snap)
+    view = project_pov(snap, cid, undated=undated_ids(snap, floors, q))
+    hops = distances((cid,), node_links(view))
+    far = len(hops)
 
-    def observations() -> Iterator[Record]:
-        yield actor
+    def known() -> Iterator[Record]:
+        yield view.nodes[cid]
         yield from sorted(
-            (d for d in snap.deliveries.values() if d.recipient_id == cid and d.fact_id not in hot_notes),
-            key=lambda d: (d.t_story is not None, d.t_story or 0, d.seq, d.id),
-            reverse=True,
+            view.deliveries.values(), key=lambda d: (d.t_story is not None, d.t_story or 0, d.seq, d.id), reverse=True
         )
-        yield from sorted(
-            (b for b in snap.beliefs.values() if b.holder == cid and b.target not in hot_notes), key=lambda b: b.id
-        )
+        for _, b in sorted(view.beliefs.items()):
+            yield b
+            if (target := _lookup(view, b.target)) is not None:
+                yield target
+        nearest = [(hops.get(nid, far), 0, nid) for nid in view.nodes]
+        nearest += [(max(hops.get(x, far) for x in (e.src, e.dst)), 1, e.id) for e in view.edges.values()]
+        yield from (view.records[rid] for _, _, rid in sorted(nearest))
 
-        # Project the same public fields as Core 4, not the author's complete records.
-        edges = sorted(snap.edges.values(), key=lambda e: e.id)
-        blocked = _closed_door_pairs(snap)
-        current: set[str] = set()
-        for e in edges:
-            if e.rel == "located_at" and e.src == cid:
-                place = snap.nodes.get(e.dst)
-                if isinstance(place, Place):
-                    current.add(place.id)
-                    yield Place(id=place.id, name=place.name, description=place.description)
-                    yield EdgeAssertion(id=e.id, src=e.src, rel=e.rel, dst=e.dst)
-
-        held: set[str] = set()
-        for e in edges:
-            if e.rel == "holds" and e.src == cid:
-                obj = snap.nodes.get(e.dst)
-                if isinstance(obj, Object):
-                    held.add(obj.id)
-                    yield Object(id=obj.id, name=obj.name, description=obj.description)
-                    yield EdgeAssertion(id=e.id, src=e.src, rel=e.rel, dst=e.dst)
-
-        visible = set(current)
-        for e in edges:
-            if e.rel == "connected_to" and (e.src in current or e.dst in current):
-                other = e.dst if e.src in current else e.src
-            elif e.rel == "sightline_to" and e.src in current and (e.src, e.dst) not in blocked:
-                other = e.dst
-            else:
-                continue
-            place = snap.nodes.get(other)
-            if isinstance(place, Place):
-                if e.rel == "sightline_to":
-                    visible.add(other)
-                yield Place(id=place.id, name=place.name)
-                props = {"door": e.props["door"]} if e.rel == "connected_to" and "door" in e.props else {}
-                yield EdgeAssertion(id=e.id, src=e.src, rel=e.rel, dst=e.dst, props=props)
-
-        for e in edges:
-            if e.rel != "located_at" or e.dst not in visible or e.src == cid:
-                continue
-            who = snap.nodes.get(e.src)
-            if isinstance(who, Char) and who.lifecycle not in ("absent", "unborn"):
-                yield Char(id=who.id, name=who.public_name or who.name)
-            elif isinstance(who, Object) and (not who.concealed or who.id in held):
-                yield Object(id=who.id, name=who.name, description=who.description)
-            else:
-                continue
-            yield EdgeAssertion(id=e.id, src=e.src, rel=e.rel, dst=e.dst)
-
-    return _bounded(q, limit, observations())
+    return _bounded(q, limit, known())
 
 
 def sightlines(

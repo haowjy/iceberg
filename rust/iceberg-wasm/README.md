@@ -27,7 +27,7 @@ diagnostics[0].advice; // what to change
 | `validateTransaction(before, after, options?)` | Says which errors a change introduced |
 | `planMerge(base, target, branch, options?)` | Merges two branches and lists the conflicts |
 | `parseDslFiles(files)` | Reads records from `[path, text]` pairs: `.ikb` files and fenced `ikb` blocks in `.md` files |
-| `applyAllows(diagnostics, kb, allows)` | Sets aside the warnings an `@allow` line accepts |
+| `applyAllows(diagnostics, kb, allows)` | Sets aside the warnings an `@allow` line suppresses |
 | `diagnosticCodes()` | Lists every rule and code |
 | `abiVersion()` | The validator's format version |
 

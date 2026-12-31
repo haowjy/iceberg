@@ -1,7 +1,7 @@
 use iceberg_core::*;
 use proptest::prelude::*;
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug)]
 enum FactState {
@@ -61,7 +61,6 @@ fn author_ctx() -> CommitContext {
         branch_id: "main".into(),
         max_provenance: Provenance::AuthorStated,
         allow_trust_override: true,
-        allow_formal_spec_write: true,
         allow_anachrony_exemption: true,
     }
 }
@@ -154,11 +153,11 @@ proptest! {
         }
     }
 
-    /// Untrusted CommitContext cannot smuggle higher provenance, anachrony, or formal_spec via merge.
+    /// Untrusted CommitContext cannot smuggle higher provenance or anachrony via merge.
     #[test]
     fn merge_untrusted_context_blocks_escalation(
         text in 0u8..8,
-        attack in 0u8..3,
+        attack in 0u8..2,
     ) {
         let mut base = RawKbMaps::default();
         base.nodes.insert(
@@ -186,7 +185,7 @@ proptest! {
                     .to_string(),
                 );
             }
-            1 => {
+            _ => {
                 // Anachrony bypass
                 branch.edges.insert(
                     "^ana".into(),
@@ -196,29 +195,6 @@ proptest! {
                         "rel": "caused_by",
                         "dst": "e:1",
                         "props": {"anachrony": true},
-                    })
-                    .to_string(),
-                );
-            }
-            _ => {
-                // FormalRuleSpec write
-                branch.nodes.insert(
-                    "k:rule".into(),
-                    json!({
-                        "id": "k:rule",
-                        "kind": "Constraint",
-                        "name": format!("Rule-{text}"),
-                        "statement": "No entry",
-                        "formal_spec": {
-                            "template_id": "x",
-                            "template_version": "1",
-                            "slot_bindings": BTreeMap::<String, String>::new(),
-                            "confirmed_dep_hashes": BTreeMap::<String, String>::new(),
-                            "confirmed_rule_sha256": "",
-                            "plain_english_gloss": "",
-                            "state": "proposed",
-                            "proposed_by": "author",
-                        },
                     })
                     .to_string(),
                 );
@@ -255,10 +231,10 @@ proptest! {
         }
     }
 
-    /// No branch edit to an invariant fact or a locked constraint gets through an untrusted merge,
+    /// No branch edit to an invariant fact or an author-stated constraint gets through an untrusted merge,
     /// and an author's merge always lets the same edit in.
     #[test]
-    fn merge_cannot_smuggle_retcons_or_lock_changes(
+    fn merge_cannot_smuggle_retcons_or_rule_changes(
         status in status_strategy(),
         text in 0u8..3,
         route in 0u8..7,
@@ -269,7 +245,7 @@ proptest! {
         });
         let rule = json!({
             "id": "k:1", "kind": "Constraint", "name": "K", "statement": "No", "layer": "contract",
-            "forbids_tags": ["speak_for:c:a"], "locked_hashes": {"d:0:1": "aa"},
+            "forbids_tags": ["nudity"], "provenance": "author_stated",
         });
         let mut base = RawKbMaps::default();
         base.nodes.insert("f:1".into(), fact.to_string());
@@ -299,7 +275,7 @@ proptest! {
                 ("f:1", "R10_INVARIANT_RETCON")
             }
             4 => {
-                rule2["locked_hashes"] = json!({"d:0:1": format!("b{text}")});
+                rule2["statement"] = json!(format!("Not {text}"));
                 branch.nodes.insert("k:1".into(), rule2.to_string());
                 ("k:1", "E1_TRUST_VIOLATION")
             }

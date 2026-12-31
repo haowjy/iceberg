@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shlex
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
@@ -15,8 +14,6 @@ from pydantic import ValidationError
 
 from ._store_format import (
     MAP_NAMES,
-    V05_SCHEMA_VERSION,
-    V06_SCHEMA_VERSION,
     Maps,
     _json,
     deserialize_record,
@@ -51,19 +48,10 @@ from .schema import (
 from .validator import Pack
 
 STORE_SCHEMA_VERSION = "0.7.0"
-# The `iceberg migrate` option that reads each older format.
-MIGRATE_FLAGS = {V05_SCHEMA_VERSION: "--from-v05", V06_SCHEMA_VERSION: "--from-v06"}
 
 
 def _branch_directory(path: Path) -> Path:
     return path.with_name("branches" if path.name == "main.loro" else f"{path.stem}.branches")
-
-
-class StoreNameError(ValueError):
-    def __init__(self, path: Path, advice: str) -> None:
-        super().__init__(f"A store file must be named *.loro, not {path.name}. {advice}")
-        self.path = path
-        self.advice = advice
 
 
 def store_path(path: str | Path) -> Path:
@@ -71,20 +59,7 @@ def store_path(path: str | Path) -> Path:
     path = Path(path)
     if path.suffix == ".loro":
         return path
-    renamed = path.with_suffix(".loro")
-    if not path.is_file():
-        raise StoreNameError(path, f"Use {renamed}")
-    moves = [(path, renamed)]
-    if (branches := _branch_directory(path)) != _branch_directory(renamed) and branches.exists():
-        moves.append((branches, _branch_directory(renamed)))
-    if any(new.exists() for _, new in moves):
-        raise StoreNameError(
-            path,
-            f"Move {path} to a folder of its own and name it {renamed.name} there; {branches} may hold "
-            f"branches of both stores, so copy it along instead of moving it",
-        )
-    commands = (f"mv {shlex.quote(str(old))} {shlex.quote(str(new))}" for old, new in moves)
-    raise StoreNameError(path, f"Rename it: {' && '.join(commands)}")
+    raise ValueError(f"A store file must be named *.loro, not {path.name}")
 
 
 class UnknownBranchError(KeyError):
@@ -135,7 +110,9 @@ class KBReader(Protocol):
     def __exit__(self, *args: object) -> None: ...
 
 
-class KBWriter(KBReader, Protocol):
+class KBStore(KBReader, Protocol):
+    """The whole surface of a `.loro` store."""
+
     def commit(
         self,
         batch: WriteOpBatch,
@@ -144,9 +121,6 @@ class KBWriter(KBReader, Protocol):
         source_texts: Mapping[str, str] | None = None,
         dry_run: bool = False,
     ) -> CommitResult: ...
-
-
-class BranchingStore(KBWriter, Protocol):
     def list_branches(self) -> list[dict[str, Any]]: ...
     def create_branch(
         self, branch_id: str, *, from_branch: str = "main", at_frontier: str | None = None
@@ -160,11 +134,6 @@ class BranchingStore(KBWriter, Protocol):
         dry_run: bool = False,
         source_texts: Mapping[str, str] | None = None,
     ) -> MergeResult: ...
-
-
-class KBStore(BranchingStore, Protocol):
-    """The whole surface of a `.loro` store."""
-
     def export_jsonl(self, branch_id: str = "main", *, as_of_frontier: str | None = None) -> str: ...
     def export_loro_bytes(self, branch_id: str = "main", *, shallow: bool = False) -> bytes: ...
     def import_loro_bytes(self, branch_id: str, data: bytes) -> str: ...
@@ -442,15 +411,3 @@ def _drop_invalid(parsed: DSLParseResult) -> tuple[Maps, list[ParseDiagnostic]]:
             else:
                 maps[name][rid] = raw
     return maps, errors
-
-
-# These need the `[loro]` extra.
-_LORO_EXPORTS = {"LoroKBStore", "MemoryKBStore", "decoding", "format_frontiers", "parse_frontiers"}
-
-
-def __getattr__(name: str) -> Any:
-    if name not in _LORO_EXPORTS:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from . import store_loro
-
-    return getattr(store_loro, name)

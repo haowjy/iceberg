@@ -1,23 +1,24 @@
-"""Projection reads, POV packets, search, clusters, slices, recall, ACH, and Mermaid."""
+"""Reads that work on a text project and on a `.loro` store alike."""
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, Unpack, get_args
 
-from .. import slices, spans
-from ..clusters.index import ClusterError, Lens
-from ..clusters.tools import ViewQuery, expand_cluster, find_nodes, list_clusters
-from ..dsl import Detail, render_dsl, render_record
-from ..errors import IcebergServiceError
+from .. import slices, spans, validator
+from ..dsl import Detail, node_label, render_dsl, render_record
+from ..errors import IcebergServiceError, IcebergValidationError, dump_diagnostics
 from ..ids import validate_any_id, validate_node_id
 from ..markdown import records_brief
+from ..mermaid import Direction, View, to_mermaid
 from ..projection_types import ProjectionKey
-from ..projections import NOT_FOUND_OR_HIDDEN, build_world_packet, project_snapshot
+from ..projections import DEFAULT_LIMIT, NOT_FOUND_OR_HIDDEN, build_world_packet, check_limit, project_snapshot
 from ..schema import (
     CommitmentTier,
     ContentRating,
+    Node,
     NodeKind,
     QueryContext,
     Record,
@@ -26,7 +27,7 @@ from ..schema import (
     Thread,
 )
 from ..store import KBReader
-from ..viz_api import ACHMatrixDTO, get_ach_matrix, to_mermaid
+from ..validator import Pack
 from ._common import (
     _EVERY_STATUS,
     _SET_ASIDE,
@@ -50,7 +51,7 @@ def _pov_brief(
 ) -> str:
     records = list(records)
     who = next((_label(r) for r in records if r.id == cid), cid)
-    cuts = {"page": key.as_of_syuzhet_page, "story time": key.as_of_fabula_story}
+    cuts = {"page": key.as_of_page, "story time": key.as_of_story}
     when = ", ".join(f"{clock} {at}" for clock, at in cuts.items() if at is not None)
     title = f"What {who} may know{f', as of {when}' if when else ''}"
     return records_brief(title, records, notes=traces, names_only=detail == "names_only")
@@ -69,7 +70,7 @@ def get_pov(
     include_undated_reveals: bool = False,
     max_content_rating: ContentRating | None = None,
     detail: Detail = "full",
-    limit: int = slices.DEFAULT_LIMIT,
+    limit: int = DEFAULT_LIMIT,
     known_scene_only: bool = False,
     markdown: bool = False,
 ) -> dict[str, Any]:
@@ -154,62 +155,47 @@ def _check_kinds(kinds: Sequence[str] | None) -> None:
         )
 
 
+def _folded(*texts: str | None) -> str:
+    return unicodedata.normalize("NFC", "\n".join(t for t in texts if t)).casefold()
+
+
+def _searchable(n: Node) -> str:
+    fields = ("name", "public_name", "summary", "text", "description", "statement")
+    return _folded(n.id, *(getattr(n, f, None) for f in fields), *getattr(n, "aliases", ()), *n.tags)
+
+
 def find_in_kb(
     store: KBReader,
     query_text: str,
     *,
     kinds: Sequence[NodeKind] | None = None,
-    limit: int = 15,
+    limit: int = DEFAULT_LIMIT,
+    offset: int = 0,
     **scope: Unpack[ScopeArgs],
 ) -> dict[str, Any]:
+    """The nodes whose visible text holds the most words of the query, each word matched anywhere in it."""
     key = _projection(store, **scope)
     _check_kinds(kinds)
     try:
-        res = find_nodes(store, ViewQuery(projection=key), query_text, kinds=kinds, limit=limit)
-    except (ClusterError, ValueError) as exc:
+        check_limit(limit)
+    except ValueError as exc:
         raise IcebergServiceError(str(exc)) from exc
-    return res.model_dump(mode="json")
-
-
-def list_kb_clusters(
-    store: KBReader,
-    *,
-    lens: Lens = "place",
-    page_size: int = 25,
-    **scope: Unpack[ScopeArgs],
-) -> dict[str, Any]:
-    key = _projection(store, **scope)
-    try:
-        res = list_clusters(store, ViewQuery(projection=key), lens=lens, page_size=page_size)
-    except (ClusterError, ValueError) as exc:
-        raise IcebergServiceError(str(exc)) from exc
-    return res.model_dump(mode="json")
-
-
-def expand_kb_cluster(
-    store: KBReader,
-    cluster_id: str,
-    *,
-    kinds: Sequence[NodeKind] | None = None,
-    limit: int = 50,
-    detail: Detail = "full",
-    **scope: Unpack[ScopeArgs],
-) -> dict[str, Any]:
-    key = _projection(store, **scope)
-    _check_kinds(kinds)
-    try:
-        res = expand_cluster(store, ViewQuery(projection=key), cluster_id, kinds=kinds, limit=limit)
-    except (ClusterError, ValueError) as exc:
-        raise IcebergServiceError(str(exc)) from exc
-    lists = ("nodes", "constraints", "open_threads")
-    payload = res.model_dump(mode="json")
-    if detail != "full":
-        del payload["edge_attrs"], payload["ports"]
-    if detail == "names_only":
-        del payload["relations"]
-        for name in lists:
-            payload[name] = [{k: c[k] for k in ("node_id", "kind", "label", "flags")} for c in payload[name]]
-    return _with_budget(payload, returned=sum(len(payload[x]) for x in lists), truncated=res.truncated)
+    if type(offset) is not int or offset < 0:
+        raise IcebergServiceError(f"offset must be a non-negative integer, got {offset}")
+    terms = set(_folded(query_text).split())
+    # Only the projected nodes are read, so a hidden one cannot change a match, the order, pagination or `truncated`.
+    ranked = []
+    for nid, n in _pov_snapshot(store, key).nodes.items():
+        text = _searchable(n)
+        if (kinds is None or n.kind in kinds) and (hits := sum(term in text for term in terms)):
+            ranked.append((-hits, nid, n))
+    ranked.sort(key=lambda r: r[:2])
+    page = ranked[offset : offset + limit]
+    return {
+        "frontier": key.frontier,
+        "truncated": len(ranked) > offset + limit,
+        "nodes": [{"node_id": nid, "kind": n.kind, "label": node_label(n)} for _, nid, n in page],
+    }
 
 
 # Each slice, the ID it starts from if it needs one, and the options only it takes.
@@ -243,7 +229,7 @@ def run_slice(
     commitment: CommitmentTier | Literal["all"] | None = None,
     before_page: int | None = None,
     detail: Detail = "full",
-    limit: int = slices.DEFAULT_LIMIT,
+    limit: int = DEFAULT_LIMIT,
 ) -> dict[str, Any]:
     """Run one author-side slice. For `readiness`, `as_of_page` is where the draft stands."""
     if slice_name not in _SLICES:
@@ -360,8 +346,8 @@ def recall_record(
                 QueryContext(
                     branch_id=key.branch_id,
                     as_of_frontier=key.frontier,
-                    as_of_page=key.as_of_syuzhet_page,
-                    as_of_story=key.as_of_fabula_story,
+                    as_of_page=key.as_of_page,
+                    as_of_story=key.as_of_story,
                     include_undated_reveals=key.include_undated_reveals,
                     max_content_rating=key.max_content_rating,
                     **_EVERY_STATUS,
@@ -376,7 +362,7 @@ def recall_record(
     if rec is None:
         raise IcebergServiceError(
             f"{NOT_FOUND_OR_HIDDEN}: {rid}",
-            advice=f"Correct the ID (search with 'ikb find'), or ask for a view that may show {rid}",
+            advice="Correct the ID, or search for it with 'ikb find'",
         )
 
     def shown(span: SourceSpan) -> dict[str, Any]:
@@ -395,64 +381,67 @@ def recall_record(
     }
 
 
-def get_ach(
-    store: KBReader,
-    hypotheses: Sequence[str],
-    *,
-    diagnostic_only: bool = False,
-    **scope: Unpack[ScopeArgs],
-) -> ACHMatrixDTO:
-    key = _projection(store, **scope)
-    try:
-        return get_ach_matrix(store, ViewQuery(projection=key), hypotheses, diagnostic_only=diagnostic_only)
-    except (ClusterError, ValueError) as exc:
-        raise IcebergServiceError(str(exc)) from exc
-
-
-def format_ach_table(matrix: ACHMatrixDTO) -> str:
-    """Render an `ACHMatrixDTO` as a clean Markdown table."""
-    if not matrix.hypotheses:
-        return "(no hypotheses)"
-    headers = ["Evidence", "Diag", *(f"{h.hypothesis_id} (C:{h.contradicts_count})" for h in matrix.hypotheses)]
-    lines = [
-        "| " + " | ".join(headers) + " |",
-        "| " + " | ".join("---" for _ in headers) + " |",
-    ]
-    for row in matrix.rows:
-        cells = []
-        for c in row.cells:
-            cell_txt = c.state
-            if c.warrant_ids:
-                cell_txt += f" [W:{len(c.warrant_ids)}]"
-            cells.append(cell_txt)
-        diag_mark = "yes" if row.diagnostic else "no"
-        ev_label = f"{row.evidence_id}: {row.label[:40]}"
-        lines.append("| " + " | ".join([ev_label, diag_mark, *cells]) + " |")
-    return "\n".join(lines)
-
-
 def export_mermaid(
     store: KBReader,
     *,
-    view: Literal["cluster", "causal", "dynamics"] = "cluster",
-    cluster_id: str | None = None,
+    view: View = "cluster",
     center_id: str | None = None,
     hops: int = 2,
     max_nodes: int = 35,
-    direction: Literal["LR", "TD"] = "LR",
+    direction: Direction = "LR",
     **scope: Unpack[ScopeArgs],
 ) -> str:
     key = _projection(store, **scope)
     try:
         return to_mermaid(
             store,
-            ViewQuery(projection=key),
+            key,
             view=view,
-            cluster_id=cluster_id,
             center_id=center_id,
             hops=hops,
             max_nodes=max_nodes,
             direction=direction,
         )
-    except (ClusterError, ValueError) as exc:
+    except (LookupError, ValueError) as exc:
+        raise IcebergServiceError(str(exc)) from exc
+
+
+def check_kb(store: KBReader, *, branch: str = "main", pack: Pack | None = None) -> dict[str, Any]:
+    """Validate one branch of a store. Errors are raised; a text project is checked by `check_project`."""
+    pack = pack or store.pack
+    res = validator.validate_raw_maps(store.raw_maps(branch), pack=pack)
+    payload = {
+        "ok": res.ok,
+        "branch_id": branch,
+        "pack": pack,
+        "frontier": store.head_frontier(branch),
+        "error_count": len(res.errors),
+        "warning_count": len(res.warnings),
+        "diagnostics": dump_diagnostics(res.diagnostics),
+    }
+    if not res.ok:
+        payload["advice"] = res.errors[0].advice
+        raise IcebergValidationError(payload, f"Validation failed with {len(res.errors)} error(s)")
+    return payload
+
+
+def verify_spans(
+    store: KBReader,
+    *,
+    root: str | Path | None = None,
+    texts: Mapping[str, str] | None = None,
+    doc_ids: Sequence[str] | None = None,
+    branch: str = "main",
+    report_untracked: bool = False,
+) -> dict[str, Any]:
+    """Check span links against live prose. Drift comes back as `ok: False`, not as an exception."""
+    try:
+        return spans.verify_spans(
+            store,
+            spans.ProseSource(root=root, texts=texts),
+            branch=branch,
+            doc_ids=doc_ids,
+            report_untracked=report_untracked,
+        )
+    except spans.SpanError as exc:
         raise IcebergServiceError(str(exc)) from exc

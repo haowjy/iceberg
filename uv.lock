@@ -223,48 +223,6 @@ wheels = [
 ]
 
 [[package]]
-name = "clingo"
-version = "5.8.3"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "cffi" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/dd/4e/bdd41eec3d3717883c16ec22c69f139101c8396449449d4b91f698b58da1/clingo-5.8.3.tar.gz", hash = "sha256:28778784f8f4e8d842a027ceabc8afd3493d0ce49494c8a7dfe960a7556be0e9", size = 5428233, upload-time = "2026-11-03T22:14:23.636Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/8d/37/fb699a52129d1f252a7b5658ab488e9309d5d7edade2d5086a4d1f62b5f7/clingo-5.8.3-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:999d80794cda44318846d6f53b2bc7d317b37fa02ac1523a269ad2e1e595a469", size = 1522624, upload-time = "2026-11-03T22:13:19.691Z" },
-    { url = "https://files.pythonhosted.org/packages/01/77/fae14f02a6ce3bf029706672aa13a2083cd0a449d8ac5efb0ca5156df840/clingo-5.8.3-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:61511f65f3e000a5800c9d11aceb57c9af3bf75c0c239bc06ef857eaf65f2091", size = 1377171, upload-time = "2026-11-03T22:13:21.684Z" },
-    { url = "https://files.pythonhosted.org/packages/f4/83/886198c008877a65feb78949c115ec36f048d549cfadd55eac664780b0a9/clingo-5.8.3-cp312-cp312-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:574f0cda8a85b94ccd22288680db536f8102f6d8abe80e0b7630eb4cb76f05d5", size = 1861696, upload-time = "2026-11-03T22:13:23.093Z" },
-    { url = "https://files.pythonhosted.org/packages/9e/16/b5fcea8f8d9e2fd32130147e903ee0561cc0f151793eaedb7f36152675b3/clingo-5.8.3-cp312-cp312-manylinux_2_26_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:ea70768c2481453707c327797e1429261d651965ff0d92cdeae4e0b99a285a47", size = 2266547, upload-time = "2026-11-03T22:13:24.625Z" },
-    { url = "https://files.pythonhosted.org/packages/9b/08/6176253f7af698cb1e6d43baed8cb422b2c3a7d6310f31aba471bc89f43a/clingo-5.8.3-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:cfef8ebf5044e2859d4b48b49d82f3b65fafd2f3255c92d473291990b3e3f488", size = 1983441, upload-time = "2026-11-03T22:13:26.115Z" },
-    { url = "https://files.pythonhosted.org/packages/14/94/76e074bdceaf2db4cc66ae23e13aaa9571ad8f8670fd7a98897b6273d3ee/clingo-5.8.3-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:c96753f8be4c3b88f5498f38b8384da77a9caf9b0fd81f16248f9941a260bcc3", size = 3066542, upload-time = "2026-11-03T22:13:27.884Z" },
-    { url = "https://files.pythonhosted.org/packages/61/bd/101d3340d51a3c88a4f4be4148b15514bccbb22575efe972e545fd0b042b/clingo-5.8.3-cp312-cp312-win_amd64.whl", hash = "sha256:21e2dcdeaf162746dbe875f40c9ebe9c3b71daad055bc80226276889dd3b1465", size = 1619868, upload-time = "2026-11-03T22:13:29.743Z" },
-    { url = "https://files.pythonhosted.org/packages/67/78/09d2732fa471a7644d2ca7ade621d6599702f1fcb63b17c235a48e42b30a/clingo-5.8.3-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:ab7d9005e6200be609d5f9a86d889a294c3cb1283162c600d755fa6bb1015c5d", size = 1522623, upload-time = "2026-11-03T22:13:31.666Z" },
-    { url = "https://files.pythonhosted.org/packages/25/a9/c559a1560e2279d784ec65a827be159cdfcf49679b96aa914032e635840a/clingo-5.8.3-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:3b99f5df172257d0ebdc0d3f06f14e56da3eb681113341102e54c5d8f42c0e56", size = 1377167, upload-time = "2026-11-03T22:13:33.431Z" },
-    { url = "https://files.pythonhosted.org/packages/cb/6c/8bd3ce313365de87d2f47e889b5e85926792f9497b2b02295e5c3b37f00c/clingo-5.8.3-cp313-cp313-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:f98f68cf691da5b33d7b8538ee7f2a09de3fe3c38ef31a99198f1f981933c20f", size = 1861694, upload-time = "2026-11-03T22:13:34.921Z" },
-    { url = "https://files.pythonhosted.org/packages/14/6a/c0116b4229e0b339c09082ae605ad089f9fc8f225f93b15a35d8e920078a/clingo-5.8.3-cp313-cp313-manylinux_2_26_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:ea2c33584cf7a7a7a8a00313b632b8850fd8ecd23460af157f77d977c186e864", size = 2266547, upload-time = "2026-11-03T22:13:36.603Z" },
-    { url = "https://files.pythonhosted.org/packages/0b/b8/304d6ccc1bde13186ef28570372fa5a3f323859c077b76357e67976e9b6f/clingo-5.8.3-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f1a9073838dca752ad23a3ff3bc53a1ecf5bf0db946183420afc6cf3ee793922", size = 1983439, upload-time = "2026-11-03T22:13:38.179Z" },
-    { url = "https://files.pythonhosted.org/packages/b8/cd/eb6ab268b1e4dbe67ce8f32fb978eeed9a38cb56ad253346933a793b3f0f/clingo-5.8.3-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:56616af8e8579977e9e9f8ae2b6034fb106f0013c49b1539733424edbee497d9", size = 3066540, upload-time = "2026-11-03T22:13:39.825Z" },
-    { url = "https://files.pythonhosted.org/packages/c0/8e/23739f61b0c55ac72ae143b290e18988e970e3f88588acb3e17d78706569/clingo-5.8.3-cp313-cp313-win_amd64.whl", hash = "sha256:ff2cd41720868eda0107affb61a90bf9053b53fcf3e0348148ab7c925e27e084", size = 1619788, upload-time = "2026-11-03T22:13:41.566Z" },
-    { url = "https://files.pythonhosted.org/packages/19/10/bf3d1ba0690f1ab303ec42dd1ba0d5c1bf85732e5397184faba45b87ee8e/clingo-5.8.3-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:a8ff7fb15103e3087e46f4fa02fa0893876cc6bd0fc72b65ac0b4f82ed069d66", size = 1524031, upload-time = "2026-11-03T22:13:43.105Z" },
-    { url = "https://files.pythonhosted.org/packages/cb/8d/8ddd4400d31270846b61b643eb517b733f51bfcf43fc3b4e156d8f5548de/clingo-5.8.3-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:048cca9e209bc1f5dfcf19bb853a7bc8700a0af69641755567f8cff3a31ad897", size = 1377152, upload-time = "2026-11-03T22:13:44.888Z" },
-    { url = "https://files.pythonhosted.org/packages/8d/09/722c622b06c3f3aaf39cb92a0720f5f87e971cc9f0389f2524ff53dad885/clingo-5.8.3-cp314-cp314-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:6ec1544c9586489445e3d132a86d3412de659a94bf1e88731b83acb716fa7628", size = 1861723, upload-time = "2026-11-03T22:13:46.239Z" },
-    { url = "https://files.pythonhosted.org/packages/c9/ca/9ae33c3e0acbccd8b18e7abb03ac971103b8a3fa89d6e3b76634d59a8712/clingo-5.8.3-cp314-cp314-manylinux_2_26_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:bbe95a0af93ea8b004c87dfaa4b7a04c128e86aa2fb0b598c9d69329ef8ff901", size = 2266678, upload-time = "2026-11-03T22:13:47.858Z" },
-    { url = "https://files.pythonhosted.org/packages/14/27/c783f9c52d42359ea687d6c4a7bc01c61ce42fc4b41edd78c3aa8218fedd/clingo-5.8.3-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:3ca6c53d5cae1642b186148f653afe5347595c73db91102d8cdd67881b6d326b", size = 1983505, upload-time = "2026-11-03T22:13:49.585Z" },
-    { url = "https://files.pythonhosted.org/packages/43/9f/b097625fe22c6b90d651987f4d96dcec82fbe8f21c2801f90a12821e897c/clingo-5.8.3-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:822d4b0005f19b8712fff1b31c05e48eae60bfbcea5fa114174c8a3b7961e173", size = 3066660, upload-time = "2026-11-03T22:13:51.077Z" },
-    { url = "https://files.pythonhosted.org/packages/75/f9/8599ef00e421f6c5e1bd38ddcad1b15f1e80087131432703ed26734e79c2/clingo-5.8.3-cp314-cp314-win_amd64.whl", hash = "sha256:08cb2f1c1f47e907bcf4c0f67a7429eae5b62fb6984c518bb5abc9bd20b19a05", size = 1663193, upload-time = "2026-11-03T22:13:52.597Z" },
-    { url = "https://files.pythonhosted.org/packages/60/8c/b9a1db7f7c55099a65319294d023af8f9f286a8d06d1dab09fe2996c4267/clingo-5.8.3-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:eef613144f9e421a403c429ee74b3f0533d0f20654c83ef67cf30a505cede9a0", size = 1983457, upload-time = "2026-11-03T22:13:54.111Z" },
-    { url = "https://files.pythonhosted.org/packages/c5/e9/8c97d3e5e797dc5d498afc67416975126d466d9dd86fe40dfd7dd999b6d1/clingo-5.8.3-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:6598d7f9e80365859a64f799bf2a1d6ea3e8926a31f76259a891742d7d4aa626", size = 1524035, upload-time = "2026-11-03T22:13:55.649Z" },
-    { url = "https://files.pythonhosted.org/packages/ad/9b/763ae81e8f6ed2e39a37d4d0ef231e5f9b3a0f0fc67ae3f4dba8bc58198f/clingo-5.8.3-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:6c23f31ce968f80cf8a683921fb2a09d2feed34287c7f6d8bb2661035003a876", size = 1377153, upload-time = "2026-11-03T22:13:57.203Z" },
-    { url = "https://files.pythonhosted.org/packages/13/1a/59c4ea459d5cba37539482b13e1826d3ab61e53a4efbd3058dce594f11e6/clingo-5.8.3-cp315-cp315-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:11bcee62ea68f355583a88855118a2e63f0ea5de34e7756b8c7db49f85c7f3d8", size = 1861724, upload-time = "2026-11-03T22:13:58.753Z" },
-    { url = "https://files.pythonhosted.org/packages/e4/a1/d5260aa095ff368f6c96f3ee93de7cd984243ffa3a0f595e812464ab4388/clingo-5.8.3-cp315-cp315-manylinux_2_26_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:95c0c0b5adbd5c85fd6e36a03d4bcf35ead1602652cb364b6f3dcee39d80bb79", size = 2266675, upload-time = "2026-11-03T22:14:00.314Z" },
-    { url = "https://files.pythonhosted.org/packages/92/1d/54cc3ef5e148269f47b020ac6e6264fde75d27b6ed9458e2f4ef6a79f17a/clingo-5.8.3-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:b88c59cbcfc212c4d48242f28224da863e5bc3e6b4fa4c6901bc936f977e1831", size = 1983503, upload-time = "2026-11-03T22:14:01.791Z" },
-    { url = "https://files.pythonhosted.org/packages/64/e3/ece2650cb8ebb02abebbc75690da1976d2e7bffab342d12f3e32b704bbdd/clingo-5.8.3-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:bc8c422f0fde9bfe0ce5f4a26f37ec2aa1a583572f51015d9419ba76e4192e31", size = 3066656, upload-time = "2026-11-03T22:14:03.374Z" },
-    { url = "https://files.pythonhosted.org/packages/f3/51/9282abb0d346c7316e41d0600d43b7c1399a23e22817b280805f78b0c9a3/clingo-5.8.3-cp315-cp315-win_amd64.whl", hash = "sha256:73522b3aaaa87666352c4f7fcb2c170f4b4ec848606f0ff84bb1a7761c279079", size = 1663229, upload-time = "2026-11-03T22:14:04.799Z" },
-    { url = "https://files.pythonhosted.org/packages/3b/96/8e0e0fa5d7be62ce0705728b7257d6916c8af534116e1f9f34ee9bab3f38/clingo-5.8.3-cp315-cp315t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:3a1239b8b0271b4f3650ff230cc2262ece14c9797ece7eab0d9d10a2743d7577", size = 1983459, upload-time = "2026-11-03T22:14:06.236Z" },
-    { url = "https://files.pythonhosted.org/packages/5b/8b/eb16e57a60545bdc7a279b886f1129dcad4f9123aab77e4b9803b65990ef/clingo-5.8.3-pp312-pypy312_pp80-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:87c354e96c9be78b4fb6d1616214d558329e2280543a098596268e866e17ad3d", size = 1948301, upload-time = "2026-11-03T22:14:22.097Z" },
-]
-
-[[package]]
 name = "colorama"
 version = "0.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -723,10 +681,6 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-formal = [
-    { name = "clingo" },
-    { name = "z3-solver" },
-]
 loro = [
     { name = "loro" },
 ]
@@ -737,7 +691,7 @@ mcp = [
 [package.dev-dependencies]
 dev = [
     { name = "maturin" },
-    { name = "meridian-iceberg", extra = ["formal", "loro", "mcp"] },
+    { name = "meridian-iceberg", extra = ["loro", "mcp"] },
     { name = "packaging" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -745,19 +699,17 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "clingo", marker = "extra == 'formal'", specifier = ">=5.7" },
     { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=4.2.6" },
     { name = "loro", marker = "extra == 'loro'", specifier = "==1.21.3" },
     { name = "pydantic", specifier = ">=2.12" },
     { name = "regex", specifier = ">=2024.11" },
-    { name = "z3-solver", marker = "extra == 'formal'", specifier = ">=4.13" },
 ]
-provides-extras = ["formal", "loro", "mcp"]
+provides-extras = ["loro", "mcp"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "maturin", specifier = ">=1.7" },
-    { name = "meridian-iceberg", extras = ["formal", "mcp", "loro"] },
+    { name = "meridian-iceberg", extras = ["mcp", "loro"] },
     { name = "packaging", specifier = ">=24" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
@@ -1660,20 +1612,4 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/29/3a/a05bc57eadcd7e8e072d917888128e6d22e1203984afb21a8da3198982fe/websockets-17.4-pp312-pypy312_pp80-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:868744c68e9342768888c7326604da2228c19bb6946aa46b5f9e1ac32ea8d40b", size = 218356, upload-time = "2026-10-30T15:10:31.432Z" },
     { url = "https://files.pythonhosted.org/packages/b2/49/eed86bfb8863093a82cbaa52c9159be1ce2374d5ace6fe1f8e8031567e7d/websockets-17.4-pp312-pypy312_pp80-win_amd64.whl", hash = "sha256:829bcaa90be8737c132d9515d6a466e8528e3b3d050d3f3466f36ea94d3beb48", size = 306838, upload-time = "2026-10-30T15:10:32.954Z" },
     { url = "https://files.pythonhosted.org/packages/eb/27/9db924cb0dbf22eade78d98fbae77790f9bf6bc729e6ab29aef9d68e4156/websockets-17.4-py3-none-any.whl", hash = "sha256:c6bd2c9781915592b209160d0f017d4c7c82ad53075e6b0c24d2a89299e7f9e9", size = 212900, upload-time = "2026-10-30T15:10:34.482Z" },
-]
-
-[[package]]
-name = "z3-solver"
-version = "5.5.0.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/1b/7b/3b5be896a50bee6ecf63c19e60271bf13a3f5810a4a5c4d7ef20acf0ca5b/z3_solver-5.5.0.0.tar.gz", hash = "sha256:9dcffbd8f18f12307611d484d37eb562dacb2c7bb2df3fedbc93e9c61ed1c915", size = 6635650, upload-time = "2026-12-05T00:30:57.04Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/18/76/018e4426dde0cceb3b88bccd553aed4c5e8bf594e44d8cb37dfaebc39a79/z3_solver-5.5.0.0-py3-none-macosx_13_0_arm64.whl", hash = "sha256:e891d3a0e31f5899d3beed8345b4565787cb59d9e2bb205ec86a776674096e89", size = 46997577, upload-time = "2026-12-05T00:30:25.707Z" },
-    { url = "https://files.pythonhosted.org/packages/b3/f0/2995c99438e948678e293c97dfecc86680384e51e1d31af1fe6b34dc5d55/z3_solver-5.5.0.0-py3-none-macosx_13_0_x86_64.whl", hash = "sha256:a48f023c77cbd15a9b1a91289e72a4cf186670478a06434e1bc77c98c76b2374", size = 50814094, upload-time = "2026-12-05T00:30:30.102Z" },
-    { url = "https://files.pythonhosted.org/packages/7e/46/fae38234604627a175c91baa0a02bcb4c42786e33102a0f83cd3604e5965/z3_solver-5.5.0.0-py3-none-manylinux_2_27_x86_64.whl", hash = "sha256:fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060", size = 40323314, upload-time = "2026-12-05T00:30:34.114Z" },
-    { url = "https://files.pythonhosted.org/packages/d0/a2/e73af2bcc8d59f9b6b459e381fb3002d5df83342ceefc26ec24329cd8d90/z3_solver-5.5.0.0-py3-none-manylinux_2_38_aarch64.whl", hash = "sha256:c5b8e9128dc835a341ab603541e8439af2c8643ee90900f77dc37e8edd6442f4", size = 33801869, upload-time = "2026-12-05T00:30:37.823Z" },
-    { url = "https://files.pythonhosted.org/packages/05/17/4043add99eb0ee285e245cd59798dd6bf20a064429af79733e8fae7504dc/z3_solver-5.5.0.0-py3-none-manylinux_2_38_riscv64.whl", hash = "sha256:239cde079c115b0ae0cc5fea8c1d4e03c2ed769730080465ee8ae0a94205af1f", size = 34687605, upload-time = "2026-12-05T00:30:42.004Z" },
-    { url = "https://files.pythonhosted.org/packages/80/c6/a6adb2112fe467dca4bd39854174290d67ced3519b4234c9af0589711ce4/z3_solver-5.5.0.0-py3-none-win32.whl", hash = "sha256:671188afcc1f551c7ca6001e33be5ba5ffeafe1c99aeb592bda8cb8dd54d989a", size = 15974543, upload-time = "2026-12-05T00:30:45.233Z" },
-    { url = "https://files.pythonhosted.org/packages/f5/f1/400b4895ed28085025af6b2031216af6430fa04755d5b0d008f8e9b1d5ba/z3_solver-5.5.0.0-py3-none-win_amd64.whl", hash = "sha256:da263914d924fae7893d4c85a6fcecfe5fd114a6db44919d38ed7b7ff7efef5c", size = 17710478, upload-time = "2026-12-05T00:30:48.139Z" },
-    { url = "https://files.pythonhosted.org/packages/a8/f3/bb44b0ba358b2f87c94a509dd4993c03f70bd5120959a56c35fbd6572d66/z3_solver-5.5.0.0-py3-none-win_arm64.whl", hash = "sha256:bbd26dcdadf3e40f234fa51680298602831746741edb5346a55b6ee898d2834a", size = 18388209, upload-time = "2026-12-05T00:30:54.279Z" },
 ]

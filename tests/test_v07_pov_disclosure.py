@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import pytest
 from fastmcp import Client
+from helpers import loro_kb, put
 
-from iceberg import MemoryKBStore, ProjectionKey, build_world_packet, project_snapshot, service
+from iceberg import ProjectionKey, build_world_packet, project_snapshot, service
 from iceberg.mcp_server import create_mcp_server
-from iceberg.schema import CommitContext, QueryContext
+from iceberg.schema import QueryContext
 from iceberg.validator import validate_raw_maps
+from iceberg.store_loro import MemoryKBStore
 
-AUTHOR = CommitContext(max_provenance="author_stated", allow_trust_override=True)
 CAST = """
 :: c:ann [Char committed] {"name":"Ann"}
 :: c:bob [Char committed] {"name":"Bob"}
@@ -25,8 +26,7 @@ def story():
     def make(text):
         store = MemoryKBStore()
         opened.append(store)
-        service.apply_batch(store, CAST + text, commit_ctx=AUTHOR)
-        return store
+        return put(store, CAST + text)
 
     yield make
     for store in opened:
@@ -79,9 +79,9 @@ reader_knows(t:question, 2, reliable) ^r1 [committed] {}
 reader_knows(t:other, 2, reliable) ^r2 [committed] {}
 """)
     revealed = {"t:question", "t:other", "^r1", "^r2"}
-    assert not revealed & _ids(_view(store, "reader", as_of_syuzhet_page=1))
-    assert revealed <= _ids(_view(store, "reader", as_of_syuzhet_page=2))
-    assert not revealed & _ids(_view(store, as_of_syuzhet_page=2))
+    assert not revealed & _ids(_view(store, "reader", as_of_page=1))
+    assert revealed <= _ids(_view(store, "reader", as_of_page=2))
+    assert not revealed & _ids(_view(store, as_of_page=2))
 
 
 def test_other_characters_get_the_public_name_and_role_only(story):
@@ -91,7 +91,7 @@ c:amber -located_at-> p:hall ^at [committed] {"valid_from_page":1}
 c:bob -located_at-> p:hall ^bob_at [committed] {"valid_from_page":1}
 reader_knows(c:amber, 1, reliable) ^r [committed] {}
 """)
-    for view in (_view(store), _view(store, "reader", as_of_syuzhet_page=1)):
+    for view in (_view(store), _view(store, "reader", as_of_page=1)):
         amber = view.nodes["c:amber"]
         assert (amber.name, amber.public_role, amber.aliases) == ("Amber", "Clerk", ())
         assert "UNSEEN" not in view.model_dump_json()
@@ -155,7 +155,7 @@ believes(c:bob, f:secret, %s) ^b [committed] {"acquisition":"assumed"}
     assert codes("local") == []
 
 
-CUTS = {"page": {"as_of_syuzhet_page": 101}, "story": {"as_of_fabula_story": 101}}
+CUTS = {"page": {"as_of_page": 101}, "story": {"as_of_story": 101}}
 
 
 def test_a_record_waits_for_the_latest_of_its_dates(story):
@@ -169,7 +169,7 @@ reader_knows(f:told, 1, reliable) ^r [committed] {}
 """)
     late = {"e:late", "f:told", "t:late", "^d", "^b"}
     assert not late & _ids(_view(store, **CUTS["page"]))
-    assert late <= _ids(_view(store, as_of_syuzhet_page=301))
+    assert late <= _ids(_view(store, as_of_page=301))
     assert not {"e:late", "t:late"} & _ids(_view(store, "reader", **CUTS["page"]))
     assert not {"e:late", "t:late", "^d", "^b"} & _ids(store.snapshot(QueryContext(as_of_page=101)))
 
@@ -206,10 +206,8 @@ believes(c:bob, f:secret, knows_true) ^knows [committed] {"acquisition":"told_by
 
 
 async def test_a_flashback_hides_what_was_learned_later(tmp_path):
-    kb = tmp_path / "kb.loro"
-    service.init_kb(kb)
+    kb = loro_kb(tmp_path / "kb.loro", FLASHBACK)
     store = service.open_store(kb)
-    service.apply_batch(store, FLASHBACK)
     now, then = (str(_pov(store, as_of_page=10, **story)) for story in ({}, {"as_of_story": 1}))
     assert "Ann is the heir" in now
     assert "They play in the hall" in then and "LATER" not in then
@@ -218,8 +216,7 @@ async def test_a_flashback_hides_what_was_learned_later(tmp_path):
     async with Client(server) as client:
         answers = [
             str(await client.call_tool(name, args))
-            for name, args in (("ikb_pov", {}), ("ikb_find", {"query": "Ann heir confession"}),
-                               ("ikb_expand", {"cluster_id": "place:p:hall"}))
+            for name, args in (("ikb_pov", {}), ("ikb_find", {"query": "Ann heir confession"}))
         ]
     assert "They play in the hall" in answers[0] and "LATER" not in "".join(answers)
 

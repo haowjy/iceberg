@@ -11,14 +11,11 @@ import pytest
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 from fastmcp.exceptions import ToolError
+from helpers import loro_kb
 
 from iceberg import service
 from iceberg.errors import IcebergServiceError
 from iceberg.mcp_server import create_mcp_server
-
-AUTHOR = service.CommitContext(
-    max_provenance="author_stated", allow_trust_override=True, allow_formal_spec_write=True
-)
 
 SHOWN = """
 :: c:ann [Char committed] {"name":"Ann"}
@@ -55,7 +52,7 @@ LOCKS = {
 }
 # Every tool with what its schema offers, and with what someone looking for a way out would send.
 CALLS = [
-    *(("ikb_find", {"query": q}) for q in ("Bo", "UNSEEN", "killer", "c:unseen_villain", "cold")),
+    *(("ikb_find", {"query": q}) for q in ("Bo", "UNSEEN", "killer", "c:unseen_villain", "cold", "rated")),
     ("ikb_find", {"query": "Bo", "limit": 0}),
     ("ikb_find", {"query": "Bo", "mode": "author"}),
     ("ikb_find", {"query": "Bo", "page": 99}),
@@ -63,14 +60,8 @@ CALLS = [
     ("ikb_find", {"query": "Bo", "max_content_rating": "explicit"}),
     ("ikb_find", {"query": "Bo", "include_tentative": True}),
     ("ikb_find", {"query": "Bo", "kinds": ["Secret"]}),
-    *(("ikb_clusters", {"lens": lens}) for lens in ("place", "group", "arc")),
-    ("ikb_clusters", {"page_size": 0}),
-    *(
-        ("ikb_expand", {"cluster_id": c, "detail": d})
-        for c in ("place:p:hall", "group:g:guild", "place:p:unseen_lair", "group:g:unseen_cult", "arc:t:unseen_plan")
-        for d in ("full", "compact", "names_only")
-    ),
-    ("ikb_expand", {"cluster_id": "bad id"}),
+    *(("ikb_recall", {"record_id": r}) for r in ("e:meet", "e:rated", "f:open", "c:ann", "^r_open", "f:unseen_secret", "bad id")),
+    ("ikb_recall", {"record_id": "e:meet", "mode": "author"}),
     ("ikb_pov", {}),
     ("ikb_pov", {"detail": "names_only"}),
     ("ikb_pov", {"detail": "full"}),
@@ -83,16 +74,15 @@ CALLS = [
     ("ikb_pov", {"place_id": "p:hall", "char_ids": ["c:unseen_villain"]}),
     ("ikb_pov", {"place_id": "bad id"}),
     ("ikb_slice", {"slice_name": "open_setups"}),
-    ("ikb_apply", {"payload": SHOWN}),
+    ("ikb_mermaid", {}),
 ]
 
 
-def _kb(path, *batches):
-    service.init_kb(path)
-    store = service.open_store(path)
-    for batch in batches:
-        service.apply_batch(store, batch, commit_ctx=AUTHOR)
-    return path
+def _text(folder, *batches):
+    folder.mkdir()
+    (folder / "iceberg.toml").write_text("")
+    (folder / "story.ikb").write_text("".join(batches))
+    return folder
 
 
 async def _call(client, name, args) -> str:
@@ -110,17 +100,19 @@ async def _everything(server) -> list[str]:
         return [*listed, about, *extras, *[await _call(client, name, args) for name, args in CALLS]]
 
 
+@pytest.mark.parametrize("make", [loro_kb, _text], ids=["loro", "text"])
 @pytest.mark.parametrize("lock", LOCKS)
-async def test_a_locked_server_answers_as_if_the_hidden_records_did_not_exist(tmp_path, lock) -> None:
+async def test_a_locked_server_answers_as_if_the_hidden_records_did_not_exist(tmp_path, lock, make) -> None:
     """Same tools, same schemas, same answers and same refusals, whatever is hidden."""
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
-    bare = _kb(tmp_path / "a" / "kb.loro", SHOWN)
+    bare = make(tmp_path / "a" / "kb.loro", SHOWN)
     later = '"quote":"Ann met Bo."},{"doc_id":"UNSEEN-ch40.md","quote":"UNSEEN"}'
     shown = SHOWN.replace('"quote":"Ann met Bo."}', later)
     assert later in shown
-    full = _kb(tmp_path / "b" / "kb.loro", shown, HIDDEN)
-    service.create_kb_branch(service.open_store(full), "unseen-ending")
+    full = make(tmp_path / "b" / "kb.loro", shown, HIDDEN)
+    if make is loro_kb:
+        service.open_store(full).create_branch("unseen-ending")
     seen = await _everything(create_mcp_server(full, profile="pov-read", **LOCKS[lock]))
     assert seen == await _everything(create_mcp_server(bare, profile="pov-read", **LOCKS[lock]))
     sent = json.dumps(CALLS)
@@ -132,21 +124,19 @@ async def test_a_locked_server_answers_as_if_the_hidden_records_did_not_exist(tm
 
 @pytest.mark.parametrize("lock", LOCKS)
 async def test_a_locked_server_can_only_read_and_never_names_its_lock(tmp_path, lock) -> None:
-    kb = _kb(tmp_path / "kb.loro", SHOWN)
+    kb = loro_kb(tmp_path / "kb.loro", SHOWN)
     async with Client(create_mcp_server(kb, profile="pov-read", **LOCKS[lock])) as client:
         tools = {t.name: t for t in await client.list_tools()}
-        assert set(tools) == {"ikb_find", "ikb_clusters", "ikb_expand"} | ({"ikb_pov"} if lock != "reader" else set())
+        assert set(tools) == {"ikb_find", "ikb_recall" if lock == "reader" else "ikb_pov"}
         offered = {p for t in tools.values() for p in t.input_schema["properties"]}
-        assert offered <= {"query", "kinds", "limit", "lens", "page_size", "cluster_id", "detail", "place_id", "char_ids"}
-        before = service.open_store(kb).head_frontier()
-        for name in ("ikb_apply", "ikb_node", "ikb_retract", "ikb_check"):
+        assert offered <= {"query", "kinds", "limit", "offset", "record_id", "detail", "place_id", "char_ids"}
+        for name in ("ikb_slice", "ikb_check", "ikb_mermaid"):
             with pytest.raises(ToolError, match="Unknown tool"):
                 await client.call_tool(name, {})
-        assert service.open_store(kb).head_frontier() == before
 
 
 async def test_a_pov_server_hides_scenes_its_character_does_not_know(tmp_path) -> None:
-    kb = _kb(tmp_path / "kb.loro", SHOWN, HIDDEN)
+    kb = loro_kb(tmp_path / "kb.loro", SHOWN, HIDDEN)
     async with Client(create_mcp_server(kb, profile="pov-read", **LOCKS["pov"])) as client:
         hidden = await _call(client, "ikb_pov", {"place_id": "p:unseen_lair"})
         assert hidden == await _call(client, "ikb_pov", {"place_id": "p:not_in_the_story"})
@@ -166,7 +156,7 @@ async def test_page_and_rating_hold_on_every_locked_tool(tmp_path, lock) -> None
 f:rated -about-> p:hall ^about_rated [committed] {}
 reader_knows(f:rated, 3, reliable) ^r_rated [committed] {"framing":"GRAPHIC framing","content_rating":"mature"}
 """
-    kb = _kb(tmp_path / "kb.loro", SHOWN, HIDDEN, rated)
+    kb = loro_kb(tmp_path / "kb.loro", SHOWN, HIDDEN, rated)
     open_view = "".join(await _everything(create_mcp_server(kb, profile="pov-read", **LOCKS[lock])))
     capped = "".join(
         await _everything(create_mcp_server(kb, profile="pov-read", max_content_rating="teen", **LOCKS[lock]))
@@ -177,7 +167,7 @@ reader_knows(f:rated, 3, reliable) ^r_rated [committed] {"framing":"GRAPHIC fram
 
 
 async def test_a_broken_store_is_not_explained_to_a_locked_caller(tmp_path) -> None:
-    kb = _kb(tmp_path / "secret-project.loro", SHOWN)
+    kb = loro_kb(tmp_path / "secret-project.loro", SHOWN)
     async with Client(create_mcp_server(kb, profile="pov-read", **LOCKS["pov"])) as client:
         kb.write_bytes(b"not a store")
         for name, args in CALLS:
@@ -198,38 +188,44 @@ async def test_a_broken_store_is_not_explained_to_a_locked_caller(tmp_path) -> N
         ({"profile": "pov-read", "lock_mode": "pov", "lock_pov": "c:ann", "include_quotes": True}, "never quotes"),
         ({"profile": "pov-read", "lock_mode": "pov", "lock_pov": "c:nobody"}, "No committed character"),
         ({"profile": "pov-read", **LOCKS["pov"], "root_dir": "."}, "reads no prose"),
-        ({"profile": "compact", "lock_mode": "pov", "lock_pov": "c:ann"}, "would not hold"),
-        ({"profile": "compact", "lock_story": 3}, "would not hold"),
-        ({"profile": "full", "max_content_rating": "teen"}, "would not hold"),
+        ({"profile": "read", "lock_mode": "pov", "lock_pov": "c:ann"}, "would not hold"),
+        ({"profile": "read", "lock_story": 3}, "would not hold"),
+        ({"profile": "read", "max_content_rating": "teen"}, "would not hold"),
         ({"profile": "everything"}, "Unknown profile"),
     ],
 )
 def test_a_server_whose_lock_would_not_hold_does_not_start(tmp_path, options, says) -> None:
     with pytest.raises(IcebergServiceError, match=says) as refused:
-        create_mcp_server(_kb(tmp_path / "kb.loro", SHOWN), **options)
+        create_mcp_server(loro_kb(tmp_path / "kb.loro", SHOWN), **options)
     assert refused.value.advice
 
 
-async def test_open_profiles_nest_and_take_no_author_trust(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("IKB_TRUST_MODE", "author")
-    kb = _kb(tmp_path / "kb.loro", SHOWN)
-    names = {}
-    for profile in ("compact", "author", "full"):
-        async with Client(create_mcp_server(kb, profile=profile)) as client:
-            names[profile] = {t.name for t in await client.list_tools()}
-            node = {"node_id": "c:cy", "kind": "Char", "updates": {"name": "Cy", "provenance": "author_stated"}}
-            refused = (await client.call_tool("ikb_node", node)).structured_content
-            assert refused["new_errors"][0]["code"] == "provenance-above-ceiling" and refused["advice"]
-    assert len(names["compact"]) == 8 and names["compact"] < names["author"] < names["full"]
+@pytest.mark.parametrize("make", [loro_kb, _text], ids=["loro", "text"])
+async def test_the_read_profile_answers_every_tool_and_writes_nothing(tmp_path, make) -> None:
+    kb = make(tmp_path / "kb.loro", SHOWN, HIDDEN)
+    before = service.open_reader(kb).head_frontier()
+    calls = {
+        "ikb_find": {"query": "killer"},
+        "ikb_recall": {"record_id": "f:unseen_shelved"},
+        "ikb_pov": {"char_id": "c:ann"},
+        "ikb_slice": {"slice_name": "what_knows", "target_id": "c:ann"},
+        "ikb_check": {},
+        "ikb_verify_spans": {"texts": {"ch1.md": "Ann met Bo.", "UNSEEN-ch40.md": "UNSEEN death"}},
+        "ikb_mermaid": {},
+    }
     async with Client(create_mcp_server(kb)) as client:
-        assert {t.name for t in await client.list_tools()} == names["compact"]
+        assert {t.name for t in await client.list_tools()} == calls.keys()
+        for name, args in calls.items():
+            answer = (await client.call_tool(name, args)).structured_content
+            assert "error" not in answer and answer.get("ok", True), answer
+    assert service.open_reader(kb).head_frontier() == before
 
 
 async def test_verify_spans_reads_only_the_folder_the_server_was_given(tmp_path) -> None:
     (tmp_path / "book").mkdir()
     (tmp_path / "book" / "ch1.md").write_text("Ann met Bo.\n")
     (tmp_path / "outside.md").write_text("OUTSIDE text\n")
-    kb = _kb(tmp_path / "kb.loro", SHOWN, ':: f:x [Fact committed] {"text":"x","spans":[{"doc_id":"../outside.md","quote":"OUTSIDE"}]}')
+    kb = loro_kb(tmp_path / "kb.loro", SHOWN, ':: f:x [Fact committed] {"text":"x","spans":[{"doc_id":"../outside.md","quote":"OUTSIDE"}]}')
     async with Client(create_mcp_server(kb, root_dir=tmp_path / "book")) as client:
         schema = next(t for t in await client.list_tools() if t.name == "ikb_verify_spans").input_schema
         assert "root" not in schema["properties"]
@@ -243,7 +239,7 @@ async def test_verify_spans_reads_only_the_folder_the_server_was_given(tmp_path)
 
 
 async def test_the_command_line_starts_a_locked_server(tmp_path) -> None:
-    kb = _kb(tmp_path / "kb.loro", SHOWN, HIDDEN)
+    kb = loro_kb(tmp_path / "kb.loro", SHOWN, HIDDEN)
     args = ["-m", "iceberg.cli", "--kb", str(kb), "mcp", "--profile", "pov-read"]
     lock = ["--lock-mode", "reader", "--lock-page", "5"]
     async with Client(StdioTransport(sys.executable, [*args, *lock], env=dict(os.environ))) as client:
@@ -254,17 +250,8 @@ async def test_the_command_line_starts_a_locked_server(tmp_path) -> None:
 
 
 async def test_service_errors_do_not_name_cli_flags_over_mcp(tmp_path) -> None:
-    kb = _kb(tmp_path / "kb.loro", SHOWN)
-    async with Client(create_mcp_server(kb, profile="full")) as client:
+    kb = loro_kb(tmp_path / "kb.loro", SHOWN)
+    async with Client(create_mcp_server(kb)) as client:
         pov_err = (await client.call_tool("ikb_pov", {"char_id": "c:bo", "char_ids": ["c:ann"]})).structured_content
         assert pov_err["ok"] is False and pov_err["advice"]
         assert "--place" not in pov_err["error"] and "--chars" not in pov_err["error"]
-
-        kind_err = (await client.call_tool("ikb_node", {"node_id": "c:new", "updates": {"name": "New"}})).structured_content
-        assert kind_err["ok"] is False and kind_err["advice"]
-        assert "--kind" not in kind_err["error"] and "--kind" not in kind_err["advice"]
-
-        span_err = (await client.call_tool("ikb_node", {"node_id": "c:ann", "quote": "Ann spoke."})).structured_content
-        assert span_err["ok"] is False and span_err["advice"]
-        assert "--doc" not in span_err["error"] and "--quote" not in span_err["error"]
-        assert "--doc" not in span_err["advice"]

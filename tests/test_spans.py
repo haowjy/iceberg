@@ -1,29 +1,24 @@
-"""Prose <-> KB links: span checks, stamps, splices, rename preview and the agency gate."""
+"""Prose <-> KB links: span checks, and the writer that changes several files or none."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import os
-import threading
-from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from iceberg import cli, service, spans
+from iceberg import service
 from iceberg.ops import AssertEdgeOp, RecordDeliveryOp, UpsertNodeOp, WriteOpBatch
 from iceberg.schema import (
-    Char,
     CommitContext,
-    Constraint,
     DeliveryRecord,
     EdgeAssertion,
     Event,
     Fact,
     SourceSpan,
 )
-from iceberg.spans import agency_hash, preview_entity_rename
-from iceberg.store import LoroKBStore, MemoryKBStore
+from iceberg.store_loro import MemoryKBStore
 
 AUTHOR = CommitContext(
     max_provenance="author_stated", allow_trust_override=True, allow_anachrony_exemption=True
@@ -74,11 +69,6 @@ def book(tmp_path):
     (root / "ch1.md").write_bytes(CH1.encode())
     (root / "ch2.md").write_bytes(b"Ann waited.\n")
     return root
-
-
-@pytest.fixture
-def kb(tmp_path):
-    return LoroKBStore(tmp_path / ".iceberg" / "main.loro")
 
 
 # --- verify-spans ----------------------------------------------------------
@@ -196,19 +186,13 @@ def _escapes(book) -> list[str]:
     ]
 
 
-def test_reads_and_writes_stay_inside_the_root(book):
+def test_reads_stay_inside_the_root(book):
     for doc in _escapes(book):
         store = MemoryKBStore()
         _commit(store, _fact("f:1", SourceSpan(doc_id=doc, start=0, end=12, sha256="0", quote="secret pl4ns")))
         row = service.verify_spans(store, root=book, report_untracked=True)
         assert (row["findings"][0]["status"], row["findings"][0]["reason"]) == ("orphaned", "outside_root"), doc
         assert "secret plans" not in json.dumps(row)
-        edit = {"doc_id": doc, "start": 0, "end": 6, "expected_old": "secret", "new_text": "public"}
-        with pytest.raises(service.IcebergValidationError) as err:
-            service.splice_prose([edit], root=book)
-        assert err.value.payload["errors"][0]["reason"] == "outside_root"
-    assert (book.parent / "secret.md").read_text() == "secret plans"
-    assert (book / ".hidden" / "x.md").read_text() == "secret plans"
 
 
 def test_untracked_lists_only_unlinked_paragraphs(book):
@@ -226,161 +210,18 @@ def test_untracked_lists_only_unlinked_paragraphs(book):
         service.verify_spans(store, root=book, doc_ids=["ch9.md"])
 
 
-# --- stamps ----------------------------------------------------------------
-def test_stamps_fail_closed_and_never_vouch_for_a_span(book, kb):
-    _commit(kb, _fact("f:1", _span(CH1, "The bell rang twice.")))
-
-    def gaps(**kw):
-        res = service.verify_spans(kb, root=book, check_coverage=True, **kw)
-        assert res["ok"] == (not res["findings"] and not res["coverage"]["gaps"])
-        return {g["doc_id"]: g["reason"] for g in res["coverage"]["gaps"]}
-
-    assert gaps() == {"ch1.md": "never_stamped", "ch2.md": "never_stamped"}
-    assert gaps(update_stamps=True) == {}
-    path = kb.path.parent / "stamps.json"
-    row = json.loads(path.read_text())["main"][0]
-    record = kb.raw_maps("main")["nodes"]["f:1"]
-    framed = json.dumps(["ch1.md", None, _sha(CH1), [_sha(record)]], separators=(",", ":"), ensure_ascii=False)
-    assert row == {"doc_id": "ch1.md", "block_id": None, "stamp": _sha(framed)}
-
-    _commit(kb, _fact("f:1", _span(CH1, "The bell rang twice."), visibility="secret"))
-    assert gaps() == {"ch1.md": "stale"}
-    assert gaps(update_stamps=True) == {}
-
-    (book / "ch1.md").write_text(CH1.replace("twice", "once"))
-    assert gaps() == {"ch1.md": "stale"}
-    # A drifted document cannot be stamped as good.
-    assert gaps(update_stamps=True) == {"ch1.md": "never_stamped"}
-    (book / "ch1.md").write_text(CH1)
-    assert gaps(update_stamps=True, doc_ids=["ch1.md"]) == {}
-    assert gaps() == {}
-    (book / "ch2.md").unlink()
-    assert gaps() == {"ch2.md": "prose_missing"}
-    path.write_text("{broken")
-    assert gaps() == {"ch1.md": "never_stamped"}
+# --- writing ---------------------------------------------------------------
+@pytest.fixture
+def notes(tmp_path):
+    """Two files that `fmt` rewrites, and what they hold before and after."""
+    (tmp_path / "a.ikb").write_text(':: c:a [Char committed] {"name": "Ann"}\n')
+    (tmp_path / "b.ikb").write_text(':: c:b [Char committed] {"name": "Bo"}\n')
+    os.chmod(tmp_path / "a.ikb", 0o640)
+    return tmp_path
 
 
-def test_concurrent_stamp_updates_keep_both_branches(book, kb, monkeypatch):
-    kb.create_branch("draft")
-    _meet_before_writing(monkeypatch)
-    with ThreadPoolExecutor(2) as pool:
-        list(pool.map(lambda b: service.verify_spans(kb, root=book, branch=b, update_stamps=True), ("main", "draft")))
-    assert set(json.loads((kb.path.parent / "stamps.json").read_text())) == {"main", "draft"}
-
-
-# --- splice ----------------------------------------------------------------
-def _edit(text: str, old: str, new: str, doc: str = "ch1.md") -> dict:
-    at = text.index(old)
-    return {"doc_id": doc, "start": at, "end": at + len(old), "expected_old": old, "new_text": new}
-
-
-def test_splice_keeps_every_byte_outside_the_edit(book):
-    text = "\ufeffOne 🙂.\r\n\r\nTwo é two.\r\nThree.\u2028 end\r\n"
-    (book / "ch1.md").write_bytes(text.encode())
-    os.chmod(book / "ch1.md", 0o640)
-    edits = [_edit(text, "Three", "3\n4"), _edit(text, "🙂", ":)"), _edit(text, "Two", "2")]
-    res = service.splice_prose(edits, root=book)
-    want = text.replace("Three", "3\r\n4").replace("🙂", ":)").replace("Two", "2").encode()
-    assert (book / "ch1.md").read_bytes() == want
-    assert (book / "ch1.md").stat().st_mode & 0o777 == 0o640
-    assert res["patched_docs"]["ch1.md"] == {
-        "edits": 3,
-        "sha256_before": hashlib.sha256(text.encode()).hexdigest(),
-        "sha256_after": hashlib.sha256(want).hexdigest(),
-    }
-    assert res["preserved_hashes"] == {"ch2.md": hashlib.sha256(b"Ann waited.\n").hexdigest()}
-    assert sorted(p.name for p in book.iterdir()) == ["ch1.md", "ch2.md"]
-
-
-GOOD = _edit("Ann waited.\n", "Ann", "Eve", "ch2.md")
-
-
-@pytest.mark.parametrize(
-    ("bad", "reason"),
-    [
-        ([_edit(CH1, "bell", "gong") | {"start": 1}], "stale"),
-        ([_edit(CH1, "bell", "bell")], "no_op"),
-        ([_edit(CH1, "bell", "\ud83d")], "invalid_edit"),
-        ([_edit(CH1, "bell", "gong") | {"end": 9999}], "out_of_range"),
-        ([_edit(CH1, "bell", "gong") | {"start": -4}], "out_of_range"),
-        ([_edit(CH1, "bell", "gong") | {"start": "1"}], "invalid_edit"),
-        ([_edit(CH1, "The bell", "A"), _edit(CH1, "bell rang", "B")], "overlap"),
-        # Two spellings of one file must not be patched as two files.
-        ([_edit(CH1, "The bell", "A"), _edit(CH1, "bell rang", "B", "./ch1.md")], "overlap"),
-        ([_edit(CH1, "", "A"), _edit(CH1, "", "B")], "overlap"),
-        ([_edit(CH1, "bell", "gong", "ch9.md")], "doc_missing"),
-    ],
-)
-def test_one_bad_edit_writes_nothing(book, bad, reason):
-    before = {p.name: p.read_bytes() for p in book.iterdir()}
-    with pytest.raises(service.IcebergValidationError) as err:
-        service.splice_prose([GOOD, *bad], root=book)
-    assert [e["reason"] for e in err.value.payload["errors"]] == [reason]
-    assert {p.name: p.read_bytes() for p in book.iterdir()} == before
-
-
-def test_failed_write_changes_no_file(book, monkeypatch):
-    before = {p.name: p.read_bytes() for p in book.iterdir()}
-    real, calls = os.fsync, []
-
-    def fail_second(fd):
-        calls.append(fd)
-        if len(calls) == 2:
-            raise OSError("disk full")
-        real(fd)
-
-    monkeypatch.setattr(os, "fsync", fail_second)
-    with pytest.raises(service.IcebergServiceError, match="no file was changed: disk full"):
-        service.splice_prose([GOOD, _edit(CH1, "bell", "gong")], root=book)
-    assert {p.name: p.read_bytes() for p in book.iterdir()} == before
-
-
-def _meet_before_writing(monkeypatch):
-    """Hold each writer at the write until the other arrives, or until a lock has clearly kept it out."""
-    real, both = spans._write_all, threading.Barrier(2)
-
-    def meet(*args, **kw):
-        try:
-            both.wait(timeout=0.3)
-        except threading.BrokenBarrierError:
-            pass
-        real(*args, **kw)
-
-    monkeypatch.setattr(spans, "_write_all", meet)
-
-
-def test_concurrent_splices_keep_both_edits(book, monkeypatch):
-    (book / "ch1.md").write_text("abc")
-    _meet_before_writing(monkeypatch)
-    edits = [_edit("abc", old, "x") for old in "ab"]
-    with ThreadPoolExecutor(2) as pool:
-        assert all(r["ok"] for r in pool.map(lambda e: service.splice_prose([e], root=book), edits))
-    assert (book / "ch1.md").read_text() == "xxc"
-
-
-def test_a_splice_reads_the_prose_again_under_the_lock(book):
-    source = spans.ProseSource(root=book)
-    source.load("ch1.md")
-    (book / "ch1.md").write_text(CH1 + "Added since.\n")
-    spans.apply_splices(source, [_edit(CH1, "bell", "gong")])
-    assert (book / "ch1.md").read_text() == CH1.replace("bell", "gong") + "Added since.\n"
-
-
-@pytest.mark.parametrize("doc", ["ch1.md", "ch2.md"])
-def test_an_outside_edit_during_a_splice_is_kept(book, monkeypatch, doc):
-    before = {p.name: p.read_bytes() for p in book.iterdir()}
-    real = os.fsync
-
-    def save_elsewhere(fd):
-        (book / doc).write_bytes(b"Saved by an editor.\n")
-        real(fd)
-
-    monkeypatch.setattr(os, "fsync", save_elsewhere)
-    with pytest.raises(service.IcebergValidationError) as err:
-        service.splice_prose([GOOD, _edit(CH1, "bell", "gong")], root=book)
-    (error,) = err.value.payload["errors"]
-    assert (error["doc_id"], error["reason"]) == (doc, "stale")
-    assert {p.name: p.read_bytes() for p in book.iterdir()} == {**before, doc: b"Saved by an editor.\n"}
+def _files(root):
+    return {p.name: p.read_text() for p in root.iterdir()}
 
 
 def _fail_replace(monkeypatch, *failing):
@@ -395,207 +236,40 @@ def _fail_replace(monkeypatch, *failing):
     monkeypatch.setattr(os, "replace", replace)
 
 
-def test_a_failed_swap_puts_the_other_files_back(book, monkeypatch):
-    os.chmod(book / "ch1.md", 0o640)
-    before = {p.name: p.read_bytes() for p in book.iterdir()}
+def test_a_write_keeps_the_mode_and_leaves_no_temporary_file(notes):
+    assert service.format_files(root=notes)["changed"] == ["a.ikb", "b.ikb"]
+    assert _files(notes)["a.ikb"] == ':: c:a [Char committed] {"name":"Ann"}\n'
+    assert sorted(_files(notes)) == ["a.ikb", "b.ikb"]
+    assert (notes / "a.ikb").stat().st_mode & 0o777 == 0o640
+
+
+def test_a_failed_swap_puts_the_other_files_back(notes, monkeypatch):
+    before = _files(notes)
     _fail_replace(monkeypatch, 2)
-    with pytest.raises(service.IcebergServiceError, match="no file was changed: disk error"):
-        service.splice_prose([GOOD, _edit(CH1, "bell", "gong")], root=book)
-    assert {p.name: p.read_bytes() for p in book.iterdir()} == before
-    assert (book / "ch1.md").stat().st_mode & 0o777 == 0o640
+    with pytest.raises(OSError, match="disk error"):
+        service.format_files(root=notes)
+    assert _files(notes) == before
+    assert (notes / "a.ikb").stat().st_mode & 0o777 == 0o640
 
 
-def test_a_file_that_cannot_be_put_back_is_named_with_its_old_text(book, monkeypatch):
+def test_a_file_that_cannot_be_put_back_is_named_with_its_old_text(notes, monkeypatch):
+    before = _files(notes)
     _fail_replace(monkeypatch, 2, 3)
     with pytest.raises(service.IcebergServiceError, match="disk error") as err:
-        service.splice_prose([GOOD, _edit(CH1, "bell", "gong")], root=book)
-    assert (book / "ch1.md").read_text() == CH1.replace("bell", "gong")
-    assert (book / "ch2.md").read_text() == "Ann waited.\n"
-    (saved,) = (p for p in book.iterdir() if p.name.startswith("."))
-    assert saved.read_text() == CH1
-    assert str(book / "ch1.md") in str(err.value) and str(saved) in str(err.value) and err.value.advice
+        service.format_files(root=notes)
+    (saved,) = (p for p in notes.iterdir() if p.name.startswith("."))
+    assert saved.read_text() == before["a.ikb"] and _files(notes)["b.ikb"] == before["b.ikb"]
+    assert str(notes / "a.ikb") in str(err.value) and str(saved) in str(err.value) and err.value.advice
 
 
-def _fail_unlink(monkeypatch):
-    def unlink(path, missing_ok=False):
-        if path.exists():
-            raise OSError("cleanup failed")
+def test_an_outside_edit_during_a_write_is_kept(notes, monkeypatch):
+    before, real = _files(notes), os.fsync
 
-    monkeypatch.setattr(spans.Path, "unlink", unlink)
+    def save_elsewhere(fd):
+        (notes / "b.ikb").write_text("# Saved by an editor.\n")
+        real(fd)
 
-
-def test_a_copy_that_cannot_be_deleted_is_a_warning_on_a_splice_that_worked(book, monkeypatch, capsys):
-    _fail_unlink(monkeypatch)
-    res = service.splice_prose([GOOD], root=book)
-    assert res["ok"] and (book / "ch2.md").read_text() == "Eve waited.\n"
-    (saved,) = (p for p in book.iterdir() if p.name.startswith("."))
-    (warning,) = res["warnings"]
-    assert str(saved) in warning and "cleanup failed" in warning
-    (book / "edits.json").write_text(json.dumps([_edit(CH1, "bell", "gong")]))
-    with pytest.raises(SystemExit) as done:
-        cli.main(["splice", "--root", str(book), "--edits", str(book / "edits.json")])
-    assert done.value.code == 0
-    out = capsys.readouterr()
-    assert "Patched ch1.md" in out.out and "cleanup failed" in out.err
-
-
-@pytest.mark.parametrize("failing", [(2,), (2, 3)], ids=["put back", "not put back"])
-def test_failed_cleanup_does_not_hide_why_a_splice_failed(book, monkeypatch, failing):
-    _fail_replace(monkeypatch, *failing)
-    _fail_unlink(monkeypatch)
-    with pytest.raises(service.IcebergServiceError, match="disk error") as err:
-        service.splice_prose([GOOD, _edit(CH1, "bell", "gong")], root=book)
-    kept = [p for p in book.iterdir() if p.name.startswith(".") and str(p) in str(err.value)]
-    assert [p.read_text() for p in kept] == ([CH1] if len(failing) == 2 else [])
-
-
-def test_splice_refuses_other_file_types_and_serves_texts(book):
-    (book / "run.py").write_text("bell")
-    with pytest.raises(service.IcebergValidationError) as err:
-        service.splice_prose([_edit("bell", "bell", "gong", "run.py")], root=book)
-    assert err.value.payload["errors"][0]["reason"] == "not_markdown"
-    texts = {"a": "one two", "b": "x"}
-    res = service.splice_prose([_edit("one two", "two", "2", "a")], texts=texts)
-    assert res["texts"] == {"a": "one 2"} and res["preserved_hashes"] == {"b": _sha("x")}
-    assert texts["a"] == "one two"
-
-
-def test_rename_touches_whole_words_only():
-    text = "Ann's Annex. _Ann_, JoAnn, Ann\u0301 and Ann."
-    res = preview_entity_rename({"a": text}, "Ann", "Eve")
-    out = service.splice_prose(res["edits"], texts={"a": text})["texts"]["a"]
-    assert out == "Eve's Annex. _Eve_, JoAnn, Ann\u0301 and Eve."
-    assert len(res["embedded"]) == 3
-    decomposed = "Jose\u0301 left."
-    assert preview_entity_rename({"a": decomposed}, "José", "Ana")["edits"][0]["expected_old"] == "Jose\u0301"
-    assert len(preview_entity_rename({"a": "李明说。"}, "李明", "王五")["embedded"]) == 1
-
-
-# --- verify-agency ---------------------------------------------------------
-LINE = '"I will not go," said Mira.'
-PROSE = f"Rain.\n\n{LINE}\n"
-SPAN = _span(PROSE, LINE)
-KEY = f"ch1.md:{SPAN.start}:{SPAN.end}"
-LOCK = {KEY: agency_hash("k:mira", "c:mira", KEY, LINE)}
-
-
-def _agency(*, locks=None, spans=(SPAN,), text=PROSE, speech="I will not go", **constraint):
-    store = MemoryKBStore()
-    fields = {"layer": "contract", "rigor": "hard", "forbids_tags": ("speak_for:c:mira",), **constraint}
-    _commit(
-        store,
-        Char(id="c:mira", name="Mira"),
-        Char(id="c:bo", name="Bo"),
-        Event(id="e:1", summary="refusal", t_story=1, actors=("c:mira",)),
-        DeliveryRecord(
-            id="^d1", recipient_id="c:bo", event_id="e:1", channel="audible_speech", summary="s",
-            speech=speech, t_story=1, spans=spans,
-        ),
-        Constraint(id="k:mira", name="Mira is the player's", statement="s", locked_hashes=locks or {}, **fields),
-    )
-    res = service.verify_agency(store, texts={"ch1.md": text})
-    return res["ok"], [c["status"] for row in res["locks"] for c in row["checks"]], res
-
-
-def test_agency_hash_contract():
-    raw = f"k:mira\0c:mira\0{KEY}\0{LINE}"
-    assert LOCK[KEY] == _sha(raw)
-    ok, statuses, res = _agency(locks=LOCK)
-    assert ok and statuses == ["confirmed"] and res["locks"][0]["live_hashes"] == LOCK
-
-
-@pytest.mark.parametrize(
-    ("kw", "statuses"),
-    [
-        ({}, ["unconfirmed"]),
-        ({"locks": LOCK, "text": PROSE.replace("not", "nod")}, ["changed"]),
-        ({"locks": LOCK, "text": "Rain."}, ["unlocatable"]),
-        ({"spans": ()}, ["no_span"]),
-        ({"spans": (SourceSpan(doc_id="ch1.md", quote=LINE),)}, ["unlocatable"]),
-        # The span an author confirmed was dropped from the record.
-        ({"locks": LOCK, "spans": ()}, ["no_span", "unlinked_lock"]),
-        ({"locks": LOCK, "speech": None}, ["unlinked_lock"]),
-        ({"speech": None}, ["nothing_to_check"]),
-        ({"forbids_tags": ("speak_for:c:nobody",)}, ["nothing_to_check"]),
-    ],
-)
-def test_agency_fails_closed(kw, statuses):
-    ok, got, _ = _agency(**kw)
-    assert not ok and got == statuses
-
-
-def test_agency_reports_constraints_it_does_not_enforce():
-    ok, statuses, res = _agency(rigor="soft")
-    assert ok and not statuses
-    assert res["ignored_constraints"][0]["reason"] == "not_a_hard_contract"
-
-
-def test_agency_checks_tagged_and_tentative_events():
-    store = MemoryKBStore()
-    _commit(
-        store,
-        Char(id="c:mira", name="Mira"),
-        Constraint(id="k:mira", name="n", statement="s", layer="contract", forbids_tags=("speak_for:c:mira",)),
-        Event(id="e:1", summary="s", tags=("speak_for:c:mira",), canon_status="tentative"),
-    )
-    res = service.verify_agency(store, texts={})
-    assert not res["ok"] and res["locks"][0]["checks"][0]["status"] == "no_span"
-
-
-def test_a_committed_tagged_event_is_locked_end_to_end(tmp_path):
-    law = Constraint(id="k:mira", name="n", statement="s", layer="contract", forbids_tags=("speak_for:c:mira",))
-    with LoroKBStore(tmp_path / "main.loro") as store:
-
-        def agency(text=PROSE):
-            res = service.verify_agency(store, texts={"ch1.md": text})
-            (row,) = res["locks"]
-            return res["ok"], [c["status"] for c in row["checks"]], row["live_hashes"]
-
-        _commit(store, Char(id="c:mira", name="Mira"), law)
-        event = Event(id="e:1", summary="s", tags=("speak_for:c:mira",), spans=(SPAN,))
-        _commit(store, event, ctx=CommitContext())
-        assert store.snapshot().nodes["e:1"].canon_status == "committed"
-        ok, statuses, hashes = agency()
-        assert not ok and statuses == ["unconfirmed"]
-        _commit(store, law.model_copy(update={"locked_hashes": hashes}))
-        assert agency()[:2] == (True, ["confirmed"])
-        assert agency(PROSE.replace("not", "nod"))[:2] == (False, ["changed"])
-
-
-def test_superseding_an_event_keeps_its_speech_in_the_gate():
-    store = MemoryKBStore()
-    _commit(
-        store,
-        Char(id="c:mira", name="Mira"),
-        Constraint(id="k:mira", name="n", statement="s", layer="contract", forbids_tags=("speak_for:c:mira",)),
-        Event(id="e:1", summary="s", actors=("c:mira",)),
-        DeliveryRecord(
-            id="^d1", recipient_id="c:mira", event_id="e:1", channel="audible_speech", summary="s",
-            speech="No", spans=(SPAN,),
-        ),
-    )
-    _commit(store, Event(id="e:2", summary="s", supersedes="e:1"), ctx=CommitContext())
-    res = service.verify_agency(store, texts={"ch1.md": PROSE})
-    assert not res["ok"] and res["locks"][0]["checks"][0]["status"] == "unconfirmed"
-
-
-# --- CLI -------------------------------------------------------------------
-def test_cli_round_trip(book, kb, capsys, monkeypatch):
-    def run(*argv: str) -> tuple[int, str]:
-        with pytest.raises(SystemExit) as stop:
-            cli.main(["--kb", str(kb.path), *argv])
-        return stop.value.code, capsys.readouterr().out
-
-    _commit(kb, _fact("f:1", _span(CH1, "The bell rang twice.")))
-    monkeypatch.chdir(book)
-    assert run("verify-spans", "--update-stamps", "--check-coverage")[0] == 0
-    code, out = run("rename-preview", "Ann", "Eve", "--json")
-    (book.parent / "edits.json").write_text(out)
-    assert code == 0 and run("splice", "--edits", str(book.parent / "edits.json"))[0] == 0
-    assert (book / "ch2.md").read_text() == "Eve waited.\n"
-    code, out = run("splice", "--edits", str(book.parent / "edits.json"), "--json")
-    assert code == 2 and json.loads(out)["errors"][0]["reason"] == "stale"
-    (book / "ch1.md").write_text(CH1.replace("bell rang", "gong rang"))
-    code, out = run("verify-spans", "--check-coverage")
-    assert code == 2 and "+The gong rang twice." in out and "coverage gap (stale): ch2.md" in out
-    assert run("verify-agency")[0] == 0
+    monkeypatch.setattr(os, "fsync", save_elsewhere)
+    with pytest.raises(service.IcebergServiceError, match="b.ikb was saved by something else"):
+        service.format_files(root=notes)
+    assert _files(notes) == {**before, "b.ikb": "# Saved by an editor.\n"}

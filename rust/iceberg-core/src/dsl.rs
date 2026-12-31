@@ -545,7 +545,7 @@ impl ParseResult {
                 return Ok(());
             }
             let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-            if !matches!(name, "@reviewed-at" | "@covers") {
+            if name != "@reviewed-at" {
                 return Err(Problem::invalid(
                     format!("unknown directive {name:?}"),
                     "Use @reviewed-at or @allow(...)",

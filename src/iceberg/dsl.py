@@ -56,8 +56,6 @@ class ParsedDSL:
 
 _NODE_KIND_ORDER = {t.__name__: i for i, t in enumerate(NODE_TYPES)}
 
-# What an author confirmed about a Constraint. Writing a DSL line to a store leaves the stored values alone.
-_AUTHOR_ONLY = {"formal_spec", "locked_hashes"}
 
 def parse_dsl_files(files: Iterable[tuple[str, str]]) -> DSLParseResult:
     """Parse `(path, text)` files as one knowledge base. A `.md` file is read for its fenced `ikb` blocks.
@@ -70,8 +68,7 @@ def parse_dsl_files(files: Iterable[tuple[str, str]]) -> DSLParseResult:
 def parse_dsl(text: str) -> ParsedDSL:
     """Parse Line-DSL that is to be written to a store, and raise `DSLParseError` at the first bad line.
 
-    A store has no place for directives, and only an author's `WriteOpBatch` changes author-only fields, so
-    both are refused here. `parse_dsl_files` reads them.
+    A store has no place for directives, so they are refused here. `parse_dsl_files` reads them.
     """
     result = parse_dsl_files([("", text)])
     problems = {e.line: e.message for e in result.errors}
@@ -87,11 +84,6 @@ def parse_dsl(text: str) -> ParsedDSL:
             rec = deserialize_record(name, raw)
         except ValidationError as exc:
             raise DSLParseError(f"Line {line}: validation failed: {exc}") from exc
-        if hidden := sorted(_AUTHOR_ONLY & rec.model_fields_set):
-            raise DSLParseError(
-                f"Line {line}: {hidden[0]!r} is not permitted in Line-DSL; only an author's "
-                "WriteOpBatch can change it"
-            )
         records[name][rid] = rec
     if last is not None:
         raise DSLParseError(f"Line {last}: {problems[last]}")
@@ -143,14 +135,10 @@ def _map_name(rec: Record) -> str:
     raise TypeError(f"Unsupported record type: {type(rec).__name__}")
 
 
-def render_record(rec: Record, *, include_sealed: bool = False) -> str:
-    """Render a single GraphKB record as a canonical Layer 1 DSL line.
-
-    Lossless, except that `Constraint.formal_spec` and `Constraint.locked_hashes` are left out unless
-    `include_sealed`: a line bound for a store must not carry them.
-    """
+def render_record(rec: Record) -> str:
+    """Render a single record as a canonical Layer 1 DSL line, losing nothing."""
     name = _map_name(rec)
-    fields = rec.model_dump(mode="json", exclude_defaults=True, exclude=None if include_sealed else _AUTHOR_ONLY)
+    fields = rec.model_dump(mode="json", exclude_defaults=True)
     # Provenance is always written, so a reader need not know the default.
     return render_fields(name, fields | {key: getattr(rec, key) for key in (*_HEADERS[name], "provenance")})
 
@@ -192,7 +180,7 @@ def brief_marks(rec: Record) -> list[str]:
 
 def brief_tail(rec: Record, said: set[str]) -> dict[str, Any]:
     """The fields that say something about the story, without those in `said`."""
-    hidden = {"id", "canon_status", "visibility", "secret", "concealed", *_AUTHOR_ONLY, *_BOOKKEEPING, *said}
+    hidden = {"id", "canon_status", "visibility", "secret", "concealed", *_BOOKKEEPING, *said}
     return rec.model_dump(mode="json", exclude=hidden, exclude_defaults=True)
 
 

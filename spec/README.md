@@ -7,7 +7,7 @@ CRDT store, branching/merge lineage, frontier CAS, and `CommitContext` trust-bou
   optimistic `expected_frontier` CAS, nested/chained branch creation (`main -> A -> B`)
   and 3-way semantic merges (merge ancestry, key conflicts), binary
   `.loro` import with its author and frontier checks, and `CommitContext` trust-boundary invariants (`max_provenance`,
-  `allow_trust_override`, `allow_formal_spec_write`, `allow_anachrony_exemption`).
+  `allow_trust_override`, `allow_anachrony_exemption`).
 - `LoroKBStoreNested.tla` / `LoroKBStoreNested.cfg` — the same protocol with one key, one author and
   two record values, which lets TLC reach histories where a nested branch is merged into both its
   parent and `main`, more than once, with reverted edits.
@@ -38,9 +38,7 @@ outdated branch file could change the base; that refusal is tested, not modeled.
 
 ## Trust profiles
 
-`RecFormal` stands for either a `FormalRuleSpec` or a constraint with `locked_hashes`:
-both have the same author-only transitions at this level of abstraction. `RecInvariant`
-stands for a committed invariant fact even at `prov = 0`. An agent may neither enter nor
+`RecInvariant` stands for a committed invariant fact even at `prov = 0`. An agent may neither enter nor
 leave that profile; an author can do both. A change, downgrade, supersession or deletion
 of an invariant is modeled as replacing its protected profile on the affected key.
 
@@ -49,8 +47,8 @@ against `common`). An agent may enter that profile but not leave it for another 
 
 Shelved needs no separate profile. Shelving a committed invariant exits the protected
 profile, just like making it tentative or rejecting it. For other records, shelf status
-does not introduce a distinct trust class: the record's provenance and protected fields
-still govern the write. The model checks transitions between representative values, not
+does not introduce a distinct trust class: the record's provenance
+still governs the write. The model checks transitions between representative values, not
 individual payload fields or which records the read projections show.
 
 ## Running TLC

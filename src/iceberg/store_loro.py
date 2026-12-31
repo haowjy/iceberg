@@ -28,20 +28,14 @@ from ._locks import exclusive_file_lock
 from ._staging import _failure, _frontier_conflict, _record_map, _stage
 from ._store_format import (
     MAP_NAMES,
-    V05_COMMITMENT_KEY,
-    V05_SCHEMA_VERSION,
-    LegacyCommitment,
     Maps,
     _json,
     deserialize_record,
     serialize_record,
-    upgrade_v05_maps,
-    upgrade_v06_maps,
 )
 from .ops import WriteOpBatch
 from .schema import CommitContext, TransactionValidationResult
 from .store import (
-    MIGRATE_FLAGS,
     STORE_SCHEMA_VERSION,
     CommitResult,
     MergeResult,
@@ -106,24 +100,6 @@ def _maps(doc: loro.LoroDoc) -> Maps:
     return {name: doc.get_map(name).get_value() for name in MAP_NAMES}
 
 
-def _upgrade_doc(doc: loro.LoroDoc, default_commitment: LegacyCommitment | None) -> Maps:
-    """Rewrite a v0.5 or v0.6 document as this version. Only v0.5 needs `default_commitment`."""
-    before = _maps(doc)
-    meta = doc.get_map("meta")
-    if meta.get_value()["schema_version"] == V05_SCHEMA_VERSION:
-        after = upgrade_v05_maps(before, default_commitment)
-        meta.insert(V05_COMMITMENT_KEY, default_commitment)
-    else:
-        after = upgrade_v06_maps(before)
-    meta.insert("schema_version", STORE_SCHEMA_VERSION)
-    for name, entries in after.items():
-        collection = doc.get_map(name)
-        for rid, raw in entries.items():
-            if raw != before[name][rid]:
-                collection.insert(rid, raw)
-    return after
-
-
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -180,10 +156,8 @@ class _Store(_Reader):
         if format_frontiers(ids) != native or doc.frontiers_to_vv(ids) is None:
             raise ValueError(f"Unknown frontier on {branch}: {frontier}")
         checkout = doc.fork_at(ids)
-        if checkout.get_map("meta").get_value().get("schema_version") in MIGRATE_FLAGS:
-            # Compare merge bases in the same schema as the heads without changing
-            # any existing frontier. A new branch from here publishes the upgrade.
-            _upgrade_doc(checkout, doc.get_map("meta").get_value().get(V05_COMMITMENT_KEY))
+        # A checkout from before the store's first commit has no schema at all.
+        _check_schema(checkout.get_map("meta").get_value().get("schema_version", STORE_SCHEMA_VERSION))
         return checkout
 
     def _read(self, branch: str, frontier: str | None) -> tuple[str, Maps]:
@@ -444,9 +418,8 @@ class _Store(_Reader):
                     "E1_TRUST_VIOLATION",
                     "binary-import-untrusted",
                     branch,
-                    "Binary .loro import requires author trust mode (IKB_TRUST_MODE=author)",
-                    f"Import into {branch} as JSONL or DSL, or have the author run the import "
-                    "with IKB_TRUST_MODE=author",
+                    "Importing .loro bytes requires author permission",
+                    f"Commit the records to {branch} as write ops, or have the author import them",
                 )
             elif commit_ctx.expected_frontier not in (None, head):
                 conflict = True
@@ -485,16 +458,16 @@ class _Store(_Reader):
         return self._publish(branch_id, doc)
 
 
+def _check_schema(found: str | None) -> None:
+    if found != STORE_SCHEMA_VERSION:
+        raise ValueError(f"Store schema is {found}; this build reads only {STORE_SCHEMA_VERSION}")
+
+
 def _check_doc(doc: loro.LoroDoc, pack: Pack, project_id: str | None = None) -> None:
     meta = doc.get_map("meta").get_value()
     if not meta.get("project_id") or (project_id is not None and meta["project_id"] != project_id):
         raise ValueError("Project ID mismatch")
-    if (found := meta.get("schema_version")) != STORE_SCHEMA_VERSION:
-        hint = (
-            f"Run 'iceberg migrate {MIGRATE_FLAGS[found]} OLD.loro NEW.loro'"
-            if found in MIGRATE_FLAGS else "Migrate it first"
-        )
-        raise ValueError(f"Store schema is {found}; this build reads {STORE_SCHEMA_VERSION}. {hint}")
+    _check_schema(meta.get("schema_version"))
     if doc.is_shallow() or meta.get("pack") != pack:
         raise ValueError(f"Expected a full Iceberg document with pack {pack!r}")
 
