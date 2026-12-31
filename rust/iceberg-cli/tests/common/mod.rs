@@ -144,7 +144,7 @@ impl Dir {
     }
 }
 
-/// Write a `.loro` store that holds the records of some Line-DSL, as the Python library lays one out.
+/// Write a `.loro` store that holds the records of some Line-DSL.
 #[cfg(feature = "loro")]
 pub fn store(path: &Path, dsl: &str, branches: &[&str]) {
     let parsed = iceberg_core::parse_dsl_files(&[("s.ikb".into(), dsl.into())]);

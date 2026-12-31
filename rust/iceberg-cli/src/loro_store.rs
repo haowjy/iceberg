@@ -1,4 +1,4 @@
-//! Reading `.loro` stores, which the Python library writes.
+//! Reading branches of a `.loro` store.
 use crate::error::Result;
 use iceberg_core::{Pack, RawKbMaps};
 use std::path::Path;

@@ -8,14 +8,14 @@ const fixtures = JSON.parse(
 );
 const same = (got, expected, name) => assert.deepEqual(got.map(String).sort(), expected.map(String).sort(), name);
 
-test("whole-graph cases match Rust and Python", () => {
+test("whole-graph cases match the parity fixtures", () => {
   for (const { name, maps, pack, source_texts, historical_status, expected_rule_ids } of fixtures.cases) {
     const { diagnostics } = iceberg.validate(maps, { pack, source_texts, historical_status });
     same(diagnostics.map((d) => [d.rule_id, d.severity, d.subject_id]), expected_rule_ids, name);
   }
 });
 
-test("transactions match Rust and Python", () => {
+test("transactions match the parity fixtures", () => {
   for (const { name, before, after, ctx, expected } of fixtures.transactions) {
     const result = iceberg.validateTransaction(before, after, { context: ctx });
     assert.equal(result.ok, expected.every((e) => e[2] === "warning"), name);
@@ -24,7 +24,7 @@ test("transactions match Rust and Python", () => {
   }
 });
 
-test("Line-DSL files match Rust and Python", () => {
+test("Line-DSL files match the parity fixtures", () => {
   const filled = (maps) => Object.fromEntries(Object.entries(maps).filter(([, m]) => Object.keys(m).length));
   for (const { name, files, maps, locations, stamps, allows, errors } of fixtures.dsl) {
     const got = iceberg.parseDslFiles(files);
@@ -36,7 +36,7 @@ test("Line-DSL files match Rust and Python", () => {
   }
 });
 
-test("allowed warnings match Rust and Python", () => {
+test("allowed warnings match the parity fixtures", () => {
   for (const { name, files, active, suppressed } of fixtures.allows) {
     const { maps, allows } = iceberg.parseDslFiles(files);
     const got = iceberg.applyAllows(iceberg.validate(maps).diagnostics, maps, allows);
