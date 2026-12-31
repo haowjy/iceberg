@@ -490,8 +490,18 @@ fn it_speaks_json_rpc() {
     assert_eq!(unknown["result"]["protocolVersion"], "2024-11-05");
     // Neither a notification nor an empty line is answered, so the next answer is the ping's.
     server.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    server.send(r#"{"jsonrpc":"2.0","method":"ping","params":false}"#);
     server.send("");
     assert_eq!(server.ask("ping", json!({}))["result"], json!({}));
+    for request in [
+        r#"{"id":1,"method":"ping"}"#,
+        r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#,
+        r#"{"jsonrpc":"2.0","id":true,"method":"ping"}"#,
+    ] {
+        server.send(request);
+        assert_eq!(server.read()["error"]["code"], -32600);
+    }
+    assert_eq!(server.ask("ping", json!("none"))["error"]["code"], -32602);
     assert_eq!(
         server.ask("resources/list", json!({}))["error"]["code"],
         -32601

@@ -368,7 +368,14 @@ impl Server {
         let Ok(message) = serde_json::from_slice::<Value>(line) else {
             return fail(Value::Null, -32700, "Parse error".into());
         };
-        let id = message.get("id").cloned();
+        let id = message.get("id");
+        if id.is_some_and(|v| !v.is_string() && !v.is_i64() && !v.is_u64()) {
+            return fail(Value::Null, -32600, "Invalid request".into());
+        }
+        let id = id.cloned();
+        if message["jsonrpc"] != "2.0" {
+            return fail(id.unwrap_or_default(), -32600, "Invalid request".into());
+        }
         let Some(method) = message["method"].as_str() else {
             // A client answers nothing here, since the server asks nothing.
             let answers = message.get("result").or(message.get("error")).is_some();
@@ -380,6 +387,9 @@ impl Server {
         };
         // A notification gets no answer.
         let id = id?;
+        if message.get("params").is_some_and(|p| !p.is_object()) {
+            return fail(id, -32602, "Expected an object for params".into());
+        }
         let params = &message["params"];
         let result = match method {
             "initialize" => {
