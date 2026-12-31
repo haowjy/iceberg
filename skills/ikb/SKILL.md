@@ -20,7 +20,7 @@ Iceberg runs locally on macOS or Linux (WSL on Windows) with Python `>=3.12`. It
 
 1. Check `command -v ikb`. If it is missing, **ask the author before installing** and offer `uv tool install meridian-iceberg` or `pip install meridian-iceberg`.
 2. Before running `ikb` writes or queries for the first time in a session, load the exact CLI mechanics for the installed binary:
-   - `ikb skill show` — commands, Line-DSL, workflows, and common mistakes
+   - `ikb skill show` — commands, Line-DSL, and workflows
    - `ikb skill show schema` — every node kind, field, and relation (load before batching new record types)
    - `ikb skill show errors` — every validation rule and repair (load when a write is refused)
 
@@ -57,3 +57,17 @@ Nothing was saved. Inspect the `error:` line and run `ikb skill show errors` if 
 3. **An intentional canon or rule change** (a retcon, waiver, or deliberate exception) — ask the author before changing canon.
 
 **Never get past a rule by making the story less true.** Do not set `secret` to false, soften a `Constraint`'s `rigor`, claim `author_stated` or `text_explicit` for something you inferred, or set `IKB_TRUST_MODE`.
+
+## 5. Common Mistakes
+
+| Instead of | Do |
+|---|---|
+| A DSL node line to change one field | `ikb node ID --set` (a DSL node line replaces the whole node, spans included) |
+| `{"door":"locked"}` as an edge's JSON | `{"props":{"door":"locked"}}` |
+| An assertion ID without `^` | `^ann_knows` (name the ones you will cite again; the CLI invents the rest) |
+| Putting someone only talked about in `actors` | `mentions` |
+| `origin_event_id` for how they found out | `source_event` is what they witnessed; `origin_event_id` is background and authorizes nothing |
+| Editing a delivery | Supersede it — what was said stays said |
+| Deleting a record | `shelve`, `retract`, or `supersede`, with a reason |
+| Writing `formal_spec` or `locked_hashes` | Leave them alone — only the author confirms those |
+| Committing a guess | `canon_status=tentative` until the author or the text settles it |
