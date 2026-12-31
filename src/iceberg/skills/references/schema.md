@@ -73,7 +73,7 @@ All also take `description` and `tags`. **Bold** is required.
 |---|---|
 | Edge | **`src`**, **`rel`**, **`dst`**, `props` |
 | Delivery | **`recipient_id`**, **`channel`** (`visual_action`, `audible_speech`, `private_speech`, `sensory_clue`, `initial_fact` known from the start, `system_notice`), **`summary`**, `speech` (the words; a secret needs them), `fact_id`, `event_id`, `t_story`, `seq`, `addressed_to` |
-| Belief | **`holder`**, **`target`**, **`epistemic_state`** (`knows_true`, `believes_false`, `suspects`, `unaware`, `uncertain`, `misremembers`), **`acquisition`** (`observed`, `told_by`, `inferred`, `assumed`, `lied_to`, `initial`), `delivery_id`, `source_event`, `origin_event_id`, `value`, `modality` (`factual`, `lens` how they see it, not what they know) |
+| Belief | **`holder`**, **`target`**, **`epistemic_state`** (`knows_true`, `believes_false` thinks target is untrue, `suspects`, `unaware`, `uncertain`, `misremembers`), **`acquisition`** (`observed`, `told_by`, `inferred`, `assumed`, `lied_to`, `initial`), `delivery_id`, `source_event`, `origin_event_id`, `value`, `modality` (`factual`, `lens` how they see it, not what they know) |
 | Reader | **`target`**, `revealed_at_page`, `exposure` (`withheld`, `buried`, `prominent`, `flagged`), `reliability` (`reliable`, `misreport`, `underreport`, `ambiguous`), `framing`, `omitted_by_narrator`, `narrator_id` |
 | Signal | **`concept`**, **`value`**, `target`, `t_page`, `t_story`, `phase`, `phase_label`, `cycle`, `note`, `secret` |
 
