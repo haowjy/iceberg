@@ -17,11 +17,13 @@ from .._store_format import MAP_NAMES, Maps
 from ..dsl import DSLParseError, node_label, render_brief
 from ..errors import IcebergServiceError, IcebergValidationError, dump_diagnostics, invalid
 from ..ops import WriteOpBatch
+from ..project import find_root
 from ..projection_types import ProjectionKey, ProjectionMode
 from ..schema import (
     NODE_TYPES,
     CommitContext,
     ContentRating,
+    ParseDiagnostic,
     Record,
     SourceSpan,
     TransactionValidationResult,
@@ -33,7 +35,6 @@ if TYPE_CHECKING:
     from ..store_loro import LoroKBStore
 
 McpProfile = Literal["compact", "pov-read", "author", "full"]
-DEFAULT_KB_REL_PATH = Path(".iceberg/main.loro")
 
 # These grow with the whole branch, so their size would say something about hidden records.
 BRANCH_POSITION = {"frontier", "pinned_frontier", "next_cursor"}
@@ -48,14 +49,47 @@ _EVERY_STATUS = {
 _SET_ASIDE = ("shelved", "rejected")
 
 
+def discover_project_root(root: str | Path | None = None) -> Path:
+    """The folder of a plain-text project: `root`, or the nearest one up from here with `iceberg.toml` or `.git`."""
+    if root is not None:
+        if not Path(root).is_dir():
+            raise IcebergServiceError(f"Not a folder: {root}", advice="Name the project folder in --root")
+        return Path(root).resolve()
+    if (found := find_root(Path.cwd())) is None:
+        raise IcebergServiceError(
+            f"No project folder at or above {Path.cwd()}",
+            advice="Run inside a git repo, add an iceberg.toml at the project root, or pass --root DIR",
+        )
+    return found
+
+
+def _named(kb_path: str | Path | None) -> str:
+    return str(kb_path or os.environ.get("IKB_PATH") or "").strip()
+
+
+def resolve_kb(kb_path: str | Path | None = None, root: str | Path | None = None) -> Path:
+    """What to read: the `.loro` file that `kb_path` or `IKB_PATH` names, else the folder of a text project."""
+    named = _named(kb_path)
+    if not named:
+        return discover_project_root(root)
+    return Path(named).resolve() if Path(named).is_dir() else store_path(named)
+
+
+def _old_default(folder: Path) -> str | None:
+    """The store that `ikb` opened by itself before v0.7, which must not be mistaken for an empty project."""
+    path = folder / ".iceberg" / "main.loro"
+    return str(path) if path.exists() else None
+
+
 def resolve_kb_path(kb_path: str | Path | None = None) -> Path:
-    """Resolve the `.loro` KB path: explicit arg -> `IKB_PATH` env var -> `./.iceberg/main.loro`."""
-    if kb_path is not None and str(kb_path).strip():
-        return store_path(kb_path)
-    env_path = os.environ.get("IKB_PATH")
-    if env_path and env_path.strip():
-        return store_path(env_path)
-    return Path.cwd() / DEFAULT_KB_REL_PATH
+    """The `.loro` file to write to: the argument, or `IKB_PATH`."""
+    if named := _named(kb_path):
+        return store_path(named)
+    raise IcebergServiceError(
+        "This command works on a .loro store, and none was named",
+        advice=f"Pass --kb {_old_default(Path.cwd()) or 'FILE.loro'}, or in a text project edit the .ikb files "
+        "and run 'ikb check'",
+    )
 
 
 def _loro() -> ModuleType:
@@ -85,17 +119,39 @@ def open_store(kb_path: str | Path | None = None, *, pack: Pack | None = None) -
     return _loro().LoroKBStore(path, pack=detected)
 
 
-def open_reader(path: str | Path | None = None, *, pack: Pack | None = None) -> KBReader:
-    """Open a folder of `.ikb` and `.md` files, or a `.loro` store, for reading.
+def open_project(root: str | Path | None = None, *, pack: Pack | None = None) -> TextKBStore:
+    """Open a text project. Lines that cannot be read are in `parse_errors`; `open_reader` refuses them."""
+    folder = discover_project_root(root)
+    store = TextKBStore(folder, pack=pack)
+    if not (store.locations or store.parse_errors) and (old := _old_default(folder)):
+        raise IcebergServiceError(
+            f"{folder} has no records in text files, and an older store at {old}",
+            advice=f"Pass --kb {old}, or copy it to text with 'ikb export --from-loro {old} --out DIR'",
+        )
+    return store
 
-    Without `path`: `IKB_PATH`, then `./.iceberg/main.loro` if there is one, then the current folder.
-    """
-    named = str(path or os.environ.get("IKB_PATH") or "").strip()
-    if not named and not (Path.cwd() / DEFAULT_KB_REL_PATH).exists():
-        named = "."
-    if named and Path(named).is_dir():
-        return TextKBStore(named, pack=pack or "fiction")
-    return open_store(named, pack=pack)
+
+def refuse_unread(errors: Sequence[ParseDiagnostic]) -> None:
+    """A line that was dropped may be the one that hides or corrects a record, so nothing is answered without it."""
+    if errors:
+        raise IcebergValidationError({
+            "ok": False,
+            "advice": errors[0].advice,
+            "error": f"{len(errors)} line(s) cannot be read",
+            "diagnostics": [{"severity": "error", "subject_id": None, **e.model_dump(mode="json")} for e in errors],
+        })
+
+
+def open_reader(
+    kb_path: str | Path | None = None, *, root: str | Path | None = None, pack: Pack | None = None
+) -> KBReader:
+    """Open what `resolve_kb` finds for reading. Refuses a text project with a line that cannot be read."""
+    source = resolve_kb(kb_path, root)
+    if not source.is_dir():
+        return open_store(source, pack=pack)
+    store = open_project(source, pack=pack)
+    refuse_unread(store.parse_errors)
+    return store
 
 
 def _project_id(path: Path) -> str | None:
@@ -146,29 +202,21 @@ def init_kb(
 def build_commit_context(
     branch_id: str = "main",
     *,
-    force_agent_restricted: bool = False,
+    as_author: bool | None = None,
     expected_frontier: str | None = None,
 ) -> CommitContext:
-    """Construct a caller-owned `CommitContext`.
+    """What this caller may change. Without `as_author`, `IKB_TRUST_MODE=author` decides.
 
-    Author override is enabled ONLY when `IKB_TRUST_MODE=author` AND `force_agent_restricted=False`.
-    MCP servers must always pass `force_agent_restricted=True`.
+    A server, whose callers are agents, must always pass `as_author=False`.
     """
-    if not force_agent_restricted and os.environ.get("IKB_TRUST_MODE") == "author":
-        return CommitContext(
-            branch_id=branch_id,
-            max_provenance="author_stated",
-            allow_trust_override=True,
-            allow_formal_spec_write=True,
-            allow_anachrony_exemption=True,
-            expected_frontier=expected_frontier,
-        )
+    if as_author is None:
+        as_author = os.environ.get("IKB_TRUST_MODE") == "author"
     return CommitContext(
         branch_id=branch_id,
-        max_provenance="model_inferred",
-        allow_trust_override=False,
-        allow_formal_spec_write=False,
-        allow_anachrony_exemption=False,
+        max_provenance="author_stated" if as_author else "model_inferred",
+        allow_trust_override=as_author,
+        allow_formal_spec_write=as_author,
+        allow_anachrony_exemption=as_author,
         expected_frontier=expected_frontier,
     )
 

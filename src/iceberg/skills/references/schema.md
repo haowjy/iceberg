@@ -17,16 +17,16 @@ reader_knows(f:poison, 12, reliable) ^r1 [committed] {"exposure":"prominent"}
 signal(tension, c:ann, 0.8) ^s1 [committed] {"t_page":3}
 ```
 
-A `*.ikb` file holds these lines as they are. A `.md` file holds them in fenced `ikb` blocks; a block inside an HTML comment is ignored. Files may also hold two directives, which `ikb apply` refuses:
+A `*.ikb` file holds these lines as they are. A `.md` file holds them in fenced `ikb` blocks; a block inside an HTML comment is ignored. Two directives may stand among them; `ikb stamp` and `ikb warnings` write them for you, and `ikb apply` refuses them:
 
 ```text
 @reviewed-at page=12 records=0a1b2c3d paragraphs=[p1:0a1b2c3d, p2:4e5f6a7b]
 @allow(stale-dependent, target=f:fear, refs=[f:poison], hash=0a1b2c3d, by=author, reason="They fear it anyway")
 ```
 
-`@reviewed-at` (or `@covers`) records what a chapter's notes were last checked against; `page` and `records` are optional. `@allow` sets one warning aside until `target` or a record in `refs` changes. With `refs` it covers only a warning about those records; without, every warning of that code on `target`.
+`@reviewed-at` (or `@covers`) records what a chapter's notes were last checked against, and counts only in the chapter's own file: `story/ch03.md.ikb` for `story/ch03.md`. `page` and `records` are optional. `@allow` sets one warning aside until `target` or a record in `refs` changes. With `refs` it covers only a warning about those records; without, every warning of that code on `target`.
 
-`ikb apply` also takes JSON: `{"ops":[...]}`. A batch may write each record once.
+For a `.loro` store, `ikb apply` also takes JSON: `{"ops":[...]}`. A batch may write each record once.
 
 | `op` | Holds |
 |---|---|
@@ -49,13 +49,13 @@ A `*.ikb` file holds these lines as they are. A `.md` file holds them in fenced 
 |---|---|
 | `id` | A letter, then letters, digits and `:` `_` `-` `/`, in any script. Assertions put `^` in front |
 | `canon_status` | `committed`, `tentative`, `hypothetical`, `shelved` (good, wrong place), `rejected` |
-| `disposition_reason` | Why it was set aside. `--reason` writes it |
+| `disposition_reason` | Why it was set aside |
 | `provenance` | `author_stated`, `text_explicit`, `model_inferred` (yours), `reader_assumed`, `from_memory` (never committed) |
 | `scaffolding` | `true` for a placeholder that `dismantle` may take down |
 | `content_rating` | `general`, `teen`, `mature`, `explicit`. `--max-content-rating` blanks the prose of anything above it |
 | `valid_from_story`, `valid_until_story`, `valid_from_page`, `valid_until_page` | When it holds. The end is not included. A view cut at a page or story time leaves out undated edges, beliefs, threads and facts that are not `common` |
 | `supersedes` | The record this one replaces |
-| `spans` | Where the prose says it: `doc_id`, and `quote` or `start`/`end`. Also `block_id`, `cursor_start`, `cursor_end`, `sha256`, `uri` |
+| `spans` | Where the prose says it: `doc_id`, and `quote` or `start`/`end`. A quote may move in the text; with one, offsets only choose between copies of it. Also `block_id`, `cursor_start`, `cursor_end`, `sha256`, `uri` |
 | `frame_id` | The story within the story it belongs to |
 | `variance`, `attestation`, `meta` | `canonical` or `perspectival`; `attested`, `disputed`, `archival_silence`, `invented`, `deliberately_bent`; anything else |
 

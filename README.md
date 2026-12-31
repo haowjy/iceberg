@@ -2,20 +2,21 @@
 
 **A continuity checker for long fiction.**
 
-[Get started](#get-started) · [Examples](#examples) · [MCP server](#mcp-server) · [Packages & development](#packages--development)
+[Get started](#get-started) · [Examples](#examples) · [Merging and Meridian Flow](#merging-and-meridian-flow) · [MCP server](#mcp-server) · [Packages & development](#packages--development)
 
 > [!WARNING]
 > **Iceberg is early (pre-1.0) and will change a lot, with no backward compatibility before `1.0`.**
-> A new version may not open your `.loro` story file from an older one — keep a backup before you upgrade. It is experimental and has not yet been proven to help write a full story.
+> A new version may read your files differently or not open an older `.loro` store — commit or back up before you upgrade. It is experimental and has not yet been proven to help write a full story.
 
-Iceberg stores a story's hard continuity facts as linked records and refuses to record claims that contradict them. It works with stories in any human language, makes no model calls, and needs no API keys.
+Iceberg keeps a story's hard continuity facts as linked records, one per line in plain text files beside your manuscript, and reports what contradicts what. There is no database to set up. It works with stories in any human language, makes no model calls, and needs no API keys.
 
-- **Catches contradictions on write.** Models characters, places, objects, events, facts, promises, and hard world rules, and blocks writes that break them — a dead character acting, someone knowing a secret nobody told them, two people holding one unique object, or a payoff before its setup.
+- **Catches contradictions.** `ikb check` prints `file:line: error [code]: problem — what to do`, like a compiler. It models characters, places, objects, events, facts, promises, and hard world rules, and finds what breaks them — a dead character acting, someone knowing a secret nobody told them, two people holding one unique object, or a payoff before its setup.
 - **Character and reader views.** A fact or thread stays out of a character's `ikb pov` view until something gives them access: mark it `visibility=common` if everyone knows it and `visibility=secret` if knowing it takes a recorded disclosure. Query `ikb pov` for one character's view up to a given page (`--page`) or in-world time (`--story`), or `ikb find --mode reader` for what the reader knows so far. You can also lock an MCP server (`ikb mcp --profile pov-read`) to one character's or reader's view.
 - **Tracks setups, payoffs, and retcons.** Mark reader-owed questions as `promised` with target payoff pages, ask what is overdue (`open_setups`) or what a planned scene still lacks (`readiness`), and trace what rests on an earlier fact (`trace_forward`) before you change it.
-- **Branches and merges for what-ifs.** Try a plot change on a branch, inspect the diff, and merge it back with three-way conflict detection over a local Loro CRDT store.
+- **Shows the ripple of a change.** In a git repo, `ikb check` compares your edit with the last commit and lists the beliefs and facts that rested on what you changed. It also stops an agent from opening a secret or changing a rule the author locked.
+- **Knows which chapters to reread.** `ikb stamp` records that a chapter's notes were reviewed; `ikb check CHAPTER.md` lists the paragraphs that changed since.
 - **Links records to your manuscript.** Attach exact prose quotes to records and run `ikb verify-spans` after editing chapters to find quotes that no longer match — or run `ikb splice` to apply exact text replacements (such as character renames) across chapters.
-- **Complements Markdown story notes.** Keep voice guides, character depth, worldbuilding prose, and outlines in plain Markdown; keep the checked continuity layer in Iceberg.
+- **Complements Markdown story notes.** Keep voice guides, character depth, worldbuilding prose, and outlines in plain Markdown; keep the checked continuity layer in `.ikb` files, or in fenced `ikb` blocks inside the notes.
 - **Local CLI, Python, MCP, Rust, and WebAssembly.** Runs locally as `ikb` / `iceberg` with zero ML dependencies, serves optional stdio MCP tools, and ships a pure-Rust validator (`meridian-iceberg-core`) compiled to WebAssembly (`meridian-iceberg` on npm).
 
 ## Get started
@@ -26,11 +27,13 @@ Install the `ikb` command (`ikb` and `iceberg` are the same command):
 
 ```sh
 # Standalone CLI (uv)
-uv tool install 'meridian-iceberg[loro]'
+uv tool install meridian-iceberg
 
 # Or with pip (also installs the Python package)
-pip install 'meridian-iceberg[loro]'
+pip install meridian-iceberg
 ```
+
+The optional `[loro]` extra adds [a CRDT store](#the-loro-store-optional) with branches and record-level merges.
 
 ### Use with an AI agent (experimental skill)
 
@@ -71,52 +74,100 @@ cargo add meridian-iceberg-core
 | Platform | Needs |
 |---|---|
 | macOS / Linux (CLI / Python) | Python `>=3.12` (prebuilt wheels include the Rust extension) |
-| Windows (CLI / Python) | Use WSL (`store.py` and `ikb splice` rely on POSIX `fcntl`) |
+| Windows (CLI / Python) | Use WSL (the CLI is tested on Windows only for a smoke run) |
 | Hosted / browser-only agents | CLI skill not supported — requires a local shell and Python (WASM validator works in browsers) |
 
 ## Examples
 
 ### Catch a secret leak
 
-In a folder for your novel, record one small scene: Alice is in the hall, a letter is forged (marked `visibility=secret`), and Bo tells Alice it is a forgery. Prefixes like `c:`, `p:`, and `f:` name characters, places, and facts; `^` labels an assertion you want to cite later.
+In a folder for your novel, record one small scene: Alice is in the hall, and a letter is forged (marked `"visibility":"secret"`). Prefixes like `c:`, `p:`, and `f:` name characters, places, and facts; `^` labels the links between them. A git repo needs no `iceberg.toml`; anywhere else, that file marks the project folder.
 
 ```sh
-export IKB_PATH=story.loro
-ikb init
-ikb node c:alice --kind Char --set name=Alice
-ikb node p:hall --kind Place --set name=Hall
-ikb node f:letter --kind Fact --set "text=The letter is forged" --set visibility=secret
-ikb edge c:alice located_at p:hall --id ^loc_a
+touch iceberg.toml
+cat > world.ikb <<'IKB'
+:: c:alice [Char committed] {"name":"Alice"}
+:: p:hall [Place committed] {"name":"Hall"}
+:: f:letter [Fact committed] {"text":"The letter is forged","visibility":"secret"}
+c:alice -located_at-> p:hall ^loc_a [committed] {}
+IKB
 ```
 
-Try recording that Alice knows the secret before anyone tells her — Iceberg refuses (exit code `2`) and prints what to fix:
+Claim that Alice knows the secret before anyone tells her, and `ikb check` fails (exit code `2`) with the line and what to fix:
 
 ```sh
-ikb belief c:alice knows_true f:letter --via told_by
-```
-
-Record the conversation (`delivery`) where Bo tells her, then record the belief again and check what Alice is allowed to know:
-
-```sh
-ikb delivery c:alice private_speech --id ^told --fact f:letter --speech "It is a forgery." --summary "Bo tells Alice"
-ikb belief c:alice knows_true f:letter --via told_by --delivery ^told
-ikb pov c:alice
+echo 'believes(c:alice, f:letter, knows_true) ^knows [committed] {"acquisition":"told_by"}' >> world.ikb
 ikb check
 ```
 
-`ikb pov c:alice` shows Alice's view (common facts plus what she has learned); `ikb check` reports any remaining contradictions or warnings (exit code `0` when clean). Your AI agent runs these commands for you through `/ikb`. Run `ikb --help` for every command.
+Record the conversation (`delivery`) where Bo tells her, cite it in the belief, and check again. Then see what Alice is allowed to know:
 
-### Check quotes and edit manuscript files
+```sh
+grep -v '\^knows' world.ikb > world.tmp && mv world.tmp world.ikb
+cat >> world.ikb <<'IKB'
+delivery(c:alice, private_speech) ^told [committed] {"fact_id":"f:letter","speech":"It is a forgery.","summary":"Bo tells Alice"}
+believes(c:alice, f:letter, knows_true) ^knows [committed] {"acquisition":"told_by","delivery_id":"^told"}
+IKB
+ikb check
+ikb pov c:alice
+ikb pov c:alice --format md
+```
 
-Run `ikb verify-spans --root <manuscript-dir>` after editing chapters to list any linked quotes that no longer match.
+`ikb pov c:alice` shows Alice's view (common facts plus what she has learned); `--format md` prints it as a brief to paste into a prompt. Your AI agent edits the files and runs these commands for you through `/ikb`. Run `ikb --help` for every command.
+
+### Keep notes and chapters in step
+
+The records of `story/ch03.md` go in `story/ch03.md.ikb` beside it.
+
+```sh
+ikb stamp story/ch03.md    # after you review its records against the text
+ikb check story/ch03.md    # later: the paragraphs that changed since, and quotes that no longer match
+ikb verify-spans           # every quote in the project
+```
+
+If paragraphs changed and no record did, `ikb stamp` refuses until you pass `--unchanged` to say you read them. A stamp says the notes were reviewed against the text, not that they are complete.
+
+### Accept a warning
+
+`ikb warnings` prints an `@allow(...)` line for each warning. Put it in any `.ikb` file with your reason, and the warning stays quiet until a record it names changes. `ikb warnings --suppressed` lists what was accepted. Errors cannot be accepted.
+
+### Edit manuscript files
 
 Iceberg only modifies prose files if you explicitly run `ikb splice`. Do not save the same chapter in an editor while `splice` runs: it refuses if a file changed during its checks, but a save in the instant before it writes can be lost, and if killed mid-run across multiple files it leaves no journal (earlier files stay changed and temporary `.<file>.*` files may remain).
 
+## Merging and Meridian Flow
+
+Each record is one line that stands on its own, so text merges work well: two people who add or edit different records merge without a conflict, in git or in a text CRDT.
+
+Meridian Flow keeps `*.ikb` files as `LoroText`, edited like any other text. Edits to different lines merge cleanly. Two edits to the same line can interleave into a line that is no longer a record, or leave two lines with one ID; `ikb check` reports either at its `file:line`, and every other reading command refuses to answer until it is fixed.
+
+When whole records must merge, and not lines of text, the optional `meridian-iceberg[loro]` store keeps them in a `LoroMap` and checks each merge against the story. A plain-text project on your own machine needs neither `.loro` files nor the `loro` package.
+
+### The `.loro` store (optional)
+
+`pip install 'meridian-iceberg[loro]'`, then name the store with `--kb` (or `IKB_PATH`). The commands that `ikb --help` marks `[store]` write to it, and each write is refused if it contradicts the story:
+
+```sh
+ikb --kb story.loro init
+ikb --kb story.loro node c:alice --kind Char --set name=Alice
+ikb --kb story.loro branch create what-if
+ikb --kb story.loro merge what-if --dry-run
+```
+
+Before v0.7, `ikb` opened `./.iceberg/main.loro` by itself; now pass `--kb .iceberg/main.loro`. To move a store to text files:
+
+```sh
+ikb export --from-loro story.loro --out notes
+ikb check --root notes --as author
+```
+
+The export copies one branch (`--branch NAME`), records that were set aside and the author's locks included, and leaves the store as it was.
+
 ## MCP server
 
-To let a local agent connect over stdio MCP instead of shell commands, install the `[mcp]` extra (`pip install 'meridian-iceberg[loro,mcp]'`) and run `ikb mcp`. Writes through MCP are always marked as agent-entered rather than author-confirmed.
+To let a local agent connect over stdio MCP instead of shell commands, install the `[mcp]` extra (`pip install 'meridian-iceberg[mcp]'`) and run `ikb mcp` in the project folder. Over text files the server only reads: the agent edits the files itself and calls `ikb_check`. Over a `.loro` store (`--kb`) it can also write, always as an agent and never as the author.
 
-| `--profile` | What the agent may do |
+| `--profile` | What the agent may do (in a text project, the reading part of it) |
 |---|---|
 | `compact` (default) | Search, view, write, and check (8 tools) |
 | `author` | `compact`, plus per-assertion tools, branches, and workshop (18 tools) |
@@ -126,11 +177,11 @@ To let a local agent connect over stdio MCP instead of shell commands, install t
 Use `pov-read` for an agent playing one character or reading blind:
 
 ```sh
-ikb mcp --profile pov-read --lock-mode pov --lock-pov c:alice --kb story.loro
-ikb mcp --profile pov-read --lock-mode reader --lock-page 40 --include-quotes --max-content-rating teen --kb story.loro
+ikb mcp --profile pov-read --lock-mode pov --lock-pov c:alice
+ikb mcp --profile pov-read --lock-mode reader --lock-page 40 --include-quotes --max-content-rating teen
 ```
 
-The lock is fixed at startup: the agent cannot switch views, pages, or branches, and hidden records look identical to missing ones. For a character in a flashback, add `--lock-story N` to hold them to what they knew at that in-world time (`--lock-mode pov` only). A page or story lock also leaves out undated edges, beliefs and threads, so date what the character should see. The agent must reach the store only through this server — anyone who can open the `.loro` file on disk can read all of it.
+The lock is fixed at startup: the agent cannot switch views, pages, or branches, and hidden records look identical to missing ones. For a character in a flashback, add `--lock-story N` to hold them to what they knew at that in-world time (`--lock-mode pov` only). A page or story lock also leaves out undated edges, beliefs and threads, so date what the character should see. The agent must reach the story only through this server — anyone who can open the files on disk can read all of it. The server does not start while a line cannot be read, and stops answering if one appears.
 
 ## Upgrading an older store
 
@@ -156,10 +207,10 @@ A store file must be named `*.loro` (an older file with another name can be migr
 | npm (WASM) | `meridian-iceberg` | `import { validate } from "meridian-iceberg"` |
 | Rust (PyO3) | `meridian-iceberg-py` | `iceberg_core` Python extension |
 
-Optional Python extras (`loro` for the `.loro` store that the `ikb` commands read and write, `mcp` for `ikb mcp`, `formal` for the `clingo` + `z3-solver` Python API in `iceberg.formal`):
+Optional Python extras (`loro` for the `.loro` store, `mcp` for `ikb mcp`, `formal` for the `clingo` + `z3-solver` Python API in `iceberg.formal`):
 
 ```sh
-pip install 'meridian-iceberg[loro]'
+pip install 'meridian-iceberg[mcp]'
 pip install 'meridian-iceberg[loro,mcp]'
 pip install 'meridian-iceberg[formal,loro,mcp]'
 ```
@@ -170,24 +221,24 @@ CLI errors lead with actionable advice. With `--json`, errors return `{"ok": fal
 
 | Exit | Meaning |
 |---|---|
-| 0 | Success (warnings included; inspect with `ikb check`) |
+| 0 | Success (warnings may remain; `ikb warnings` lists them) |
 | 1 | Bad usage, an unknown ID or branch, or a file problem |
-| 2 | A rule refused the write, a merge conflicts, or a check failed |
+| 2 | A check failed, a line cannot be read, a store refused a write, or a merge conflicts |
 | 3 | Reserved for an inconclusive formal check; no command returns it yet |
 
 ### Platform notes
 
 - Requires Python `>=3.12` (the bundled `iceberg_core` Rust extension targets `abi3-py310`).
 - `LoroKBStore` and `ikb splice` use POSIX `fcntl` file locking; bounded `clingo` execution in `iceberg.formal.runner` uses Linux `resource.prlimit`.
-- `ikb verify-spans --check-coverage` also lists every changed file stamped by `splice`.
+- `ikb verify-spans --update-stamps` and `--check-coverage` keep a `stamps.json` beside a `.loro` store. Text projects use `ikb stamp`.
 
 ### Building & testing
 
 From a local checkout:
 
 ```sh
-uv pip install '.[loro]'
-uv tool install '.[loro]'
+uv pip install .
+uv tool install .
 uv sync --group dev
 uv run pytest
 ```

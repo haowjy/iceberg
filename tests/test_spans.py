@@ -101,11 +101,16 @@ def test_drift_names_the_dependents_and_shows_the_edit():
     assert "+Mara crossed the blue bridge at dawn." in row["diff"]
 
 
-def test_moved_passage_gets_new_offsets():
+def test_moved_passage_is_clean_and_gets_new_offsets():
     span = _span(CH1, "The bell rang twice.")
-    status, reason, row = _one({"ch1.md": "New opening.\n\n" + CH1}, span)
-    assert (status, reason) == ("drifted", "moved")
-    assert row["suggested_anchor"] == {"start": span.start + 14, "end": span.end + 14, "sha256": span.sha256}
+    status, _, res = _one({"ch1.md": "New opening.\n\n" + CH1}, span)
+    assert status == "clean"
+    anchor = res["anchor_suggestions"][0]["suggested_anchor"]
+    assert anchor == {"start": span.start + 14, "end": span.end + 14, "sha256": span.sha256}
+    # Of two copies, the one nearest the old offsets.
+    twice = "The bell rang twice.\n\n" + CH1
+    anchor = _one({"ch1.md": twice}, span)[2]["anchor_suggestions"][0]["suggested_anchor"]
+    assert anchor["start"] == span.start + 22
 
 
 @pytest.mark.parametrize(
@@ -137,7 +142,7 @@ def test_flat_statuses(text, span, expected):
     [
         ({"start": 3, "end": 5, "quote": "hi"}, ("clean", "")),
         ({"start": 0, "end": 2, "quote": "🙂"}, ("clean", "")),
-        ({"start": 1, "end": 5, "quote": "hi"}, ("drifted", "moved")),
+        ({"start": 1, "end": 5, "quote": "hi"}, ("clean", "")),
         ({"start": 1, "end": 2, "sha256": "0"}, ("drifted", "split_surrogate")),
         ({"start": 0, "end": 1, "sha256": "0"}, ("drifted", "split_surrogate")),
         ({"start": 3, "end": 6, "sha256": "0"}, ("drifted", "out_of_range")),
@@ -148,8 +153,8 @@ def test_flat_statuses(text, span, expected):
 def test_flow_blocks_use_utf16_offsets(key, span, expected):
     status, reason, row = _one({key: "🙂 hi"}, SourceSpan(**{"doc_id": "doc", "block_id": "b1", **span}))
     assert (status, reason) == expected
-    if reason == "moved":
-        assert row["suggested_anchor"]["start"] == 3
+    if span == {"start": 1, "end": 5, "quote": "hi"}:
+        assert row["anchor_suggestions"][0]["suggested_anchor"]["start"] == 3
 
 
 def test_texts_with_unpaired_surrogates_are_refused():

@@ -4,7 +4,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct SuppressedDiagnostic {
+pub struct AllowedDiagnostic {
     pub diagnostic: Diagnostic,
     pub allow: AllowDirective,
 }
@@ -12,7 +12,9 @@ pub struct SuppressedDiagnostic {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AllowResult {
     pub active: Vec<Diagnostic>,
-    pub suppressed: Vec<SuppressedDiagnostic>,
+    pub suppressed: Vec<AllowedDiagnostic>,
+    /// Each `@allow` that does not hold, and what `active` says about it.
+    pub refused: Vec<AllowedDiagnostic>,
 }
 
 fn short_sha256(text: &str) -> String {
@@ -65,6 +67,7 @@ pub fn apply_allows(
 ) -> AllowResult {
     let mut report = Report::default();
     let mut current = Vec::new();
+    let mut unmet = Vec::new();
     for a in allows {
         let at = format!("the @allow at {}:{}", a.file, a.line);
         let refs: Vec<_> = a.refs.iter().map(String::as_str).collect();
@@ -80,6 +83,7 @@ pub fn apply_allows(
                 format!("{} is an error, which {at} cannot suppress", a.code),
                 format!("Delete {at} and repair {}", a.target),
             );
+            unmet.push(a);
             continue;
         }
         let (message, advice) = match allow_hash(maps, &a.target, &a.refs) {
@@ -104,11 +108,13 @@ pub fn apply_allows(
             ),
         };
         report.emit(SUPPRESSION_STALE, &a.target, "hash", &refs, message, advice);
+        unmet.push(a);
     }
 
     let mut result = AllowResult {
         active: vec![],
         suppressed: vec![],
+        refused: vec![],
     };
     for diagnostic in diagnostics {
         let allow = current.iter().find(|a| {
@@ -122,15 +128,19 @@ pub fn apply_allows(
                         .all(|id| *id == a.target || a.refs.contains(id)))
         });
         match allow {
-            Some(&allow) => result.suppressed.push(SuppressedDiagnostic {
+            Some(&allow) => result.suppressed.push(AllowedDiagnostic {
                 diagnostic,
                 allow: allow.clone(),
             }),
             None => result.active.push(diagnostic),
         }
     }
-    result
-        .active
-        .extend(report.items.into_iter().map(|(_, d)| d));
+    for ((_, diagnostic), allow) in report.items.into_iter().zip(unmet) {
+        result.active.push(diagnostic.clone());
+        result.refused.push(AllowedDiagnostic {
+            diagnostic,
+            allow: allow.clone(),
+        });
+    }
     result
 }

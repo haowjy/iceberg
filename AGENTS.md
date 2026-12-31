@@ -1,6 +1,6 @@
 # Iceberg
 
-Standalone 4-layer multilingual story-graph IR (`v0.7`), text-file and optional Loro CRDT stores, Rust/WASM validator,
+Standalone 4-layer multilingual story-graph IR (`v0.7`) kept in plain `.ikb` files, an optional Loro CRDT store, Rust/WASM validator,
 PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP server.
 
 ## Layout
@@ -24,6 +24,13 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
   - `store.py` — the protocols `KBReader` ⊂ `KBWriter` ⊂ `BranchingStore` ⊂ `KBStore` (annotate with the narrowest that
     fits), snapshots, and the read-only `MapStore` and `TextKBStore`. It never imports `loro` at the top. A line
     `TextKBStore` cannot read is only in `parse_errors`: report those before anything else.
+  - `project.py` — where a text project is (`iceberg.toml` or `.git`), its config, and its files at a git revision, read
+    from git's objects without touching the checkout. `is_kb_file` decides which files hold records, on disk and in git
+    alike: a rule kept in only one of them shows up as records added or removed.
+  - `drift.py` — `@reviewed-at` stamps. A chapter's notes are `CHAPTER.md.ikb`, and a stamp anywhere else counts for
+    nothing. A stamp says the notes were reviewed, never that they are complete: word no output as if it did.
+  - `markdown.py` — `--format md` briefs and the `file:line` diagnostic line. A brief is given records that are already
+    projected and may show nothing else.
   - `store_loro.py` — `LoroKBStore` (pinned `loro==1.21.3`) and `MemoryKBStore`, behind the `[loro]` extra; `_staging.py`
     turns their write ops into records. Two ways in for `.loro` bytes:
     `commit_loro_bytes` is a write and checks the author and `expected_frontier` under the lock; `import_loro_bytes` is
@@ -41,20 +48,25 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
   - `spans.py` — prose ↔ KB links: `verify-spans`, sidecar stamps, `splice`, rename preview, `verify-agency`.
     Doc IDs are root-relative; absolute, `..`, hidden and symlink-escaping paths are refused for reads
     and writes. Anything that cannot be checked fails rather than passing. A stamp never decides a span's status.
+    A quote is found wherever it is, except in speech a `speak_for:` contract locks: there the offsets are part of
+    what the author confirmed. `stamps.json` is for `.loro` stores only.
     `splice` and stamp updates read and write under `exclusive_dir_lock` (`flock` on the folder on POSIX; `.iceberg.lock` via `msvcrt.locking` on Windows); keep the read inside it.
   - `clusters/` — cluster indexing and bounded retrieval tools.
   - `viz_api/` — visualization/export API (including Mermaid & ACH projections).
-  - `service/` (`_common.py`, `writes.py`, `reads.py`, `branches.py`, `prose.py`, re-exported from `service/__init__.py`)
+  - `service/` (`_common.py`, `writes.py`, `reads.py`, `branches.py`, `prose.py`, `text.py`, re-exported from `service/__init__.py`)
     and `cli.py` (one handler per command, attached via `set_defaults(handler=...)`) — service layer and the
-    `ikb`/`iceberg` CLI. Reads through a projection share `ScopeArgs`; writes that take
+    `ikb`/`iceberg` CLI. `resolve_kb` picks the source: the `.loro` file that `--kb` or `IKB_PATH` names, else the text
+    project. Open it with `open_reader`, which refuses a project with an unreadable line, since a dropped line may be the
+    one that hides a record; `check` uses `open_project` and reports such lines first. `text.py` holds what only a
+    text project does. `fmt` keeps each record exactly as written, because an `@allow` hash covers that. Reads through a projection share `ScopeArgs`; writes that take
     `branch` and `commit_ctx` go through `_context` or `_pinned`, which refuse a mismatch. `dismantle_scaffolding` asks the validator
     what a teardown leaves dangling, so a new checked reference needs no change there.
   - `errors.py` — every failure as an exit code and a payload that leads with `advice`. Raise
     `IcebergServiceError(..., advice=, valid_options=)`; the CLI and the open MCP profiles both render it with `describe`.
   - `mcp_server.py` — FastMCP server (`[mcp]` extra): the nested `compact`, `author` and `full` profiles, and the
-    separate `pov-read` server.
+    separate `pov-read` server. Over a text project a profile keeps only its reading tools (`_READS`).
   - `skills/` — `SKILL.md` and `references/`, shipped in the wheel and printed by `iceberg skill show`. Tests run
-    its commands in order and every repair in `errors.md`, and compare `schema.md` with the models and the validator.
+    its commands in order and apply every repair in `errors.md` to a `.loro` store, and compare `schema.md` with the models and the validator.
   - `formal/` — bounded formal verification (`schema.py`, `executor.py` have no solver deps;
     `asp_compiler.py`, `z3_sidecar.py`, `runner.py` require `[formal]` extra). See
     `src/iceberg/formal/.context/CONTEXT.md`.
@@ -66,11 +78,18 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
     its old encoding, and the store converts an old checkout in memory. Rule findings are reported and do not fail it; a
     record v0.7 cannot represent does.
 - `mars.toml` and `skills/ikb/SKILL.md` — Mars package manifest and thin experimental `/ikb` workflow skill (setup,
-  `kb/` coexistence, POV/secret boundaries, refusal triage) that delegates version-matched CLI mechanics to
+  `kb/` coexistence, POV/secret boundaries, error triage) that delegates version-matched CLI mechanics to
   `ikb skill show` (`src/iceberg/skills/`).
 - `spec/` — TLA+/TLC formal protocol specification (`LoroKBStore.tla` and its small nested and visibility configurations, `run_tlc.sh`, and
   mutations that must fail). A change to merging or to the trust gate goes in the model too.
 - `tests/` — pytest suite and fixtures (`fixtures/familiar_media_pd/`, validator parity fixtures).
+
+## Merging text, and Meridian Flow
+
+Meridian Flow edits `*.ikb` files as `LoroText`. A record is one line that stands on its own, so edits to different
+records merge cleanly; two edits to one line can leave a broken line or a repeated ID, which `ikb check` reports at its
+`file:line`. Keep it so: no record may span lines or depend on the order of lines. The `[loro]` store is for merging
+whole records (`LoroMap`) under the validator. A text project on disk needs neither.
 
 ## Invariants
 
@@ -102,7 +121,7 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
 - **Loro raises a bare `BaseException` on bytes it cannot decode.** Wrap imports in `store_loro.decoding`.
 - **WASM cleanliness.** `iceberg-core` must compile cleanly for `--target wasm32-unknown-unknown`.
 - **Optional extras stay optional.** Importing `iceberg` or running core CLI/store/validator paths
-  must not require `clingo`, `z3-solver`, or `fastmcp`, and reading text files must not require `loro`. Import
+  must not require `clingo`, `z3-solver`, or `fastmcp`, and nothing a text project does may require `loro` (CI runs it without). Import
   `store_loro` inside the function that needs it.
 
 ## Build & Verify

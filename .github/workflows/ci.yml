@@ -39,6 +39,32 @@ jobs:
       - run: uv sync --locked --group dev
       - run: uv run --no-sync pytest -q
 
+  # What `pip install meridian-iceberg` gives: a text project must work with no extra installed.
+  python-no-loro:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked --no-dev
+      - run: |
+          if uv run --no-sync python -c "import loro"; then exit 1; fi
+          mkdir -p /tmp/story/story && cd /tmp/story && touch iceberg.toml
+          printf 'Bo waited.\n' > story/ch01.md
+          echo ':: c:bo [Char committed] {"name":"Bo","spans":[{"doc_id":"story/ch01.md","quote":"Bo waited."}]}' > story/ch01.md.ikb
+          ikb() { uv run --no-sync --project "$GITHUB_WORKSPACE" ikb "$@"; }
+          ikb --help
+          ikb stamp story/ch01.md
+          ikb fmt
+          ikb check story/ch01.md
+          ikb warnings
+          ikb pov c:bo --format md
+          ikb slice relations c:bo
+          ikb find Bo
+          ikb verify-spans
+
   python-windows:
     runs-on: windows-latest
     steps:

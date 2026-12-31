@@ -107,9 +107,16 @@ export interface ParseResult {
   errors: ParseDiagnostic[];
 }
 
+export interface AllowedDiagnostic {
+  diagnostic: Diagnostic;
+  allow: AllowDirective;
+}
+
 export interface AllowResult {
   active: Diagnostic[];
-  suppressed: { diagnostic: Diagnostic; allow: AllowDirective }[];
+  suppressed: AllowedDiagnostic[];
+  /** Each `@allow` that does not hold, and what `active` says about it. */
+  refused: AllowedDiagnostic[];
 }
 
 export interface ValidationResponse {

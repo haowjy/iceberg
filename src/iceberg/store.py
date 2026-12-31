@@ -7,7 +7,7 @@ import json
 import os
 import shlex
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol, Self
 
@@ -25,6 +25,7 @@ from ._store_format import serialize_record as serialize_record
 from .dsl import parse_dsl_files
 from .ids import normalize_id
 from .ops import WriteOpBatch
+from .project import ProjectConfig, is_excluded, is_kb_file, is_root, load_config
 from .redaction import redact_for_rating
 from .schema import (
     AllowDirective,
@@ -354,15 +355,19 @@ class TextKBStore(MapStore):
     """The records in the `*.ikb` files and fenced `ikb` blocks of `.md` files under a folder, read once.
 
     A line that cannot be read is in `parse_errors` and nowhere else, so a caller must look there before it
-    trusts what the store holds. Paths are relative to `root`; hidden folders and links out of it are skipped.
+    trusts what the store holds. Paths are relative to `root`; hidden folders, links out of it and
+    folders that are projects of their own are skipped.
+    `config` is what `iceberg.toml` in the folder says.
     """
 
-    def __init__(self, root: str | Path, *, pack: Pack = "fiction") -> None:
+    def __init__(self, root: str | Path, *, pack: Pack | None = None) -> None:
         self.root = Path(root).resolve()
         if not self.root.is_dir():
             raise NotADirectoryError(f"Not a folder: {root}")
-        files, errors = _read_text_files(self.root)
-        parsed = parse_dsl_files(files)
+        self.config = load_config(self.root)
+        found = list(_text_files(self.root, self.config))
+        self.files: tuple[str, ...] = tuple(doc for doc, _ in found)
+        parsed, errors = parse_text_files(found)
         maps, invalid = _drop_invalid(parsed)
         self.locations: dict[str, SourceLocation] = {
             rid: at for rid, at in parsed.locations.items() if any(rid in entries for entries in maps.values())
@@ -372,7 +377,7 @@ class TextKBStore(MapStore):
         self.parse_errors: tuple[ParseDiagnostic, ...] = tuple(
             sorted([*errors, *parsed.errors, *invalid], key=lambda e: (e.file, e.line))
         )
-        super().__init__(maps, pack=pack)
+        super().__init__(maps, pack=pack or self.config.pack)
 
 
 def _record_invalid(at: SourceLocation, message: str, advice: str) -> ParseDiagnostic:
@@ -381,26 +386,35 @@ def _record_invalid(at: SourceLocation, message: str, advice: str) -> ParseDiagn
     )
 
 
-def _read_text_files(root: Path) -> tuple[list[tuple[str, str]], list[ParseDiagnostic]]:
-    files: list[tuple[str, str]] = []
-    errors: list[ParseDiagnostic] = []
+def _text_files(root: Path, config: ProjectConfig) -> Iterator[tuple[str, bytes]]:
     for folder, folders, names in os.walk(root):
-        folders[:] = sorted(name for name in folders if not name.startswith("."))
+        inside = Path(folder).relative_to(root)
+        folders[:] = sorted(
+            name for name in folders
+            if not name.startswith(".")
+            and not is_excluded(f"{(inside / name).as_posix()}/", config)
+            and not is_root(Path(folder, name))
+        )
         for name in sorted(names):
             path = Path(folder, name)
-            suffix = path.suffix.lower()
-            if name.startswith(".") or suffix not in (".ikb", ".md") or not path.resolve().is_relative_to(root):
-                continue
-            raw = path.read_bytes()
-            if suffix == ".md" and b"ikb" not in raw:
-                continue
-            doc = path.relative_to(root).as_posix()
-            try:
-                files.append((doc, raw.decode("utf-8")))
-            except UnicodeDecodeError as exc:
-                at = SourceLocation(file=doc, line=raw.count(b"\n", 0, exc.start) + 1)
-                errors.append(_record_invalid(at, "not UTF-8 text", f"Save {doc} as UTF-8"))
-    return files, errors
+            doc = (inside / name).as_posix()
+            if is_kb_file(doc, config) and path.resolve().is_relative_to(root):
+                yield doc, path.read_bytes()
+
+
+def parse_text_files(files: Iterable[tuple[str, bytes]]) -> tuple[DSLParseResult, list[ParseDiagnostic]]:
+    """Parse files as they are on disk, and say which ones are not text."""
+    texts: list[tuple[str, str]] = []
+    errors: list[ParseDiagnostic] = []
+    for doc, raw in files:
+        if not doc.lower().endswith(".ikb") and b"ikb" not in raw:
+            continue
+        try:
+            texts.append((doc, raw.decode("utf-8")))
+        except UnicodeDecodeError as exc:
+            at = SourceLocation(file=doc, line=raw.count(b"\n", 0, exc.start) + 1)
+            errors.append(_record_invalid(at, "not UTF-8 text", f"Save {doc} as UTF-8"))
+    return parse_dsl_files(texts), errors
 
 
 def _drop_invalid(parsed: DSLParseResult) -> tuple[Maps, list[ParseDiagnostic]]:

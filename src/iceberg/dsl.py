@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 import iceberg_core
 from pydantic import ValidationError
 
-from ._store_format import MAP_NAMES, deserialize_record
+from ._store_format import MAP_NAMES, _json, deserialize_record
 from .ops import (
     AssertBeliefOp,
     AssertEdgeOp,
@@ -100,44 +99,60 @@ def parse_dsl(text: str) -> ParsedDSL:
     return ParsedDSL(**records)
 
 
-def _dump_tail(rec: Record, exclude_keys: set[str]) -> str:
-    data = rec.model_dump(mode="json", exclude=exclude_keys, exclude_defaults=True)
-    # Keep provenance explicit when it differs from default or always? Always keeping provenance
-    # makes DSL human-readable and unambiguous while still lossless.
-    if "provenance" not in exclude_keys:
-        data["provenance"] = rec.provenance
-    return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+_HEADERS = {
+    "nodes": ("id", "kind", "canon_status"),
+    "edges": ("src", "rel", "dst", "id", "canon_status"),
+    "deliveries": ("recipient_id", "channel", "id", "canon_status"),
+    "beliefs": ("holder", "target", "epistemic_state", "id", "canon_status"),
+    "reader": ("target", "revealed_at_page", "reliability", "id", "canon_status"),
+    "signals": ("concept", "target", "value", "id", "canon_status"),
+}
 
 
-def render_record(rec: Record) -> str:
+def render_fields(map_name: str, fields: Mapping[str, Any]) -> str:
+    """The canonical Line-DSL line that says exactly `fields`, with no default added or left out."""
+    *args, rid, status = ("-" if fields[name] is None else fields[name] for name in _HEADERS[map_name])
+    tail = {name: value for name, value in fields.items() if name not in _HEADERS[map_name]}
+    match map_name:
+        case "nodes":
+            front = f":: {fields['id']} [{fields['kind']} {status}]"
+        case "edges":
+            front = f"{args[0]} -{args[1]}-> {args[2]} {rid} [{status}]"
+        case _:
+            name = {"deliveries": "delivery", "beliefs": "believes", "reader": "reader_knows", "signals": "signal"}
+            if map_name == "signals":
+                if re.search(r'[",\s]', args[0]):
+                    args[0] = _json(args[0])
+                args[2] = _json(args[2])
+            front = f"{name[map_name]}({', '.join(str(a) for a in args)}) {rid} [{status}]"
+    return f"{front} {_json(tail)}"
+
+
+def _map_name(rec: Record) -> str:
+    if isinstance(rec, NODE_TYPES):
+        return "nodes"
+    for name, model in (
+        ("edges", EdgeAssertion),
+        ("deliveries", DeliveryRecord),
+        ("beliefs", BeliefAssertion),
+        ("reader", ReaderAssertion),
+        ("signals", SignalAssertion),
+    ):
+        if isinstance(rec, model):
+            return name
+    raise TypeError(f"Unsupported record type: {type(rec).__name__}")
+
+
+def render_record(rec: Record, *, include_sealed: bool = False) -> str:
     """Render a single GraphKB record as a canonical Layer 1 DSL line.
 
-    Lossless except for `Constraint.formal_spec` and `Constraint.locked_hashes`, which only the
-    store and JSONL carry.
+    Lossless, except that `Constraint.formal_spec` and `Constraint.locked_hashes` are left out unless
+    `include_sealed`: a line bound for a store must not carry them.
     """
-    if isinstance(rec, NODE_TYPES):
-        tail = _dump_tail(rec, {"id", "kind", "canon_status", *_AUTHOR_ONLY})
-        return f":: {rec.id} [{rec.kind} {rec.canon_status}] {tail}"
-    if isinstance(rec, EdgeAssertion):
-        tail = _dump_tail(rec, {"id", "src", "rel", "dst", "canon_status"})
-        return f"{rec.src} -{rec.rel}-> {rec.dst} {rec.id} [{rec.canon_status}] {tail}"
-    if isinstance(rec, DeliveryRecord):
-        tail = _dump_tail(rec, {"id", "recipient_id", "channel", "canon_status"})
-        return f"delivery({rec.recipient_id}, {rec.channel}) {rec.id} [{rec.canon_status}] {tail}"
-    if isinstance(rec, BeliefAssertion):
-        tail = _dump_tail(rec, {"id", "holder", "target", "epistemic_state", "canon_status"})
-        return f"believes({rec.holder}, {rec.target}, {rec.epistemic_state}) {rec.id} [{rec.canon_status}] {tail}"
-    if isinstance(rec, ReaderAssertion):
-        tail = _dump_tail(rec, {"id", "target", "revealed_at_page", "reliability", "canon_status"})
-        page = "-" if rec.revealed_at_page is None else rec.revealed_at_page
-        return f"reader_knows({rec.target}, {page}, {rec.reliability}) {rec.id} [{rec.canon_status}] {tail}"
-    if isinstance(rec, SignalAssertion):
-        tail = _dump_tail(rec, {"id", "concept", "target", "value", "canon_status"})
-        concept = rec.concept
-        if re.search(r'[",\s]', concept):
-            concept = json.dumps(concept, ensure_ascii=False)
-        return f"signal({concept}, {rec.target or '-'}, {rec.value}) {rec.id} [{rec.canon_status}] {tail}"
-    raise TypeError(f"Unsupported record type: {type(rec).__name__}")
+    name = _map_name(rec)
+    fields = rec.model_dump(mode="json", exclude_defaults=True, exclude=None if include_sealed else _AUTHOR_ONLY)
+    # Provenance is always written, so a reader need not know the default.
+    return render_fields(name, fields | {key: getattr(rec, key) for key in (*_HEADERS[name], "provenance")})
 
 
 def node_label(n: Node) -> str:
@@ -164,16 +179,30 @@ _BOOKKEEPING = {
 _STANCES = {"knows_true": "certain", "believes_false": "disbelieves"}
 
 
+def stance_of(belief: BeliefAssertion) -> str:
+    return _STANCES.get(belief.epistemic_state, belief.epistemic_state)
+
+
+def brief_marks(rec: Record) -> list[str]:
+    marks = [rec.canon_status] if rec.canon_status != "committed" else []
+    if (visibility := getattr(rec, "visibility", "local")) != "local":
+        marks.append(visibility)
+    return marks + [name for name in ("secret", "concealed") if getattr(rec, name, False)]
+
+
+def brief_tail(rec: Record, said: set[str]) -> dict[str, Any]:
+    """The fields that say something about the story, without those in `said`."""
+    hidden = {"id", "canon_status", "visibility", "secret", "concealed", *_AUTHOR_ONLY, *_BOOKKEEPING, *said}
+    return rec.model_dump(mode="json", exclude=hidden, exclude_defaults=True)
+
+
 def render_brief(rec: Record, *, names_only: bool = False, stance: bool = False) -> str:
     """One short line per record, for reading only.
 
     It never parses as Line-DSL: applying a line without its spans and provenance would erase them.
     `stance` words a belief as its holder would, for a view that is theirs.
     """
-    marks = [rec.canon_status] if rec.canon_status != "committed" else []
-    if (visibility := getattr(rec, "visibility", "local")) != "local":
-        marks.append(visibility)
-    marks += [name for name in ("secret", "concealed") if getattr(rec, name, False)]
+    marks = brief_marks(rec)
     if isinstance(rec, NODE_TYPES):
         label = "text" if isinstance(rec, Fact) else "summary" if isinstance(rec, (Event, Thread)) else "name"
         said = {"kind", label}
@@ -185,7 +214,7 @@ def render_brief(rec: Record, *, names_only: bool = False, stance: bool = False)
             said, claim = {"recipient_id", "channel"}, f"delivery({rec.recipient_id}, {rec.channel})"
         elif isinstance(rec, BeliefAssertion):
             said = {"holder", "target", "epistemic_state"}
-            state = _STANCES.get(rec.epistemic_state, rec.epistemic_state) if stance else rec.epistemic_state
+            state = stance_of(rec) if stance else rec.epistemic_state
             claim = f"believes({rec.holder}, {rec.target}, {state})"
         elif isinstance(rec, ReaderAssertion):
             said = {"target", "revealed_at_page"}
@@ -197,9 +226,8 @@ def render_brief(rec: Record, *, names_only: bool = False, stance: bool = False)
         line = f"{rec.id}{f' [{" ".join(marks)}]' if marks else ''} {claim}"
     if names_only:
         return line
-    hidden = {"id", "canon_status", "visibility", "secret", "concealed", *_AUTHOR_ONLY, *_BOOKKEEPING, *said}
-    tail = rec.model_dump(mode="json", exclude=hidden, exclude_defaults=True)
-    return f"{line} {json.dumps(tail, ensure_ascii=False, sort_keys=True, separators=(',', ':'))}" if tail else line
+    tail = brief_tail(rec, said)
+    return f"{line} {_json(tail)}" if tail else line
 
 
 def render_dsl(

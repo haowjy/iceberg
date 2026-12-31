@@ -739,14 +739,15 @@ class DSLParseResult(_StrictModel):
     errors: tuple[ParseDiagnostic, ...] = ()
 
 
-class SuppressedDiagnostic(_StrictModel):
+class AllowedDiagnostic(_StrictModel):
     diagnostic: Diagnostic
     allow: AllowDirective
 
 
 class AllowResult(_StrictModel):
     active: tuple[Diagnostic, ...] = ()
-    suppressed: tuple[SuppressedDiagnostic, ...] = ()
+    suppressed: tuple[AllowedDiagnostic, ...] = ()
+    refused: tuple[AllowedDiagnostic, ...] = ()
 
 
 class ValidationResult(_StrictModel):
