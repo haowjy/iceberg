@@ -25,6 +25,14 @@ Iceberg keeps a story's hard continuity facts as linked records, one per line in
 
 Install the native binary (`ikb` and `iceberg` are the same program):
 
+- **macOS / Linux (one-liner):**
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/haowjy/iceberg/main/install.sh | sh
+  ```
+
+  *(Installs into `~/.local/bin`; set `IKB_INSTALL_DIR` or `IKB_VERSION=v0.7.0` to customize. On Windows, download `ikb-windows-x64.zip` from [GitHub Releases](https://github.com/haowjy/iceberg/releases) or use `uv tool install meridian-iceberg`.)*
+
 - **Prebuilt binaries:** download `ikb-macos-arm64.tar.gz`, `ikb-macos-x64.tar.gz`, `ikb-linux-x64.tar.gz`, `ikb-linux-arm64.tar.gz`, or `ikb-windows-x64.zip` from [GitHub Releases](https://github.com/haowjy/iceberg/releases).
 - **Cargo (Rust):**
 
@@ -119,6 +127,13 @@ ikb pov c:alice --format md
 
 `ikb pov c:alice` shows Alice's view (common facts plus what she has learned); `--format md` prints it as a brief to paste into a prompt. Your AI agent edits the files and runs these commands for you through `/ikb`. Run `ikb --help` for every command.
 
+To check continuity automatically on every commit (~6–11 ms), add a `.git/hooks/pre-commit` hook:
+
+```sh
+#!/bin/sh
+exec ikb check --as author
+```
+
 ### Keep notes and chapters in step
 
 The records of `story/ch03.md` go in `story/ch03.md.ikb` beside it.
@@ -185,6 +200,19 @@ Use `pov-read` for an agent playing one character or reading blind:
 ```sh
 ikb mcp --profile pov-read --lock-mode pov --lock-pov c:alice
 ikb mcp --profile pov-read --lock-mode reader --lock-page 40 --include-quotes --max-content-rating teen
+```
+
+Example MCP client config (Claude Code, Cursor, Codex):
+
+```json
+{
+  "mcpServers": {
+    "iceberg-alice": {
+      "command": "ikb",
+      "args": ["mcp", "--root", "/path/to/novel", "--profile", "pov-read", "--lock-mode", "pov", "--lock-pov", "c:alice"]
+    }
+  }
+}
 ```
 
 The lock is fixed at startup: the agent cannot switch views, pages, or branches, and hidden records look identical to missing ones. For a character in a flashback, add `--lock-story N` to hold them to what they knew at that in-world time (`--lock-mode pov` only). A page or story lock also leaves out undated edges, beliefs and threads, so date what the character should see. The agent must reach the story only through this server — anyone who can open the files on disk can read all of it. The server does not start while a line cannot be read, and stops answering if one appears.
