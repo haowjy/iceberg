@@ -8,11 +8,12 @@ import os
 import shutil
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal, TypedDict, Unpack
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, Unpack
 
-import loro
 from pydantic import ValidationError
 
+from .._store_format import MAP_NAMES, Maps
 from ..dsl import DSLParseError, node_label, render_brief
 from ..errors import IcebergServiceError, IcebergValidationError, dump_diagnostics, invalid
 from ..ops import WriteOpBatch
@@ -25,8 +26,11 @@ from ..schema import (
     SourceSpan,
     TransactionValidationResult,
 )
-from ..store import MAP_NAMES, CommitResult, KBStore, LoroKBStore, Maps, _branch_directory, decoding, store_path
+from ..store import CommitResult, KBReader, KBWriter, TextKBStore, _branch_directory, store_path
 from ..validator import Pack
+
+if TYPE_CHECKING:
+    from ..store_loro import LoroKBStore
 
 McpProfile = Literal["compact", "pov-read", "author", "full"]
 DEFAULT_KB_REL_PATH = Path(".iceberg/main.loro")
@@ -54,12 +58,16 @@ def resolve_kb_path(kb_path: str | Path | None = None) -> Path:
     return Path.cwd() / DEFAULT_KB_REL_PATH
 
 
+def _loro() -> ModuleType:
+    try:
+        from .. import store_loro
+    except ImportError as exc:
+        raise IcebergServiceError(str(exc), advice="Run pip install 'meridian-iceberg[loro]'") from exc
+    return store_loro
+
+
 def _detect_pack(path: Path) -> Pack:
-    doc = loro.LoroDoc()
-    with decoding(path):
-        doc.import_(path.read_bytes())
-    meta = doc.get_map("meta").get_value()
-    pack = meta.get("pack", "fiction")
+    pack = _loro().read_meta(path).get("pack", "fiction")
     if pack not in ("core", "fiction"):
         raise IcebergServiceError(f"Unsupported pack in {path}: {pack!r}")
     return pack
@@ -74,18 +82,28 @@ def open_store(kb_path: str | Path | None = None, *, pack: Pack | None = None) -
             advice=f"Run 'ikb init --kb {path}', or pass --kb (or set IKB_PATH) to an existing KB",
         )
     detected = pack or _detect_pack(path)
-    return LoroKBStore(path, pack=detected)
+    return _loro().LoroKBStore(path, pack=detected)
+
+
+def open_reader(path: str | Path | None = None, *, pack: Pack | None = None) -> KBReader:
+    """Open a folder of `.ikb` and `.md` files, or a `.loro` store, for reading.
+
+    Without `path`: `IKB_PATH`, then `./.iceberg/main.loro` if there is one, then the current folder.
+    """
+    named = str(path or os.environ.get("IKB_PATH") or "").strip()
+    if not named and not (Path.cwd() / DEFAULT_KB_REL_PATH).exists():
+        named = "."
+    if named and Path(named).is_dir():
+        return TextKBStore(named, pack=pack or "fiction")
+    return open_store(named, pack=pack)
 
 
 def _project_id(path: Path) -> str | None:
     """The project a store file of any version belongs to, or None if it cannot be read as one."""
-    doc = loro.LoroDoc()
     try:
-        with decoding(path):
-            doc.import_(path.read_bytes())
+        return _loro().read_meta(path).get("project_id")
     except (OSError, ValueError):
         return None
-    return doc.get_map("meta").get_value().get("project_id")
 
 
 def _check_own_branches(path: Path, branches_dir: Path) -> None:
@@ -107,6 +125,7 @@ def init_kb(
     force: bool = False,
 ) -> dict[str, Any]:
     path = resolve_kb_path(kb_path)
+    store_loro = _loro()
     if path.exists():
         if not force:
             raise IcebergServiceError(f"KB already exists at {path} (pass --force to overwrite)")
@@ -115,7 +134,7 @@ def init_kb(
             _check_own_branches(path, branches_dir)
             shutil.rmtree(branches_dir)
         path.unlink()
-    store = LoroKBStore(path, pack=pack)
+    store = store_loro.LoroKBStore(path, pack=pack)
     return {
         "ok": True,
         "kb_path": str(path),
@@ -225,7 +244,7 @@ class ScopeArgs(TypedDict, total=False):
     max_content_rating: ContentRating | None
 
 
-def _projection(store: KBStore, **scope: Unpack[ScopeArgs]) -> ProjectionKey:
+def _projection(store: KBReader, **scope: Unpack[ScopeArgs]) -> ProjectionKey:
     branch = scope.get("branch", "main")
     try:
         return ProjectionKey(
@@ -290,7 +309,7 @@ def _context(branch: str, commit_ctx: CommitContext | None) -> CommitContext:
     return commit_ctx
 
 
-def _pinned(store: KBStore, branch: str, commit_ctx: CommitContext | None) -> tuple[CommitContext, str]:
+def _pinned(store: KBWriter, branch: str, commit_ctx: CommitContext | None) -> tuple[CommitContext, str]:
     """A context that refuses the write if the branch moves after it was read at the returned head."""
     ctx = _context(branch, commit_ctx)
     head = store.head_frontier(ctx.branch_id)
@@ -300,7 +319,7 @@ def _pinned(store: KBStore, branch: str, commit_ctx: CommitContext | None) -> tu
 
 
 def _commit_or_raise(
-    store: KBStore,
+    store: KBWriter,
     batch: WriteOpBatch,
     ctx: CommitContext,
     *,

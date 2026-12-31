@@ -429,7 +429,7 @@ class Group(_NodeBase):
 class FormalRuleSpec(_StrictModel):
     """Author-confirmed formalization of a Constraint.
 
-    Never emitted by the Line-DSL, the extractor schema or the Rust payload.
+    Read from Line-DSL files, but never emitted by `render_record`, the extractor schema or the Rust payload.
     """
 
     template_id: str = Field(min_length=1)
@@ -696,6 +696,57 @@ class Diagnostic(_StrictModel):
     advice: str | None = Field(
         default=None, description="One imperative clause naming the records and fields to change."
     )
+
+
+class SourceLocation(_StrictModel):
+    file: str
+    line: int
+
+
+class ReviewedAtDirective(SourceLocation):
+    """`@reviewed-at`: the paragraphs and records a chapter's notes were last checked against."""
+
+    page: int | None = None
+    records: str | None = None
+    paragraphs: tuple[tuple[str, str], ...] = ()
+
+
+class AllowDirective(SourceLocation):
+    """`@allow`: accepts one warning on `target` until it or a record in `refs` changes."""
+
+    code: str
+    target: str
+    refs: tuple[str, ...] = ()
+    hash: str
+    by: Literal["author", "agent"]
+    reason: str
+
+
+class ParseDiagnostic(SourceLocation):
+    rule_id: str
+    code: str
+    message: str
+    advice: str
+
+
+class DSLParseResult(_StrictModel):
+    """Line-DSL files read as one knowledge base. `maps` is not yet checked against the models."""
+
+    maps: dict[str, dict[str, str]]
+    locations: dict[str, SourceLocation]
+    stamps: tuple[ReviewedAtDirective, ...] = ()
+    allows: tuple[AllowDirective, ...] = ()
+    errors: tuple[ParseDiagnostic, ...] = ()
+
+
+class SuppressedDiagnostic(_StrictModel):
+    diagnostic: Diagnostic
+    allow: AllowDirective
+
+
+class AllowResult(_StrictModel):
+    active: tuple[Diagnostic, ...] = ()
+    suppressed: tuple[SuppressedDiagnostic, ...] = ()
 
 
 class ValidationResult(_StrictModel):

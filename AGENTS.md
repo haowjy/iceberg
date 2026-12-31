@@ -1,21 +1,31 @@
 # Iceberg
 
-Standalone 4-layer multilingual story-graph IR (`v0.7`), Loro CRDT store, Rust/WASM validator,
+Standalone 4-layer multilingual story-graph IR (`v0.7`), text-file and optional Loro CRDT stores, Rust/WASM validator,
 PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP server.
 
 ## Layout
 
 - `rust/iceberg-core/` — pure Rust validator (`meridian-iceberg-core`), transaction gate, and 3-way merge planner.
   Must remain `wasm32-unknown-unknown` clean (no OS filesystem/threading dependencies).
+  - `dsl.rs` — the only Line-DSL parser, for `*.ikb` text and fenced `ikb` blocks of `.md` files. It checks syntax,
+    header/body conflicts, intervals and duplicate IDs; the record schema is the validator's and the models' to check.
+    A new field that holds a record ID goes in `ID_FIELDS`, or an NFD spelling of it dangles.
+  - `allow.rs` — `@allow` hashes and suppression. The hash covers records as written, so a text store must not fill in
+    defaults, and a new warning must list what it rests on in `witness_ids`, which `refs` is matched against.
 - `rust/iceberg-py/` — PyO3 `abi3-py310` bindings (`meridian-iceberg-py`) exposing `iceberg_core` (built by root
   `pyproject.toml` (`meridian-iceberg`) via `maturin`; do not add a separate `rust/iceberg-py/pyproject.toml`).
 - `rust/iceberg-wasm/` — `wasm-bindgen` bindings, published to npm as `meridian-iceberg` (the crate itself is not
   published). `build.mjs` embeds the WASM in `dist/`, so one import works in Node and the browser with no loading step.
   `src/types.d.ts` is written by hand: change it with the Rust types it describes.
 - `src/iceberg/` — Python package:
-  - `schema.py`, `ids.py`, `ops.py`, `dsl.py` — 4-layer IR models, ID grammar, write ops, DSL.
+  - `schema.py`, `ids.py`, `ops.py`, `dsl.py` — 4-layer IR models, ID grammar, write ops, DSL rendering. `parse_dsl_files`
+    reads files; `parse_dsl` reads lines bound for a store and refuses directives, `formal_spec` and `locked_hashes`.
   - `validator.py` — Python wrapper over `iceberg_core` (`ABI_VERSION` must match Rust).
-  - `store.py` — `LoroKBStore` (pinned `loro==1.21.3`) and `MemoryKBStore`. Two ways in for `.loro` bytes:
+  - `store.py` — the protocols `KBReader` ⊂ `KBWriter` ⊂ `BranchingStore` ⊂ `KBStore` (annotate with the narrowest that
+    fits), snapshots, and the read-only `MapStore` and `TextKBStore`. It never imports `loro` at the top. A line
+    `TextKBStore` cannot read is only in `parse_errors`: report those before anything else.
+  - `store_loro.py` — `LoroKBStore` (pinned `loro==1.21.3`) and `MemoryKBStore`, behind the `[loro]` extra; `_staging.py`
+    turns their write ops into records. Two ways in for `.loro` bytes:
     `commit_loro_bytes` is a write and checks the author and `expected_frontier` under the lock; `import_loro_bytes` is
     live replication between peers already trusted, and checks neither. A store file must be named `*.loro`
     (`store_path`), because its branch folder is named from the stem.
@@ -72,7 +82,7 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
   schema or rule changes in `rust/iceberg-core` require matching updates in `src/iceberg/` and
   `tests/fixtures/v06_validator_parity_fixtures.json`, which both the Rust and the Python tests read.
 - **Diagnostic codes.** Every rule emits a code from `rust/iceberg-core/src/codes.rs`
-  (`iceberg_core.diagnostic_codes()` lists them); `store.py` and `service.py` add their own.
+  (`iceberg_core.diagnostic_codes()` lists them); `_staging.py`, `store_loro.py` and `service/` add their own.
   Each `rule_id` needs a section in `skills/references/errors.md` that names all its codes and repairs one.
 - **POV is deny-by-default.** A Fact or Thread enters a character's view because it is `common`, they know it, or it is
   `local` and theirs to guess at. A belief that is `unaware`, `believes_false` or `misremembers` never brings its target
@@ -89,10 +99,11 @@ PyO3 extension, CLI (`ikb` / `iceberg`), bounded formal checks, and FastMCP serv
   lock, take a view, page or branch, or differ because of a hidden record. Frontiers and change cursors are dropped,
   since they move on hidden writes. Locks and the rating ceiling are refused on writing profiles, where a caller could
   lower a rating or a fact's visibility.
-- **Loro raises a bare `BaseException` on bytes it cannot decode.** Wrap imports in `store.decoding`.
+- **Loro raises a bare `BaseException` on bytes it cannot decode.** Wrap imports in `store_loro.decoding`.
 - **WASM cleanliness.** `iceberg-core` must compile cleanly for `--target wasm32-unknown-unknown`.
 - **Optional extras stay optional.** Importing `iceberg` or running core CLI/store/validator paths
-  must not require `clingo`, `z3-solver`, or `fastmcp`.
+  must not require `clingo`, `z3-solver`, or `fastmcp`, and reading text files must not require `loro`. Import
+  `store_loro` inside the function that needs it.
 
 ## Build & Verify
 
@@ -108,7 +119,7 @@ cargo check --manifest-path rust/Cargo.toml -p meridian-iceberg-core --target wa
 # TLA+ / TLC protocol model checking
 ./spec/run_tlc.sh
 
-# Python (dev env with [formal,mcp])
+# Python (dev env with [formal,mcp,loro])
 uv sync --group dev
 uv run pytest
 

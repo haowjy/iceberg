@@ -38,7 +38,7 @@ from .schema import (
     known_edge_props,
 )
 from .slices import DEFAULT_LIMIT, _validate_bounds
-from .store import Floors, KBStore
+from .store import Floors, KBReader
 
 NOT_FOUND_OR_HIDDEN = "NOT_FOUND_OR_HIDDEN"
 
@@ -46,7 +46,7 @@ NOT_FOUND_OR_HIDDEN = "NOT_FOUND_OR_HIDDEN"
 _EVENT_NAMES_RELS = ("violates", "bound_by", "rationalizes")
 
 
-def project_snapshot(store: KBStore, projection: ProjectionKey) -> Snapshot:
+def project_snapshot(store: KBReader, projection: ProjectionKey) -> Snapshot:
     """Materialize exactly what `projection` may see at its pinned frontier."""
     query = QueryContext(
         branch_id=projection.branch_id,
@@ -595,7 +595,7 @@ def _is_secret(rec: Record) -> bool:
 
 
 def build_world_packet(
-    store: KBStore,
+    store: KBReader,
     place_id: str,
     char_ids: Iterable[str],
     ctx: QueryContext | None = None,

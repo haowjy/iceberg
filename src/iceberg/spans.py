@@ -30,7 +30,7 @@ from . import slices
 from ._locks import exclusive_dir_lock
 from .ids import locked_speaker
 from .schema import Constraint, DeliveryRecord, Event, QueryContext, Record, Snapshot, SourceSpan
-from .store import KBStore, LoroKBStore, deserialize_record, serialize_record
+from .store import KBReader, deserialize_record, serialize_record
 
 SpanStatus = Literal["clean", "drifted", "orphaned", "unverifiable"]
 MARKDOWN_SUFFIXES = frozenset({".md", ".markdown"})
@@ -362,7 +362,7 @@ def locate(source: ProseSource, span: SourceSpan) -> dict[str, Any]:
     }
 
 
-def live_snapshot(store: KBStore, branch: str = "main") -> Snapshot:
+def live_snapshot(store: KBReader, branch: str = "main") -> Snapshot:
     """Committed and tentative records. Only a committed record retires the one it supersedes,
     so a tentative replacement cannot hide a committed record's spans from a check."""
     snap = store.snapshot(QueryContext(branch_id=branch, include_tentative=True, include_superseded=True))
@@ -377,7 +377,7 @@ type _Shard = tuple[str, str | None]
 
 
 def verify_spans(
-    store: KBStore,
+    store: KBReader,
     source: ProseSource,
     *,
     branch: str = "main",
@@ -532,14 +532,15 @@ def _stamp(source: ProseSource, shard: _Shard, record_hashes: Iterable[str]) -> 
     return _sha(json.dumps(framed, separators=(",", ":"), ensure_ascii=False))
 
 
-def _stamps_path(store: KBStore, explicit: str | Path | None) -> Path:
+def _stamps_path(store: KBReader, explicit: str | Path | None) -> Path:
     if explicit is not None:
         return Path(explicit)
-    if not isinstance(store, LoroKBStore):
+    path: Path | None = getattr(store, "path", None)
+    if path is None:
         raise SpanError("stamps_path is required for a KB that is not stored in a file")
     # Same rule as the store's branch folder: other KBs in the folder keep their own file.
-    name = "stamps.json" if store.path.name == "main.loro" else f"{store.path.stem}.stamps.json"
-    return store.path.parent / name
+    name = "stamps.json" if path.name == "main.loro" else f"{path.stem}.stamps.json"
+    return path.parent / name
 
 
 def _read_stamps(path: Path) -> dict[str, dict[_Shard, str]]:
@@ -797,7 +798,7 @@ def agency_hash(constraint_id: str, char_id: str, key: str, exact_text: str) -> 
     return _sha(f"{constraint_id}\0{char_id}\0{key}\0{exact_text}")
 
 
-def verify_agency(store: KBStore, source: ProseSource, *, branch: str = "main") -> dict[str, Any]:
+def verify_agency(store: KBReader, source: ProseSource, *, branch: str = "main") -> dict[str, Any]:
     """Check that every passage speaking for a locked character is one the author confirmed.
 
     Fails closed: speech with no span, a span with no exact range, a lock no linked passage uses
@@ -864,7 +865,7 @@ def _agency_row(
     return {"constraint_id": c.id, "char_id": char, "checks": checks, "live_hashes": live_hashes}
 
 
-def _speech_by_event(store: KBStore, snap: Snapshot) -> list[tuple[Event, list[DeliveryRecord]]]:
+def _speech_by_event(store: KBReader, snap: Snapshot) -> list[tuple[Event, list[DeliveryRecord]]]:
     """Every live event, and each superseded one that live speech still hangs on: superseding an
     event must not take its speech out of the gate."""
     speech = defaultdict(list)

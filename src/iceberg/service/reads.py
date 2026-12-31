@@ -24,7 +24,7 @@ from ..schema import (
     SourceSpan,
     Thread,
 )
-from ..store import KBStore
+from ..store import KBReader
 from ..viz_api import ACHMatrixDTO, get_ach_matrix, to_mermaid
 from ._common import (
     _EVERY_STATUS,
@@ -37,7 +37,7 @@ from ._common import (
 )
 
 
-def _pov_snapshot(store: KBStore, key: ProjectionKey) -> Snapshot:
+def _pov_snapshot(store: KBReader, key: ProjectionKey) -> Snapshot:
     try:
         return project_snapshot(store, key)
     except LookupError as exc:
@@ -45,7 +45,7 @@ def _pov_snapshot(store: KBStore, key: ProjectionKey) -> Snapshot:
 
 
 def get_pov(
-    store: KBStore,
+    store: KBReader,
     char_id: str,
     *,
     place_id: str | None = None,
@@ -136,7 +136,7 @@ def _check_kinds(kinds: Sequence[str] | None) -> None:
 
 
 def find_in_kb(
-    store: KBStore,
+    store: KBReader,
     query_text: str,
     *,
     kinds: Sequence[NodeKind] | None = None,
@@ -153,7 +153,7 @@ def find_in_kb(
 
 
 def list_kb_clusters(
-    store: KBStore,
+    store: KBReader,
     *,
     lens: Lens = "place",
     page_size: int = 25,
@@ -168,7 +168,7 @@ def list_kb_clusters(
 
 
 def expand_kb_cluster(
-    store: KBStore,
+    store: KBReader,
     cluster_id: str,
     *,
     kinds: Sequence[NodeKind] | None = None,
@@ -209,7 +209,7 @@ SLICE_NAMES = tuple(_SLICES)
 
 
 def run_slice(
-    store: KBStore,
+    store: KBReader,
     slice_name: str,
     target_id: str | None = None,
     *,
@@ -321,7 +321,7 @@ def _plants(snap: Snapshot, rec: Record) -> list[dict[str, Any]]:
 
 
 def recall_record(
-    store: KBStore,
+    store: KBReader,
     record_id: str,
     *,
     root: str | Path | None = None,
@@ -377,7 +377,7 @@ def recall_record(
 
 
 def get_ach(
-    store: KBStore,
+    store: KBReader,
     hypotheses: Sequence[str],
     *,
     diagnostic_only: bool = False,
@@ -413,7 +413,7 @@ def format_ach_table(matrix: ACHMatrixDTO) -> str:
 
 
 def export_mermaid(
-    store: KBStore,
+    store: KBReader,
     *,
     view: Literal["cluster", "causal", "dynamics"] = "cluster",
     cluster_id: str | None = None,

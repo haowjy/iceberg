@@ -16,10 +16,11 @@ from typing import TYPE_CHECKING, Any
 
 import loro
 
-from ._store_format import MAP_NAMES, Maps, format_frontiers, parse_frontiers
+from ._store_format import MAP_NAMES, Maps
+from .store_loro import format_frontiers, parse_frontiers
 
 if TYPE_CHECKING:
-    from .store import _Store
+    from .store_loro import _Store
 
 type Version = tuple[str, str]
 

@@ -9,7 +9,7 @@ pub struct Code {
 macro_rules! codes {
     ($($name:ident = $rule:literal $code:literal $severity:literal;)*) => {
         $(pub(crate) const $name: Code = Code { rule: $rule, code: $code, severity: $severity };)*
-        /// Every diagnostic the validator can emit, with its default severity.
+        /// Every diagnostic the validator and `apply_allows` can emit, with its default severity.
         pub const CODES: &[Code] = &[$($name),*];
     };
 }
@@ -26,6 +26,7 @@ codes! {
     SEALED_STATUS = "E1_TRUST_VIOLATION" "author-only-status-changed" "error";
     SEALED_SUPERSEDED = "E1_TRUST_VIOLATION" "author-only-superseded" "error";
     SEALED_REUSED = "E1_TRUST_VIOLATION" "author-only-reused" "error";
+    CANNOT_SUPPRESS_ERROR = "E1_TRUST_VIOLATION" "cannot-suppress-error" "error";
     SPAN_INVALID = "E2_INVALID_SPAN" "span-invalid" "error";
     INTERVAL_INVERTED = "E3_INVALID_INTERVAL" "interval-inverted" "error";
     ID_DUPLICATED = "E4_KIND_IMMUTABILITY" "id-in-two-maps" "error";
@@ -52,6 +53,7 @@ codes! {
     STALE_BELIEF = "R7_STALE_DEPENDENCY" "stale-belief" "warning";
     STALE_DEPENDENT = "R7_STALE_DEPENDENCY" "stale-dependent" "warning";
     STALE_WARRANT = "R7_STALE_DEPENDENCY" "stale-warrant" "warning";
+    SUPPRESSION_STALE = "R7_STALE_DEPENDENCY" "suppression-stale" "warning";
     REOPENABLE = "R7_REOPENABLE_BRANCH" "thread-reopenable" "warning";
     UNRESOLVED_REFUTATION = "R7_UNRESOLVED_CONTRADICTION" "unresolved-refutation" "warning";
     TWO_HOLDERS = "R8_DUPLICATE_UNIQUE_CUSTODY" "overlapping-custody" "error";

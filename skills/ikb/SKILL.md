@@ -14,7 +14,7 @@ metadata:
 
 Runs locally on macOS or Linux (WSL on Windows) with Python `>=3.12` (not browser-only or hosted agents).
 
-1. Check `command -v ikb`. If missing, **ask before installing** (`uv tool install meridian-iceberg` or `pip install meridian-iceberg`).
+1. Check `command -v ikb`. If missing, **ask before installing** (`uv tool install 'meridian-iceberg[loro]'` or `pip install 'meridian-iceberg[loro]'`).
 2. Before your first `ikb` write or query in a session, load the installed binary's exact rules and CLI mechanics:
    - `ikb skill show` — data model, commands, Line-DSL, POV/secret limits, and refusal rules
    - `ikb skill show schema` — every node kind, field, and relation (before batching new record types)

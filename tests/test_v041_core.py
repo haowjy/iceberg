@@ -141,8 +141,8 @@ def test_live_references_and_dependency_diagnostics():
         ("R1_DANGLING_REF", "error", "t", ("missing",)),
         ("R1_DANGLING_REF", "error", "t", ("old",)),
         ("R1_DANGLING_REF", "error", "t", ("t",)),
-        ("R7_STALE_DEPENDENCY", "warning", "^r", ()),
-        ("R7_STALE_DEPENDENCY", "warning", "^s", ()),
+        ("R7_STALE_DEPENDENCY", "warning", "^r", ("^s",)),
+        ("R7_STALE_DEPENDENCY", "warning", "^s", ("old",)),
     ]
 
 

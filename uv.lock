@@ -718,7 +718,6 @@ wheels = [
 name = "meridian-iceberg"
 source = { editable = "." }
 dependencies = [
-    { name = "loro" },
     { name = "pydantic" },
     { name = "regex" },
 ]
@@ -728,6 +727,9 @@ formal = [
     { name = "clingo" },
     { name = "z3-solver" },
 ]
+loro = [
+    { name = "loro" },
+]
 mcp = [
     { name = "fastmcp" },
 ]
@@ -735,7 +737,7 @@ mcp = [
 [package.dev-dependencies]
 dev = [
     { name = "maturin" },
-    { name = "meridian-iceberg", extra = ["formal", "mcp"] },
+    { name = "meridian-iceberg", extra = ["formal", "loro", "mcp"] },
     { name = "packaging" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -745,17 +747,17 @@ dev = [
 requires-dist = [
     { name = "clingo", marker = "extra == 'formal'", specifier = ">=5.7" },
     { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=4.2.6" },
-    { name = "loro", specifier = "==1.21.3" },
+    { name = "loro", marker = "extra == 'loro'", specifier = "==1.21.3" },
     { name = "pydantic", specifier = ">=2.12" },
     { name = "regex", specifier = ">=2024.11" },
     { name = "z3-solver", marker = "extra == 'formal'", specifier = ">=4.13" },
 ]
-provides-extras = ["formal", "mcp"]
+provides-extras = ["formal", "loro", "mcp"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "maturin", specifier = ">=1.7" },
-    { name = "meridian-iceberg", extras = ["formal", "mcp"] },
+    { name = "meridian-iceberg", extras = ["formal", "mcp", "loro"] },
     { name = "packaging", specifier = ">=24" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-asyncio", specifier = ">=0.24" },

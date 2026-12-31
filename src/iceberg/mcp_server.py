@@ -21,7 +21,7 @@ except ModuleNotFoundError as exc:
 
 from . import service, spans
 from .errors import IcebergServiceError, describe
-from .store import KBStore
+from .store import KBReader
 
 SliceName = Literal[*service.SLICE_NAMES]
 
@@ -141,7 +141,7 @@ def _locked_server(path: Path, view: service.ScopeArgs) -> FastMCP:
     whose = "a reader has it so far" if char is None else f"{char} knows it"
     mcp = FastMCP("iceberg", instructions=f"The story as {whose}. Read-only.", mask_error_details=True)
 
-    def _answer(read: Callable[[KBStore], dict[str, Any]]) -> dict[str, Any]:
+    def _answer(read: Callable[[KBReader], dict[str, Any]]) -> dict[str, Any]:
         try:
             store = service.open_store(path)
             store.head_frontier(view["branch"])

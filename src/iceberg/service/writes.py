@@ -47,7 +47,7 @@ from ..schema import (
     ReliabilityKind,
     SignalAssertion,
 )
-from ..store import KBStore, Maps
+from ..store import KBReader, KBWriter, Maps
 from ..validator import Pack
 from ._common import (
     _EVERY_STATUS,
@@ -65,7 +65,7 @@ from ._common import (
 
 
 def upsert_node(
-    store: KBStore,
+    store: KBWriter,
     node_id: str,
     *,
     kind: NodeKind | None = None,
@@ -120,7 +120,7 @@ def upsert_node(
 
 
 def assert_edge(
-    store: KBStore,
+    store: KBWriter,
     src: str,
     rel: EdgeRel,
     dst: str,
@@ -171,7 +171,7 @@ def assert_edge(
 
 
 def assert_belief(
-    store: KBStore,
+    store: KBWriter,
     holder: str,
     epistemic_state: EpistemicState,
     target: str,
@@ -224,7 +224,7 @@ def assert_belief(
 
 
 def record_delivery(
-    store: KBStore,
+    store: KBWriter,
     recipient_id: str,
     channel: DeliveryChannel,
     *,
@@ -277,7 +277,7 @@ def record_delivery(
 
 
 def assert_reader(
-    store: KBStore,
+    store: KBWriter,
     target: str,
     *,
     reader_id: str | None = None,
@@ -326,7 +326,7 @@ def assert_reader(
 
 
 def assert_signal(
-    store: KBStore,
+    store: KBWriter,
     concept: str,
     value: float,
     *,
@@ -385,7 +385,7 @@ def _affected(result: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def _set_aside(
-    store: KBStore,
+    store: KBWriter,
     record_id: str,
     status: Literal["shelved", "rejected"],
     reason: str | None,
@@ -406,7 +406,7 @@ def _set_aside(
 
 
 def retract_record(
-    store: KBStore,
+    store: KBWriter,
     record_id: str,
     *,
     reason: str | None = None,
@@ -418,7 +418,7 @@ def retract_record(
 
 
 def shelve_record(
-    store: KBStore,
+    store: KBWriter,
     record_id: str,
     *,
     reason: str | None = None,
@@ -430,7 +430,7 @@ def shelve_record(
 
 
 def list_workshop(
-    store: KBStore,
+    store: KBReader,
     *,
     status: Literal["shelved", "rejected"] | None = None,
     tags: Sequence[str] | None = None,
@@ -476,7 +476,7 @@ def list_workshop(
 
 
 def revive_record(
-    store: KBStore,
+    store: KBWriter,
     record_id: str,
     *,
     status: Literal["tentative", "hypothetical", "committed"] = "tentative",
@@ -499,7 +499,7 @@ def revive_record(
 
 
 def dismantle_scaffolding(
-    store: KBStore,
+    store: KBWriter,
     root_id: str,
     *,
     status: Literal["shelved", "rejected"] = "shelved",
@@ -591,7 +591,7 @@ def _mint_successor_id(maps: Maps, old_id: str) -> str:
 
 
 def supersede_record(
-    store: KBStore,
+    store: KBWriter,
     old_id: str,
     *,
     replacement_json: str | Mapping[str, Any] | None = None,
@@ -655,7 +655,7 @@ def supersede_record(
 
 
 def apply_batch(
-    store: KBStore,
+    store: KBWriter,
     text: str,
     *,
     fmt: Literal["auto", "json", "dsl"] = "auto",
@@ -689,7 +689,7 @@ def apply_batch(
 
 
 def check_kb(
-    store: KBStore,
+    store: KBReader,
     *,
     branch: str = "main",
     pack: Pack | None = None,

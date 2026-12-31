@@ -17,6 +17,15 @@ reader_knows(f:poison, 12, reliable) ^r1 [committed] {"exposure":"prominent"}
 signal(tension, c:ann, 0.8) ^s1 [committed] {"t_page":3}
 ```
 
+A `*.ikb` file holds these lines as they are. A `.md` file holds them in fenced `ikb` blocks; a block inside an HTML comment is ignored. Files may also hold two directives, which `ikb apply` refuses:
+
+```text
+@reviewed-at page=12 records=0a1b2c3d paragraphs=[p1:0a1b2c3d, p2:4e5f6a7b]
+@allow(stale-dependent, target=f:fear, refs=[f:poison], hash=0a1b2c3d, by=author, reason="They fear it anyway")
+```
+
+`@reviewed-at` (or `@covers`) records what a chapter's notes were last checked against; `page` and `records` are optional. `@allow` sets one warning aside until `target` or a record in `refs` changes. With `refs` it covers only a warning about those records; without, every warning of that code on `target`.
+
 `ikb apply` also takes JSON: `{"ops":[...]}`. A batch may write each record once.
 
 | `op` | Holds |

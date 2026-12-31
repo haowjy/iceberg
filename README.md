@@ -26,10 +26,10 @@ Install the `ikb` command (`ikb` and `iceberg` are the same command):
 
 ```sh
 # Standalone CLI (uv)
-uv tool install meridian-iceberg
+uv tool install 'meridian-iceberg[loro]'
 
 # Or with pip (also installs the Python package)
-pip install meridian-iceberg
+pip install 'meridian-iceberg[loro]'
 ```
 
 ### Use with an AI agent (experimental skill)
@@ -114,7 +114,7 @@ Iceberg only modifies prose files if you explicitly run `ikb splice`. Do not sav
 
 ## MCP server
 
-To let a local agent connect over stdio MCP instead of shell commands, install the `[mcp]` extra (`pip install 'meridian-iceberg[mcp]'`) and run `ikb mcp`. Writes through MCP are always marked as agent-entered rather than author-confirmed.
+To let a local agent connect over stdio MCP instead of shell commands, install the `[mcp]` extra (`pip install 'meridian-iceberg[loro,mcp]'`) and run `ikb mcp`. Writes through MCP are always marked as agent-entered rather than author-confirmed.
 
 | `--profile` | What the agent may do |
 |---|---|
@@ -156,12 +156,12 @@ A store file must be named `*.loro` (an older file with another name can be migr
 | npm (WASM) | `meridian-iceberg` | `import { validate } from "meridian-iceberg"` |
 | Rust (PyO3) | `meridian-iceberg-py` | `iceberg_core` Python extension |
 
-Optional Python extras (`mcp` for `ikb mcp`, `formal` for the `clingo` + `z3-solver` Python API in `iceberg.formal`):
+Optional Python extras (`loro` for the `.loro` store that the `ikb` commands read and write, `mcp` for `ikb mcp`, `formal` for the `clingo` + `z3-solver` Python API in `iceberg.formal`):
 
 ```sh
-pip install 'meridian-iceberg[mcp]'
-pip install 'meridian-iceberg[formal]'
-pip install 'meridian-iceberg[formal,mcp]'
+pip install 'meridian-iceberg[loro]'
+pip install 'meridian-iceberg[loro,mcp]'
+pip install 'meridian-iceberg[formal,loro,mcp]'
 ```
 
 ### Errors and exit codes
@@ -186,8 +186,8 @@ CLI errors lead with actionable advice. With `--json`, errors return `{"ok": fal
 From a local checkout:
 
 ```sh
-uv pip install .
-uv tool install .
+uv pip install '.[loro]'
+uv tool install '.[loro]'
 uv sync --group dev
 uv run pytest
 ```

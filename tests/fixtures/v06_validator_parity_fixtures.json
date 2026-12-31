@@ -5346,5 +5346,455 @@
       "record": "{\"id\": \"x\", \"kind\": \"Place\", \"name\": \"Place\", \"public_name\": \"Inn\"}",
       "valid": false
     }
+  ],
+  "dsl": [
+    {
+      "name": "every_record_form",
+      "files": [
+        [
+          "world.ikb",
+          "# every form\n:: c:林 [Char committed] {\"name\":\"林渊\"}\n:: p:hall [Place committed] {\"name\":\"Hall\"}\n:: f:oil [Fact committed] {\"text\":\"Lamp oil\",\"canon_status\":\"committed\"}\nc:林 -located_at-> p:hall ^at [tentative] {\"valid_from_story\":1,\"valid_until_story\":5}\ndelivery( c:林 , initial_fact ) ^d [committed] {\"fact_id\":\"f:oil\",\"summary\":\"Smelled it\"}\nbelieves(c:林, f:oil, suspects) ^b [committed] {\"acquisition\":\"inferred\"}\nreader_knows(f:oil, 12, reliable) ^r [committed] {}\nreader_knows(f:oil, -, ambiguous) ^r2 [committed] {}\nsignal(\"fear, \\\"cold\\\"\", -, 0.30000000000000004) ^s [committed] {\"t_page\":3}\nsignal(tension, c:林, 1) ^s2 [committed] {}\n"
+        ]
+      ],
+      "maps": {
+        "nodes": {
+          "c:林": "{\"canon_status\":\"committed\",\"id\":\"c:林\",\"kind\":\"Char\",\"name\":\"林渊\"}",
+          "f:oil": "{\"canon_status\":\"committed\",\"id\":\"f:oil\",\"kind\":\"Fact\",\"text\":\"Lamp oil\"}",
+          "p:hall": "{\"canon_status\":\"committed\",\"id\":\"p:hall\",\"kind\":\"Place\",\"name\":\"Hall\"}"
+        },
+        "edges": {
+          "^at": "{\"canon_status\":\"tentative\",\"dst\":\"p:hall\",\"id\":\"^at\",\"rel\":\"located_at\",\"src\":\"c:林\",\"valid_from_story\":1,\"valid_until_story\":5}"
+        },
+        "deliveries": {
+          "^d": "{\"canon_status\":\"committed\",\"channel\":\"initial_fact\",\"fact_id\":\"f:oil\",\"id\":\"^d\",\"recipient_id\":\"c:林\",\"summary\":\"Smelled it\"}"
+        },
+        "beliefs": {
+          "^b": "{\"acquisition\":\"inferred\",\"canon_status\":\"committed\",\"epistemic_state\":\"suspects\",\"holder\":\"c:林\",\"id\":\"^b\",\"target\":\"f:oil\"}"
+        },
+        "reader": {
+          "^r": "{\"canon_status\":\"committed\",\"id\":\"^r\",\"reliability\":\"reliable\",\"revealed_at_page\":12,\"target\":\"f:oil\"}",
+          "^r2": "{\"canon_status\":\"committed\",\"id\":\"^r2\",\"reliability\":\"ambiguous\",\"revealed_at_page\":null,\"target\":\"f:oil\"}"
+        },
+        "signals": {
+          "^s": "{\"canon_status\":\"committed\",\"concept\":\"fear, \\\"cold\\\"\",\"id\":\"^s\",\"t_page\":3,\"target\":null,\"value\":0.30000000000000004}",
+          "^s2": "{\"canon_status\":\"committed\",\"concept\":\"tension\",\"id\":\"^s2\",\"target\":\"c:林\",\"value\":1}"
+        }
+      },
+      "locations": {
+        "^at": [
+          "world.ikb",
+          5
+        ],
+        "^b": [
+          "world.ikb",
+          7
+        ],
+        "^d": [
+          "world.ikb",
+          6
+        ],
+        "^r": [
+          "world.ikb",
+          8
+        ],
+        "^r2": [
+          "world.ikb",
+          9
+        ],
+        "^s": [
+          "world.ikb",
+          10
+        ],
+        "^s2": [
+          "world.ikb",
+          11
+        ],
+        "c:林": [
+          "world.ikb",
+          2
+        ],
+        "f:oil": [
+          "world.ikb",
+          4
+        ],
+        "p:hall": [
+          "world.ikb",
+          3
+        ]
+      },
+      "stamps": [],
+      "allows": [],
+      "errors": []
+    },
+    {
+      "name": "visible_fences_only",
+      "files": [
+        [
+          "notes/a.md",
+          "# Notes\n```ikb\n:: c:bo [Char committed] {\"name\":\"Bo\"}\n```\n<!-- set aside\n```ikb\n:: c:gone [Char committed] {\"name\":\"Gone\"}\n```\n-->\n````md\n```ikb\n:: c:sample [Char committed] {\"name\":\"Sample\"}\n```\n````\nWrite `<!--` to hide a block.\n  ~~~ ikb\n  :: c:cy [Char committed] {\"name\":\"Cy\"}\n  ~~~\n"
+        ]
+      ],
+      "maps": {
+        "nodes": {
+          "c:bo": "{\"canon_status\":\"committed\",\"id\":\"c:bo\",\"kind\":\"Char\",\"name\":\"Bo\"}",
+          "c:cy": "{\"canon_status\":\"committed\",\"id\":\"c:cy\",\"kind\":\"Char\",\"name\":\"Cy\"}"
+        }
+      },
+      "locations": {
+        "c:bo": [
+          "notes/a.md",
+          3
+        ],
+        "c:cy": [
+          "notes/a.md",
+          17
+        ]
+      },
+      "stamps": [],
+      "allows": [],
+      "errors": []
+    },
+    {
+      "name": "crlf_lines",
+      "files": [
+        [
+          "a.md",
+          "```ikb\r\n:: c:a [Char committed] {\"name\":\"A\"}\r\n```\r\n"
+        ]
+      ],
+      "maps": {
+        "nodes": {
+          "c:a": "{\"canon_status\":\"committed\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"A\"}"
+        }
+      },
+      "locations": {
+        "c:a": [
+          "a.md",
+          2
+        ]
+      },
+      "stamps": [],
+      "allows": [],
+      "errors": []
+    },
+    {
+      "name": "ids_are_nfc_and_duplicates_span_files",
+      "files": [
+        [
+          "a.ikb",
+          ":: c:café [Char committed] {\"id\":\"c:café\",\"name\":\"café\"}\n:: e:x [Event committed] {\"summary\":\"s\",\"actors\":[\"c:café\"]}"
+        ],
+        [
+          "b.ikb",
+          "\n:: c:café [Char committed] {\"name\":\"Again\"}"
+        ]
+      ],
+      "maps": {
+        "nodes": {
+          "c:café": "{\"canon_status\":\"committed\",\"id\":\"c:café\",\"kind\":\"Char\",\"name\":\"café\"}",
+          "e:x": "{\"actors\":[\"c:café\"],\"canon_status\":\"committed\",\"id\":\"e:x\",\"kind\":\"Event\",\"summary\":\"s\"}"
+        }
+      },
+      "locations": {
+        "c:café": [
+          "a.ikb",
+          1
+        ],
+        "e:x": [
+          "a.ikb",
+          2
+        ]
+      },
+      "stamps": [],
+      "allows": [],
+      "errors": [
+        [
+          "b.ikb",
+          2,
+          "id-in-two-maps"
+        ]
+      ]
+    },
+    {
+      "name": "sealed_fields_are_kept",
+      "files": [
+        [
+          "a.ikb",
+          ":: k:lock [Constraint committed] {\"name\":\"Lock\",\"statement\":\"s\",\"locked_hashes\":{\"ch1:0:3\":\"aa\"},\"formal_spec\":null}"
+        ]
+      ],
+      "maps": {
+        "nodes": {
+          "k:lock": "{\"canon_status\":\"committed\",\"formal_spec\":null,\"id\":\"k:lock\",\"kind\":\"Constraint\",\"locked_hashes\":{\"ch1:0:3\":\"aa\"},\"name\":\"Lock\",\"statement\":\"s\"}"
+        }
+      },
+      "locations": {
+        "k:lock": [
+          "a.ikb",
+          1
+        ]
+      },
+      "stamps": [],
+      "allows": [],
+      "errors": []
+    },
+    {
+      "name": "directives",
+      "files": [
+        [
+          "ch1.ikb",
+          "@reviewed-at page=300 records=0A1B2C3D paragraphs=[p1:11111111, p2:22222222]\n@covers paragraphs=[]\n@allow(stale-dependent, target=f:a, refs=[f:b, f:c], hash=0a1b2c3d, by=author, reason=\"He (Bo) said \\\"fine\\\", so\")"
+        ]
+      ],
+      "maps": {},
+      "locations": {},
+      "stamps": [
+        {
+          "file": "ch1.ikb",
+          "line": 1,
+          "page": 300,
+          "records": "0a1b2c3d",
+          "paragraphs": [
+            [
+              "p1",
+              "11111111"
+            ],
+            [
+              "p2",
+              "22222222"
+            ]
+          ]
+        },
+        {
+          "file": "ch1.ikb",
+          "line": 2,
+          "page": null,
+          "records": null,
+          "paragraphs": []
+        }
+      ],
+      "allows": [
+        {
+          "file": "ch1.ikb",
+          "line": 3,
+          "code": "stale-dependent",
+          "target": "f:a",
+          "refs": [
+            "f:b",
+            "f:c"
+          ],
+          "hash": "0a1b2c3d",
+          "by": "author",
+          "reason": "He (Bo) said \"fine\", so"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "name": "each_bad_line_is_an_error",
+      "files": [
+        [
+          "bad.ikb",
+          "nonsense\n:: c:a [Char committed] {\"name\":}\n:: c:a [Char committed] {\"name\":\"A\",\"canon_status\":\"tentative\"}\nc:a -located_at-> p:b ^x [committed] {\"valid_from_page\":5,\"valid_until_page\":5}\nc:a -located_at-> p:b x [committed] {}\n@later\n@reviewed-at page=3\n@allow(no-such-code, target=c:a, hash=0a1b2c3d, by=agent, reason=\"r\")\n@allow(stale-belief, target=c:a, hash=0a1b2c3d, by=editor, reason=\"r\")\n@allow(stale-belief, target=c:a, hash=short, by=agent, reason=\"r\")\n@allow(stale-belief, target=c:a, hash=0a1b2c3d, by=agent)\n"
+        ]
+      ],
+      "maps": {},
+      "locations": {},
+      "stamps": [],
+      "allows": [],
+      "errors": [
+        [
+          "bad.ikb",
+          1,
+          "record-invalid"
+        ],
+        [
+          "bad.ikb",
+          2,
+          "record-invalid"
+        ],
+        [
+          "bad.ikb",
+          3,
+          "record-invalid"
+        ],
+        [
+          "bad.ikb",
+          4,
+          "interval-inverted"
+        ],
+        [
+          "bad.ikb",
+          5,
+          "record-invalid"
+        ],
+        [
+          "bad.ikb",
+          6,
+          "record-invalid"
+        ],
+        [
+          "bad.ikb",
+          7,
+          "record-invalid"
+        ],
+        [
+          "bad.ikb",
+          8,
+          "record-invalid"
+        ],
+        [
+          "bad.ikb",
+          9,
+          "record-invalid"
+        ],
+        [
+          "bad.ikb",
+          10,
+          "record-invalid"
+        ],
+        [
+          "bad.ikb",
+          11,
+          "record-invalid"
+        ]
+      ]
+    }
+  ],
+  "allows": [
+    {
+      "name": "current_allow_suppresses",
+      "files": [
+        [
+          "a.ikb",
+          ":: f:old [Fact committed] {\"text\":\"Poisoned\"}\n:: f:new [Fact committed] {\"text\":\"Clean\",\"supersedes\":\"f:old\"}\n:: f:fear [Fact committed] {\"text\":\"They fear the wine\"}\nf:fear -depends_on-> f:old ^rests [committed] {}\n@allow(stale-dependent, target=f:fear, refs=[f:old], hash=8e0aff9f, by=author, reason=\"Still true\")\n"
+        ]
+      ],
+      "active": [],
+      "suppressed": [
+        [
+          "stale-dependent",
+          "f:fear",
+          5
+        ]
+      ]
+    },
+    {
+      "name": "allow_without_refs_covers_the_target",
+      "files": [
+        [
+          "a.ikb",
+          ":: f:old [Fact committed] {\"text\":\"Poisoned\"}\n:: f:new [Fact committed] {\"text\":\"Clean\",\"supersedes\":\"f:old\"}\n:: f:fear [Fact committed] {\"text\":\"They fear the wine\"}\nf:fear -depends_on-> f:old ^rests [committed] {}\n:: f:old2 [Fact committed] {\"text\":\"Red\"}\n:: f:new2 [Fact committed] {\"text\":\"White\",\"supersedes\":\"f:old2\"}\nf:fear -depends_on-> f:old2 ^rests2 [committed] {}\n@allow(stale-dependent, target=f:fear, hash=0f3aa4e9, by=author, reason=\"Still true\")\n"
+        ]
+      ],
+      "active": [],
+      "suppressed": [
+        [
+          "stale-dependent",
+          "f:fear",
+          8
+        ]
+      ]
+    },
+    {
+      "name": "a_new_cause_is_not_covered",
+      "files": [
+        [
+          "a.ikb",
+          ":: f:old [Fact committed] {\"text\":\"Poisoned\"}\n:: f:new [Fact committed] {\"text\":\"Clean\",\"supersedes\":\"f:old\"}\n:: f:fear [Fact committed] {\"text\":\"They fear the wine\"}\nf:fear -depends_on-> f:old ^rests [committed] {}\n:: f:old2 [Fact committed] {\"text\":\"Red\"}\n:: f:new2 [Fact committed] {\"text\":\"White\",\"supersedes\":\"f:old2\"}\nf:fear -depends_on-> f:old2 ^rests2 [committed] {}\n@allow(stale-dependent, target=f:fear, refs=[f:old], hash=8e0aff9f, by=author, reason=\"Still true\")\n"
+        ]
+      ],
+      "active": [
+        [
+          "stale-dependent",
+          "warning",
+          "f:fear"
+        ]
+      ],
+      "suppressed": []
+    },
+    {
+      "name": "changed_record_makes_it_stale",
+      "files": [
+        [
+          "a.ikb",
+          ":: f:old [Fact committed] {\"text\":\"Corked\"}\n:: f:new [Fact committed] {\"text\":\"Clean\",\"supersedes\":\"f:old\"}\n:: f:fear [Fact committed] {\"text\":\"They fear the wine\"}\nf:fear -depends_on-> f:old ^rests [committed] {}\n@allow(stale-dependent, target=f:fear, refs=[f:old], hash=8e0aff9f, by=author, reason=\"Still true\")\n"
+        ]
+      ],
+      "active": [
+        [
+          "stale-dependent",
+          "warning",
+          "f:fear"
+        ],
+        [
+          "suppression-stale",
+          "warning",
+          "f:fear"
+        ]
+      ],
+      "suppressed": []
+    },
+    {
+      "name": "missing_ref_makes_it_stale",
+      "files": [
+        [
+          "a.ikb",
+          ":: f:old [Fact committed] {\"text\":\"Poisoned\"}\n:: f:new [Fact committed] {\"text\":\"Clean\",\"supersedes\":\"f:old\"}\n:: f:fear [Fact committed] {\"text\":\"They fear the wine\"}\nf:fear -depends_on-> f:old ^rests [committed] {}\n@allow(stale-dependent, target=f:fear, refs=[f:gone], hash=8e0aff9f, by=author, reason=\"Still true\")\n"
+        ]
+      ],
+      "active": [
+        [
+          "stale-dependent",
+          "warning",
+          "f:fear"
+        ],
+        [
+          "suppression-stale",
+          "warning",
+          "f:fear"
+        ]
+      ],
+      "suppressed": []
+    },
+    {
+      "name": "errors_cannot_be_allowed",
+      "files": [
+        [
+          "a.ikb",
+          ":: f:old [Fact committed] {\"text\":\"Poisoned\"}\n:: f:new [Fact committed] {\"text\":\"Clean\",\"supersedes\":\"f:old\"}\n:: f:fear [Fact committed] {\"text\":\"They fear the wine\"}\nf:fear -depends_on-> f:nowhere ^rests [committed] {}\n@allow(ref-missing, target=f:fear, hash=0f3aa4e9, by=author, reason=\"Still true\")\n"
+        ]
+      ],
+      "active": [
+        [
+          "ref-missing",
+          "error",
+          "^rests"
+        ],
+        [
+          "cannot-suppress-error",
+          "error",
+          "f:fear"
+        ]
+      ],
+      "suppressed": []
+    },
+    {
+      "name": "another_code_is_untouched",
+      "files": [
+        [
+          "a.ikb",
+          ":: f:old [Fact committed] {\"text\":\"Poisoned\"}\n:: f:new [Fact committed] {\"text\":\"Clean\",\"supersedes\":\"f:old\"}\n:: f:fear [Fact committed] {\"text\":\"They fear the wine\"}\nf:fear -depends_on-> f:old ^rests [committed] {}\n@allow(stale-belief, target=f:fear, hash=0f3aa4e9, by=author, reason=\"Still true\")\n"
+        ]
+      ],
+      "active": [
+        [
+          "stale-dependent",
+          "warning",
+          "f:fear"
+        ]
+      ],
+      "suppressed": []
+    }
   ]
 }

@@ -66,6 +66,52 @@ export interface Diagnostic extends DiagnosticCode {
   advice: string | null;
 }
 
+export interface SourceLocation {
+  file: string;
+  /** Counted from 1. */
+  line: number;
+}
+
+/** `@reviewed-at`, or its alias `@covers`. */
+export interface ReviewedAtDirective extends SourceLocation {
+  page: number | null;
+  records: string | null;
+  /** Label and hash of each paragraph, in the order written. */
+  paragraphs: [label: string, hash: string][];
+}
+
+/** `@allow(...)`: accepts one warning until `target` or a record in `refs` changes. */
+export interface AllowDirective extends SourceLocation {
+  code: string;
+  target: string;
+  refs: string[];
+  hash: string;
+  by: "author" | "agent";
+  reason: string;
+}
+
+export interface ParseDiagnostic extends SourceLocation {
+  rule_id: string;
+  code: string;
+  message: string;
+  advice: string;
+}
+
+export interface ParseResult {
+  /** Not yet checked against the schema: pass it to `validate`. A line with an error adds nothing. */
+  maps: Required<KbMaps>;
+  /** Where each record was written, by ID. */
+  locations: Record<string, SourceLocation>;
+  stamps: ReviewedAtDirective[];
+  allows: AllowDirective[];
+  errors: ParseDiagnostic[];
+}
+
+export interface AllowResult {
+  active: Diagnostic[];
+  suppressed: { diagnostic: Diagnostic; allow: AllowDirective }[];
+}
+
 export interface ValidationResponse {
   abi_version: number;
   diagnostics: Diagnostic[];

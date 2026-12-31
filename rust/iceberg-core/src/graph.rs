@@ -882,7 +882,7 @@ pub(super) fn validate(
         }
         hidden_secrets(live, report);
     }
-    let mut causes: HashMap<&str, &str> = HashMap::new();
+    let mut causes: HashMap<&str, BTreeSet<&str>> = HashMap::new();
     if !rules.stale.is_empty() {
         let moved: HashSet<&str> = rules
             .changed
@@ -891,12 +891,12 @@ pub(super) fn validate(
             .map(|&(id, _)| id)
             .collect();
         for &(x, y) in rules.dependent.iter().filter(|(x, _)| moved.contains(x)) {
-            let cause = causes.entry(y).or_insert(x);
-            *cause = (*cause).min(x);
+            causes.entry(y).or_default().insert(x);
         }
     }
     for (id,) in rules.stale {
-        let cause = causes[id];
+        let witnesses: Vec<_> = causes[id].iter().copied().collect();
+        let cause = witnesses.join(", ");
         let (code, message, advice) = if let Belief(b) = &live[id].body {
             (
                 STALE_BELIEF,
@@ -913,7 +913,7 @@ pub(super) fn validate(
                 format!("Supersede {id} if it no longer holds now that {cause} changed"),
             )
         };
-        report.emit(code, id, "target", &[], message, advice);
+        report.emit(code, id, "target", &witnesses, message, advice);
     }
 }
 

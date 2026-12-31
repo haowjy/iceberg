@@ -32,7 +32,7 @@ from ..schema import (
     ViewKind,
     _StrictModel,
 )
-from ..store import KBStore
+from ..store import KBReader
 from .index import (
     LENSES,
     PROCESS_CURSOR_KEY,
@@ -277,7 +277,7 @@ def _tokens(text: str) -> set[str]:
 # Tools
 # ----------------------------------------------------------------------------
 def find_nodes(
-    store: KBStore,
+    store: KBReader,
     query: ViewQuery,
     text: str,
     kinds: Iterable[NodeKind] | None = None,
@@ -322,7 +322,7 @@ def find_nodes(
 
 
 def list_clusters(
-    store: KBStore,
+    store: KBReader,
     query: ViewQuery,
     lens: Lens = "place",
     page_size: int = 25,
@@ -368,7 +368,7 @@ def list_clusters(
 
 
 def expand_cluster(
-    store: KBStore,
+    store: KBReader,
     query: ViewQuery,
     cluster_id: str,
     views: Iterable[ViewKind] | None = None,
@@ -442,7 +442,7 @@ def _ego_links(graph: ProjectedGraph, center: str, depth: int, rels: set[str] | 
 
 
 def neighbors(
-    store: KBStore,
+    store: KBReader,
     query: ViewQuery,
     node_id: str,
     depth: int = 1,
@@ -525,7 +525,7 @@ def _grounded(rec: Record, span: SourceSpan | None) -> GroundedSpanDTO:
 
 
 def get_spans(
-    store: KBStore,
+    store: KBReader,
     query: ViewQuery,
     record_ids: Iterable[str],
     limit: int = 25,

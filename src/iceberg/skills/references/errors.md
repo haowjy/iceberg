@@ -8,7 +8,7 @@ If every repair here would make the story say something the author did not mean,
 
 ## `R1_DANGLING_REF`
 
-A record points at something that is not there. `ref-missing`: no such ID. `ref-inactive`: it was superseded, shelved or rejected, or committed canon points at an idea. `ref-wrong-kind`: that relation or field takes another kind. `predecessor-unusable`: `supersedes` names a record that is missing or was set aside. `record-invalid`: the stored record itself does not parse.
+A record points at something that is not there. `ref-missing`: no such ID. `ref-inactive`: it was superseded, shelved or rejected, or committed canon points at an idea. `ref-wrong-kind`: that relation or field takes another kind. `predecessor-unusable`: `supersedes` names a record that is missing or was set aside. `record-invalid`: a record, or a line of an `.ikb` or `.md` file, cannot be read.
 
 Create the target in the same batch, or point at the right one. When the source is only an idea, make it `tentative` too.
 
@@ -43,6 +43,7 @@ You tried to do what only the author, or the text, may. Your writes are `model_i
 - `author-only-field-changed`, `author-only-status-changed`, `author-only-superseded`, `author-only-reused`, `protected-record-removed`: the author locked or formalized this. Leave it as it is.
 - `visibility-lowered`: only the author may open a fact or thread to more people (`secret` to `local` or `common`, `local` to `common`). If one character learned it, record a delivery and a `knows_true` belief instead.
 - `binary-import-untrusted`: import JSONL or DSL, not `.loro`.
+- `cannot-suppress-error`: an `@allow` names an error, and only warnings can be allowed. Delete it and repair the record.
 
 ```bash
 ikb node f:cook --kind Fact --set "text=The cook knew" --set canon_status=tentative
@@ -94,6 +95,8 @@ DSL
 
 A warning: something this rests on changed or left canon. `stale-belief`, `stale-dependent` and `stale-warrant` name the record to reread. If it still holds, point it at what replaced the old record. If not, correct or supersede it.
 
+`suppression-stale`: a record that an `@allow` names changed or is gone, so the warning it covered is back. Reread the records, then set the hash the advice gives, or delete the `@allow`.
+
 ```bash
 ikb edge f:fear depends_on f:clean --id ^rests
 ```
@@ -124,7 +127,7 @@ ikb retract ^back --reason "The toast did not cause the brewing"
 
 ## `E4_KIND_IMMUTABILITY`
 
-A record keeps its kind for good. `kind-changed`, `id-in-two-maps`: use a new ID. `delivery-rewritten`: what was said stays said, so supersede it.
+A record keeps its kind for good. `kind-changed`, `id-in-two-maps`: use a new ID. In text files, `id-in-two-maps` also means two lines give the same ID; the message names both. `delivery-rewritten`: what was said stays said, so supersede it.
 
 ```bash
 ikb supersede ^told --new-id ^told_2 --set "speech=Leave the wine alone."
