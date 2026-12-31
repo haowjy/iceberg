@@ -7,6 +7,7 @@ use crate::spans::ProseSource;
 use iceberg_core::schema::Record;
 use iceberg_core::*;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -226,6 +227,18 @@ fn link_prefix(from: &Path, to: &Path) -> String {
     parts.iter().map(|part| format!("{part}/")).collect()
 }
 
+fn page_footer(body: &[u8]) -> String {
+    format!("<!-- ikb render: {:x} -->\n", Sha256::digest(body))
+}
+
+fn generated_page(bytes: &[u8]) -> bool {
+    let Some(start) = bytes.iter().rposition(|&b| b == b'<') else {
+        return false;
+    };
+    let (body, footer) = bytes.split_at(start);
+    footer == page_footer(body).as_bytes()
+}
+
 /// The whole project as a page, which `out` names the file of.
 pub fn render(kb: &Kb, out: Option<&Path>) -> Result<Value> {
     let mut texts = Strings::new();
@@ -260,16 +273,14 @@ pub fn render(kb: &Kb, out: Option<&Path>) -> Result<Value> {
         read => Some(at(out, read)?),
     };
     // The page is written over again, a manuscript never.
-    if old
-        .as_ref()
-        .is_some_and(|old| !old.starts_with(b"# Story notes"))
-    {
+    if old.as_ref().is_some_and(|old| !generated_page(old)) {
         return Err(Error::new(
-            format!("{} is not a page that 'ikb render' wrote", out.display()),
+            format!("{} is not an unedited 'ikb render' page", out.display()),
             "Name a new file in --out",
         ));
     }
-    let new = (page.trim_end().to_string() + "\n").into_bytes();
+    let mut new = (page.trim_end().to_string() + "\n").into_bytes();
+    new.extend_from_slice(page_footer(&new).as_bytes());
     write_all(&[Edit {
         path: out.into(),
         old,

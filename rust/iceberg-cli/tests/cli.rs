@@ -655,7 +655,7 @@ fn render_links_and_quotes_every_source() {
         page.text.contains("Bo poisoned the wine"),
         "it is the author's page"
     );
-    dir.write("notes/old.md", "# My notes\n");
+    dir.write("notes/old.md", "# Story notes\n\nMy draft\n");
     dir.ikb(&["render", "--out", "notes/story.md"])
         .exits(0)
         .has("Wrote notes/story.md");
@@ -664,7 +664,10 @@ fn render_links_and_quotes_every_source() {
         .read("notes/story.md")
         .contains("[story/ch01.md](../story/ch01.md)"));
     dir.ikb(&["render", "--out", "notes/old.md"]).exits(1);
-    assert_eq!(dir.read("notes/old.md"), "# My notes\n");
+    assert_eq!(dir.read("notes/old.md"), "# Story notes\n\nMy draft\n");
+    dir.edit("notes/story.md", "Story notes", "My notes");
+    dir.ikb(&["render", "--out", "notes/story.md"]).exits(1);
+    assert!(dir.read("notes/story.md").starts_with("# My notes"));
 }
 
 #[test]
