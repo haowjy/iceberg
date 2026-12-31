@@ -223,7 +223,7 @@ def _open_server(resolved: Path, default_branch: str, root_dir: str | Path | Non
     ) -> dict[str, Any]:
         """What one character may know, for writing from their view. With place_id or char_ids, the scene around them.
 
-        `as_of_page` and `as_of_story` stop at a page or story time. `full` detail adds the raw records.
+        `as_of_page` (syuzhet) and `as_of_story` (fabula) stop at a page or story time. `full` detail adds the raw records.
         """
         return _run(
             lambda: service.get_pov(
@@ -259,8 +259,8 @@ def _open_server(resolved: Path, default_branch: str, root_dir: str | Path | Non
     ) -> dict[str, Any]:
         """Search nodes by words. Look here before creating one.
 
-        `mode` "pov" (with `pov`) or "reader" (with `page`) shows only what they know. `page` and
-        `story` stop at a page or story time. `offset` skips the first matches.
+        `mode` "pov" (with `pov`) or "reader" (with `page`) shows only what they know. `page` (syuzhet) and
+        `story` (fabula) stop at a page or story time. `offset` skips the first matches.
         """
         return _run(
             lambda: service.find_in_kb(

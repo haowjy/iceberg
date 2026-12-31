@@ -36,7 +36,7 @@ A `*.ikb` file holds these lines as they are. A `.md` file holds them in fenced 
 | `provenance` | `author_stated`, `text_explicit`, `model_inferred` (yours), `reader_assumed`, `from_memory` (never committed) |
 | `scaffolding` | `true` for a placeholder to take down later; `ikb slice readiness` counts them |
 | `content_rating` | `general`, `teen`, `mature`, `explicit`. `--max-content-rating` blanks the prose of anything above it |
-| `valid_from_story`, `valid_until_story`, `valid_from_page`, `valid_until_page` | When it holds. The end is not included. A view cut at a page or story time leaves out undated edges, beliefs, threads and facts that are not `common` |
+| `valid_from_story`, `valid_until_story`, `valid_from_page`, `valid_until_page` | When it holds, in story time (fabula) or page order (syuzhet). The end is not included. A view cut at a page or story time leaves out undated edges, beliefs, threads and facts that are not `common` |
 | `supersedes` | The record this one replaces |
 | `spans` | Where the prose says it: `doc_id`, and `quote` or `start`/`end`. A quote may move in the text; with one, offsets only choose between copies of it. Also `block_id`, `cursor_start`, `cursor_end`, `sha256`, `uri` |
 | `frame_id` | The story within the story it belongs to |

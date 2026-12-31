@@ -636,10 +636,10 @@ def build_parser() -> argparse.ArgumentParser:
     lock = p_mcp.add_argument_group("locks", "What a pov-read server shows. Its callers can neither see nor change these.")
     lock.add_argument("--lock-mode", choices=("pov", "reader"), default=None)
     lock.add_argument("--lock-pov", default=None, metavar="CHAR_ID", help="Whose view (--lock-mode pov)")
-    lock.add_argument("--lock-page", type=int, default=None, metavar="N", help="Last page the view may know of")
+    lock.add_argument("--lock-page", type=int, default=None, metavar="N", help="Last page the view may know of (syuzhet)")
     lock.add_argument(
         "--lock-story", type=int, default=None, metavar="N",
-        help="Last story time the character has lived through (--lock-mode pov)",
+        help="Last story time the character has lived through (fabula; --lock-mode pov)",
     )
     lock.add_argument("--include-quotes", action="store_true", default=False, help="Reader only: quote dated records")
     _add_rating_flag(lock)

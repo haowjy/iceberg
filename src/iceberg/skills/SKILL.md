@@ -12,7 +12,7 @@ Iceberg keeps a story's continuity facts as linked records, one per line, in tex
 
 - **Nodes**: `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Group`, `Constraint` (IDs like `c:ann`, `f:poison`).
 - **Assertions**: edges, deliveries, beliefs, reader knowledge, signals; IDs start with `^`.
-- **Two clocks**: integer `t_story` (in-world) and `t_page` (reader order). Leave either out until known (`caused_by` checks order once numbered); use one `t_page` unit for the whole project (e.g. chapter number or `chapter * 100 + scene`).
+- **Two clocks**: integer `t_story` (in-world, fabula) and `t_page` (reader order, syuzhet). Leave either out until known (`caused_by` checks order once numbered); use one `t_page` unit for the whole project (e.g. chapter number or `chapter * 100 + scene`).
 - **Status**: `committed` is canon; `tentative` and `hypothetical` are ideas (omitted from most views without `--include-tentative`).
 
 ## Start

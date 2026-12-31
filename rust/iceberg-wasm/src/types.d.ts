@@ -79,7 +79,7 @@ export interface ReviewedAtDirective extends SourceLocation {
   paragraphs: [label: string, hash: string][];
 }
 
-/** `@allow(...)`: accepts one warning until `target` or a record in `refs` changes. */
+/** `@allow(...)`: suppresses one warning until `target` or a record in `refs` changes. */
 export interface AllowDirective extends SourceLocation {
   code: string;
   target: string;
