@@ -387,7 +387,10 @@ def _record_invalid(at: SourceLocation, message: str, advice: str) -> ParseDiagn
 
 
 def _text_files(root: Path, config: ProjectConfig) -> Iterator[tuple[str, bytes]]:
-    for folder, folders, names in os.walk(root):
+    def unreadable(error: OSError) -> None:
+        raise error
+
+    for folder, folders, names in os.walk(root, onerror=unreadable):
         inside = Path(folder).relative_to(root)
         folders[:] = sorted(
             name for name in folders
@@ -398,7 +401,7 @@ def _text_files(root: Path, config: ProjectConfig) -> Iterator[tuple[str, bytes]
         for name in sorted(names):
             path = Path(folder, name)
             doc = (inside / name).as_posix()
-            if is_kb_file(doc, config) and path.resolve().is_relative_to(root):
+            if is_kb_file(doc, config) and not path.is_symlink() and path.is_file():
                 yield doc, path.read_bytes()
 
 
@@ -408,6 +411,12 @@ def parse_text_files(files: Iterable[tuple[str, bytes]]) -> tuple[DSLParseResult
     errors: list[ParseDiagnostic] = []
     for doc, raw in files:
         if not doc.lower().endswith(".ikb") and b"ikb" not in raw:
+            continue
+        try:
+            doc.encode("utf-8")
+        except UnicodeEncodeError:
+            at = SourceLocation(file=ascii(doc), line=1)
+            errors.append(_record_invalid(at, "not a UTF-8 file name", "Rename the file using UTF-8"))
             continue
         try:
             texts.append((doc, raw.decode("utf-8")))

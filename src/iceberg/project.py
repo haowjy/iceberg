@@ -30,6 +30,8 @@ class ProjectConfig(BaseModel):
 def load_config(root: Path) -> ProjectConfig:
     from .errors import IcebergServiceError, invalid  # It imports `store`, which imports this module.
 
+    if (root / CONFIG_NAME).is_symlink():
+        raise IcebergServiceError(f"{root / CONFIG_NAME} is a link", advice="Use a regular project file")
     try:
         return ProjectConfig.model_validate(tomllib.loads((root / CONFIG_NAME).read_text(encoding="utf-8")))
     except FileNotFoundError:
@@ -41,7 +43,8 @@ def load_config(root: Path) -> ProjectConfig:
 
 
 def is_root(folder: Path) -> bool:
-    return (folder / CONFIG_NAME).is_file() or (folder / ".git").exists()
+    config = folder / CONFIG_NAME
+    return (not config.is_symlink() and config.is_file()) or (folder / ".git").exists()
 
 
 def find_root(start: Path) -> Path | None:
@@ -55,7 +58,10 @@ def in_folder(doc: str, folders: Sequence[str]) -> bool:
 
 
 def is_excluded(doc: str, config: ProjectConfig) -> bool:
-    return in_folder(doc, config.exclude) or any(fnmatchcase(doc, pattern) for pattern in config.exclude)
+    if not config.exclude:
+        return False
+    names = [doc, *(f"{parent}/" for parent in PurePosixPath(doc).parents if parent.parts)]
+    return in_folder(doc, config.exclude) or any(fnmatchcase(name, pattern) for name in names for pattern in config.exclude)
 
 
 def is_kb_file(doc: str, config: ProjectConfig) -> bool:
@@ -79,7 +85,11 @@ class Revision(NamedTuple):
 
 def _git(root: Path, *args: str, stdin: bytes | None = None) -> bytes | None:
     # A git hook sets these for the repository it runs in, with paths that hold only from its top folder.
-    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX")}
+    local = {
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "GIT_QUARANTINE_PATH",
+    }
+    env = {k: v for k, v in os.environ.items() if k not in local}
     try:
         done = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, check=False, env=env)
     except OSError:

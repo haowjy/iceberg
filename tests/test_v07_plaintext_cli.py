@@ -162,6 +162,21 @@ def test_diagnostics_name_file_and_line(project, ikb) -> None:
 
 
 # --- git -------------------------------------------------------------------
+def test_disk_and_git_skip_links_and_excluded_subtrees(project, ikb, monkeypatch) -> None:
+    (project / "iceberg.toml").write_text('exclude = ["*/drafts/"]')
+    drafts = project / "kb" / "drafts"
+    drafts.mkdir()
+    (drafts / "bad.ikb").write_text("broken")
+    (project / "alias.ikb").symlink_to("world.ikb")
+    _git(project, "init", "-q")
+    _git(project, "add", ".")
+    _git(project, "commit", "-qm", "one")
+    monkeypatch.setenv("GIT_COMMON_DIR", "other")
+    code, text = ikb("check", "--json", "--base", "HEAD")
+    assert code == 0, text
+    assert json.loads(text)["base"]["unread_lines"] == 0
+
+
 def test_ripple_and_trust_against_head(committed, ikb) -> None:
     assert ikb("check")[0] == 0
     _edit(committed / "world.ikb", 'Bo poisoned the wine","visibility":"secret"', 'The cook did it","visibility":"local"')

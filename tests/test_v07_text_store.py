@@ -13,7 +13,7 @@ import pytest
 
 from iceberg import DSLParseError, TextKBStore, parse_dsl, service
 from iceberg.dsl import parse_dsl_files
-from iceberg.store import UnknownBranchError
+from iceberg.store import UnknownBranchError, parse_text_files
 from iceberg.validator import apply_allows, validate_raw_maps
 
 FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "v06_validator_parity_fixtures.json").read_text())
@@ -48,6 +48,12 @@ def test_a_duplicate_id_names_both_places() -> None:
     (error,) = parse_dsl_files([("a.ikb", line), ("b.md", f"# Notes\n```ikb\n{line}\n```\n")]).errors
     assert error.rule_id == "E4_KIND_IMMUTABILITY"
     assert "a.ikb:1" in error.message and "b.md:3" in error.message
+
+
+def test_non_utf8_filename_is_a_located_error() -> None:
+    parsed, errors = parse_text_files([("a\udcff.ikb", b"bad"), ("ok.ikb", STORY.encode())])
+    assert "c:ann" in parsed.locations
+    assert len(errors) == 1 and "UTF-8 file name" in errors[0].message
 
 
 def test_hashes_are_short_sha256_of_canonical_content() -> None:
