@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub use transaction::*;
 
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = 5;
 pub type Strings = BTreeMap<String, String>;
 type Records = BTreeMap<String, Record>;
 type History = BTreeMap<String, Historical>;

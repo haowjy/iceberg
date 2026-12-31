@@ -27,8 +27,9 @@ ikb apply <<'DSL'
 :: p:hall [Place committed] {"name":"Great Hall"}
 :: p:cellar [Place committed] {"name":"Cellar"}
 :: e:toast [Event committed] {"summary":"Bo proposes a toast","t_page":3,"t_story":3,"location_id":"p:hall","actors":["c:bo"],"observers":["c:ann"]}
-:: f:poison [Fact committed] {"text":"Bo poisoned the wine","secret":true}
-c:ann -located_at-> p:hall ^ann_at [committed] {}
+:: f:poison [Fact committed] {"text":"Bo poisoned the wine","visibility":"secret"}
+:: f:custom [Fact committed] {"text":"The host always drinks first","visibility":"common"}
+c:ann -located_at-> p:hall ^ann_at [committed] {"valid_from_page":3,"valid_from_story":3}
 DSL
 ikb check
 ```
@@ -69,8 +70,18 @@ ikb reader f:poison --page 12
 ```
 
 **Secrets & POV limits:**
-- Unmarked facts and threads are common knowledge and appear in every `ikb pov` view; set `secret=true` on anything not public.
-- `ikb pov` takes a `Char` ID (not `Group`), requires `--page N` so later chapters don't leak, and shows a `secret=true` fact only on `knows_true` (`suspects`, `uncertain`, `believes_false` stay hidden; inspect them with `ikb recall`).
+- A fact or thread appears in `ikb pov` only for a reason, set by its `visibility`:
+
+| `visibility` | Who sees it in `ikb pov` |
+|---|---|
+| `common` | Everyone |
+| `local` (default) | Holders of `knows_true`, `suspects` or `uncertain` on it; for a thread, also anyone at its `setup_event_id` |
+| `secret` | Holders of `knows_true` only. For a secret fact, record a delivery or direct observation (below). |
+
+- `believes_false`, `misremembers` and `unaware` never show a character the record. When someone suspects or has a secret wrong, write what they think as its own `local` fact and point the belief there; aiming it at the secret warns `belief-on-hidden-secret`.
+- Others see a character's `name`, `aliases` and `public_role`, never `social_role`, `voice_notes`, `boundaries` or `skills_and_limits`. If `name` gives something away ("Amber (clone)"), set `public_name`: views then show it instead and drop the aliases.
+- `ikb pov` takes a `Char` ID (not `Group`). Pass `--page N` so later chapters don't leak, or `--story N` for what they knew at that in-world time (use it for a flashback).
+- With `--page` or `--story`, a record waits for its latest date and that of the event or delivery it cites. Put `valid_from_page` and `valid_from_story` on edges and beliefs, or cite a dated `--event`, `--source-event` or `--delivery`. A dated belief can show its holder an undated fact or thread under the rules above. A dated `reader_knows` can show one to the reader, even if it is secret. Otherwise only `common` facts, rules and named people, places, things and groups may stay undated.
 - Silent secret acts can use `--via observed --source-event e:...` when the character is in the non-dream event's `actors`, `participants`, or `observers`, the secret fact has an `about` edge to that event, and the belief does not predate the event.
 
 ## When a write is refused
@@ -88,7 +99,7 @@ Triage every refusal against accepted prose:
 2. **Prose doesn't support it (or contradicts canon)** — report exact lines to the author; never invent a delivery.
 3. **Intentional retcon, waiver, or rule change** — ask the author first.
 
-Never bypass a rule by distorting truth: don't unset `secret`, soften `Constraint.rigor`, claim `author_stated`/`text_explicit` for inferences, or set `IKB_TRUST_MODE`.
+Never bypass a rule by distorting truth: don't lower `visibility`, soften `Constraint.rigor`, claim `author_stated`/`text_explicit` for inferences, or set `IKB_TRUST_MODE`.
 
 ## Workflows
 
@@ -145,4 +156,6 @@ Fix what `verify-spans` flags before adding records. `splice` edits Markdown all
 | A DSL node line to change one field | `ikb node ID --set` (a node line replaces the whole node, spans included) |
 | `{"door":"locked"}` as an edge's JSON | `{"props":{"door":"locked"}}` |
 | Putting someone only talked about in `actors` | `mentions` |
+| `suspects` on the secret itself | `suspects` on a separate `local` fact in the character's words |
+| An undated edge you expect in `ikb pov --page N` | `valid_from_page` on it |
 | `origin_event_id` for how they found out | `source_event` is what they witnessed; `origin_event_id` is background only |

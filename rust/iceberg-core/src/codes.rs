@@ -17,6 +17,7 @@ macro_rules! codes {
 codes! {
     PROVENANCE_CEILING = "E1_TRUST_VIOLATION" "provenance-above-ceiling" "error";
     PROVENANCE_DOWNGRADE = "E1_TRUST_VIOLATION" "provenance-downgrade" "error";
+    VISIBILITY_LOWERED = "E1_TRUST_VIOLATION" "visibility-lowered" "error";
     MEMORY_UNGROUNDED = "E1_TRUST_VIOLATION" "memory-replaced-ungrounded" "error";
     MEMORY_COMMITTED = "E1_TRUST_VIOLATION" "memory-committed" "error";
     ANACHRONY_UNCONFIRMED = "E1_TRUST_VIOLATION" "anachrony-unconfirmed" "error";
@@ -47,6 +48,7 @@ codes! {
     DEAD_ACTOR = "R5_DEAD_ACTOR_ACTING" "dead-actor-acting" "error";
     LEAK_SECRET = "R6_EPISTEMIC_LEAK" "epistemic-leak-secret" "error";
     LEAK_UNOBSERVED = "R6_EPISTEMIC_LEAK" "epistemic-leak-unobserved" "error";
+    BELIEF_ON_HIDDEN_SECRET = "R6_EPISTEMIC_LEAK" "belief-on-hidden-secret" "warning";
     STALE_BELIEF = "R7_STALE_DEPENDENCY" "stale-belief" "warning";
     STALE_DEPENDENT = "R7_STALE_DEPENDENCY" "stale-dependent" "warning";
     STALE_WARRANT = "R7_STALE_DEPENDENCY" "stale-warrant" "warning";

@@ -238,7 +238,7 @@ def test_stamps_fail_closed_and_never_vouch_for_a_span(book, kb):
     framed = json.dumps(["ch1.md", None, _sha(CH1), [_sha(record)]], separators=(",", ":"), ensure_ascii=False)
     assert row == {"doc_id": "ch1.md", "block_id": None, "stamp": _sha(framed)}
 
-    _commit(kb, _fact("f:1", _span(CH1, "The bell rang twice."), secret=True))
+    _commit(kb, _fact("f:1", _span(CH1, "The bell rang twice."), visibility="secret"))
     assert gaps() == {"ch1.md": "stale"}
     assert gaps(update_stamps=True) == {}
 

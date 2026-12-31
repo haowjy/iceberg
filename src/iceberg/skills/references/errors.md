@@ -28,7 +28,9 @@ ikb delivery c:ann private_speech --id ^told --fact f:poison --speech "Do not dr
 ikb belief c:ann knows_true f:poison --via told_by --delivery ^told --id ^knows
 ```
 
-If they only guess, say so: `ikb belief c:ann suspects f:poison --via inferred`.
+`belief-on-hidden-secret` (warning, saved): a character suspects, doubts, disbelieves or misremembers a `secret` fact they do not know, so their own view cannot show what they think. Write what they think as its own `local` fact, in their words, and aim the belief at that:
+
+`ikb node f:hunch --kind Fact --set "text=Something is wrong with the wine"`, then `ikb belief c:ann suspects f:hunch --via inferred`.
 
 ## `E1_TRUST_VIOLATION`
 
@@ -39,6 +41,7 @@ You tried to do what only the author, or the text, may. Your writes are `model_i
 - `memory-committed`, `memory-replaced-ungrounded`: a `from_memory` record stays `tentative` until the text or the author confirms it.
 - `anachrony-unconfirmed`: remove `anachrony`, or fix the times.
 - `author-only-field-changed`, `author-only-status-changed`, `author-only-superseded`, `author-only-reused`, `protected-record-removed`: the author locked or formalized this. Leave it as it is.
+- `visibility-lowered`: only the author may open a fact or thread to more people (`secret` to `local` or `common`, `local` to `common`). If one character learned it, record a delivery and a `knows_true` belief instead.
 - `binary-import-untrusted`: import JSONL or DSL, not `.loro`.
 
 ```bash

@@ -60,10 +60,10 @@ def _char_json(
 
 
 def test_parity_fixture_count() -> None:
-    assert _FIXTURES_DATA["version"] == "0.6.0"
-    assert len(_PARITY_CASES) == 114
-    assert len(_FIXTURES_DATA["transactions"]) == 57
-    assert len(_FIXTURES_DATA["wire"]) == 42
+    assert _FIXTURES_DATA["version"] == "0.7.0"
+    assert len(_PARITY_CASES) == 116
+    assert len(_FIXTURES_DATA["transactions"]) == 64
+    assert len(_FIXTURES_DATA["wire"]) == 58
 
 
 @pytest.mark.parametrize("case", _PARITY_CASES, ids=[c["name"] for c in _PARITY_CASES])
@@ -74,7 +74,7 @@ def test_golden_parity_case(case: dict[str, Any]) -> None:
         source_texts=case.get("source_texts"),
         historical_status=case.get("historical_status"),
     )
-    assert result.abi_version == validator.ABI_VERSION == 4
+    assert result.abi_version == validator.ABI_VERSION == 5
     got = sorted((d.rule_id, d.severity, d.subject_id) for d in result.diagnostics)
     expected = sorted((r, s, subj) for r, s, subj in case["expected_rule_ids"])
     assert got == expected, f"{case['name']}: got {got}, expected {expected}"
@@ -142,7 +142,7 @@ def test_validate_snapshot_clean_roundtrip() -> None:
                 id="f:secret",
                 text="The lock was picked",
                 role="clue",
-                secret=True,
+                visibility="secret",
                 observable_sign="Scratch marks on the brass lock",
             ),
             "e:arrive": Event(
@@ -537,7 +537,7 @@ def test_runtime_core_dependency():
     import iceberg_core
     from packaging.requirements import Requirement
 
-    assert iceberg.ABI_VERSION == 4
+    assert iceberg.ABI_VERSION == 5
     assert iceberg_core.abi_version() == iceberg.ABI_VERSION
 
     dist_files = [str(f) for f in (files("meridian-iceberg") or ())]

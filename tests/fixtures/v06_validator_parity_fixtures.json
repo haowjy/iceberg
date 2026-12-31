@@ -1,5 +1,5 @@
 {
-  "version": "0.6.0",
+  "version": "0.7.0",
   "cases": [
     {
       "name": "clean_valid_fiction_unicode_and_large_ints",
@@ -9,7 +9,7 @@
           "c:林黛玉": "{\"aliases\":[\"黛玉\"],\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:林黛玉\",\"kind\":\"Char\",\"name\":\"林黛玉\",\"provenance\":\"author_stated\",\"tags\":[]}",
           "p:大观园": "{\"canon_status\":\"committed\",\"description\":\"贾府花园\",\"id\":\"p:大观园\",\"kind\":\"Place\",\"name\":\"大观园\",\"provenance\":\"author_stated\",\"tags\":[]}",
           "o:玉佩": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"o:玉佩\",\"kind\":\"Object\",\"name\":\"通灵宝玉\",\"provenance\":\"author_stated\",\"tags\":[],\"unique\":true}",
-          "f:藏玉": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:藏玉\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"role\":\"clue\",\"secret\":true,\"tags\":[],\"text\":\"黛玉知晓宝玉来历\"}",
+          "f:藏玉": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:藏玉\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"role\":\"clue\",\"visibility\":\"secret\",\"tags\":[],\"text\":\"黛玉知晓宝玉来历\"}",
           "e:初见": "{\"actors\":[\"c:林黛玉\"],\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:初见\",\"kind\":\"Event\",\"location_id\":\"p:大观园\",\"provenance\":\"author_stated\",\"summary\":\"宝黛初见\",\"t_page\":1000,\"t_story\":1000000000000,\"tags\":[]}",
           "e:题诗": "{\"actors\":[\"c:林黛玉\"],\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:题诗\",\"kind\":\"Event\",\"location_id\":\"p:大观园\",\"provenance\":\"author_stated\",\"summary\":\"葬花吟\",\"t_page\":2000,\"t_story\":9007199254740993,\"tags\":[]}",
           "t:木石前盟": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"t:木石前盟\",\"kind\":\"Thread\",\"payoff_event_id\":\"e:题诗\",\"provenance\":\"author_stated\",\"setup_event_id\":\"e:初见\",\"status\":\"open\",\"summary\":\"情感主线\",\"tags\":[]}",
@@ -506,7 +506,7 @@
       "maps": {
         "nodes": {
           "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
-          "f:secret": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"secret\":true,\"tags\":[],\"text\":\"Code is 42\"}"
+          "f:secret": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"visibility\":\"secret\",\"tags\":[],\"text\":\"Code is 42\"}"
         },
         "edges": {},
         "deliveries": {},
@@ -531,7 +531,7 @@
       "maps": {
         "nodes": {
           "c:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"provenance\":\"author_stated\",\"tags\":[]}",
-          "f:secret": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"secret\":true,\"tags\":[],\"text\":\"Code is 42\"}",
+          "f:secret": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"visibility\":\"secret\",\"tags\":[],\"text\":\"Code is 42\"}",
           "e:wh": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:wh\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Whisper\",\"t_story\":1,\"tags\":[]}"
         },
         "edges": {},
@@ -559,7 +559,7 @@
       "maps": {
         "nodes": {
           "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
-          "f:secret": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"secret\":true,\"tags\":[],\"text\":\"Code is 42\"}",
+          "f:secret": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"visibility\":\"secret\",\"tags\":[],\"text\":\"Code is 42\"}",
           "e:say": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:say\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Says code\",\"t_story\":1,\"tags\":[]}"
         },
         "edges": {},
@@ -581,7 +581,7 @@
       "maps": {
         "nodes": {
           "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
-          "f:secret": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"secret\":true,\"tags\":[],\"text\":\"Code is 42\"}",
+          "f:secret": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"visibility\":\"secret\",\"tags\":[],\"text\":\"Code is 42\"}",
           "e:say": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:say\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Says code\",\"t_story\":1,\"tags\":[]}"
         },
         "edges": {},
@@ -2853,7 +2853,7 @@
           "c:bob": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:bob\",\"kind\":\"Char\",\"name\":\"Bob\",\"provenance\":\"author_stated\",\"tags\":[]}",
           "e:vault": "{\"actors\":[\"c:alice\"],\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:vault\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Alice enters vault\",\"t_story\":30,\"tags\":[]}",
           "e:other": "{\"actors\":[\"c:bob\"],\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:other\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Bob walks past\",\"t_story\":30,\"tags\":[]}",
-          "f:ledger": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ledger\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"secret\":true,\"tags\":[],\"text\":\"Ledger page is torn\"}"
+          "f:ledger": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ledger\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"visibility\":\"secret\",\"tags\":[],\"text\":\"Ledger page is torn\"}"
         },
         "edges": {
           "^about": "{\"canon_status\":\"committed\",\"dst\":\"e:vault\",\"id\":\"^about\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"about\",\"src\":\"f:ledger\"}"
@@ -2941,6 +2941,83 @@
       "source_texts": {
         "doc:1": "a😀b"
       }
+    },
+    {
+      "name": "belief_on_hidden_secret",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:ann": "{\"id\": \"c:ann\", \"kind\": \"Char\", \"name\": \"Ann\"}",
+          "c:bob": "{\"id\": \"c:bob\", \"kind\": \"Char\", \"name\": \"Bob\"}",
+          "f:heir": "{\"id\": \"f:heir\", \"kind\": \"Fact\", \"text\": \"The heir is alive\", \"visibility\": \"secret\"}",
+          "f:hunch": "{\"id\": \"f:hunch\", \"kind\": \"Fact\", \"text\": \"Someone is hiding the heir\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {
+          "^suspects": "{\"id\": \"^suspects\", \"holder\": \"c:ann\", \"target\": \"f:heir\", \"epistemic_state\": \"suspects\", \"acquisition\": \"inferred\"}",
+          "^uncertain": "{\"id\": \"^uncertain\", \"holder\": \"c:ann\", \"target\": \"f:heir\", \"epistemic_state\": \"uncertain\", \"acquisition\": \"inferred\"}",
+          "^believes_false": "{\"id\": \"^believes_false\", \"holder\": \"c:ann\", \"target\": \"f:heir\", \"epistemic_state\": \"believes_false\", \"acquisition\": \"inferred\"}",
+          "^misremembers": "{\"id\": \"^misremembers\", \"holder\": \"c:ann\", \"target\": \"f:heir\", \"epistemic_state\": \"misremembers\", \"acquisition\": \"inferred\"}",
+          "^unaware": "{\"id\": \"^unaware\", \"holder\": \"c:bob\", \"target\": \"f:heir\", \"epistemic_state\": \"unaware\", \"acquisition\": \"inferred\"}",
+          "^own": "{\"id\": \"^own\", \"holder\": \"c:ann\", \"target\": \"f:hunch\", \"epistemic_state\": \"suspects\", \"acquisition\": \"inferred\"}"
+        },
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R6_EPISTEMIC_LEAK",
+          "warning",
+          "^suspects"
+        ],
+        [
+          "R6_EPISTEMIC_LEAK",
+          "warning",
+          "^uncertain"
+        ],
+        [
+          "R6_EPISTEMIC_LEAK",
+          "warning",
+          "^believes_false"
+        ],
+        [
+          "R6_EPISTEMIC_LEAK",
+          "warning",
+          "^misremembers"
+        ]
+      ]
+    },
+    {
+      "name": "belief_on_secret_the_holder_knows",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:ann": "{\"id\": \"c:ann\", \"kind\": \"Char\", \"name\": \"Ann\"}",
+          "c:bob": "{\"id\": \"c:bob\", \"kind\": \"Char\", \"name\": \"Bob\"}",
+          "f:heir": "{\"id\": \"f:heir\", \"kind\": \"Fact\", \"text\": \"The heir is alive\", \"visibility\": \"secret\"}",
+          "f:hunch": "{\"id\": \"f:hunch\", \"kind\": \"Fact\", \"text\": \"Someone is hiding the heir\"}"
+        },
+        "edges": {},
+        "deliveries": {
+          "^told": "{\"id\": \"^told\", \"recipient_id\": \"c:ann\", \"fact_id\": \"f:heir\", \"channel\": \"initial_fact\", \"summary\": \"Told\"}"
+        },
+        "beliefs": {
+          "^before": "{\"id\": \"^before\", \"holder\": \"c:ann\", \"target\": \"f:heir\", \"epistemic_state\": \"suspects\", \"acquisition\": \"inferred\"}",
+          "^after": "{\"id\": \"^after\", \"holder\": \"c:ann\", \"target\": \"f:heir\", \"epistemic_state\": \"knows_true\", \"acquisition\": \"inferred\", \"delivery_id\": \"^told\"}",
+          "^bob": "{\"id\": \"^bob\", \"holder\": \"c:bob\", \"target\": \"f:heir\", \"epistemic_state\": \"suspects\", \"acquisition\": \"inferred\"}",
+          "^lens": "{\"id\": \"^lens\", \"holder\": \"c:bob\", \"target\": \"f:heir\", \"epistemic_state\": \"knows_true\", \"acquisition\": \"assumed\", \"modality\": \"lens\", \"delivery_id\": null}"
+        },
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R6_EPISTEMIC_LEAK",
+          "warning",
+          "^bob"
+        ]
+      ]
     }
   ],
   "transactions": [
@@ -4756,6 +4833,226 @@
           "provenance"
         ]
       ]
+    },
+    {
+      "name": "visibility_secret_to_default",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"visibility\": \"secret\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": [
+        [
+          "E1_TRUST_VIOLATION",
+          "visibility-lowered",
+          "error",
+          "f:1",
+          "visibility"
+        ]
+      ]
+    },
+    {
+      "name": "visibility_secret_to_common",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"visibility\": \"secret\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"visibility\": \"common\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": [
+        [
+          "E1_TRUST_VIOLATION",
+          "visibility-lowered",
+          "error",
+          "f:1",
+          "visibility"
+        ]
+      ]
+    },
+    {
+      "name": "visibility_local_to_common",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"visibility\": \"common\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": [
+        [
+          "E1_TRUST_VIOLATION",
+          "visibility-lowered",
+          "error",
+          "f:1",
+          "visibility"
+        ]
+      ]
+    },
+    {
+      "name": "visibility_thread_secret_to_local",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "t:1": "{\"id\": \"t:1\", \"kind\": \"Thread\", \"summary\": \"Thread\", \"visibility\": \"secret\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "t:1": "{\"id\": \"t:1\", \"kind\": \"Thread\", \"summary\": \"Thread\", \"visibility\": \"local\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": [
+        [
+          "E1_TRUST_VIOLATION",
+          "visibility-lowered",
+          "error",
+          "t:1",
+          "visibility"
+        ]
+      ]
+    },
+    {
+      "name": "visibility_opened_by_author",
+      "ctx": {
+        "allow_trust_override": true
+      },
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"visibility\": \"secret\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"visibility\": \"common\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": []
+    },
+    {
+      "name": "visibility_closed_by_anyone",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"visibility\": \"common\"}",
+          "t:1": "{\"id\": \"t:1\", \"kind\": \"Thread\", \"summary\": \"Thread\", \"visibility\": \"local\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"visibility\": \"local\"}",
+          "t:1": "{\"id\": \"t:1\", \"kind\": \"Thread\", \"summary\": \"Thread\", \"visibility\": \"secret\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": []
+    },
+    {
+      "name": "visibility_lowered_by_replacement",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"visibility\": \"secret\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"visibility\": \"secret\"}",
+          "f:2": "{\"id\": \"f:2\", \"kind\": \"Fact\", \"text\": \"Fact\", \"supersedes\": \"f:1\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": [
+        [
+          "E1_TRUST_VIOLATION",
+          "visibility-lowered",
+          "error",
+          "f:2",
+          "visibility"
+        ]
+      ]
     }
   ],
   "wire": [
@@ -4967,6 +5264,86 @@
     {
       "map": "edges",
       "record": "{\"id\": \"^x\", \"src\": \"c:a\", \"rel\": \"violates\", \"dst\": \"k:1\", \"props\": {\"cost_note\": true}}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Fact\", \"text\": \"Fact\", \"visibility\": \"local\"}",
+      "valid": true
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Fact\", \"text\": \"Fact\", \"visibility\": \"common\"}",
+      "valid": true
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Fact\", \"text\": \"Fact\", \"visibility\": \"secret\"}",
+      "valid": true
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Fact\", \"text\": \"Fact\", \"visibility\": \"public\"}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Fact\", \"text\": \"Fact\", \"visibility\": null}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Fact\", \"text\": \"Fact\", \"secret\": true}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Thread\", \"summary\": \"Thread\", \"visibility\": \"local\"}",
+      "valid": true
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Thread\", \"summary\": \"Thread\", \"visibility\": \"common\"}",
+      "valid": true
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Thread\", \"summary\": \"Thread\", \"visibility\": \"secret\"}",
+      "valid": true
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Thread\", \"summary\": \"Thread\", \"visibility\": \"public\"}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Thread\", \"summary\": \"Thread\", \"visibility\": null}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Thread\", \"summary\": \"Thread\", \"secret\": true}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Char\", \"name\": \"Char\", \"public_name\": \"Guest\", \"public_role\": \"A traveller\"}",
+      "valid": true
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Char\", \"name\": \"Char\", \"visibility\": \"common\"}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Char\", \"name\": \"Char\", \"public_name\": null}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Place\", \"name\": \"Place\", \"public_name\": \"Inn\"}",
       "valid": false
     }
   ]

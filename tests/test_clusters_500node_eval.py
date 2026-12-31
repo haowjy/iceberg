@@ -156,7 +156,7 @@ class Novel:
                     spans=(SourceSpan(doc_id=f"ch{i % 12 + 1}", start=i, end=i + 9, quote="hides a …"),),
                 )
             )
-            self.edge(f"f:{i}", "about", subject)
+            self.edge(f"f:{i}", "about", subject, valid_from_page=i * 2)
             self.readers.append(ReaderAssertion(id=f"^r{i}", target=f"f:{i}", revealed_at_page=i * 2))
 
         self.retcons = {f"f:{i}": f"f:{i}v2" for i in range(0, 80, 8)}

@@ -46,6 +46,26 @@ impl Status {
     }
 }
 
+/// Who may know of a Fact or Thread, from the most guarded to the most open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Visibility {
+    Secret,
+    #[default]
+    Local,
+    Common,
+}
+
+impl Visibility {
+    pub fn name(self) -> &'static str {
+        match self {
+            Visibility::Secret => "secret",
+            Visibility::Local => "local",
+            Visibility::Common => "common",
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct RawKbMaps {
@@ -493,6 +513,8 @@ pub(crate) enum Body {
     Char {
         name: String,
         #[serde(default)]
+        public_name: String,
+        #[serde(default)]
         aliases: Vec<String>,
         #[serde(default)]
         lang: String,
@@ -512,6 +534,8 @@ pub(crate) enum Body {
         wound: String,
         #[serde(default)]
         social_role: String,
+        #[serde(default)]
+        public_role: String,
         #[serde(default)]
         blind_spots: Vec<String>,
         #[serde(default)]
@@ -604,7 +628,7 @@ pub(crate) enum Body {
         #[serde(default)]
         visible_sign: String,
         #[serde(default)]
-        secret: bool,
+        visibility: Visibility,
         stakes: Option<Stakes>,
         #[serde(default)]
         tags: Vec<String>,
@@ -623,7 +647,7 @@ pub(crate) enum Body {
     Fact {
         text: String,
         #[serde(default)]
-        secret: bool,
+        visibility: Visibility,
         #[serde(default)]
         truth_mode: Truth,
         #[serde(default)]
@@ -792,6 +816,12 @@ impl Record {
             Body::Constraint { locked_hashes, .. } if !locked_hashes.is_empty() => {
                 Some(locked_hashes)
             }
+            _ => None,
+        }
+    }
+    pub fn visibility(&self) -> Option<Visibility> {
+        match self.body {
+            Body::Fact { visibility, .. } | Body::Thread { visibility, .. } => Some(visibility),
             _ => None,
         }
     }

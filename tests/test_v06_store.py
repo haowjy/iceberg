@@ -1,4 +1,4 @@
-"""Schema 0.6.0 behaviour driven through real `.loro` files: commits, merges, reloads and reads."""
+"""Schema 0.7.0 behaviour driven through real `.loro` files: commits, merges, reloads and reads."""
 
 from __future__ import annotations
 
@@ -280,11 +280,11 @@ def test_older_store_is_refused_by_version(path) -> None:
     LoroKBStore(path)
     doc = loro.LoroDoc()
     doc.import_(path.read_bytes())
-    assert doc.get_map("meta").get_value()["schema_version"] == STORE_SCHEMA_VERSION == "0.6.0"
+    assert doc.get_map("meta").get_value()["schema_version"] == STORE_SCHEMA_VERSION == "0.7.0"
     doc.get_map("meta").insert("schema_version", "0.5.0")
     doc.commit()
     path.write_bytes(doc.export(loro.ExportMode.Snapshot()))
-    with pytest.raises(ValueError, match="0.5.0.*0.6.0"):
+    with pytest.raises(ValueError, match="0.5.0.*0.7.0"):
         LoroKBStore(path)
 
 

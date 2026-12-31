@@ -1,4 +1,4 @@
-"""Strict Pydantic v2 core data models for Iceberg v0.6 (8 node kinds, ABI v4)."""
+"""Strict Pydantic v2 core data models for Iceberg v0.7 (8 node kinds, ABI v5)."""
 
 from __future__ import annotations
 
@@ -34,6 +34,8 @@ FactRole = Literal[
     "hot_note",
     "tombstone",
 ]
+# Who may know of a record: the characters recorded as knowing it, everyone, or only those told.
+Visibility = Literal["local", "common", "secret"]
 Mutability = Literal["invariant", "evolving", "conditional"]
 StagingMode = Literal["diegetic", "flashback", "dream", "montage", "frame"]
 CommitmentTier = Literal["promised", "ambient", "dropped"]
@@ -243,6 +245,9 @@ class _NodeBase(_RecordBase):
 class Char(_NodeBase):
     kind: Literal["Char"] = "Char"
     name: str = Field(min_length=1)
+    public_name: str = Field(
+        default="", description="What character and reader views call them, in place of `name` and `aliases`."
+    )
     aliases: tuple[str, ...] = ()
     lang: str = "en"
     lifecycle: Lifecycle = "alive"
@@ -252,7 +257,8 @@ class Char(_NodeBase):
     voice_notes: tuple[str, ...] = ()
     motive: str = ""
     wound: str = ""
-    social_role: str = ""
+    social_role: str = Field(default="", description="Author only; `public_role` is what others see.")
+    public_role: str = ""
     blind_spots: tuple[str, ...] = ()
     external_id: str | None = None
 
@@ -362,7 +368,7 @@ class Thread(_NodeBase):
     deadline: int | None = None
     projected_outcome: str = ""
     visible_sign: str = ""
-    secret: bool = False
+    visibility: Visibility = "local"
     closed_by: tuple[str, ...] = ()
     closure_note: str = ""
     stakes: ThreadStakes | None = None
@@ -390,7 +396,7 @@ class Thread(_NodeBase):
 class Fact(_NodeBase):
     kind: Literal["Fact"] = "Fact"
     text: str = Field(min_length=1)
-    secret: bool = False
+    visibility: Visibility = "local"
     truth_mode: TruthMode = "settled"
     observable_sign: str = ""
     role: FactRole | None = None
@@ -693,7 +699,7 @@ class Diagnostic(_StrictModel):
 
 
 class ValidationResult(_StrictModel):
-    abi_version: int = 4
+    abi_version: int = 5
     diagnostics: tuple[Diagnostic, ...] = ()
 
     @property

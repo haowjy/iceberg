@@ -12,7 +12,7 @@ from typing import Any, NoReturn, TextIO, get_args
 
 from . import schema, service
 from .errors import IcebergServiceError, describe, dump_diagnostics
-from .store import KBStore
+from .store import MIGRATE_FLAGS, KBStore
 
 SKILL_PAGES = {"main": "SKILL.md", "errors": "references/errors.md", "schema": "references/schema.md"}
 type Handler = Callable[[argparse.Namespace], int]
@@ -208,10 +208,13 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
 
 def _cmd_migrate(args: argparse.Namespace) -> int:
-    from .migrate_v05_to_v06 import migrate_v05_to_v06
+    from .migrate_loro import migrate_loro
 
-    source, destination = args.from_v05
-    results = migrate_v05_to_v06(source, destination, default_commitment=args.default_commitment)
+    # argparse requires exactly one of the options.
+    version, (source, destination) = next(
+        (v, paths) for v, flag in MIGRATE_FLAGS.items() if (paths := getattr(args, flag)) is not None
+    )
+    results = migrate_loro(source, destination, version=version, default_commitment=args.default_commitment)
     if args.json:
         _print_json({
             "ok": True,
@@ -237,6 +240,7 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
         lock_mode=args.lock_mode,
         lock_pov=args.lock_pov,
         lock_page=args.lock_page,
+        lock_story=args.lock_story,
         include_quotes=args.include_quotes,
         max_content_rating=args.max_content_rating,
         root_dir=args.root,
@@ -922,7 +926,7 @@ def build_parser() -> argparse.ArgumentParser:
     common = _common_flags()
     parser = _Parser(
         prog="ikb",
-        description="Iceberg v0.6 CLI (story & evidence knowledge base)",
+        description="Iceberg v0.7 CLI (story & evidence knowledge base)",
     )
     parser.add_argument("--kb", default=None, help="Path to .loro KB file (or IKB_PATH)")
     parser.add_argument("--branch", default="main", help="Branch ID (default: main)")
@@ -936,9 +940,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--force", action="store_true", default=False, help="Overwrite existing KB")
     p_init.set_defaults(handler=_cmd_init)
 
-    p_migrate = sub.add_parser("migrate", parents=[common], help="Copy a closed v0.5 project to v0.6")
-    p_migrate.add_argument("--from-v05", nargs=2, required=True, type=Path, metavar=("OLD.loro", "NEW.loro"))
-    p_migrate.add_argument("--default-commitment", choices=("promised", "ambient"), default="promised")
+    p_migrate = sub.add_parser("migrate", parents=[common], help="Copy a closed v0.5 or v0.6 project to v0.7")
+    old_format = p_migrate.add_mutually_exclusive_group(required=True)
+    for flag in MIGRATE_FLAGS.values():
+        old_format.add_argument(flag, dest=flag, nargs=2, type=Path, metavar=("OLD.loro", "NEW.loro"))
+    p_migrate.add_argument(
+        "--default-commitment", choices=("promised", "ambient"), default="promised", help="For v0.5 threads"
+    )
     p_migrate.set_defaults(handler=_cmd_migrate)
 
     # 2. node
@@ -1221,6 +1229,10 @@ def build_parser() -> argparse.ArgumentParser:
     lock.add_argument("--lock-mode", choices=("pov", "reader"), default=None)
     lock.add_argument("--lock-pov", default=None, metavar="CHAR_ID", help="Whose view (--lock-mode pov)")
     lock.add_argument("--lock-page", type=int, default=None, metavar="N", help="Last page the view may know of")
+    lock.add_argument(
+        "--lock-story", type=int, default=None, metavar="N",
+        help="Last story time the character has lived through (--lock-mode pov)",
+    )
     lock.add_argument("--include-quotes", action="store_true", default=False, help="Reader only: quote dated records")
     _add_rating_flag(lock)
     p_mcp.set_defaults(handler=_cmd_mcp)

@@ -56,7 +56,7 @@ def _node(node):
 
 
 def _edge(eid, src, rel, dst, **props):
-    return AssertEdgeOp(edge=EdgeAssertion(id=eid, src=src, rel=rel, dst=dst, props=props))
+    return AssertEdgeOp(edge=EdgeAssertion(id=eid, src=src, rel=rel, dst=dst, props=props, valid_from_page=1))
 
 
 def _shown(rid, target, page=None, exposure="prominent"):
@@ -83,6 +83,7 @@ BASE = (
         Fact(
             id="f:oil",
             text="The lamp burns oil",
+            visibility="common",
             spans=(SourceSpan(doc_id="ch1", start=0, end=4, quote="lamp"), SourceSpan(doc_id="ch1", start=9, end=12)),
         )
     ),
@@ -120,7 +121,7 @@ BASE = (
 # late shows up in a count, a port, a bridge or a rank.
 HIDDEN = {
     "secret_fact": (
-        _node(Fact(id="f:killer", text="UNSEEN lamp killer", secret=True, observable_sign="UNSEEN smell")),
+        _node(Fact(id="f:killer", text="UNSEEN lamp killer", visibility="secret", observable_sign="UNSEEN smell")),
         _edge("^killer", "f:killer", "about", "c:bob"),
         _edge("^killer_oil", "f:killer", "implies", "f:oil"),
         _shown("^r_killer", "f:killer", 40),
@@ -128,17 +129,18 @@ HIDDEN = {
         RecordDeliveryOp(
             delivery=DeliveryRecord(
                 id="^told", recipient_id="c:ann", fact_id="f:killer", channel="private_speech",
-                speech="UNSEEN", summary="UNSEEN",
+                speech="UNSEEN", summary="UNSEEN", valid_from_page=1,
             )
         ),
         AssertBeliefOp(
             belief=BeliefAssertion(
-                id="^guess", holder="c:ann", target="f:killer", epistemic_state="suspects", acquisition="assumed"
+                id="^guess", holder="c:ann", target="f:killer", epistemic_state="suspects", acquisition="assumed",
+                valid_from_page=1,
             )
         ),
     ),
     "secret_thread": (
-        _node(Thread(id="t:plot", summary="UNSEEN plot", secret=True, parent_id="t:who", setup_event_id="e:meet",
+        _node(Thread(id="t:plot", summary="UNSEEN plot", visibility="secret", parent_id="t:who", setup_event_id="e:meet",
                      visible_sign="UNSEEN flicker")),
         _edge("^plot", "t:plot", "depends_on", "e:trip"),
     ),

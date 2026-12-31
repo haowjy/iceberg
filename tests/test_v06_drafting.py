@@ -222,7 +222,7 @@ def test_readiness_finds_unsettled_facts_and_missing_channels(store) -> None:
     _put(
         store,
         *(Char(id=f"c:{x}", name=x) for x in ("knows", "late", "never", "wrong")),
-        Fact(id="f:code", text="1234", secret=True),
+        Fact(id="f:code", text="1234", visibility="secret"),
         Fact(id="f:draft", text="d", canon_status="tentative"),
         Fact(id="f:maybe", text="m", canon_status="hypothetical"),
         Fact(id="f:solid", text="s"),
@@ -523,9 +523,9 @@ def test_budget_and_truncated_say_nothing_about_hidden_records(detail, limit) ->
         Thread(id="t:1", summary="t", setup_event_id="e:1"),
     )
     hidden = (
-        *(Fact(id=f"f:h{i}", text="hidden", secret=True) for i in range(20)),
+        *(Fact(id=f"f:h{i}", text="hidden", visibility="secret") for i in range(20)),
         *(_edge(f"^h{i}", f"f:h{i}", "about", "c:a") for i in range(20)),
-        Thread(id="t:h", summary="hidden", secret=True, setup_event_id="e:1"),
+        Thread(id="t:h", summary="hidden", visibility="secret", setup_event_id="e:1"),
         Fact(id="f:hot", text="hidden", role="hot_note"),
         Object(id="o:h", name="hidden", concealed=True),
         _edge("^oh", "o:h", "located_at", "p:1"),
@@ -558,7 +558,7 @@ def test_budget_and_truncated_say_nothing_about_hidden_records(detail, limit) ->
 def test_detail_levels_and_budget(store) -> None:
     quote = SourceSpan(doc_id="ch1", quote="a long passage of prose")
     _put(store, Char(id="c:a", name="Ann"), Event(id="e:1", summary="two\nlines", t_page=1, actors=("c:a",), spans=(quote,)),
-         Fact(id="f:1", text="hush", secret=True), _edge("^x1", "e:1", "depends_on", "f:1"))
+         Fact(id="f:1", text="hush", visibility="secret"), _edge("^x1", "e:1", "depends_on", "f:1"))
     full, compact, names = (service.run_slice(store, "trace_back", "e:1", detail=d) for d in ("full", "compact", "names_only"))
     assert parse_dsl(full["dsl"]).nodes["e:1"].spans == (quote,)
     assert compact["dsl"].splitlines() == [

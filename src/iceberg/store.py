@@ -1,4 +1,4 @@
-"""Iceberg v0.6: strict local transactions and live peer synchronization."""
+"""Iceberg v0.7: strict local transactions and live peer synchronization."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol, Self
+from typing import Any, NamedTuple, Protocol, Self
 from uuid import uuid4
 
 import loro
@@ -24,6 +24,7 @@ from ._store_format import (
     MAP_NAMES,
     V05_COMMITMENT_KEY,
     V05_SCHEMA_VERSION,
+    V06_SCHEMA_VERSION,
     LegacyCommitment,
     Maps,
     _json,
@@ -32,6 +33,7 @@ from ._store_format import (
     parse_frontiers,
     serialize_record,
     upgrade_v05_maps,
+    upgrade_v06_maps,
 )
 from .ids import normalize_id
 from .ops import (
@@ -63,12 +65,15 @@ from .schema import (
     Record,
     SignalAssertion,
     Snapshot,
+    Thread,
     TransactionValidationResult,
     _StrictModel,
 )
 from .validator import Pack
 
-STORE_SCHEMA_VERSION = "0.6.0"
+STORE_SCHEMA_VERSION = "0.7.0"
+# The `iceberg migrate` option that reads each older format.
+MIGRATE_FLAGS = {V05_SCHEMA_VERSION: "--from-v05", V06_SCHEMA_VERSION: "--from-v06"}
 BRANCH_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
@@ -125,17 +130,21 @@ def _maps(doc: loro.LoroDoc) -> Maps:
     return {name: doc.get_map(name).get_value() for name in MAP_NAMES}
 
 
-def _upgrade_v05_doc(doc: loro.LoroDoc, default_commitment: LegacyCommitment) -> Maps:
+def _upgrade_doc(doc: loro.LoroDoc, default_commitment: LegacyCommitment | None) -> Maps:
+    """Rewrite a v0.5 or v0.6 document as this version. Only v0.5 needs `default_commitment`."""
     before = _maps(doc)
-    after = upgrade_v05_maps(before, default_commitment)
+    meta = doc.get_map("meta")
+    if meta.get_value()["schema_version"] == V05_SCHEMA_VERSION:
+        after = upgrade_v05_maps(before, default_commitment)
+        meta.insert(V05_COMMITMENT_KEY, default_commitment)
+    else:
+        after = upgrade_v06_maps(before)
+    meta.insert("schema_version", STORE_SCHEMA_VERSION)
     for name, entries in after.items():
         collection = doc.get_map(name)
         for rid, raw in entries.items():
             if raw != before[name][rid]:
                 collection.insert(rid, raw)
-    meta = doc.get_map("meta")
-    meta.insert("schema_version", STORE_SCHEMA_VERSION)
-    meta.insert(V05_COMMITMENT_KEY, default_commitment)
     return after
 
 
@@ -183,6 +192,7 @@ class KBStore(Protocol):
     ) -> str: ...
     def raw_maps(self, branch_id: str = "main", *, as_of_frontier: str | None = None) -> Maps: ...
     def snapshot(self, query: QueryContext | None = None) -> Snapshot: ...
+    def dated_snapshot(self, query: QueryContext | None = None) -> tuple[Snapshot, dict[str, Floors]]: ...
     def commit(
         self,
         batch: WriteOpBatch,
@@ -378,29 +388,49 @@ def _stage(op: WriteOp, maps: Maps, ctx: CommitContext, index: int) -> Record | 
     )
 
 
-def _future(rec: Record | None, q: QueryContext) -> bool:
-    if rec is None:
-        return False
-    if q.as_of_story is not None:
-        for t in (rec.valid_from_story, getattr(rec, "t_story", None)):
-            if t is not None and t > q.as_of_story:
-                return True
-    if q.as_of_page is not None:
-        if rec.valid_from_page is not None and rec.valid_from_page > q.as_of_page:
-            return True
-        if isinstance(rec, ReaderAssertion):
-            if rec.exposure == "withheld":
-                return True
-            page = rec.revealed_at_page
-        elif isinstance(rec, (Event, SignalAssertion)):
-            page = rec.t_page
-        else:
-            return False
-        return not q.include_undated_reveals if page is None else page > q.as_of_page
-    return False
+def _rests_on(rec: Record) -> tuple[str | None, ...]:
+    """What must have happened before this record can hold."""
+    match rec:
+        case Thread():
+            return (rec.setup_event_id,)
+        case DeliveryRecord():
+            return (rec.event_id,)
+        case BeliefAssertion():
+            return (rec.source_event, rec.delivery_id, rec.target if rec.acquisition == "observed" else None)
+        case _:
+            return ()
 
 
-def _snapshot(frontier: str, maps: Maps, q: QueryContext) -> Snapshot:
+def _floor(
+    rec: Record, records: Mapping[str, Record], own: tuple[str, ...], above: frozenset[str] = frozenset()
+) -> int | None:
+    if rec.id in above:
+        return None
+    above |= {rec.id}
+    bounds = [getattr(rec, name, None) for name in own]
+    bounds += [_floor(records[x], records, own, above) for x in _rests_on(rec) if x in records]
+    return max((b for b in bounds if b is not None), default=None)
+
+
+def page_floor(rec: Record, records: Mapping[str, Record]) -> int | None:
+    """The first page the record can be known on: the latest of its own dates and those of what it rests on.
+
+    `records` must hold superseded ones too, since evidence for a memory may have been replaced.
+    """
+    return _floor(rec, records, ("valid_from_page", "t_page", "revealed_at_page"))
+
+
+def story_floor(rec: Record, records: Mapping[str, Record]) -> int | None:
+    """`page_floor` on the story clock."""
+    return _floor(rec, records, ("valid_from_story", "t_story"))
+
+
+class Floors(NamedTuple):
+    page: int | None
+    story: int | None
+
+
+def _snapshot(frontier: str, maps: Maps, q: QueryContext) -> tuple[Snapshot, dict[str, Floors]]:
     records = {
         rid: deserialize_record(name, raw) for name, entries in maps.items() for rid, raw in entries.items()
     }
@@ -420,8 +450,26 @@ def _snapshot(frontier: str, maps: Maps, q: QueryContext) -> Snapshot:
     if q.include_rejected:
         statuses.add("rejected")
 
+    floors: dict[str, Floors] = {}
+
+    def unplaced(r: Record | None) -> bool:
+        """A page cutoff cannot tell whether something with no page has happened yet."""
+        return (
+            isinstance(r, (Event, ReaderAssertion, SignalAssertion))
+            and q.as_of_page is not None
+            and not q.include_undated_reveals
+            and page_floor(r, records) is None
+        )
+
     def visible(r: Record) -> bool:
-        if r.id in hidden or r.canon_status not in statuses or _future(r, q):
+        if r.id in hidden or r.canon_status not in statuses:
+            return False
+        at = floors[r.id] = Floors(page_floor(r, records), story_floor(r, records))
+        if q.as_of_page is not None and at.page is not None and at.page > q.as_of_page:
+            return False
+        if q.as_of_story is not None and at.story is not None and at.story > q.as_of_story:
+            return False
+        if unplaced(r) or (q.as_of_page is not None and isinstance(r, ReaderAssertion) and r.exposure == "withheld"):
             return False
         if (
             q.as_of_story is not None
@@ -431,18 +479,12 @@ def _snapshot(frontier: str, maps: Maps, q: QueryContext) -> Snapshot:
             return False
         if q.as_of_page is not None and r.valid_until_page is not None and q.as_of_page >= r.valid_until_page:
             return False
-        # A remembered event may be superseded, but its evidence cannot arrive early.
-        if q.as_of_story is not None or q.as_of_page is not None:
-            if isinstance(r, DeliveryRecord) and _future(records.get(r.event_id), q):
-                return False
-            if isinstance(r, BeliefAssertion):
-                if _future(records.get(r.source_event), q):
-                    return False
-                if r.acquisition == "observed" and _future(records.get(r.target), q):
-                    return False
-                if r.delivery_id is not None:
-                    delivery = records.get(r.delivery_id)
-                    return isinstance(delivery, DeliveryRecord) and visible(delivery)
+        # A planned Thread may still wait for its setup to be placed; evidence may not.
+        if not isinstance(r, Thread) and any(unplaced(records.get(x)) for x in _rests_on(r)):
+            return False
+        if isinstance(r, BeliefAssertion) and r.delivery_id is not None and (q.as_of_story, q.as_of_page) != (None, None):
+            delivery = records.get(r.delivery_id)
+            return isinstance(delivery, DeliveryRecord) and visible(delivery)
         return True
 
     def shown(r: Record) -> Record:
@@ -453,7 +495,7 @@ def _snapshot(frontier: str, maps: Maps, q: QueryContext) -> Snapshot:
         for name, entries in maps.items()
     }
     fields["reader_assertions"] = fields.pop("reader")
-    return Snapshot(branch_id=q.branch_id, frontier=frontier, **fields)
+    return Snapshot(branch_id=q.branch_id, frontier=frontier, **fields), floors
 
 
 def _now() -> str:
@@ -513,10 +555,10 @@ class _Store(ABC):
         if format_frontiers(ids) != native or doc.frontiers_to_vv(ids) is None:
             raise ValueError(f"Unknown frontier on {branch}: {frontier}")
         checkout = doc.fork_at(ids)
-        if checkout.get_map("meta").get_value().get("schema_version") == V05_SCHEMA_VERSION:
+        if checkout.get_map("meta").get_value().get("schema_version") in MIGRATE_FLAGS:
             # Compare merge bases in the same schema as the heads without changing
             # any existing frontier. A new branch from here publishes the upgrade.
-            _upgrade_v05_doc(checkout, doc.get_map("meta").get_value()[V05_COMMITMENT_KEY])
+            _upgrade_doc(checkout, doc.get_map("meta").get_value().get(V05_COMMITMENT_KEY))
         return checkout
 
     def _read(self, branch: str, frontier: str | None) -> tuple[str, Maps]:
@@ -589,6 +631,10 @@ class _Store(ABC):
         return self._read(branch_id, as_of_frontier)[1]
 
     def snapshot(self, query: QueryContext | None = None) -> Snapshot:
+        return self.dated_snapshot(query)[0]
+
+    def dated_snapshot(self, query: QueryContext | None = None) -> tuple[Snapshot, dict[str, Floors]]:
+        """A snapshot, and when each of its records can first be known. The dates may come from records it leaves out."""
         q = query or QueryContext()
         return _snapshot(*self._read(q.branch_id, q.as_of_frontier), q)
 
@@ -853,8 +899,8 @@ def _check_doc(doc: loro.LoroDoc, pack: Pack, project_id: str | None = None) -> 
         raise ValueError("Project ID mismatch")
     if (found := meta.get("schema_version")) != STORE_SCHEMA_VERSION:
         hint = (
-            "Run 'iceberg migrate --from-v05 OLD.loro NEW.loro'"
-            if found == V05_SCHEMA_VERSION else "Migrate it first"
+            f"Run 'iceberg migrate {MIGRATE_FLAGS[found]} OLD.loro NEW.loro'"
+            if found in MIGRATE_FLAGS else "Migrate it first"
         )
         raise ValueError(f"Store schema is {found}; this build reads {STORE_SCHEMA_VERSION}. {hint}")
     if doc.is_shallow() or meta.get("pack") != pack:

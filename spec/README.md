@@ -1,6 +1,6 @@
 # Formal TLA+ Protocol Specification (`LoroKBStore`)
 
-This directory contains the formal TLA+ / TLC protocol specification for Iceberg v0.6's
+This directory contains the formal TLA+ / TLC protocol specification for Iceberg v0.7's
 CRDT store, branching/merge lineage, frontier CAS, and `CommitContext` trust-boundary layer:
 
 - `LoroKBStore.tla` / `LoroKBStore.cfg` — models concurrent peers acquiring `flock`,
@@ -11,14 +11,16 @@ CRDT store, branching/merge lineage, frontier CAS, and `CommitContext` trust-bou
 - `LoroKBStoreNested.tla` / `LoroKBStoreNested.cfg` — the same protocol with one key, one author and
   two record values, which lets TLC reach histories where a nested branch is merged into both its
   parent and `main`, more than once, with reverted edits.
+- `LoroKBStoreVisibility.tla` / `LoroKBStoreVisibility.cfg` — the same protocol with one key that is either guarded
+  or open, so an agent's attempts to lower a visibility are checked without enlarging the main model.
 - `LoroKBStoreBuggy.tla` / `LoroKBStoreBuggy.cfg` — intentional-bug mutation that omits
   the `expected_frontier` CAS check, proving TLC produces a counterexample violating
   `NoSilentClobber`.
 - `LoroKBStoreStaleBase.tla` / `LoroKBStoreStaleBase.cfg` — intentional-bug mutation that takes the
   merge base from the ancestor's last merged version even when the source forked before it. It
   must violate `NoDroppedOneSidedEdits`.
-- `run_tlc.sh` — runs the two model checks and three mutation checks. One
-  removes the invariant-record guard in a temporary copy; the independent
+- `run_tlc.sh` — runs the three model checks and four mutation checks. Two
+  remove the invariant-record guard or the visibility guard in a temporary copy; the independent
   postcondition must still report `TrustBoundaryPreserved` violated.
 
 ## Merges
@@ -41,6 +43,9 @@ both have the same author-only transitions at this level of abstraction. `RecInv
 stands for a committed invariant fact even at `prov = 0`. An agent may neither enter nor
 leave that profile; an author can do both. A change, downgrade, supersession or deletion
 of an invariant is modeled as replacing its protected profile on the affected key.
+
+`RecGuarded` stands for a Fact or Thread less open than the agent wants it (`secret`, or `local`
+against `common`). An agent may enter that profile but not leave it for another live record.
 
 Shelved needs no separate profile. Shelving a committed invariant exits the protected
 profile, just like making it tentative or rejecting it. For other records, shelf status

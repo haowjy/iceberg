@@ -1,4 +1,4 @@
-"""Iceberg v0.6 — 4-layer multilingual story-graph IR.
+"""Iceberg v0.7 — 4-layer multilingual story-graph IR.
 
 Core exports only: never eagerly imports adapters, eval harnesses, or LLM clients.
 """

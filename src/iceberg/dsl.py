@@ -315,12 +315,19 @@ _BOOKKEEPING = {
 }
 
 
-def render_brief(rec: Record, *, names_only: bool = False) -> str:
+# How sure the holder is. `epistemic_state` also says whether they are right, which is the author's to know.
+_STANCES = {"knows_true": "certain", "believes_false": "disbelieves"}
+
+
+def render_brief(rec: Record, *, names_only: bool = False, stance: bool = False) -> str:
     """One short line per record, for reading only.
 
     It never parses as Line-DSL: applying a line without its spans and provenance would erase them.
+    `stance` words a belief as its holder would, for a view that is theirs.
     """
     marks = [rec.canon_status] if rec.canon_status != "committed" else []
+    if (visibility := getattr(rec, "visibility", "local")) != "local":
+        marks.append(visibility)
     marks += [name for name in ("secret", "concealed") if getattr(rec, name, False)]
     if isinstance(rec, NODE_TYPES):
         label = "text" if isinstance(rec, Fact) else "summary" if isinstance(rec, (Event, Thread)) else "name"
@@ -333,7 +340,8 @@ def render_brief(rec: Record, *, names_only: bool = False) -> str:
             said, claim = {"recipient_id", "channel"}, f"delivery({rec.recipient_id}, {rec.channel})"
         elif isinstance(rec, BeliefAssertion):
             said = {"holder", "target", "epistemic_state"}
-            claim = f"believes({rec.holder}, {rec.target}, {rec.epistemic_state})"
+            state = _STANCES.get(rec.epistemic_state, rec.epistemic_state) if stance else rec.epistemic_state
+            claim = f"believes({rec.holder}, {rec.target}, {state})"
         elif isinstance(rec, ReaderAssertion):
             said = {"target", "revealed_at_page"}
             page = "-" if rec.revealed_at_page is None else rec.revealed_at_page
@@ -344,15 +352,17 @@ def render_brief(rec: Record, *, names_only: bool = False) -> str:
         line = f"{rec.id}{f' [{" ".join(marks)}]' if marks else ''} {claim}"
     if names_only:
         return line
-    hidden = {"id", "canon_status", "secret", "concealed", *_AUTHOR_ONLY, *_BOOKKEEPING, *said}
+    hidden = {"id", "canon_status", "visibility", "secret", "concealed", *_AUTHOR_ONLY, *_BOOKKEEPING, *said}
     tail = rec.model_dump(mode="json", exclude=hidden, exclude_defaults=True)
     return f"{line} {json.dumps(tail, ensure_ascii=False, sort_keys=True, separators=(',', ':'))}" if tail else line
 
 
-def render_dsl(source: Snapshot | ParsedDSL | Iterable[Record], detail: Detail = "full") -> str:
+def render_dsl(
+    source: Snapshot | ParsedDSL | Iterable[Record], detail: Detail = "full", *, stance: bool = False
+) -> str:
     """Render a Snapshot, ParsedDSL, or iterable of records into canonical UTF-8 Line-DSL.
 
-    Only `full` is Line-DSL; the other levels use `render_brief`.
+    Only `full` is Line-DSL; the other levels use `render_brief`, which is what `stance` applies to.
     """
     if isinstance(source, (Snapshot, ParsedDSL)):
         nodes = list(source.nodes.values())
@@ -386,7 +396,7 @@ def render_dsl(source: Snapshot | ParsedDSL | Iterable[Record], detail: Detail =
     ]
     if detail == "full":
         return "\n".join(render_record(r) for r in ordered)
-    return "\n".join(render_brief(r, names_only=detail == "names_only") for r in ordered)
+    return "\n".join(render_brief(r, names_only=detail == "names_only", stance=stance) for r in ordered)
 
 
 def dsl_to_op_batch(text: str) -> WriteOpBatch:

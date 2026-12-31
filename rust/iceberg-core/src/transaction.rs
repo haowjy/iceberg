@@ -57,6 +57,25 @@ fn trust(ctx: &CommitContext, r: &Record, old: &Record, report: &mut Report) {
             ),
         );
     }
+    if let (Some(was), Some(now)) = (old.visibility(), r.visibility()) {
+        if now > was && !ctx.allow_trust_override {
+            report.emit(
+                VISIBILITY_LOWERED,
+                &r.id,
+                "visibility",
+                &[&old.id],
+                format!(
+                    "Opening a {} record to more characters requires author permission",
+                    was.name()
+                ),
+                format!(
+                    "Set visibility on {} to {}, or have the author make this change to it",
+                    r.id,
+                    was.name()
+                ),
+            );
+        }
+    }
     if old.provenance == Provenance::FromMemory && r.provenance < Provenance::TextExplicit {
         let advice = if ctx.max_provenance < Provenance::TextExplicit {
             format!(

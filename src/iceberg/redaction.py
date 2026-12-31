@@ -102,7 +102,7 @@ _NAMED = {**_NODE, **_all(_keep, "name", "aliases", "lang")}
 RATING_RULES: dict[type[BaseModel], dict[str, _Rule]] = {
     Char: {
         **_NAMED,
-        **_all(_keep, "lifecycle", "external_id"),
+        **_all(_keep, "public_name", "lifecycle", "external_id"),
         **_all(
             _clear,
             "skills_and_limits",
@@ -112,6 +112,7 @@ RATING_RULES: dict[type[BaseModel], dict[str, _Rule]] = {
             "motive",
             "wound",
             "social_role",
+            "public_role",
             "blind_spots",
         ),
     },
@@ -155,7 +156,7 @@ RATING_RULES: dict[type[BaseModel], dict[str, _Rule]] = {
             "setup_event_id",
             "payoff_event_id",
             "deadline",
-            "secret",
+            "visibility",
             "closed_by",
             "commitment",
             "target_payoff_page",
@@ -168,7 +169,7 @@ RATING_RULES: dict[type[BaseModel], dict[str, _Rule]] = {
     Fact: {
         **_NODE,
         **_all(_stub, "text"),
-        **_all(_keep, "secret", "truth_mode", "role", "mutability", "decay_after_story"),
+        **_all(_keep, "visibility", "truth_mode", "role", "mutability", "decay_after_story"),
         **_all(_clear, "observable_sign"),
     },
     Group: {

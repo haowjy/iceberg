@@ -42,8 +42,8 @@ def _node(node):
     return UpsertNodeOp(node=node)
 
 
-def _edge(eid, src, rel, dst, **props):
-    return AssertEdgeOp(edge=EdgeAssertion(id=eid, src=src, rel=rel, dst=dst, props=props))
+def _edge(eid, src, rel, dst, page=None, **props):
+    return AssertEdgeOp(edge=EdgeAssertion(id=eid, src=src, rel=rel, dst=dst, props=props, valid_from_page=page))
 
 
 def _shown(target, page=2, **kw):
@@ -76,7 +76,7 @@ def manor(store):
         _node(Event(id="e:murder", summary="The murder", t_page=1, t_story=1, participants=SUSPECTS, actors=("c:sleuth",))),
         *(_node(Fact(id=f"f:{f}", text=f"The {f}")) for f in ("mud", "gate", "key", "alibi")),
         *(_shown(f"f:{f}") for f in ("mud", "gate", "key")),
-        _edge("^alibi", "f:alibi", "about", "c:heir"),
+        _edge("^alibi", "f:alibi", "about", "c:heir", page=2),
     )
     return store
 
@@ -219,7 +219,7 @@ def test_the_readers_check_never_mentions_what_is_hidden(manor):
     _commit(manor, _node(Constraint(id="k:will", name="k:will", statement="Rule k:will.")), _shown("k:will"))
     before = json.loads(_whodunit(manor).model_dump_json())
     frontier = manor.head_frontier()
-    _commit(manor, _node(Fact(id="f:will", text="UNSEEN will", secret=True)),
+    _commit(manor, _node(Fact(id="f:will", text="UNSEEN will", visibility="secret")),
             _edge("^will", "f:will", "about", "c:heir"))
     _rule(manor, "k:will", "mystery.deduction", crime="e:murder", clues=["f:will"], cleared=["c:heir"])
     after = _whodunit(manor)

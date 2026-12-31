@@ -34,30 +34,42 @@ check_mutation() {
     grep -E '^Error: Invariant |^State [0-9]+:|states generated,|^Finished in ' <<<"$out"
 }
 
-echo "=== [1/5] TLC model check: LoroKBStore.tla ==="
+# Remove only the transition guard, not the independent postcondition.
+check_without_guard() {
+    local guard=$1 module=$2 name=$3 mutant="$TMP_META/$3"
+    mkdir "$mutant"
+    cp "$SPEC_DIR/$module".* "$mutant/"
+    sed "$guard" "$SPEC_DIR/LoroKBStore.tla" > "$mutant/LoroKBStore.tla"
+    if cmp -s "$SPEC_DIR/LoroKBStore.tla" "$mutant/LoroKBStore.tla"; then
+        echo "ERROR: $name did not remove the guard" >&2
+        exit 1
+    fi
+    check_mutation "$mutant" "$module" "$name-states" TrustBoundaryPreserved
+}
+
+echo "=== [1/7] TLC model check: LoroKBStore.tla ==="
 run_tlc "$SPEC_DIR" LoroKBStore main
 
 echo ""
-echo "=== [2/5] TLC model check: LoroKBStoreNested.tla ==="
+echo "=== [2/7] TLC model check: LoroKBStoreNested.tla ==="
 run_tlc "$SPEC_DIR" LoroKBStoreNested nested
 
 echo ""
-echo "=== [3/5] TLC mutation check: omit expected-frontier CAS ==="
+echo "=== [3/7] TLC model check: LoroKBStoreVisibility.tla ==="
+run_tlc "$SPEC_DIR" LoroKBStoreVisibility visibility
+
+echo ""
+echo "=== [4/7] TLC mutation check: omit expected-frontier CAS ==="
 check_mutation "$SPEC_DIR" LoroKBStoreBuggy buggy NoSilentClobber
 
 echo ""
-echo "=== [4/5] TLC mutation check: omit the invariant-record guard ==="
-MUTANT="$TMP_META/without-invariant-guard"
-mkdir "$MUTANT"
-cp "$SPEC_DIR/LoroKBStore.cfg" "$MUTANT/"
-# Remove only the transition guard, not the independent postcondition.
-sed '/^    ELSE IF (oldRec\.invariant /d' "$SPEC_DIR/LoroKBStore.tla" > "$MUTANT/LoroKBStore.tla"
-if cmp -s "$SPEC_DIR/LoroKBStore.tla" "$MUTANT/LoroKBStore.tla"; then
-    echo "ERROR: invariant-record mutation did not remove the guard" >&2
-    exit 1
-fi
-check_mutation "$MUTANT" LoroKBStore trust TrustBoundaryPreserved
+echo "=== [5/7] TLC mutation check: omit the invariant-record guard ==="
+check_without_guard '/^    ELSE IF (oldRec\.invariant /d' LoroKBStore without-invariant-guard
 
 echo ""
-echo "=== [5/5] TLC mutation check: merge from the ancestor's last merged version ==="
+echo "=== [6/7] TLC mutation check: omit the visibility guard ==="
+check_without_guard '/((oldRec\.guarded => /d' LoroKBStoreVisibility without-visibility-guard
+
+echo ""
+echo "=== [7/7] TLC mutation check: merge from the ancestor's last merged version ==="
 check_mutation "$SPEC_DIR" LoroKBStoreStaleBase stale NoDroppedOneSidedEdits

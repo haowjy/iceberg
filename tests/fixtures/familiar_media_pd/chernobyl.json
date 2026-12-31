@@ -100,7 +100,7 @@
         "kind": "Fact",
         "text": "The state commission withheld the Ignalina 1983 rod-design memo from the 1986 Vienna briefing.",
         "role": "secret",
-        "secret": true,
+        "visibility": "secret",
         "provenance": "text_explicit",
         "spans": [{"doc_id": "chernobyl_insag7", "quote": "Prior warnings about the control-rod tip defect were not disclosed in Vienna."}]
       }

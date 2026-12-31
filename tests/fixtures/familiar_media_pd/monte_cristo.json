@@ -87,7 +87,7 @@
         "kind": "Fact",
         "text": "The wealthy Count of Monte Cristo is actually Edmond Dantès escaped from the Château d'If.",
         "role": "secret",
-        "secret": true,
+        "visibility": "secret",
         "provenance": "text_explicit",
         "spans": [{"doc_id": "monte_cristo_1844", "quote": "I am Edmond Dantès."}]
       }
