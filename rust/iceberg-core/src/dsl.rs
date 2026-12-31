@@ -485,11 +485,23 @@ fn fenced_lines(text: &str) -> Vec<(usize, &str)> {
     let mut fence: Option<(char, usize, bool)> = None;
     let mut commented = false;
     for (i, line) in text.split('\n').enumerate() {
-        let line = line.trim();
+        let line = line.trim_end();
         if commented {
-            commented = !line.contains("-->");
+            let Some((_, after)) = line.split_once("-->") else {
+                continue;
+            };
+            commented = open_comment(after);
             continue;
         }
+        // Four spaces or a tab introduce indented code, not a fence (including a closing one).
+        let content = line.trim_start_matches(' ');
+        if line.len() - content.len() >= 4 || content.starts_with('\t') {
+            if let Some((_, _, true)) = fence {
+                lines.push((i + 1, content.trim_start()));
+            }
+            continue;
+        }
+        let line = content;
         let mark = line.chars().next().unwrap_or_default();
         let run = if matches!(mark, '`' | '~') {
             line.chars().take_while(|c| *c == mark).count()
@@ -504,15 +516,25 @@ fn fenced_lines(text: &str) -> Vec<(usize, &str)> {
                     lines.push((i + 1, line));
                 }
             }
-            None if run >= 3 && !line[run..].contains('`') => {
+            None if run >= 3 && (mark == '~' || !line[run..].contains('`')) => {
                 let ikb = line[run..].split_whitespace().next() == Some("ikb");
                 fence = Some((mark, run, ikb));
             }
             // Markdown ends a paragraph at a fence, so only a comment that starts its line can hide a block.
-            None => commented = line.starts_with("<!--") && !line.contains("-->"),
+            None => commented = open_comment(line),
         }
     }
     lines
+}
+
+fn open_comment(mut line: &str) -> bool {
+    while let Some(comment) = line.trim_start().strip_prefix("<!--") {
+        let Some((_, rest)) = comment.split_once("-->") else {
+            return true;
+        };
+        line = rest;
+    }
+    false
 }
 
 impl ParseResult {

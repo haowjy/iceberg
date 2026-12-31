@@ -5455,6 +5455,17 @@
       "errors": []
     },
     {
+      "name": "indented_examples_tilde_info_and_adjacent_comments",
+      "files": [
+        ["notes.md", "    ```ikb\n    ignored\n    ```\n~~~ use `x`\n```ikb\nignored\n```\n~~~\n<!-- a --><!-- b\n```ikb\nignored\n```\n-->\n   ```ikb\nbad\n   ```"]
+      ],
+      "maps": {},
+      "locations": {},
+      "errors": [["notes.md", 15, "record-invalid"]],
+      "stamps": [],
+      "allows": []
+    },
+    {
       "name": "crlf_lines",
       "files": [
         [
