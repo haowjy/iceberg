@@ -145,7 +145,21 @@ believes(c:ann, t:a_local, misremembers) ^b_local_t [committed] {"acquisition":"
 plays(c:ann, s:unseen, spy) ^secret_role [committed] {"in":"t:who","valid_from_page":1,"supersedes":"^road"}
 plays(e:meet, s:unseen, ambush) ^secret_act [committed] {"reversed":true}
 reader_knows(^secret_act, 2, reliable) ^r_act [committed] {}
+believes(c:ann, s:unseen, knows_true) ^b_scheme [committed] {"acquisition":"assumed","valid_from_page":1}
+believes(c:ann, ^secret_act, knows_true) ^b_act [committed] {"acquisition":"assumed","valid_from_page":1}
 says(c:ann, s:unseen, asserts) ^s_plot [committed] {"event_id":"e:meet","words":"UNSEEN reading"}
+says(c:ann, ^s_plot, asserts) ^s_about_plot [committed] {"event_id":"e:meet","words":"UNSEEN about reading"}
+says(c:bob, ^secret_role, asserts) ^s_role [committed] {"event_id":"e:meet","words":"UNSEEN role talk"}
+says(c:bob, o:lamp, likens) ^s_liken [committed] {"event_id":"e:meet","as":"s:unseen","words":"UNSEEN simile"}
+believes(c:ann, o:lamp, knows_true) ^b_from_plot [committed] {"acquisition":"told_by","delivery_id":"^s_plot","valid_from_page":1}
+:: c:s_lurker [Char committed] {"name":"UNSEEN scheme lurker"}
+s:unseen -depends_on-> c:s_lurker ^s_edge [committed] {"valid_from_page":1}
+reader_knows(^s_edge, 1, reliable) ^r_s_edge [committed] {}
+says(c:ann, ^s_edge, asserts) ^s_about_edge [committed] {"event_id":"e:meet","words":"UNSEEN about scheme edge"}
+:: v:s_nar [Voice committed] {"name":"UNSEEN voice","person":"third","tense":"past"}
+says(v:s_nar, s:unseen, asserts) ^nar_scheme [committed] {"t_page":2,"words":"UNSEEN nar scheme"}
+signal(tension, s:unseen, 0.9) ^sig_scheme [committed] {"note":"UNSEEN scheme sig","t_page":2}
+signal(tension, ^secret_act, 0.9) ^sig_act [committed] {"note":"UNSEEN act sig","t_page":2}
 "#,
     ),
     (
@@ -196,6 +210,8 @@ believes(c:bob, f:oil, misremembers) ^b_bob [committed] {"acquisition":"assumed"
 :: part:irony [Part committed] {"from_page":1,"summary":"UNSEEN part"}
 :: e:irony [Event committed] {"actors":["c:bob"],"summary":"UNSEEN meeting","t_page":1,"t_story":1}
 believes(c:ann, part:irony, knows_true) ^b_irony [committed] {"acquisition":"observed","source_event":"e:irony"}
+:: s:irony [Scheme committed] {"name":"UNSEEN irony scheme","steps":[{"name":"turn"}]}
+believes(c:ann, s:irony, knows_true) ^b_s_irony [committed] {"acquisition":"observed","source_event":"e:irony"}
 :: v:omniscient [Voice committed] {"name":"UNSEEN voice","person":"third","tense":"past"}
 says(v:omniscient, o:lamp, asserts) ^nar_note [committed] {"t_page":2,"words":"UNSEEN narrator line"}
 says(c:bob, o:lamp, asserts) ^bob_cat [committed] {"event_id":"e:meet","to":["c:cat"],"private":true,"words":"UNSEEN private line","supersedes":"^at_ann"}
@@ -254,7 +270,11 @@ fn transcript(maps: &RawKbMaps, key: &ProjectionKey) -> Vec<String> {
         "",
     ] {
         for (limit, offset) in [(1, 0), (3, 0), (15, 0), (2, 1), (2, 3), (2, 20)] {
-            for kinds in [None, Some(["Fact".to_string(), "Object".to_string()])] {
+            for kinds in [
+                None,
+                Some(vec!["Fact".to_string(), "Object".to_string()]),
+                Some(vec!["Scheme".to_string()]),
+            ] {
                 let found = find_records(
                     maps,
                     key,
