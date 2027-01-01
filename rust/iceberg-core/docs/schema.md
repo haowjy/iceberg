@@ -30,7 +30,7 @@ signal(tension, c:ann, 0.8) ^s1 [committed] {"t_page":3}
 :: hour [Fact committed] {"text":"The door was unguarded for an hour."}
 :: clock [Fact committed] {"text":"The clock sometimes stops."}
 :: confession [Fact committed] {"text":"The cook admitted leaving."}
-escape -depends_on-> key ^way [committed] {"props":{"and":["hour"],"ground":"Only through the yard."}}
+escape -depends_on-> key + hour ^way [committed] {"props":{"ground":"Only through the yard."}}
 escape -depends_on-> confession ^admission [committed] {}
 clock -counts_against-> ^way ^doubt [committed] {}
 says(c:ann, ^way, asserts) ^accept [committed] {}
@@ -110,13 +110,13 @@ All also take `description` and `tags`. **Bold** is required.
 | `sightline_to` | Place | Place | |
 | `sound_bleeds_to` | Place | Place | |
 | `holds` | Char | Object | |
-| `caused_by` | any | any | the effect is `src` |
-| `enables` | any | any | the cause is `src` |
+| `caused_by` | any | any | the effect is `src`; join causes with `+` when they only work together (separate edges are independent); `ground` limits how far the cause reaches. With `+` or `ground` the edge is author only |
+| `enables` | any | any | the cause is `src`; `ground` limits how far it reaches (author only with `ground`) |
 | `hinders` | Event, Fact, Constraint, Char, Group, Object | Event, Thread | `severity` (`partial`, `full`) |
-| `foreshadows` | any | any | the setup is `src` |
-| `payoff_for` | any | any | the payoff is `src` |
-| `depends_on` | any | any | `src` depends on `dst` and every ID in `and` (a nonempty list when present). Separate edges are independent. `ground` says how far the inference reaches. With either prop the edge is author only |
-| `counts_against` | any | any | `src` casts doubt on `dst` (a claim or even a particular edge). `ground` can qualify the objection. Author only |
+| `foreshadows` | any | any | the setup is `src`; `ground` limits how far it reaches (author only with `ground`) |
+| `payoff_for` | any | any | the payoff is `src`; `ground` limits how far it reaches (author only with `ground`) |
+| `depends_on` | any | any | `src` depends on `dst`; join destinations with `+` when all are needed together (separate edges are independent); `ground` limits how far the inference reaches. With `+` or `ground` the edge is author only |
+| `counts_against` | any | any | `src` casts doubt on `dst` (a claim, a step, or another objection); `ground` qualifies the objection. Author only |
 | `simultaneous_with` | any | any | |
 | `relates_to` | Char, Group | Char, Group | `trust`, `power`, `warmth`, `intimacy`, `friction` (each -2 to 2), `public`, `status_label`, `frame` |
 | `about` | Fact | Char, Group, Constraint, Place, Object, Event | |
@@ -133,6 +133,6 @@ All also take `description` and `tags`. **Bold** is required.
 
 `anachrony` on any causal or setup edge exempts it from time order. Only the author sets it.
 
-One line makes one reason. In the Line-DSL example the key and the hour work together. The confession stands alone. The clock challenges the inference `^way`. Point it at `escape` to challenge the claim itself. Neither objection refutes anything. A saying about an edge is private even when it includes spoken words.
+One line makes one reason. In the Line-DSL example `key + hour` work together; the confession stands alone. The clock challenges the inference `^way`. Point `counts_against` at `escape` to challenge the claim itself, or at `^doubt` to challenge an objection; neither refutes anything. A saying about an edge is author only even when it includes spoken words.
 
-For a rule of narration give a Constraint `"layer":"style"`. Bind a Voice or Part to it with `bound_by`. Attach a `violates` edge to the exceptional passage. On either relation `ground` makes the edge author only. Iceberg never tests prose against a style rule.
+For a rule of narration give a Constraint `"layer":"style"`. Bind a Voice or Part to it with `bound_by` and attach a `violates` edge to the exceptional passage. Style rules, joint edges, `counts_against`, and edges with `ground` are author only. Iceberg never tests prose against a style rule.
