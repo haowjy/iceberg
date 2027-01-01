@@ -1195,6 +1195,12 @@ fn only_live_quotes_count_even_inside_their_declaring_file() {
             .has("c:a")
             .has("a.md:1");
     }
+    dir.commit();
+    dir.edit("a.md", "# Title", "# Title, torn");
+    let notes = dir.ikb(&["check", "--json"]).exits(0).json()["edit_notes"].clone();
+    assert_eq!(notes[0]["line"], 1);
+    assert_eq!(notes[0]["records"], json!(["c:a"]));
+    dir.edit("a.md", "# Title, torn", "# Title");
     dir.edit("r.ikb", "Title", "Title Alive.");
     dir.ikb(&["passage", "a.md"]).exits(0).has("a.md:1, a.md:3");
     dir.edit("r.ikb", "Title Alive.", "Ann");

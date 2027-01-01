@@ -4,6 +4,7 @@ use crate::dsl::is_id_field;
 use crate::schema::*;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PassageRecord {
@@ -101,10 +102,14 @@ impl<'a> Attachment<'a> {
                 text: &p.text,
             })
             .collect();
-        // A match may also include a heading or literal code. Keep the
-        // matched lines outside paragraphs, skipping blanks and record fences.
-        let mut cursor = hit.visible_range.start;
-        for part in doc.visible[hit.visible_range].split_inclusive('\n') {
+        // A match may also include a heading or literal code. Keep those
+        // lines whole, skipping blanks and record fences.
+        let Range { start, end } = hit.visible_range;
+        let mut cursor = doc.visible[..start].rfind('\n').map_or(0, |i| i + 1);
+        let end = doc.visible[end..]
+            .find('\n')
+            .map_or(doc.visible.len(), |i| end + i);
+        for part in doc.visible[cursor..end].split_inclusive('\n') {
             let pos = cursor;
             cursor += part.len();
             if part.trim().is_empty() {
