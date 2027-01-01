@@ -143,6 +143,11 @@ e:brew -caused_by-> e:toast ^back [committed] {}"#,
             r#":: e:toast [Event committed] {"summary":"Bo proposes a toast","t_page":3,"t_story":3,"spans":[{"doc_id":"ch01.md"}]}"#,
         ),
         (
+            "R11_SPAN_QUOTE",
+            "",
+            r#":: e:toast [Event committed] {"summary":"Bo proposes a toast","t_page":3,"t_story":3,"spans":[{"doc_id":"ch01.md","quote":"Bo dropped the cup."}]}"#,
+        ),
+        (
             "F1_HARD_CONSTRAINT_BREACH",
             RITE,
             "e:rite -violates-> k:blood ^breaks [committed] {}",
@@ -230,7 +235,10 @@ fn each_repair_clears_its_rule() {
     let covered: BTreeSet<_> = breaks.iter().map(|(rule, ..)| *rule).collect();
     assert_eq!(covered, sections.keys().copied().collect());
     for (rule, setup, edit) in breaks {
-        let dir = Dir::new(&[("world.ikb", &opening())]);
+        let dir = Dir::new(&[
+            ("world.ikb", &opening()),
+            ("ch01.md", "Bo raised the cup.\n"),
+        ]);
         let quoted = format!("\"{rule}\"");
         put(&dir, &setup);
         dir.commit();
@@ -263,11 +271,18 @@ fn the_schema_examples_check() {
     let [directives] = blocks(SCHEMA, "text")[..] else {
         panic!("one block of directives")
     };
-    let dir = Dir::new(&[("iceberg.toml", ""), ("story.ikb", records)]);
+    let dir = Dir::new(&[
+        ("iceberg.toml", ""),
+        ("story.ikb", records),
+        ("ch01.md", "It smelled of almonds.\n"),
+    ]);
     dir.ikb(&["check"]).exits(0);
-    let parsed = iceberg_core::parse_dsl_files(&[("story/ch03.md.ikb".into(), directives.into())]);
+    let parsed = iceberg_core::parse_dsl_files(&[(
+        "story/ch03.md".into(),
+        format!("<!-- ikb\n{directives}\n-->\n"),
+    )]);
     assert!(
-        parsed.errors.is_empty() && parsed.stamps.len() == 1 && parsed.allows.len() == 1,
+        parsed.errors.is_empty() && parsed.allows.len() == 1,
         "{:?}",
         parsed.errors
     );
@@ -297,7 +312,7 @@ fn skill_show_filters_schema_and_errors() {
         .lacks("## Relations");
 
     let directives = dir.ikb(&["skill", "show", "schema", "directives"]).exits(0);
-    directives.has("@reviewed-at").has("@allow");
+    directives.has("@allow");
 
     // Filtered error lookup by rule ID and by diagnostic code
     let by_rule = dir

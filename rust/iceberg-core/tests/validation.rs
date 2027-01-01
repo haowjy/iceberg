@@ -82,18 +82,15 @@ fn invalid_wire_and_actionable_refs() {
 }
 
 #[test]
-fn span_units_anchors_and_intervals() {
+fn span_anchors_and_intervals() {
     let mut m = setup();
-    let texts = [("d".into(), "😀".into()), ("d:b".into(), "😀".into())].into();
+    let texts = [("d".into(), "😀 world".into())].into();
     let spans = json!([
-    {"doc_id":"d","start":0,"end":2},
-    {"doc_id":"d","block_id":"b","start":0,"end":2},
-    {"doc_id":"d","block_id":"b","start":0,"end":3},
-    {"doc_id":"d","quote":"😀"},
-    {"doc_id":"d","cursor_start":"a","cursor_end":"b"},
-    {"doc_id":"d","cursor_start":"a","quote":"x"},
-    {"doc_id":"d","start":0},
-    {"doc_id":"d","quote":""}
+        {"doc_id":"d","quote":"😀"},
+        {"doc_id":"","quote":"😀"},
+        {"doc_id":"d"},
+        {"doc_id":"d","quote":"   "},
+        {"doc_id":"d","quote":""}
     ]);
     update(
         &mut m.nodes,
@@ -106,7 +103,7 @@ fn span_units_anchors_and_intervals() {
             .filter(|d| d.rule_id == "E2_INVALID_SPAN")
             .map(|d| d.field.as_deref().unwrap())
             .collect::<Vec<_>>(),
-        ["spans[0]", "spans[2]", "spans[5]", "spans[6]", "spans[7]"]
+        ["spans[1]", "spans[2]", "spans[3]", "spans[4]"]
     );
     assert_eq!(
         d.iter()
@@ -567,20 +564,14 @@ f:1 -refutes-> f:2 ^ref [committed] {}
 #[test]
 fn quote_span_literal_verification() {
     let mut m = setup();
-    let texts = [
-        ("doc:1".into(), "héllo 😀 world".into()),
-        ("doc:1:blk".into(), "héllo 😀 world".into()),
-    ]
+    let texts = [(
+        "doc:1".into(),
+        "héllo 😀\r\n<!-- note --> world world".into(),
+    )]
     .into();
-    // "héllo 😀 world":
-    // chars: h(0) é(1) l(2) l(3) o(4) ' '(5) 😀(6) ' '(7) w(8) o(9) r(10) l(11) d(12)
-    // utf16: h(0) é(1) l(2) l(3) o(4) ' '(5) 😀(6..8) ' '(8) w(9) ...
     let spans = json!([
-        {"doc_id":"doc:1","start":0,"end":7,"quote":"héllo 😀"},
-        {"doc_id":"doc:1","start":0,"end":7,"quote":"wrong"},
-        {"doc_id":"doc:1","block_id":"blk","start":6,"end":8,"quote":"😀"},
-        {"doc_id":"doc:1","block_id":"blk","start":6,"end":8,"quote":"nope"},
-        {"doc_id":"doc:1","quote":"😀 world"},
+        {"doc_id":"doc:1","quote":"héllo 😀 world"},
+        {"doc_id":"doc:1","quote":"world"},
         {"doc_id":"doc:1","quote":"absent"},
         {"doc_id":"doc:missing","quote":"anything"}
     ]);
@@ -588,10 +579,23 @@ fn quote_span_literal_verification() {
     let diags = validate_raw_maps(&m, Pack::Core, Some(&texts), None, None).diagnostics;
     let bad: Vec<_> = diags
         .iter()
-        .filter(|d| d.rule_id == "E2_INVALID_SPAN")
-        .map(|d| d.field.as_deref().unwrap())
+        .filter(|d| d.rule_id == "R11_SPAN_QUOTE")
+        .map(|d| {
+            (
+                d.field.as_deref().unwrap(),
+                d.code.as_str(),
+                d.severity.as_str(),
+            )
+        })
         .collect();
-    assert_eq!(bad, ["spans[1]", "spans[3]", "spans[5]", "spans[6]"]);
+    assert_eq!(
+        bad,
+        [
+            ("spans[1]", "span-quote-ambiguous", "warning"),
+            ("spans[2]", "span-quote-missing", "warning"),
+            ("spans[3]", "span-quote-missing", "warning"),
+        ]
+    );
 }
 
 #[test]

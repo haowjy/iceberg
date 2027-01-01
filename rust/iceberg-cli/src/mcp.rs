@@ -6,7 +6,6 @@ use crate::check::{check, Options};
 use crate::error::{Error, Result};
 use crate::project::Project;
 use crate::reads;
-use crate::spans::{verify, ProseSource};
 use iceberg_core::schema::NODE_KINDS;
 use iceberg_core::*;
 use serde::Deserialize;
@@ -48,9 +47,7 @@ struct Args {
     diagram: MermaidView,
     center_id: Option<String>,
     hops: Option<usize>,
-    texts: Option<Strings>,
-    doc_ids: Option<Vec<String>>,
-    report_untracked: bool,
+    target: Option<String>,
     topic: String,
 }
 
@@ -191,6 +188,7 @@ fn author_tools() -> Vec<Tool> {
         }),
     );
     let levels = detail(&["compact", "names_only", "full"]);
+    let few = json!({"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": MAX_LIMIT});
     let slices: Vec<_> = Slice::ALL.map(Slice::name).into();
     let slice_only = json!({
         "slice_name": {"type": "string", "enum": slices}, "before_page": number,
@@ -235,17 +233,14 @@ fn author_tools() -> Vec<Tool> {
              shape (an outline Part and those in it: how much each holds; no target for the top), lift_out (what would \
              be lost if a Part went).",
             &["slice_name"],
-            with(with(slice, slice_only), with(view.clone(), levels)),
+            with(with(slice, slice_only), with(view.clone(), levels.clone())),
         ),
         Tool::new(
-            "ikb_verify_spans",
-            "Check that every recorded quote still matches the prose, and list what depends on those that do not. Pass \
-             texts as {doc_id: text} to check those instead of the manuscript folder.",
-            &[],
-            json!({
-                "texts": {"type": "object", "additionalProperties": text},
-                "doc_ids": {"type": "array", "items": text}, "report_untracked": flag,
-            }),
+            "ikb_passage",
+            "Records on a passage (FILE.md or FILE.md:LINE) and the records one step away, each with the relation \
+             linking them and the file:line of its own passage.",
+            &["target"],
+            with(json!({"target": text, "limit": few}), levels),
         ),
         Tool::new("ikb_mermaid", MERMAID, &[], with(mermaid, view)),
         Tool::new(
@@ -339,7 +334,7 @@ pub fn serve(root: PathBuf, lock: Option<ProjectionKey>) -> Result<()> {
     let project = Project::open(&server.root)?;
     if let Some(key) = &server.lock {
         let project = project.readable()?;
-        project_snapshot(&project.maps, key).map_err(|e| match (e, &key.pov_char_id) {
+        project_snapshot(&project.parsed.maps, key).map_err(|e| match (e, &key.pov_char_id) {
             (ProjectionError::NotFoundOrHidden, Some(who)) => Error::new(
                 format!("No committed character {who}"),
                 "Correct --lock-pov",
@@ -427,8 +422,9 @@ impl Server {
     fn instructions(&self) -> &'static str {
         match &self.lock {
             None => {
-                "A story knowledge base in .ikb files and the ikb blocks of .md files. Edit those files to change it, \
-                 and run ikb_check when you finish. Never weaken a rule or a secret to get past an error."
+                "A story knowledge base in .ikb files, hidden <!-- ikb blocks, and visible ikb fences in .md files. \
+                 Edit those files to change it, and run ikb_check when you finish. Never weaken a rule or a secret to \
+                 get past an error."
             }
             Some(_) => "A story knowledge base. These tools only read it.",
         }
@@ -453,13 +449,19 @@ impl Server {
             let project = Project::open(&self.root)?;
             return match tool.name {
                 "ikb_check" => check_all(&project, args.pack),
-                "ikb_verify_spans" => verify_all(&project.readable()?, args),
+                "ikb_passage" => {
+                    let target = args.target.as_deref().unwrap_or_default();
+                    let limit = args.limit.unwrap_or(MAX_LIMIT);
+                    let detail = args.detail.unwrap_or(Detail::Compact);
+                    reads::passage(&project.readable()?, target, detail, limit)
+                }
                 _ => read(&project.readable()?, tool.name, &key, args, false),
             };
         };
         let project = Project::open(&self.root).and_then(Project::readable).ok();
         // A record that cannot be read may be a hidden one, which its error would name.
-        let project = project.filter(|p| snapshot(&p.maps, &QueryContext::default()).is_ok());
+        let project =
+            project.filter(|p| snapshot(&p.parsed.maps, &QueryContext::default()).is_ok());
         let project = project
             .ok_or_else(|| Error::new("The story cannot be read right now", "Try again later"))?;
         read(&project, tool.name, key, args, true)
@@ -504,12 +506,7 @@ fn read(
             limit,
             args.offset,
         ),
-        "ikb_recall" => {
-            let prose = (!locked)
-                .then(|| ProseSource::folder(&project.root))
-                .transpose()?;
-            reads::recall(project, key, &args.record_id, prose.as_ref(), Detail::Full)
-        }
+        "ikb_recall" => reads::recall(project, key, &args.record_id, Detail::Full),
         "ikb_slice" => {
             let slice = args.slice_name.expect("it is required");
             let options = SliceOptions {
@@ -545,19 +542,6 @@ fn check_all(project: &Project, pack: Option<Pack>) -> Result<Value> {
         ..Default::default()
     };
     Ok(check(project, &options)?.json(project, false))
-}
-
-fn verify_all(project: &Project, args: Args) -> Result<Value> {
-    let prose = match args.texts {
-        Some(texts) => ProseSource::texts(texts),
-        None => ProseSource::folder(&project.root)?,
-    };
-    Ok(json!(verify(
-        project,
-        &prose,
-        args.doc_ids.as_deref(),
-        args.report_untracked
-    )?))
 }
 
 fn help(topic: &str) -> Result<Value> {

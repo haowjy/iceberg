@@ -86,7 +86,7 @@ pub fn plan_merge(
     branch: &RawKbMaps,
     ctx: &CommitContext,
     pack: Pack,
-    source_texts: Option<&Strings>,
+    source_texts: Option<&Documents>,
 ) -> MergePlanResult {
     let mut conflicts = vec![];
     let mut merged_maps = RawKbMaps::default();

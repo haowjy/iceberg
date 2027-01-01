@@ -2,8 +2,7 @@
 use crate::error::{at, Error, Result};
 use iceberg_core::schema::Record;
 use iceberg_core::{
-    parse_dsl_files, AllowDirective, Pack, ParseDiagnostic, ParseResult, RawKbMaps,
-    ReviewedAtDirective, SourceLocation,
+    parse_dsl_files, parse_markdown, Pack, ParseDiagnostic, ParseResult, SourceLocation,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -18,8 +17,6 @@ const CONFIG: &str = "iceberg.toml";
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub pack: Pack,
-    /// Folders whose chapters are tracked even before they have notes.
-    pub story_dirs: Vec<String>,
     /// Folders, files or globs to leave out.
     pub exclude: Vec<String>,
 }
@@ -46,6 +43,29 @@ pub fn extension(doc: &str) -> String {
         Some((stem, extension)) if !stem.is_empty() => extension.to_lowercase(),
         _ => String::new(),
     }
+}
+
+/// Resolve a root-relative `doc_id` safely inside `root` (rejecting absolute, `..`, hidden, or symlink-escaping paths).
+fn resolve_doc(root: &Path, doc: &str) -> Option<PathBuf> {
+    if doc.is_empty() || doc.contains('\\') {
+        return None;
+    }
+    let mut path = root.to_path_buf();
+    for part in doc.split('/') {
+        if part.is_empty() || part == "." || part == ".." || part.starts_with('.') {
+            return None;
+        }
+        path.push(part);
+        if is_symlink(&path) {
+            return None;
+        }
+    }
+    let root_canon = canonical(root).ok()?;
+    let target_canon = canonical(&path).ok()?;
+    if !target_canon.starts_with(&root_canon) || !target_canon.is_file() {
+        return None;
+    }
+    Some(target_canon)
 }
 
 pub fn is_symlink(path: &Path) -> bool {
@@ -76,7 +96,7 @@ fn load_config(root: &Path) -> Result<Config> {
     })
 }
 
-/// A folder as `exclude` and `story_dirs` name it, in one spelling. The project folder itself is empty.
+/// A folder as `exclude` names it, in one spelling. The project folder itself is empty.
 fn plain_folder(folder: &str) -> String {
     let parts = folder.split('/').filter(|p| !p.is_empty() && *p != ".");
     parts.collect::<Vec<_>>().join("/")
@@ -142,7 +162,7 @@ impl Config {
 
     /// Whether a file can hold records, on disk and in git alike.
     pub fn is_kb_file(&self, doc: &str) -> bool {
-        matches!(extension(doc).as_str(), "ikb" | "md")
+        matches!(extension(doc).as_str(), "ikb" | "md" | "markdown")
             && !doc.split('/').any(|part| part.starts_with('.'))
             && !self.excludes(doc)
     }
@@ -153,13 +173,8 @@ impl Config {
 pub struct Project {
     pub root: PathBuf,
     pub config: Config,
-    pub maps: RawKbMaps,
     pub files: Vec<String>,
-    pub locations: BTreeMap<String, SourceLocation>,
-    pub stamps: Vec<ReviewedAtDirective>,
-    pub allows: Vec<AllowDirective>,
-    /// Lines that cannot be read. They are nowhere else.
-    pub errors: Vec<ParseDiagnostic>,
+    pub parsed: ParseResult,
 }
 
 impl Project {
@@ -167,25 +182,20 @@ impl Project {
         let config = load_config(root)?;
         let mut found = Vec::new();
         walk(root, "", &config, &mut found)?;
-        let (mut parsed, mut errors) = parse_files(&found);
-        errors.append(&mut parsed.errors);
-        errors.append(&mut drop_invalid(&mut parsed));
-        errors.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+        let parsed = parse_files(&found, |doc| {
+            std::fs::read_to_string(resolve_doc(root, doc)?).ok()
+        });
         Ok(Self {
             root: root.into(),
             config,
-            maps: parsed.maps,
             files: found.into_iter().map(|(doc, _)| doc).collect(),
-            locations: parsed.locations,
-            stamps: parsed.stamps,
-            allows: parsed.allows,
-            errors,
+            parsed,
         })
     }
 
     /// Refuse a line that cannot be read.
     pub fn readable(self) -> Result<Self> {
-        match self.errors.as_slice() {
+        match self.parsed.errors.as_slice() {
             [] => Ok(self),
             errors => Err(Error::unread(errors)),
         }
@@ -197,6 +207,46 @@ impl Project {
         !self.config.excludes(doc)
             && !folders.any(|d| !d.as_os_str().is_empty() && is_root(&self.root.join(d)))
     }
+}
+
+/// The root-relative name of a Markdown file given by a path from here or from the project folder.
+pub fn find_markdown(project: &Project, target: &Path) -> Result<String> {
+    let root = &project.root;
+    if is_symlink(target) || is_symlink(&root.join(target)) {
+        return Err(Error::new(
+            format!("{} is a link", target.display()),
+            "Name the file it leads to",
+        ));
+    }
+    let file = |path: &Path| canonical(path).ok().filter(|p| p.is_file());
+    let path = file(target).or_else(|| file(&root.join(target)));
+    let doc = path
+        .as_deref()
+        .and_then(|p| p.strip_prefix(root).ok())
+        .map(doc_id);
+    let doc = doc.ok_or_else(|| {
+        Error::new(
+            format!(
+                "No file {:?} in {}",
+                target.display().to_string(),
+                root.display()
+            ),
+            "Name a Markdown file inside the project folder",
+        )
+    })?;
+    if !project.owns(&doc) {
+        return Err(Error::new(
+            format!("{doc} is outside this project"),
+            "Check the project root and exclude list",
+        ));
+    }
+    if !matches!(extension(&doc).as_str(), "md" | "markdown") {
+        return Err(Error::new(
+            format!("{doc} is not a Markdown file"),
+            "Name a Markdown file",
+        ));
+    }
+    Ok(doc)
 }
 
 /// The project folder: `root`, or the nearest one up from here with an `iceberg.toml` or `.git`.
@@ -275,13 +325,13 @@ fn record_invalid(at: SourceLocation, message: String, advice: String) -> ParseD
 }
 
 /// Parse files as they are on disk, and say which ones are not text.
-pub fn parse_files(files: &[(String, Vec<u8>)]) -> (ParseResult, Vec<ParseDiagnostic>) {
+pub fn parse_files(
+    files: &[(String, Vec<u8>)],
+    extra: impl Fn(&str) -> Option<String>,
+) -> ParseResult {
     let mut texts = Vec::new();
     let mut errors = Vec::new();
     for (doc, raw) in files {
-        if extension(doc) != "ikb" && !raw.windows(3).any(|w| w == b"ikb") {
-            continue;
-        }
         match std::str::from_utf8(raw) {
             Ok(text) => texts.push((doc.clone(), text.to_string())),
             Err(e) => {
@@ -295,37 +345,49 @@ pub fn parse_files(files: &[(String, Vec<u8>)]) -> (ParseResult, Vec<ParseDiagno
             }
         }
     }
-    (parse_dsl_files(&texts), errors)
-}
-
-/// Take out the records that do not match the schema, which no read could load.
-fn drop_invalid(parsed: &mut ParseResult) -> Vec<ParseDiagnostic> {
+    let mut parsed = parse_dsl_files(&texts);
+    parsed.errors.extend(errors);
+    let mut extra_docs = std::collections::BTreeSet::new();
     let mut bad = Vec::new();
     for (map, records) in parsed.maps.maps() {
         for (id, json) in records {
-            if let Err(e) = Record::parse(map, id, json) {
-                bad.push((map, id.clone(), e));
+            match Record::parse(map, id, json) {
+                Err(e) => bad.push((map, id.clone(), e)),
+                Ok(record) => extra_docs.extend(record.spans.into_iter().map(|s| s.doc_id)),
             }
         }
     }
-    bad.into_iter()
-        .map(|(map, id, problem)| {
-            parsed.maps.map_mut(map).remove(&id);
-            let at = parsed.locations.remove(&id).expect("it was just parsed");
-            record_invalid(
-                at,
-                format!("invalid record {id}: {problem}"),
-                format!("Correct {id}; 'ikb skill show schema' lists what each record may hold"),
-            )
-        })
-        .collect()
+    for (map, id, problem) in bad {
+        parsed.maps.map_mut(map).remove(&id);
+        parsed.passages.remove(&id);
+        let at = parsed.locations.remove(&id).expect("it was just parsed");
+        parsed.errors.push(record_invalid(
+            at,
+            format!("invalid record {id}: {problem}"),
+            format!("Correct {id}; 'ikb skill show schema' lists what each record may hold"),
+        ));
+    }
+    for doc in extra_docs {
+        if !matches!(extension(&doc).as_str(), "ikb" | "md" | "markdown")
+            && !doc.contains('\\')
+            && !doc.split('/').any(|s| s.is_empty() || s.starts_with('.'))
+        {
+            if let Some(text) = extra(&doc) {
+                parsed.documents.insert(doc, parse_markdown(&text));
+            }
+        }
+    }
+    parsed
+        .errors
+        .sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+    parsed
 }
 
 /// The project's files as git holds them at one commit.
 pub struct Revision {
     pub reference: String,
     pub commit: String,
-    pub files: Vec<(String, Vec<u8>)>,
+    pub parsed: ParseResult,
 }
 
 /// `None` if git is missing or fails.
@@ -395,6 +457,7 @@ pub fn read_revision(project: &Project, reference: Option<&str>) -> Result<Optio
         git(root, &["ls-tree", "-r", "-z", &commit], b"").ok_or_else(|| fail("cannot list"))?;
     let mut found = Vec::new();
     let mut others = Vec::new();
+    let mut blobs_by_path = BTreeMap::new();
     for entry in String::from_utf8_lossy(&listing).split('\0') {
         let Some((info, doc)) = entry.split_once('\t') else {
             continue;
@@ -410,6 +473,7 @@ pub fn read_revision(project: &Project, reference: Option<&str>) -> Result<Optio
         if let Some(folder) = doc.strip_suffix(CONFIG).and_then(|d| d.strip_suffix('/')) {
             others.push(folder.to_string());
         }
+        blobs_by_path.insert(doc.to_string(), id.to_string());
         if project.config.is_kb_file(doc) {
             found.push((doc.to_string(), id.to_string()));
         }
@@ -435,6 +499,13 @@ pub fn read_revision(project: &Project, reference: Option<&str>) -> Result<Optio
     Ok(Some(Revision {
         reference: name.into(),
         commit,
-        files,
+        parsed: parse_files(&files, |doc| {
+            String::from_utf8(git(
+                root,
+                &["cat-file", "blob", blobs_by_path.get(doc)?],
+                b"",
+            )?)
+            .ok()
+        }),
     }))
 }

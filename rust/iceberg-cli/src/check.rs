@@ -1,11 +1,9 @@
-//! Everything wrong with a project, and the warnings that an `@allow` can suppress.
-use crate::drift::{chapter_state, find_chapter, freshness};
+//! Everything wrong with a project, edit notes for changed paragraphs, and warnings an `@allow` can suppress.
 use crate::error::{Error, Result};
-use crate::project::{parse_files, read_revision, Project};
-use crate::spans::{verify, ProseSource};
+use crate::project::{read_revision, Project};
 use iceberg_core::*;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The commit to compare the records with.
 #[derive(Default)]
@@ -19,7 +17,6 @@ pub enum Base<'a> {
 
 #[derive(Default)]
 pub struct Options<'a> {
-    pub chapter: Option<&'a Path>,
     pub pack: Option<Pack>,
     pub base: Base<'a>,
     /// Whether the edits since then are the author's, who alone may change what they stated or open a secret.
@@ -35,7 +32,7 @@ pub struct Checked {
 }
 
 fn row(project: &Project, d: &Diagnostic) -> CheckRow {
-    let at = project.locations.get(&d.subject_id);
+    let at = project.parsed.locations.get(&d.subject_id);
     CheckRow {
         file: at.map(|at| at.file.clone()),
         line: at.map(|at| at.line),
@@ -65,51 +62,120 @@ fn unread(e: &ParseDiagnostic) -> CheckRow {
     }
 }
 
-fn chapter(project: &Project, prose: &ProseSource, doc: &str) -> Result<ChapterCheck> {
-    let state = chapter_state(project, prose, doc);
-    let quotes = verify(project, prose, Some(&[doc.into()]), false)?.findings;
-    let unanchored = quotes.into_iter().map(|f| {
-        let at = &project.locations[&f.record_id];
-        UnanchoredQuote {
-            file: Some(at.file.clone()),
-            line: Some(at.line),
-            record_id: f.record_id,
-            quote: f.quote,
-            status: f.status.into(),
-            reason: f.reason.into(),
-        }
-    });
-    Ok(ChapterCheck {
-        doc_id: doc.into(),
-        status: state.status.into(),
-        paragraphs: state.live.len(),
-        changes: state.changes,
-        unanchored: unanchored.collect(),
-    })
+fn same_record(before: &RawKbMaps, after: &RawKbMaps, id: &str) -> bool {
+    let get = |maps: &RawKbMaps| -> Option<Value> {
+        let json = maps.maps().iter().find_map(|(_, m)| m.get(id))?;
+        let mut v: Value = serde_json::from_str(json).ok()?;
+        v.sort_all_objects();
+        Some(v)
+    };
+    matches!((get(before), get(after)), (Some(a), Some(b)) if a == b)
 }
 
-/// Check the records, and compare them with git and with the project's chapters. What it finds is no error.
+/// Compare each unchanged record's attachments in span order. A move with
+/// identical paragraph text is harmless. Ambiguity has its own diagnostic.
+fn edit_notes(after: &ParseResult, before: &ParseResult) -> Result<Vec<EditNote>> {
+    if before.documents == after.documents && before.passages == after.passages {
+        return Ok(vec![]);
+    }
+    let old_snap = passage_snapshot(&before.maps)?;
+    let snap = passage_snapshot(&after.maps)?;
+    let old = before.attachments(&old_snap);
+    let current = after.attachments(&snap);
+    type Group = (Option<String>, BTreeSet<String>);
+    let mut groups: BTreeMap<(&str, Option<usize>), Group> = BTreeMap::new();
+    for (id, entries) in old {
+        let Some(new) = current.get(id) else {
+            continue;
+        };
+        if entries.is_empty() || !same_record(&before.maps, &after.maps, id) {
+            continue;
+        }
+        for (i, entry) in entries.iter().enumerate() {
+            let Some(first) = entry.sites.first() else {
+                continue;
+            };
+            let next = new.get(i);
+            if next.is_some_and(|a| a.ambiguous) {
+                continue;
+            }
+            let sites = next.map_or(&[][..], |a| a.sites.as_slice());
+            if sites.is_empty() {
+                groups
+                    .entry((first.file, None))
+                    .or_default()
+                    .1
+                    .insert(id.into());
+            }
+            for (j, site) in sites.iter().enumerate() {
+                if entry.sites.get(j).is_none_or(|p| p.text != site.text) {
+                    groups
+                        .entry((site.file, Some(site.line)))
+                        .or_insert_with(|| (Some(preview(site.text)), BTreeSet::new()))
+                        .1
+                        .insert(id.into());
+                }
+            }
+        }
+    }
+    if groups.is_empty() {
+        return Ok(vec![]);
+    }
+    let deps = DependencyGraph::build(&snap);
+    let mut notes = Vec::new();
+    for ((file, line), (preview, records)) in groups {
+        let mut affected = BTreeSet::new();
+        for id in &records {
+            for dep in deps.all_dependents(id) {
+                for site in current[dep.id.as_str()].iter().flat_map(|a| &a.sites) {
+                    if site.file != file || Some(site.line) != line {
+                        affected.insert((site.file, site.line, dep.id.clone()));
+                    }
+                }
+            }
+        }
+        notes.push(EditNote {
+            file: file.into(),
+            line,
+            removed: line.is_none(),
+            preview,
+            records: records.into_iter().collect(),
+            rests_on_passages: affected
+                .into_iter()
+                .map(|(file, line, record_id)| AffectedPassage {
+                    record_id,
+                    file: file.into(),
+                    line,
+                })
+                .collect(),
+        });
+    }
+    Ok(notes)
+}
+
+/// Check the records, and compare them with git. What it finds is no error.
 pub fn check(project: &Project, options: &Options) -> Result<Checked> {
     let pack = options.pack.unwrap_or(project.config.pack);
     let mut report = CheckReport::default();
-    let doc = options
-        .chapter
-        .map(|c| find_chapter(project, c))
-        .transpose()?;
     let revision = match options.base {
         Base::Default => read_revision(project, None)?,
         Base::Named(reference) => read_revision(project, Some(reference))?,
         Base::None => None,
     };
+    let source_texts = &project.parsed.documents;
     let found = match revision {
-        None => validate_raw_maps(&project.maps, pack, None, None, None).diagnostics,
+        None => {
+            validate_raw_maps(&project.parsed.maps, pack, Some(source_texts), None, None)
+                .diagnostics
+        }
         Some(revision) => {
-            let (before, unread) = parse_files(&revision.files);
+            let before = revision.parsed;
             report.base = Some(CheckBase {
                 reference: revision.reference,
                 commit: revision.commit,
-                unread_lines: before.errors.len() + unread.len(),
+                unread_lines: before.errors.len(),
             });
+            report.edit_notes = edit_notes(&project.parsed, &before)?;
             let context = CommitContext {
                 max_provenance: if options.author {
                     Provenance::AuthorStated
@@ -121,18 +187,17 @@ pub fn check(project: &Project, options: &Options) -> Result<Checked> {
             };
             validate_transaction(
                 &before.maps,
-                &project.maps,
+                &project.parsed.maps,
                 &context,
                 pack,
-                None,
+                Some(source_texts),
                 None,
                 None,
             )
             .all_diagnostics
         }
     };
-    let allowed = apply_allows(found, &project.maps, &project.allows);
-    // An @allow that does not hold is a fault of its own line, not of the record it names.
+    let allowed = apply_allows(found, &project.parsed.maps, &project.parsed.allows);
     let refused = |d: &&Diagnostic| allowed.refused.iter().any(|r| r.diagnostic == **d);
     let mut rows = allowed
         .active
@@ -146,18 +211,22 @@ pub fn check(project: &Project, options: &Options) -> Result<Checked> {
         ..row(project, &r.diagnostic)
     }));
     report.suppressed = allowed.suppressed;
-    let prose = ProseSource::folder(&project.root)?;
-    report.stamps = freshness(project, &prose)?;
-    report.chapter = doc.map(|doc| chapter(project, &prose, &doc)).transpose()?;
     rows.sort_by(|a, b| {
         let key = |r: &CheckRow| (r.severity != "error", r.file.is_none());
         (key(a), &a.file, a.line).cmp(&(key(b), &b.file, b.line))
     });
-    report.diagnostics = project.errors.iter().map(unread).chain(rows).collect();
+    report.diagnostics = project
+        .parsed
+        .errors
+        .iter()
+        .map(unread)
+        .chain(rows)
+        .collect();
     Ok(Checked {
         pack,
         files: project.files.len(),
         records: project
+            .parsed
             .maps
             .maps()
             .iter()
@@ -194,8 +263,8 @@ impl Checked {
             "error_count": errors,
             "warning_count": report.diagnostics.len() - errors,
             "diagnostics": report.diagnostics,
+            "edit_notes": report.edit_notes,
             "base": report.base,
-            "stamps": report.stamps,
             "suppressed_count": report.suppressed.len(),
         });
         if errors > 0 {
@@ -203,9 +272,6 @@ impl Checked {
         }
         if include_suppressed {
             out["suppressed"] = self.suppressed(project);
-        }
-        if let Some(chapter) = &report.chapter {
-            out["chapter"] = json!(chapter);
         }
         out
     }
@@ -216,21 +282,10 @@ impl Checked {
         if include_suppressed {
             lines.extend(report.suppressed.iter().map(AllowedDiagnostic::line));
         }
-        if let Some(c) = &report.chapter {
-            lines.push(format!(
-                "{}: {}, {} paragraph(s)",
-                c.doc_id, c.status, c.paragraphs
-            ));
-            lines.extend(c.lines());
+        for note in &report.edit_notes {
+            lines.extend(note.lines());
         }
         lines.push(report.base_line());
-        if let Some(stamps) = &report.stamps {
-            lines.push(stamps.line());
-            let misplaced = stamps.misplaced.iter();
-            lines.extend(misplaced.map(|at| {
-                format!("{at}: this stamp counts for nothing; only one in CHAPTER.md.ikb does")
-            }));
-        }
         let errors = self.errors();
         if errors > 0 {
             lines.push("Each code and how to repair it: ikb skill show errors".into());
@@ -249,8 +304,8 @@ impl Checked {
 
 /// The warnings in force, each with the `@allow` that would suppress it, or those already suppressed.
 pub fn warnings(project: &Project, options: &Options, suppressed: bool) -> Result<(Value, String)> {
-    if !project.errors.is_empty() {
-        return Err(Error::unread(&project.errors));
+    if !project.parsed.errors.is_empty() {
+        return Err(Error::unread(&project.parsed.errors));
     }
     let checked = check(project, options)?;
     let report = &checked.report;
@@ -273,10 +328,10 @@ pub fn warnings(project: &Project, options: &Options, suppressed: bool) -> Resul
             lines.push(r.to_string());
             let mut shown = json!(r);
             let target = r.subject_id.as_deref().unwrap_or_default();
-            let named = |w: &&String| *w != target && project.locations.contains_key(*w);
+            let named = |w: &&String| *w != target && project.parsed.locations.contains_key(*w);
             let refs: Vec<_> = r.witness_ids.iter().filter(named).cloned().collect();
-            let hash =
-                allow_hash(&project.maps, target, &refs).filter(|_| r.code != "suppression-stale");
+            let hash = allow_hash(&project.parsed.maps, target, &refs)
+                .filter(|_| r.code != "suppression-stale");
             if let Some(hash) = hash {
                 let refs = match refs.is_empty() {
                     true => String::new(),

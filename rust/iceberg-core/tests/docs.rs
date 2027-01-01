@@ -75,7 +75,7 @@ fn lookup_schema_covers_all_nodes_assertions_and_sections() {
 
     // Directives, relations, visibility, spans, and whole sections
     let directives = lookup_schema("directives").unwrap();
-    assert!(directives.contains("@reviewed-at") && directives.contains("@allow"));
+    assert!(directives.contains("@allow"));
     assert_eq!(lookup_schema("@allow"), Some(directives));
 
     let relations = lookup_schema("relations").unwrap();

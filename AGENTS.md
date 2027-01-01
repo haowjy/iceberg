@@ -5,9 +5,7 @@ A plain-text compiler for story facts (`v0.7`): a linter for contradictions and 
 the native `ikb` binary (GitHub Releases, crates.io, and PyPI via `maturin` `bindings = "bin"`), a Rust crate,
 and an npm WebAssembly package.
 
-The author and the agent edit the text; Iceberg checks it. The CLI and the MCP server write no records and no prose: only
-`stamp` and `fmt` touch `.ikb` files, and `render` writes a page to read. There is no backward
-compatibility: an older format is refused, not migrated.
+The author and the agent edit the text; Iceberg checks it. The CLI and the MCP server write no records and no prose — Iceberg never writes to a Markdown chapter. Only `fmt` updates `.ikb` files, and `render --out` writes a new rendered page to read. There is no backward compatibility: an older format is refused, not migrated.
 
 ## Layout
 
@@ -17,9 +15,17 @@ compatibility: an older format is refused, not migrated.
   - `docs.rs` and `docs/` (`schema.md`, `errors.md`) — single source of truth for the schema and error repair guides,
     with deterministic filtered lookups (`lookup_schema`, `lookup_error`, `skill_help`) shared by `ikb skill show`,
     the `read` MCP `ikb_help` tool, and WASM `skillHelp`.
-  - `dsl.rs` — the only Line-DSL parser, for `*.ikb` text and fenced `ikb` blocks of `.md` files. It checks syntax,
-    header/body conflicts, intervals and duplicate IDs; the record schema is the validator's to check.
-    A new field that holds a record ID goes in `ID_FIELDS`, or an NFD spelling of it dangles.
+  - `prose.rs` — single CommonMark-backed (`pulldown-cmark`) reading of a Markdown file (`parse_markdown`, `strip_comments`,
+    `paragraphs`, `resolve_span`): HTML comments, case-insensitive hidden `<!-- ikb` blocks, visible fenced `ikb` blocks,
+    reader-visible text with exact byte/line maps, paragraphs, and whitespace-normalized quote resolution. Literal code is
+    never a record and is never stripped; an unclosed comment hides the rest.
+  - `dsl.rs` — the only Line-DSL parser, for `*.ikb` text, hidden `<!-- ikb ... -->` comments, and visible fenced `ikb` blocks of `.md` files.
+    Reads `prose::parse_markdown`, keeps its index in `ParseResult.documents`, attaches hidden records without explicit `spans`
+    to the first paragraph with text after their comment, and checks syntax, header/body conflicts, intervals and duplicate IDs.
+    A new field that holds a record ID goes in `ID_FIELDS`, or an NFD spelling of it dangles and `passage` won't walk it.
+  - `passage.rs` — `ParseResult::attachments` resolves all spans and crossed paragraphs for edit notes and `query_passage`.
+    The author sees records on `file` or `file:line`,
+    then records one step away (walking record JSON with `ID_FIELDS`) and each record's own `file:line`, capped at `MAX_LIMIT`.
   - `allow.rs` — `@allow` hashes and suppression. The hash covers records as written, so reading and formatting must not fill in
     defaults, and a new warning must list what it rests on in `witness_ids`, which `refs` is matched against.
   - `schema.rs` — every record type, typed. Fields are in the order a brief lists them.
@@ -40,14 +46,13 @@ compatibility: an older format is refused, not migrated.
     each request. Call `Project::readable` before a read: a line that cannot be read may be the one that hides a record.
     `Config::is_kb_file` decides which files hold records, on disk and in git alike: a rule kept in only one of them
     shows up as records added or removed.
-  - `reads.rs`, `check.rs` — what the CLI and the MCP server share. `find` searches the projected nodes only.
-  - `spans.rs` — `verify-spans`: whether each quote is still in the prose. Doc IDs are root-relative; absolute, `..`,
-    hidden, and symlink-escaping paths are refused. Anything that cannot be checked fails rather than passing. A quote is
-    found wherever it moved to.
-  - `drift.rs` — `@reviewed-at` stamps. A chapter's notes are `CHAPTER.md.ikb`, and a stamp anywhere else counts for
-    nothing. A stamp says the notes were reviewed, never that they are complete: word no output as if it did.
-  - `files.rs`, `text.rs` — all-or-none file writes for `fmt` and `stamp` (keep `stamp`'s read inside its file lock),
-    plus `render`. `fmt` keeps each record exactly as written, because an `@allow` hash covers that.
+  - `reads.rs`, `check.rs` — what the CLI and the MCP server share. `find` searches the projected nodes only. Restricted
+    views (`pov` and `reader`) return only the quote on a span, never anything read from the live file. `check` validates
+    explicit span quotes against reader-visible text (`span-quote-missing`, `span-quote-ambiguous`, warnings suppressible
+    via `@allow`), refusing absolute, `..`, hidden, and symlink-escaping `doc_id` paths.
+  - `files.rs`, `text.rs` — all-or-none `.ikb` file writes for `fmt` (under the project lock), plus `prose`
+    (reader-clean Markdown via `iceberg_core::strip_comments`) and `render`. `fmt` touches `.ikb` files only and keeps each
+    record exactly as written, because an `@allow` hash covers that.
   - `mcp.rs` — JSON-RPC by hand over stdio. `view_tools` is what a locked `pov-read` server offers. A new argument there
     must choose only within the view, and `tests/mcp.rs` must send it with and without hidden records.
   - `skills/SKILL.md` — CLI mechanics guide, built into the binary and printed by `ikb skill show` (which also

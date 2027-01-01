@@ -360,7 +360,7 @@ pub fn validate_transaction(
     after: &RawKbMaps,
     ctx: &CommitContext,
     pack: Pack,
-    source_texts: Option<&Strings>,
+    source_texts: Option<&Documents>,
     op_indices: Option<&BTreeMap<String, usize>>,
     historical_status: Option<&History>,
 ) -> TransactionValidationResult {
@@ -370,7 +370,7 @@ pub fn validate_transaction(
     check_graph(&records, pack, historical_status, &seeds, &mut report);
     let mut base = Report::default();
     if report.items.iter().any(|(_, d)| d.severity == "error") {
-        let records = ingest(before, source_texts, &mut base);
+        let records = ingest(before, None, &mut base);
         check_graph(&records, pack, historical_status, &[], &mut base);
     }
     let existing: HashSet<_> = base

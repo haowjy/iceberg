@@ -1,4 +1,4 @@
-//! Writing several files so that a failure leaves them as they were, and the lock that `stamp` holds.
+//! Writing `.ikb` files so that a failure leaves them as they were, and the project lock `fmt` holds.
 use crate::error::{at, Error, Result};
 use crate::project::is_symlink;
 use std::fs::{File, OpenOptions};
@@ -138,4 +138,30 @@ pub fn lock(root: &Path) -> Result<File> {
     let file = at(root, file)?;
     at(root, file.lock())?;
     Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn write_all_refuses_when_file_changed_underneath() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("ch01.md");
+        std::fs::write(&path, b"original\n").unwrap();
+        let edit = Edit {
+            path: path.clone(),
+            old: Some(b"original\n".to_vec()),
+            new: b"stamped\n".to_vec(),
+        };
+        // Simulate another writer saving the file before write_all commits.
+        std::fs::write(&path, b"concurrent edit\n").unwrap();
+        let err = write_all(&[edit]).unwrap_err();
+        assert!(err.payload["error"]
+            .as_str()
+            .unwrap()
+            .contains("saved by something else meanwhile"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"concurrent edit\n");
+    }
 }

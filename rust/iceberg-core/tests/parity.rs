@@ -16,7 +16,7 @@ struct Case {
     name: String,
     pack: Pack,
     maps: RawKbMaps,
-    source_texts: Option<Strings>,
+    source_texts: Option<Documents>,
     historical_status: Option<BTreeMap<String, Historical>>,
     expected_rule_ids: Vec<(String, String, String)>,
 }
@@ -40,7 +40,8 @@ struct Dsl {
     files: Vec<(String, String)>,
     maps: RawKbMaps,
     locations: BTreeMap<String, (String, usize)>,
-    stamps: Vec<ReviewedAtDirective>,
+    #[serde(default)]
+    passages: Option<BTreeMap<String, (String, usize, String, String)>>,
     allows: Vec<AllowDirective>,
     errors: Vec<(String, usize, String)>,
 }
@@ -140,6 +141,11 @@ fn dsl_files() {
             .into_iter()
             .map(|(id, at)| (id, (at.file, at.line)))
             .collect();
+        let passages: BTreeMap<_, _> = got
+            .passages
+            .into_iter()
+            .map(|(id, p)| (id, (p.file, p.line, p.paragraph, p.quote)))
+            .collect();
         let errors: Vec<_> = got
             .errors
             .into_iter()
@@ -147,7 +153,9 @@ fn dsl_files() {
             .collect();
         assert_eq!(got.maps, c.maps, "{}", c.name);
         assert_eq!(c.locations, locations, "{}", c.name);
-        assert_eq!(got.stamps, c.stamps, "{}", c.name);
+        if let Some(expected_passages) = c.passages {
+            assert_eq!(expected_passages, passages, "{}", c.name);
+        }
         assert_eq!(got.allows, c.allows, "{}", c.name);
         assert_eq!(errors, c.errors, "{}", c.name);
     }

@@ -495,6 +495,17 @@ struct View<'a> {
     snap: Snapshot,
 }
 
+/// Whether a record itself is dated on or before `page`, so a reader view with `include_quotes` may quote it.
+pub fn is_quotable_for_reader(rec: &Record, page: i64) -> bool {
+    let at = match &rec.body {
+        Body::Event(e) => e.t_page,
+        Body::Signal(s) => s.t_page,
+        Body::Reader(r) => r.revealed_at_page,
+        _ => None,
+    };
+    matches!(at, Some(at) if at <= page)
+}
+
 impl<'a> View<'a> {
     fn new(own_char: Option<&'a str>, quote_page: Option<i64>) -> Self {
         Self {
@@ -591,24 +602,30 @@ impl<'a> View<'a> {
 
     /// Whether the record itself is dated, and by the page. Anything else may be quoted from later text.
     fn quotable(&self, rec: &Record) -> bool {
-        let at = match &rec.body {
-            Body::Event(e) => e.t_page,
-            Body::Signal(s) => s.t_page,
-            Body::Reader(r) => r.revealed_at_page,
-            _ => None,
-        };
-        matches!((at, self.quote_page), (Some(at), Some(page)) if at <= page)
+        self.quote_page
+            .is_some_and(|page| is_quotable_for_reader(rec, page))
     }
 
     fn keep(&mut self, r: &Record) {
         let group = matches!(r.body, Body::Group(_));
         // A document's name can give away as much as its text, so a span stays only with a quote to show.
-        // Later spans are appended when the record comes up again, perhaps chapters further on.
+        // Strip comments from the quote so hidden comments never leak into a reader view.
         let spans = r
             .spans
             .first()
             .filter(|s| s.quote.is_some() && self.quotable(r))
-            .cloned();
+            .map(|s| {
+                let clean_quote = s.quote.as_deref().map(|q| {
+                    crate::prose::strip_comments(q)
+                        .trim_end_matches('\n')
+                        .to_string()
+                });
+                SourceSpan {
+                    doc_id: s.doc_id.clone(),
+                    quote: clean_quote,
+                    uri: s.uri.clone(),
+                }
+            });
         let public = Record {
             id: r.id.clone(),
             canon_status: r.canon_status,

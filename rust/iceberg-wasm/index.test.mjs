@@ -26,12 +26,18 @@ test("transactions match the parity fixtures", () => {
 
 test("Line-DSL files match the parity fixtures", () => {
   const filled = (maps) => Object.fromEntries(Object.entries(maps).filter(([, m]) => Object.keys(m).length));
-  for (const { name, files, maps, locations, stamps, allows, errors } of fixtures.dsl) {
+  for (const { name, files, maps, locations, passages, allows, errors } of fixtures.dsl) {
     const got = iceberg.parseDslFiles(files);
     assert.deepEqual(filled(got.maps), maps, name);
     const at = Object.fromEntries(Object.entries(got.locations).map(([id, l]) => [id, [l.file, l.line]]));
     assert.deepEqual(at, locations, name);
-    assert.deepEqual([got.stamps, got.allows], [stamps, allows], name);
+    if (passages) {
+      const p = Object.fromEntries(
+        Object.entries(got.passages).map(([id, x]) => [id, [x.file, x.line, x.paragraph, x.quote]]),
+      );
+      assert.deepEqual(p, passages, name);
+    }
+    assert.deepEqual(got.allows, allows, name);
     assert.deepEqual(got.errors.map((e) => [e.file, e.line, e.code]), errors, name);
   }
 });
@@ -128,4 +134,87 @@ test("skillHelp returns targeted schema and error sections", () => {
   assert.ok(iceberg.skillHelp("errors").includes("## `R1_DANGLING_REF`"));
   assert.throws(() => iceberg.skillHelp("errors:not-a-code"), /R6_EPISTEMIC_LEAK/);
   assert.throws(() => iceberg.skillHelp("schema:Bogus"), /Event/);
+});
+
+test("hidden records in chapters never leak to pov or reader views and queryPassage finds links", () => {
+  const world = `
+:: c:ann [Char committed] {"name":"Ann"}
+:: c:bo [Char committed] {"name":"Bo"}
+`;
+  const ch1Bare = `# One
+
+<!-- ikb
+:: e:cup [Event committed] {"summary":"Ann sets down the cup","t_page":1,"t_story":1,"actors":["c:ann"],"spans":[{"doc_id":"story/ch01.md","quote":"Ann set down the cup."}]}
+-->
+Ann set down the cup.
+`;
+  const ch1WithSecret = `# One
+
+<!-- ikb
+:: f:secret [Fact committed] {"text":"UNSEEN POISON IN CUP","visibility":"secret"}
+-->
+<!-- ikb
+:: e:cup [Event committed] {"summary":"Ann sets down the cup","t_page":1,"t_story":1,"actors":["c:ann"],"spans":[{"doc_id":"story/ch01.md","quote":"Ann <!-- UNSEEN INLINE --\\u003e set down the cup."}]}
+-->
+<!-- UNSEEN AUTHOR NOTE -->
+Ann <!-- UNSEEN INLINE --> set down the cup.
+`;
+  const ch2 = `# Two
+
+<!-- ikb
+:: e:collapse [Event committed] {"summary":"Bo collapses","t_page":2,"t_story":2,"actors":["c:bo"]}
+e:collapse -caused_by-> e:cup ^cause [committed] {}
+-->
+Bo fell to the floor.
+`;
+
+  const bare = iceberg.parseDslFiles([["world.ikb", world], ["story/ch01.md", ch1Bare]]);
+  const withSecret = iceberg.parseDslFiles([["world.ikb", world], ["story/ch01.md", ch1WithSecret]]);
+  assert.equal(bare.errors.length, 0);
+  assert.equal(withSecret.errors.length, 0);
+
+  // Strip comments and paragraphs match identically despite hidden secrets and inline comments.
+  assert.equal(iceberg.stripComments(ch1WithSecret), iceberg.stripComments(ch1Bare));
+  assert.ok(!iceberg.stripComments(ch1WithSecret).includes("UNSEEN"));
+  assert.deepEqual(
+    iceberg.paragraphs(ch1WithSecret).map((p) => [p.label, p.hash, p.text]),
+    iceberg.paragraphs(ch1Bare).map((p) => [p.label, p.hash, p.text]),
+  );
+
+  // POV and reader views (with include_quotes) are identical with or without the adjacent secret.
+  const povBare = iceberg.projectPov(bare.maps, "c:ann", { as_of_page: 1 });
+  const povSecret = iceberg.projectPov(withSecret.maps, "c:ann", { as_of_page: 1 });
+  assert.deepEqual(povSecret, povBare);
+  assert.ok(!JSON.stringify(povSecret).includes("UNSEEN"));
+
+  const readerBare = iceberg.projectReader(bare.maps, 1, { include_quotes: true });
+  const readerSecret = iceberg.projectReader(withSecret.maps, 1, { include_quotes: true });
+  assert.deepEqual(readerSecret, readerBare);
+  assert.equal(readerSecret.nodes["e:cup"].spans[0].quote, "Ann set down the cup.");
+  assert.ok(!JSON.stringify(readerSecret).includes("UNSEEN"));
+
+  // queryPassage finds records on the passage and one-step connections with their file:line.
+  const ch1Implicit = `# One
+
+<!-- ikb
+:: e:cup [Event committed] {"summary":"Ann sets down the cup","t_page":1,"t_story":1,"actors":["c:ann"]}
+-->
+Ann set down the cup.
+`;
+  const report = iceberg.queryPassage(
+    [["world.ikb", world], ["story/ch01.md", ch1Implicit], ["story/ch02.md", ch2]],
+    "story/ch01.md",
+    6,
+  );
+  assert.deepEqual(report.records.map((r) => r.id), ["e:cup"]);
+  const collapse = report.connected.find((c) => c.id === "e:collapse");
+  assert.ok(collapse, "connected should include e:collapse");
+  assert.deepEqual(collapse.at, { file: "story/ch02.md", line: 7 });
+  assert.ok(collapse.via.some((v) => v.includes("caused_by")));
+
+  // Explicit span in same file resolves against reader-visible prose (line 4), never its own JSON (line 2).
+  const explicitMd = "<!-- ikb\r\n:: c:a [Char committed] {\"name\":\"Ann\",\"spans\":[{\"doc_id\":\"a.md\",\"quote\":\"Cup fell.\"}]}\r\n-->\r\nCup <!--note--> fell.\r\n";
+  const explicitReport = iceberg.queryPassage([["a.md", explicitMd]], "a.md", 4);
+  assert.deepEqual(explicitReport.records[0].at, { file: "a.md", line: 4 });
+  assert.deepEqual(explicitReport.records[0].defined_at, { file: "a.md", line: 2 });
 });

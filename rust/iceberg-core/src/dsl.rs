@@ -1,5 +1,7 @@
-//! The Line-DSL: one record or directive per line, in a `*.ikb` file or a fenced `ikb` block of a `.md` file.
+//! The Line-DSL: one record or directive per line, in a `*.ikb` file, a hidden `<!-- ikb` comment,
+//! or a visible fenced `ikb` block of a `.md` file.
 use super::*;
+use crate::prose::parse_markdown;
 use serde_json::{Map, Value};
 use unicode_normalization::UnicodeNormalization;
 
@@ -9,15 +11,15 @@ pub struct SourceLocation {
     pub line: usize,
 }
 
-/// `@reviewed-at`: the paragraphs and records a chapter's notes were last checked against.
+/// The paragraph a hidden `<!-- ikb` record belongs to (worked out from where it sits, never stored).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ReviewedAtDirective {
+pub struct Passage {
     pub file: String,
     pub line: usize,
-    pub page: Option<i64>,
-    pub records: Option<String>,
-    /// Paragraph label and hash, in the order written.
-    pub paragraphs: Vec<(String, String)>,
+    pub end_line: usize,
+    pub paragraph: String,
+    pub hash: String,
+    pub quote: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -51,12 +53,15 @@ pub struct ParseDiagnostic {
 }
 
 /// A line with an error adds nothing to `maps`. Records are not checked against the schema here:
-/// `validate_raw_maps` does that, and `locations` says where each one was written.
+/// `validate_raw_maps` does that, `locations` says where each one was written, and `passages`
+/// says which paragraph a hidden `<!-- ikb` record without explicit `spans` belongs to.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ParseResult {
+    #[serde(skip)]
+    pub documents: Documents,
     pub maps: RawKbMaps,
     pub locations: BTreeMap<String, SourceLocation>,
-    pub stamps: Vec<ReviewedAtDirective>,
+    pub passages: BTreeMap<String, Passage>,
     pub allows: Vec<AllowDirective>,
     pub errors: Vec<ParseDiagnostic>,
 }
@@ -104,7 +109,7 @@ pub(crate) fn is_id_field(name: &str) -> bool {
 }
 
 const RECORD_ADVICE: &str =
-    "Write it in one of the forms that 'iceberg skill show schema' lists, on one line";
+    "Write it in one of the forms that 'ikb skill show schema' lists, on one line";
 
 struct Problem {
     code: Code,
@@ -292,9 +297,8 @@ fn normalize_ids(fields: &mut Map<String, Value>) {
 }
 
 fn parse_record(line: &str) -> Result<(&'static str, String, Value), Problem> {
-    let RecordLine { map, header, json } = record_line(line).ok_or_else(|| {
-        Problem::invalid(format!("unrecognized DSL syntax: {line:?}"), RECORD_ADVICE)
-    })?;
+    let RecordLine { map, header, json } = record_line(line)
+        .ok_or_else(|| Problem::invalid("unrecognized DSL syntax", RECORD_ADVICE))?;
     let mut fields: Map<String, Value> = serde_json::from_str(json).map_err(|e| {
         Problem::invalid(
             format!("invalid JSON tail: {e}"),
@@ -414,46 +418,6 @@ impl<'a> Args<'a> {
     }
 }
 
-fn reviewed_at(text: &str, at: &SourceLocation) -> Result<ReviewedAtDirective, Problem> {
-    let mut args = Args::read(
-        "@reviewed-at page=12 records=0a1b2c3d paragraphs=[p1:0a1b2c3d, p2:4e5f6a7b]; page and records are optional",
-        text,
-        &["page", "records", "paragraphs"],
-    )?;
-    let page = args
-        .one("page")?
-        .map(|page| {
-            page.parse()
-                .map_err(|_| args.bad(format!("'page' must be a whole number, not {page:?}")))
-        })
-        .transpose()?;
-    let records = args
-        .one("records")?
-        .map(|hash| args.hash("records", &hash))
-        .transpose()?;
-    if !args.values.contains_key("paragraphs") {
-        return Err(args.bad("'paragraphs' is missing"));
-    }
-    let mut paragraphs: Vec<(String, String)> = Vec::new();
-    for item in args.list("paragraphs") {
-        let (label, hash) = item
-            .rsplit_once(':')
-            .filter(|(label, _)| !label.is_empty())
-            .ok_or_else(|| args.bad(format!("expected label:hash, not {item:?}")))?;
-        if paragraphs.iter().any(|(seen, _)| seen == label) {
-            return Err(args.bad(format!("paragraph '{label}' is given twice")));
-        }
-        paragraphs.push((label.into(), args.hash(label, hash)?));
-    }
-    Ok(ReviewedAtDirective {
-        file: at.file.clone(),
-        line: at.line,
-        page,
-        records,
-        paragraphs,
-    })
-}
-
 fn allow(text: &str, at: &SourceLocation) -> Result<AllowDirective, Problem> {
     const FORM: &str = "@allow(CODE, target=ID, refs=[ID, ID], hash=0a1b2c3d, by=author, reason=\"why\"); refs is optional";
     let (code, rest) = text
@@ -484,80 +448,67 @@ fn allow(text: &str, at: &SourceLocation) -> Result<AllowDirective, Problem> {
     })
 }
 
-/// The lines of every fenced `ikb` block a reader of the page sees, with their numbers in the file.
-fn fenced_lines(text: &str) -> Vec<(usize, &str)> {
-    let mut lines = Vec::new();
-    let mut fence: Option<(char, usize, bool)> = None;
-    let mut commented = false;
-    for (i, line) in text.split('\n').enumerate() {
-        let line = line.trim_end();
-        if commented {
-            let Some((_, after)) = line.split_once("-->") else {
-                continue;
-            };
-            commented = open_comment(after);
-            continue;
-        }
-        // Four spaces or a tab introduce indented code, not a fence (including a closing one).
-        let content = line.trim_start_matches(' ');
-        if line.len() - content.len() >= 4 || content.starts_with('\t') {
-            if let Some((_, _, true)) = fence {
-                lines.push((i + 1, content.trim_start()));
-            }
-            continue;
-        }
-        let line = content;
-        let mark = line.chars().next().unwrap_or_default();
-        let run = if matches!(mark, '`' | '~') {
-            line.chars().take_while(|c| *c == mark).count()
-        } else {
-            0
-        };
-        match fence {
-            Some((open, length, ikb)) => {
-                if mark == open && run >= length && run == line.len() {
-                    fence = None;
-                } else if ikb {
-                    lines.push((i + 1, line));
-                }
-            }
-            None if run >= 3 && (mark == '~' || !line[run..].contains('`')) => {
-                let ikb = line[run..].split_whitespace().next() == Some("ikb");
-                fence = Some((mark, run, ikb));
-            }
-            // Markdown ends a paragraph at a fence, so only a comment that starts its line can hide a block.
-            None => commented = open_comment(line),
-        }
-    }
-    lines
-}
-
-fn open_comment(mut line: &str) -> bool {
-    while let Some(comment) = line.trim_start().strip_prefix("<!--") {
-        let Some((_, rest)) = comment.split_once("-->") else {
-            return true;
-        };
-        line = rest;
-    }
-    false
+fn has_explicit_spans(record: &Value) -> bool {
+    record
+        .get("spans")
+        .and_then(Value::as_array)
+        .is_some_and(|spans| !spans.is_empty())
 }
 
 impl ParseResult {
-    fn read(&mut self, line: &str, at: &SourceLocation) -> Result<(), Problem> {
+    fn lines(
+        &mut self,
+        file: &str,
+        text: &str,
+        first: usize,
+        attached: Option<&Passage>,
+        close: Option<usize>,
+    ) {
+        for (line, source) in (first..).zip(text.lines().map(str::trim)) {
+            if source.is_empty() || source.starts_with('#') {
+                continue;
+            }
+            let at = SourceLocation {
+                file: file.into(),
+                line,
+            };
+            if let Err(mut problem) = self.read(source, &at, attached) {
+                if close.is_some() && source.starts_with('>') {
+                    problem = Problem::invalid(
+                        "Block quote prefix inside an inline record comment",
+                        "Start the comment on its own line in the block quote",
+                    );
+                } else if close == Some(line) && problem.code == RECORD_INVALID {
+                    problem.advice.push_str(r"; if your text contained '-->', write '--\u003e' inside JSON strings so it does not close the HTML comment early");
+                }
+                self.errors.push(ParseDiagnostic {
+                    file: at.file,
+                    line,
+                    rule_id: problem.code.rule.into(),
+                    code: problem.code.code.into(),
+                    message: problem.message,
+                    advice: problem.advice,
+                });
+            }
+        }
+    }
+
+    fn read(
+        &mut self,
+        line: &str,
+        at: &SourceLocation,
+        attached: Option<&Passage>,
+    ) -> Result<(), Problem> {
         if line.starts_with('@') {
             if let Some(text) = line.strip_prefix("@allow(") {
                 self.allows.push(allow(text, at)?);
                 return Ok(());
             }
-            let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-            if name != "@reviewed-at" {
-                return Err(Problem::invalid(
-                    format!("unknown directive {name:?}"),
-                    "Use @reviewed-at or @allow(...)",
-                ));
-            }
-            self.stamps.push(reviewed_at(rest, at)?);
-            return Ok(());
+            let name = line.split_whitespace().next().unwrap_or(line);
+            return Err(Problem::invalid(
+                format!("unknown directive {name:?}"),
+                "Use @allow(...)",
+            ));
         }
         let (map, id, record) = parse_record(line)?;
         if let Some(first) = self.locations.get(&id) {
@@ -573,6 +524,11 @@ impl ParseResult {
                 ),
             });
         }
+        if let Some(passage) = attached {
+            if !has_explicit_spans(&record) {
+                self.passages.insert(id.clone(), passage.clone());
+            }
+        }
         self.maps
             .map_mut(map)
             .insert(id.clone(), record.to_string());
@@ -581,34 +537,69 @@ impl ParseResult {
     }
 }
 
-/// Parse `(path, text)` files as one knowledge base. A `.md` path is read for its fenced `ikb` blocks.
+fn is_markdown_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".md") || lower.ends_with(".markdown")
+}
+
+/// Parse `(path, text)` files as one knowledge base. A `.md` path is read once via CommonMark
+/// (`prose::parse_markdown`) for its hidden `<!-- ikb` comments and visible fenced `ikb` blocks.
 pub fn parse_dsl_files(files: &[(String, String)]) -> ParseResult {
     let mut result = ParseResult::default();
     for (file, text) in files {
-        let lines = if file.to_ascii_lowercase().ends_with(".md") {
-            fenced_lines(text)
-        } else {
-            (1..).zip(text.split('\n').map(str::trim)).collect()
-        };
-        for (number, line) in lines {
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let at = SourceLocation {
-                file: file.clone(),
-                line: number,
-            };
-            if let Err(problem) = result.read(line, &at) {
+        if is_markdown_path(file) {
+            let doc = parse_markdown(text);
+            for &line in &doc.swallowed {
                 result.errors.push(ParseDiagnostic {
-                    file: at.file,
-                    line: at.line,
-                    rule_id: problem.code.rule.into(),
-                    code: problem.code.code.into(),
-                    message: problem.message,
-                    advice: problem.advice,
+                    file: file.clone(),
+                    line,
+                    rule_id: RECORD_INVALID.rule.into(),
+                    code: RECORD_INVALID.code.into(),
+                    message: "HTML comment hides a nested '<!-- ikb' block".into(),
+                    advice: "Close the earlier comment with '-->' before the record block".into(),
                 });
             }
+            for region in &doc.record_regions {
+                if region.hidden && !region.closed {
+                    result.errors.push(ParseDiagnostic {
+                        file: file.clone(),
+                        line: region.open_line,
+                        rule_id: RECORD_INVALID.rule.into(),
+                        code: RECORD_INVALID.code.into(),
+                        message: "unclosed '<!-- ikb' comment".into(),
+                        advice: "Close the comment with '-->'".into(),
+                    });
+                    continue;
+                }
+                let attached = if region.hidden {
+                    doc.next_paragraph_after(region.range.end).map(|p| Passage {
+                        file: file.clone(),
+                        line: p.line,
+                        end_line: p.end_line,
+                        paragraph: p.label.clone(),
+                        hash: p.hash.clone(),
+                        quote: p.text.clone(),
+                    })
+                } else {
+                    None
+                };
+                for slice in &region.slices {
+                    result.lines(
+                        file,
+                        &text[slice.clone()],
+                        doc.line_of_byte(slice.start),
+                        attached.as_ref(),
+                        region.hidden.then_some(region.close_line),
+                    );
+                }
+            }
+            result.documents.insert(file.clone(), doc);
+        } else {
+            result.lines(file, text, 1, None, None);
         }
     }
+    result
+        .errors
+        .sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
     result
 }

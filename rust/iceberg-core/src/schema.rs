@@ -125,68 +125,15 @@ impl RawKbMaps {
     }
 }
 
-/// Where a record was found. Offsets count characters, or UTF-16 units in a Flow block (`block_id` set).
+/// Where a record was found, by document and quote.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceSpan {
     pub doc_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub block_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub start: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub end: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cursor_start: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cursor_end: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sha256: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub uri: Option<String>,
-}
-
-impl SourceSpan {
-    /// The document or Flow block it points into. A block is keyed by its ID, alone or as `doc_id:block_id`.
-    pub fn text<'a>(&self, texts: &'a Strings) -> Option<&'a String> {
-        self.block_id
-            .as_ref()
-            .and_then(|block| {
-                texts
-                    .get(block)
-                    .or_else(|| texts.get(&format!("{}:{block}", self.doc_id)))
-            })
-            .or_else(|| texts.get(&self.doc_id))
-    }
-
-    /// The byte an offset is at, or else the last one before it that starts a character, and why.
-    pub fn byte_at(&self, text: &str, offset: i64) -> Result<usize, (usize, &'static str)> {
-        let mut seen = 0;
-        for (i, c) in text.char_indices() {
-            if seen >= offset {
-                return if seen == offset {
-                    Ok(i)
-                } else {
-                    Err((i, "out_of_range"))
-                };
-            }
-            seen += if self.block_id.is_some() {
-                c.len_utf16() as i64
-            } else {
-                1
-            };
-            if seen > offset {
-                return Err((i, "split_surrogate"));
-            }
-        }
-        if seen == offset {
-            Ok(text.len())
-        } else {
-            Err((text.len(), "out_of_range"))
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Default)]

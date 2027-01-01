@@ -1,7 +1,7 @@
 use super::*;
 use crate::dsl::nfc;
+use crate::prose::{short_sha256, strip_comments};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AllowedDiagnostic {
@@ -15,10 +15,6 @@ pub struct AllowResult {
     pub suppressed: Vec<AllowedDiagnostic>,
     /// Each `@allow` that does not hold, and what `active` says about it.
     pub refused: Vec<AllowedDiagnostic>,
-}
-
-fn short_sha256(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))[..8].into()
 }
 
 /// The hash an `@allow` of these records must carry: their content as written, whatever the order of
@@ -41,16 +37,7 @@ pub fn allow_hash(maps: &RawKbMaps, target: &str, refs: &[String]) -> Option<Str
 
 /// The hash of a paragraph as a reader sees it: without HTML comments, line breaks or spacing.
 pub fn normalize_paragraph_hash(text: &str) -> String {
-    let mut shown = String::new();
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once("<!--") {
-        let Some((_, after)) = after.split_once("-->") else {
-            break;
-        };
-        shown += before;
-        rest = after;
-    }
-    shown += rest;
+    let shown = strip_comments(text);
     let words: Vec<_> = shown.split_whitespace().collect();
     short_sha256(&nfc(&words.join(" ")))
 }

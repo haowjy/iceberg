@@ -70,12 +70,23 @@ export interface SourceLocation {
   line: number;
 }
 
-/** `@reviewed-at`: what a chapter's notes were last checked against. */
-export interface ReviewedAtDirective extends SourceLocation {
-  page: number | null;
-  records: string | null;
-  /** Label and hash of each paragraph, in the order written. */
-  paragraphs: [label: string, hash: string][];
+/** One reader-visible paragraph, numbered by its real lines in the file. */
+export interface Paragraph {
+  label: string;
+  line: number;
+  end_line: number;
+  hash: string;
+  text: string;
+}
+
+/** The paragraph a hidden `<!-- ikb` record without explicit `spans` belongs to. */
+export interface Passage {
+  file: string;
+  line: number;
+  end_line: number;
+  paragraph: string;
+  hash: string;
+  quote: string;
 }
 
 /** `@allow(...)`: suppresses one warning until `target` or a record in `refs` changes. */
@@ -100,9 +111,50 @@ export interface ParseResult {
   maps: Required<KbMaps>;
   /** Where each record was written, by ID. */
   locations: Record<string, SourceLocation>;
-  stamps: ReviewedAtDirective[];
+  /** Paragraph attachments for hidden `<!-- ikb` records without explicit `spans`, by ID. */
+  passages: Record<string, Passage>;
   allows: AllowDirective[];
   errors: ParseDiagnostic[];
+}
+
+export interface PassageOptions {
+  detail?: Detail;
+  /** 1 to 15, the default. */
+  limit?: number;
+}
+
+export interface PassageRecord {
+  id: string;
+  kind: string;
+  rendered: string;
+  canon_status: KbRecord["canon_status"];
+  at: SourceLocation;
+  also_at: SourceLocation[];
+  defined_at: SourceLocation;
+}
+
+export interface ConnectedRecord {
+  id: string;
+  kind: string;
+  rendered: string;
+  via: string[];
+  canon_status: KbRecord["canon_status"];
+  at: SourceLocation;
+  also_at: SourceLocation[];
+  has_passage: boolean;
+}
+
+export interface PassageReport {
+  file: string;
+  line: number | null;
+  paragraph: string | null;
+  preview: string | null;
+  records: PassageRecord[];
+  connected: ConnectedRecord[];
+  total_records: number;
+  total_connected: number;
+  truncated: boolean;
+  omitted: number;
 }
 
 export interface AllowedDiagnostic {
@@ -172,13 +224,7 @@ export type ProjectionKey =
 
 export interface SourceSpan {
   doc_id: string;
-  block_id?: string;
-  start?: number;
-  end?: number;
-  cursor_start?: string;
-  cursor_end?: string;
   quote?: string;
-  sha256?: string;
   uri?: string;
 }
 

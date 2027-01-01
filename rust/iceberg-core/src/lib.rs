@@ -9,7 +9,9 @@ mod markdown;
 mod merge;
 mod mermaid;
 mod parts;
+mod passage;
 mod projections;
+mod prose;
 mod redaction;
 pub mod schema;
 mod slices;
@@ -23,14 +25,16 @@ pub use docs::{
     error_rules, lookup_error, lookup_schema, skill_help, ERRORS_MD, SCHEMA_MD, SCHEMA_TOPICS,
 };
 pub use dsl::{
-    nfc, parse_dsl_files, AllowDirective, AllowedBy, ParseDiagnostic, ParseResult,
-    ReviewedAtDirective, SourceLocation,
+    nfc, parse_dsl_files, AllowDirective, AllowedBy, ParseDiagnostic, ParseResult, Passage,
+    SourceLocation,
 };
 pub use dsl_render::*;
 pub use markdown::*;
 pub use merge::*;
 pub use mermaid::*;
+pub use passage::*;
 pub use projections::*;
+pub use prose::*;
 pub use redaction::*;
 use schema::{Body, Record, Status};
 pub use schema::{ContentRating, Provenance, RawKbMaps};
@@ -159,68 +163,69 @@ fn dedup(mut items: Vec<Diagnostic>) -> Vec<Diagnostic> {
     items
 }
 
-/// Text lengths already counted, by address and whether in UTF-16 units.
-type Lengths = HashMap<(*const u8, bool), usize>;
-
-/// What is wrong with a record by itself: a span with no usable anchor, or an interval that ends before it starts.
-fn check_record(r: &Record, texts: Option<&Strings>, lengths: &mut Lengths, report: &mut Report) {
+/// What is wrong with a record by itself: a span without doc_id/quote, a quote missing or ambiguous in source texts, or an interval that ends before it starts.
+fn check_record(r: &Record, texts: Option<&Documents>, report: &mut Report) {
     let id = r.id.as_str();
     for (i, s) in r.spans.iter().enumerate() {
-        let resolved_text = texts.map(|texts| s.text(texts));
-        let offsets = match (s.start, s.end) {
-            (None, None) => true,
-            (Some(a), Some(b)) if a >= 0 && a < b => resolved_text.is_none_or(|text| {
-                text.is_some_and(|text| {
-                    let size = lengths
-                        .entry((text.as_ptr(), s.block_id.is_some()))
-                        .or_insert_with(|| {
-                            if s.block_id.is_some() {
-                                text.encode_utf16().count()
-                            } else {
-                                text.chars().count()
-                            }
-                        });
-                    b <= *size as i64
-                })
-            }),
-            _ => false,
-        };
-        let quote_ok = match (resolved_text, s.quote.as_deref().filter(|q| !q.is_empty())) {
-            (Some(text), Some(q)) => text.is_some_and(|text| match (s.start, s.end) {
-                (Some(a), Some(b)) if offsets => {
-                    let (a, b) = (a as usize, b as usize);
-                    if s.block_id.is_some() {
-                        text.encode_utf16().skip(a).take(b - a).eq(q.encode_utf16())
-                    } else {
-                        text.chars().skip(a).take(b - a).eq(q.chars())
-                    }
-                }
-                (None, None) => text.contains(q),
-                _ => false,
-            }),
-            _ => true,
-        };
-        let cursors = match (&s.cursor_start, &s.cursor_end) {
-            (None, None) => true,
-            (Some(a), Some(b)) => !a.is_empty() && !b.is_empty(),
-            _ => false,
-        };
-        if s.doc_id.is_empty()
-            || !offsets
-            || !quote_ok
-            || !cursors
-            || (s.start.is_none()
-                && s.cursor_start.is_none()
-                && s.quote.as_deref().is_none_or(str::is_empty))
-        {
+        let field = format!("spans[{i}]");
+        if s.doc_id.is_empty() || s.quote.as_deref().is_none_or(|q| q.trim().is_empty()) {
             report.emit(
                 SPAN_INVALID,
                 id,
-                &format!("spans[{i}]"),
+                &field,
                 &[&s.doc_id],
-                "Span has no usable anchor",
-                format!("Set spans[{i}] on {id} to paired in-bounds start/end offsets, paired cursor_start/cursor_end or a quote from {}", s.doc_id),
+                "Span needs doc_id and a non-empty quote",
+                format!(
+                    "Set {field} on {id} to doc_id and a quote from {}",
+                    s.doc_id
+                ),
             );
+            continue;
+        }
+        if r.canon_status.retired().is_some() {
+            continue;
+        }
+        if let Some(texts) = texts {
+            let Some(doc) = texts.get(&s.doc_id) else {
+                report.emit(
+                    SPAN_QUOTE_MISSING,
+                    id,
+                    &field,
+                    &[],
+                    format!("Document {} not found for quote", s.doc_id),
+                    format!("Fix doc_id in {field} on {id} or update its quote"),
+                );
+                continue;
+            };
+            match resolve_span(doc, s) {
+                SpanResolution::Unique(_) => {}
+                SpanResolution::Missing => {
+                    report.emit(
+                        SPAN_QUOTE_MISSING,
+                        id,
+                        &field,
+                        &[],
+                        format!("Quote not found in {}", s.doc_id),
+                        format!(
+                            "Update {field}.quote on {id} to match {}, or move the record into a hidden <!-- ikb --> block above its paragraph",
+                            s.doc_id
+                        ),
+                    );
+                }
+                SpanResolution::Ambiguous { count } => {
+                    report.emit(
+                        SPAN_QUOTE_AMBIGUOUS,
+                        id,
+                        &field,
+                        &[],
+                        format!("Quote appears {count} times in {}", s.doc_id),
+                        format!(
+                            "Use a longer quote in {field} on {id} so it matches one passage in {}",
+                            s.doc_id
+                        ),
+                    );
+                }
+            }
         }
     }
     for (from, field, a, b) in [
@@ -252,10 +257,9 @@ fn check_record(r: &Record, texts: Option<&Strings>, lengths: &mut Lengths, repo
     }
 }
 
-fn ingest(maps: &RawKbMaps, texts: Option<&Strings>, report: &mut Report) -> Records {
+fn ingest(maps: &RawKbMaps, texts: Option<&Documents>, report: &mut Report) -> Records {
     let mut records = Records::new();
     let mut seen = HashMap::new();
-    let mut lengths = Lengths::new();
     for (map, entries) in maps.maps() {
         for (id, json) in entries {
             if let Some(previous) = seen.insert(id, map) {
@@ -294,7 +298,7 @@ fn ingest(maps: &RawKbMaps, texts: Option<&Strings>, report: &mut Report) -> Rec
                     continue;
                 }
             };
-            check_record(&r, texts, &mut lengths, report);
+            check_record(&r, texts, report);
             records.insert(id.clone(), r);
         }
     }
@@ -417,7 +421,7 @@ fn check_graph(
 pub fn validate_raw_maps(
     maps: &RawKbMaps,
     pack: Pack,
-    source_texts: Option<&Strings>,
+    source_texts: Option<&Documents>,
     historical_status: Option<&History>,
     changed_seeds: Option<&[String]>,
 ) -> ValidationResponse {

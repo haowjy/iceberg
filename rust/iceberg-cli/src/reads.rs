@@ -1,11 +1,11 @@
 //! The reads that the command line and the MCP server share. Each answers with the JSON both print.
 use crate::error::{Error, Result};
-use crate::project::Project;
-use crate::spans::{locate, ProseSource};
+use crate::project::{find_markdown, Project};
 use iceberg_core::schema::{Body, Record, Rel, Status};
 use iceberg_core::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 
 /// Add what the answer costs to read.
 fn with_budget(mut payload: Value, returned: usize, truncated: bool) -> Value {
@@ -40,7 +40,7 @@ pub fn pov(
 ) -> Result<Value> {
     let names = detail == Detail::NamesOnly;
     if scene.place.is_none() && scene.chars.is_empty() {
-        let snap = project_snapshot(&project.maps, key)?;
+        let snap = project_snapshot(&project.parsed.maps, key)?;
         let records = snap.records.values();
         let mut payload = json!({"mode": "snapshot", "rendered": match markdown {
             true => render_pov_markdown(key, records, &[], names),
@@ -56,7 +56,7 @@ pub fn pov(
         None => {
             let who = nfc(key.pov_char_id.as_deref().unwrap_or_default());
             // Their own view: a place it leaves out must be neither used nor hinted at.
-            let snap = project_snapshot(&project.maps, key)?;
+            let snap = project_snapshot(&project.parsed.maps, key)?;
             let mut at = snap
                 .edges()
                 .filter(|(_, e)| e.rel == Rel::LocatedAt && e.src == who);
@@ -69,7 +69,7 @@ pub fn pov(
         }
     };
     let packet = build_world_packet(
-        &project.maps,
+        &project.parsed.maps,
         key,
         &place,
         scene.chars,
@@ -95,7 +95,7 @@ pub fn find(
     offset: usize,
 ) -> Result<Value> {
     Ok(json!(find_records(
-        &project.maps,
+        &project.parsed.maps,
         key,
         query,
         kinds,
@@ -110,7 +110,7 @@ pub fn slice(
     target: Option<&str>,
     options: &SliceOptions,
 ) -> Result<Value> {
-    let report = run_slice(&project.maps, slice, target, options)?;
+    let report = run_slice(&project.parsed.maps, slice, target, options)?;
     Ok(with_budget(
         json!(report),
         report.counts.values().sum(),
@@ -124,7 +124,7 @@ pub fn mermaid(
     mut options: MermaidOptions,
 ) -> Result<Value> {
     options.pack = project.config.pack;
-    Ok(json!({"ok": true, "mermaid": to_mermaid(&project.maps, key, &options)?}))
+    Ok(json!({"ok": true, "mermaid": to_mermaid(&project.parsed.maps, key, &options)?}))
 }
 
 /// What sets a record up: a Thread's setup, and whatever foreshadows it or its payoff.
@@ -175,16 +175,11 @@ fn page(r: &Record) -> Option<i64> {
     }
 }
 
-/// One record with its source quotes, and the quotes that planted it. `prose` also looks each quote up as it is now.
+/// One record with its source quotes, and the quotes that planted it.
 ///
 /// The author's view finds records of every status, the cutting-room floor included.
-pub fn recall(
-    project: &Project,
-    key: &ProjectionKey,
-    id: &str,
-    prose: Option<&ProseSource>,
-    detail: Detail,
-) -> Result<Value> {
+/// Restricted views (`pov` and `reader`) return only the quote and nothing from the live file.
+pub fn recall(project: &Project, key: &ProjectionKey, id: &str, detail: Detail) -> Result<Value> {
     key.check()?;
     let author = key.mode == ProjectionMode::Author;
     let snap = if author {
@@ -199,9 +194,9 @@ pub fn recall(
             include_shelved: true,
             include_rejected: true,
         };
-        snapshot(&project.maps, &every)?
+        snapshot(&project.parsed.maps, &every)?
     } else {
-        project_snapshot(&project.maps, key)?
+        project_snapshot(&project.parsed.maps, key)?
     };
     let rec = snap
         .get(&nfc(id))
@@ -211,14 +206,33 @@ pub fn recall(
         None => render_record(r, Detail::NamesOnly, !author),
     };
     let quotes = |r: &Record| -> Vec<Value> {
-        let shown = r.spans.iter().map(|span| {
-            let mut out = json!(span);
-            if let Some(prose) = prose {
-                out["live"] = locate(prose, span);
+        // Restricted snapshots already hold exactly the explicit quotes allowed.
+        // A live paragraph would reveal where an invisible comment splits it.
+        if author {
+            if let Some(p) = project.parsed.passages.get(&r.id) {
+                return vec![
+                    json!({"doc_id":p.file,"quote":p.quote,"line":p.line,"end_line":p.end_line}),
+                ];
             }
-            out
-        });
-        shown.collect()
+        }
+        r.spans
+            .iter()
+            .map(|span| {
+                let mut out = json!(span);
+                if author {
+                    if let Some(SpanResolution::Unique(res)) = project
+                        .parsed
+                        .documents
+                        .get(&span.doc_id)
+                        .map(|doc| resolve_span(doc, span))
+                    {
+                        out["line"] = json!(res.line);
+                        out["end_line"] = json!(res.end_line);
+                    }
+                }
+                out
+            })
+            .collect()
     };
     let plants = plants(&snap, rec).into_iter().map(|(plant, via)| {
         let mut spans = quotes(plant);
@@ -233,4 +247,34 @@ pub fn recall(
         "rendered": render_record(rec, detail, !author), "spans": quotes(rec),
         "plants": plants.collect::<Vec<_>>(),
     }))
+}
+
+fn parse_passage_target(target: &str) -> Result<(&str, Option<usize>)> {
+    if let Some((file, suffix)) = target.rsplit_once(':') {
+        if !file.is_empty() && !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
+            let line: usize = suffix.parse().map_err(|_| {
+                Error::new(
+                    format!("Invalid line number in {target:?}"),
+                    "Pass FILE.md or FILE.md:LINE (counted from 1)",
+                )
+            })?;
+            if line == 0 {
+                return Err(Error::new(
+                    format!("Line numbers start at 1, not 0 ({target})"),
+                    "Pass FILE.md or FILE.md:LINE (counted from 1)",
+                ));
+            }
+            return Ok((file, Some(line)));
+        }
+    }
+    Ok((target, None))
+}
+
+/// Author-only query: the records on `FILE.md` or `FILE.md:LINE`, and the records one step away.
+pub fn passage(project: &Project, target: &str, detail: Detail, limit: usize) -> Result<Value> {
+    let (file, line) = parse_passage_target(target)?;
+    let doc = find_markdown(project, Path::new(file))?;
+    let report = query_passage(&project.parsed, &doc, line, detail, limit)?;
+    let returned = report.records.len() + report.connected.len();
+    Ok(with_budget(json!(report), returned, report.truncated))
 }

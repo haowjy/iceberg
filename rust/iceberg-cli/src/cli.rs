@@ -2,8 +2,7 @@
 use crate::check::{check, warnings, Base, Options};
 use crate::error::{Error, Result};
 use crate::project::{find_root, Project};
-use crate::spans::{verify, ProseSource};
-use crate::{drift, mcp, reads, text};
+use crate::{mcp, reads, text};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::error::{ContextKind, ErrorKind};
 use clap::{Args, CommandFactory, Parser, Subcommand};
@@ -18,7 +17,7 @@ use std::process::ExitCode;
 
 /// Check a story's facts for contradictions.
 ///
-/// It reads the .ikb files, and the fenced ikb blocks of .md files, in the project around the current folder.
+/// It reads .ikb files, hidden `<!-- ikb` blocks, and visible fenced `ikb` blocks in .md files in the project around the current folder.
 #[derive(Parser)]
 #[command(
     name = "ikb",
@@ -148,9 +147,6 @@ impl Against {
 enum Cmd {
     /// Check the project for contradictions
     Check {
-        /// Also list what changed in this chapter since its notes were stamped, and quotes it no longer holds
-        #[arg(value_name = "CHAPTER.md")]
-        chapter: Option<PathBuf>,
         #[command(flatten)]
         against: Against,
         /// Also list the warnings that an @allow suppresses
@@ -171,17 +167,6 @@ enum Cmd {
         #[command(flatten)]
         against: Against,
     },
-    /// Record that a chapter's notes were reviewed against it
-    Stamp {
-        #[arg(value_name = "CHAPTER.md")]
-        chapter: PathBuf,
-        /// The page the chapter ends on (kept from the last stamp)
-        #[arg(long, value_name = "N", allow_negative_numbers = true)]
-        page: Option<i64>,
-        /// You read the changed paragraphs, and no record needs to change
-        #[arg(long)]
-        unchanged: bool,
-    },
     /// Put .ikb files in canonical form
     Fmt {
         /// Files or folders (default: the whole project)
@@ -190,6 +175,23 @@ enum Cmd {
         /// Change nothing; exit 2 if a file would change
         #[arg(long)]
         check: bool,
+    },
+    /// Records on a passage (FILE.md or FILE.md:LINE) and those one step away
+    Passage {
+        /// Markdown file or FILE.md:LINE
+        #[arg(value_name = "FILE.md[:LINE]")]
+        target: String,
+        /// Most records in total, at most 15
+        #[arg(long, default_value_t = MAX_LIMIT)]
+        limit: usize,
+        /// compact drops spans and bookkeeping; names_only keeps one short line per record
+        #[arg(long, default_value = "compact", value_parser = one_of::<Detail>(DETAILS))]
+        detail: Detail,
+    },
+    /// Print a Markdown file without its comments, for blind readers and publishing
+    Prose {
+        #[arg(value_name = "FILE.md")]
+        file: PathBuf,
     },
     /// What one character may know, or with a scene what is nearest to it
     Pov {
@@ -267,15 +269,6 @@ enum Cmd {
         /// compact drops spans and bookkeeping; names_only keeps one short line per record
         #[arg(long, default_value = "full", value_parser = one_of::<Detail>(DETAILS))]
         detail: Detail,
-    },
-    /// Check that every recorded quote is still in the prose
-    VerifySpans {
-        /// Check only this document (repeatable)
-        #[arg(long, value_name = "DOC_ID")]
-        doc: Vec<String>,
-        /// Also list the paragraphs that no record quotes
-        #[arg(long)]
-        report_untracked: bool,
     },
     /// Draw the story as a Mermaid diagram
     Mermaid {
@@ -433,7 +426,6 @@ fn run_command(cli: &Cli) -> Result<Answer> {
     let reader = || open()?.readable();
     match &cli.command {
         Cmd::Check {
-            chapter,
             against,
             include_suppressed,
             pack,
@@ -441,7 +433,6 @@ fn run_command(cli: &Cli) -> Result<Answer> {
         } => {
             let project = open()?;
             let options = Options {
-                chapter: chapter.as_deref(),
                 pack: *pack,
                 ..against.options()
             };
@@ -464,24 +455,6 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             let (json, text) = warnings(&open()?, &against.options(), *suppressed)?;
             answer(json, text)
         }
-        Cmd::Stamp {
-            chapter,
-            page,
-            unchanged,
-        } => {
-            let result = drift::stamp(&root()?, chapter, *page, *unchanged)?;
-            let mut lines = change_lines(&result);
-            let since = match result["first"] == true {
-                true => "first stamp".into(),
-                false => format!("{} change(s) since the last stamp", lines.len()),
-            };
-            let sidecar = result["sidecar"].as_str().unwrap_or_default();
-            lines.push(format!(
-                "Stamped {} paragraph(s) in {sidecar} ({since})",
-                result["paragraphs"]
-            ));
-            answer(result, lines.join("\n"))
-        }
         Cmd::Fmt { paths, check } => {
             let result = text::format(paths, common.root.as_deref(), *check)?;
             let changed = strings(&result["changed"]);
@@ -493,6 +466,24 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             let rest = result["files"].as_u64().unwrap_or_default() - changed.len() as u64;
             lines.push(format!("{rest} file(s) already formatted"));
             answer(result, lines.join("\n"))
+        }
+        Cmd::Passage {
+            target,
+            limit,
+            detail,
+        } => {
+            let result = reads::passage(&reader()?, target, *detail, *limit)?;
+            let text = passaged(&result);
+            answer(result, text)
+        }
+        Cmd::Prose { file } => {
+            let result = text::prose(file, common.root.as_deref())?;
+            let text = result["markdown"]
+                .as_str()
+                .unwrap_or_default()
+                .trim_end_matches('\n')
+                .to_string();
+            answer(result, text)
         }
         Cmd::Pov {
             char_id,
@@ -546,12 +537,11 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             detail,
         } => {
             let project = reader()?;
-            let prose = ProseSource::folder(&project.root)?;
             let key = ProjectionKey {
                 include_quotes: *include_quotes,
                 ..view.key()
             };
-            let result = reads::recall(&project, &key, record_id, Some(&prose), *detail)?;
+            let result = reads::recall(&project, &key, record_id, *detail)?;
             let text = recalled(&result);
             answer(result, text)
         }
@@ -577,17 +567,6 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             };
             let result = reads::slice(&reader()?, *slice, target.as_deref(), &options)?;
             let text = sliced(&result);
-            answer(result, text)
-        }
-        Cmd::VerifySpans {
-            doc,
-            report_untracked,
-        } => {
-            let project = reader()?;
-            let prose = ProseSource::folder(&project.root)?;
-            let docs = (!doc.is_empty()).then_some(&doc[..]);
-            let result = json!(verify(&project, &prose, docs, *report_untracked)?);
-            let text = verified(&result);
             answer(result, text)
         }
         Cmd::Mermaid {
@@ -659,34 +638,13 @@ fn run_command(cli: &Cli) -> Result<Answer> {
     }
 }
 
-/// The changed paragraphs that a payload lists.
-fn change_lines(payload: &Value) -> Vec<String> {
-    let changes: Vec<ParagraphChange> =
-        serde_json::from_value(payload["changes"].clone()).unwrap_or_default();
-    ChapterCheck {
-        doc_id: payload["doc_id"].as_str().unwrap_or_default().into(),
-        status: String::new(),
-        paragraphs: 0,
-        changes,
-        unanchored: vec![],
-    }
-    .lines()
-}
-
 fn recalled(result: &Value) -> String {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     let quotes = |spans: &Value, indent: &str| -> Vec<String> {
         let line = |s: &Value| {
             let mut line = format!("{indent}{}", text(&s["doc_id"]));
-            if let Some(block) = s["block_id"].as_str() {
-                line += &format!(":{block}");
-            }
-            let at = s["live"]["found_at"].get(0).unwrap_or(s);
-            if let (Some(start), Some(end)) = (at["start"].as_i64(), at["end"].as_i64()) {
-                line += &format!(":{start}-{end}");
-            }
-            if let Some(status) = s["live"]["status"].as_str() {
-                line += &format!(" [{status}]");
+            if let Some(ln) = s["line"].as_u64() {
+                line += &format!(":{ln}");
             }
             if let Some(quote) = s["quote"].as_str() {
                 line += &format!(" “{quote}”");
@@ -708,6 +666,64 @@ fn recalled(result: &Value) -> String {
             text(&plant["label"])
         ));
         lines.extend(quotes(&plant["spans"], "  "));
+    }
+    lines.join("\n")
+}
+
+fn passaged(result: &Value) -> String {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let format_loc = |v: &Value| -> Option<String> {
+        let file = v["file"].as_str()?;
+        let line = v["line"].as_u64()?;
+        Some(format!("{file}:{line}"))
+    };
+    let locations = |r: &Value| {
+        let coords = std::iter::once(&r["at"])
+            .chain(r["also_at"].as_array().into_iter().flatten())
+            .filter_map(format_loc)
+            .collect::<Vec<_>>();
+        format!(" — {}", coords.join(", "))
+    };
+    let file = text(&result["file"]);
+    let mut header = match result["line"].as_u64() {
+        Some(line) => format!("{file}:{line}"),
+        None => file,
+    };
+    if let Some(para) = result["paragraph"].as_str() {
+        header += &format!(" ({para})");
+    }
+    if let Some(preview) = result["preview"].as_str() {
+        header += &format!(": {preview}");
+    }
+    let mut lines = vec![header];
+    let records = result["records"].as_array().cloned().unwrap_or_default();
+    if records.is_empty() {
+        lines.push("No records on this passage.".into());
+    } else {
+        lines.push("On this passage:".into());
+        for r in &records {
+            let rendered = text(&r["rendered"]);
+            let loc = if result["line"].is_null() {
+                locations(r)
+            } else {
+                String::new()
+            };
+            lines.push(format!("  {rendered}{loc}"));
+        }
+    }
+    let connected = result["connected"].as_array().cloned().unwrap_or_default();
+    if !connected.is_empty() {
+        lines.push("One step away:".into());
+        for c in &connected {
+            let rendered = text(&c["rendered"]);
+            let via = strings(&c["via"]).join("; ");
+            let at = locations(c);
+            lines.push(format!("  {rendered} — {via}{at}"));
+        }
+    }
+    if result["truncated"] == true {
+        let omitted = result["omitted"].as_u64().unwrap_or_default();
+        lines.push(format!("# more than --limit; {omitted} record(s) omitted"));
     }
     lines.join("\n")
 }
@@ -735,36 +751,6 @@ fn sliced(result: &Value) -> String {
         lines.push("# more than --limit; this list is cut short".into());
     }
     lines.retain(|line| !line.is_empty());
-    lines.join("\n")
-}
-
-fn verified(result: &Value) -> String {
-    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
-    let counts = result["counts"].as_object().into_iter().flatten();
-    let counts: Vec<_> = counts.map(|(status, n)| format!("{n} {status}")).collect();
-    let mut lines = vec![counts.join(", ")];
-    for f in result["findings"].as_array().into_iter().flatten() {
-        let [status, reason, id, doc] =
-            ["status", "reason", "record_id", "doc_id"].map(|k| text(&f[k]));
-        lines.push(format!("{status} ({reason}): {id} in {doc}"));
-        lines.extend(f["diff"].as_str().map(str::to_string));
-        let rests = strings(&f["affected_dependents"]);
-        if !rests.is_empty() {
-            let more = if f["dependents_truncated"] == true {
-                ", …"
-            } else {
-                ""
-            };
-            lines.push(format!("  dependents: {}{more}", rests.join(", ")));
-        }
-    }
-    for u in result["untracked"].as_array().into_iter().flatten() {
-        let [doc, preview] = ["doc_id", "preview"].map(|k| text(&u[k]));
-        lines.push(format!(
-            "untracked: {doc}:{}:{}\t{preview}",
-            u["start"], u["end"]
-        ));
-    }
     lines.join("\n")
 }
 
@@ -823,7 +809,6 @@ fn failure_text(payload: &Value) -> String {
     if !options.is_empty() {
         lines.push(format!("  valid options: {}", options.join(", ")));
     }
-    lines.extend(change_lines(payload).iter().map(|line| format!("  {line}")));
     let rows: Vec<CheckRow> =
         serde_json::from_value(payload["diagnostics"].clone()).unwrap_or_default();
     lines.extend(rows.iter().map(CheckRow::to_string));

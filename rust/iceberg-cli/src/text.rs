@@ -1,9 +1,10 @@
-//! Writing whole files: canonical `.ikb` files, and the page an author reads.
+//! Writing whole files: canonical `.ikb` files, clean reader prose, and the author's rendered page.
+//! Iceberg never writes to a Markdown manuscript file.
 use crate::error::{at, Error, Result};
-use crate::files::{write_all, Edit};
-use crate::project::{canonical, entries, extension, find_root, is_symlink, parse_files, Project};
-use crate::spans::ProseSource;
-use iceberg_core::schema::Record;
+use crate::files::{lock, write_all, Edit};
+use crate::project::{
+    canonical, entries, extension, find_markdown, find_root, is_symlink, parse_files, Project,
+};
 use iceberg_core::*;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -27,17 +28,26 @@ fn ikb_files(folder: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-/// Rewrite the record lines of `.ikb` files in canonical form. What each record says is kept exactly.
+/// Rewrite `.ikb` files in canonical form. What each record says is kept exactly.
 ///
 /// No default is filled in, since an `@allow` holds for a record as written. Comments, blank lines, directives and
-/// the order of lines stay. A line that cannot be read stops it before any file is written.
+/// the order of lines stay. Markdown files are never modified. A line that cannot be read stops it before any file is written.
 pub fn format(paths: &[PathBuf], root: Option<&Path>, check: bool) -> Result<Value> {
     let mut found = Vec::new();
-    if paths.is_empty() {
-        let project = Project::open(&find_root(root)?)?;
-        let ikb = project.files.iter().filter(|doc| extension(doc) == "ikb");
-        found.extend(ikb.map(|doc| (doc.clone(), project.root.join(doc))));
-    }
+    let _lock = if paths.is_empty() {
+        let project_root = find_root(root)?;
+        let guard = if check {
+            None
+        } else {
+            Some(lock(&project_root)?)
+        };
+        let project = Project::open(&project_root)?;
+        let docs = project.files.iter().filter(|doc| extension(doc) == "ikb");
+        found.extend(docs.map(|doc| (doc.clone(), project.root.join(doc))));
+        guard
+    } else {
+        None
+    };
     for path in paths {
         let mut inside = vec![path.clone()];
         if path.is_dir() && !is_symlink(path) {
@@ -57,7 +67,7 @@ pub fn format(paths: &[PathBuf], root: Option<&Path>, check: bool) -> Result<Val
     if !bad.is_empty() {
         return Err(Error::new(
             format!("Not an .ikb file: {}", bad.join(", ")),
-            "Name .ikb files, or folders of them",
+            "Name .ikb files, or folders of them (Markdown files are never rewritten)",
         ));
     }
     // One entry per file, whatever names it was given by.
@@ -70,7 +80,7 @@ pub fn format(paths: &[PathBuf], root: Option<&Path>, check: bool) -> Result<Val
     let mut changed = Vec::new();
     for (path, name) in files {
         let old = at(&path, std::fs::read(&path))?;
-        let new = canonical_text(&name, &old)?.into_bytes();
+        let new = canonical_ikb(&name, &old)?.into_bytes();
         if new != old {
             changed.push(name);
             edits.push(Edit {
@@ -88,15 +98,14 @@ pub fn format(paths: &[PathBuf], root: Option<&Path>, check: bool) -> Result<Val
     )
 }
 
-fn canonical_text(name: &str, old: &[u8]) -> Result<String> {
-    let parse = |raw: &[u8]| parse_files(&[(format!("{name}.ikb"), raw.to_vec())]);
-    let (parsed, mut unread) = parse(old);
-    unread.extend(parsed.errors.iter().cloned());
-    if !unread.is_empty() {
-        for e in &mut unread {
+fn canonical_ikb(name: &str, old: &[u8]) -> Result<String> {
+    let parse = |raw: &[u8]| parse_files(&[(format!("{name}.ikb"), raw.to_vec())], |_| None);
+    let mut parsed = parse(old);
+    if !parsed.errors.is_empty() {
+        for e in &mut parsed.errors {
             e.file = name.into();
         }
-        return Err(Error::unread(&unread));
+        return Err(Error::unread(&parsed.errors));
     }
     let text = String::from_utf8_lossy(old);
     let mut lines: Vec<_> = text
@@ -113,17 +122,53 @@ fn canonical_text(name: &str, old: &[u8]) -> Result<String> {
     if !new.is_empty() {
         new.push('\n');
     }
-    let (back, _) = parse(new.as_bytes());
-    let same = back.errors.is_empty()
-        && back.maps == parsed.maps
-        && back.allows == parsed.allows
-        && back.stamps == parsed.stamps;
+    let back = parse(new.as_bytes());
+    let same = back.errors.is_empty() && back.maps == parsed.maps && back.allows == parsed.allows;
     same.then_some(new).ok_or_else(|| {
         Error::new(
             format!("Formatting would change the contents of {name}"),
             "Leave this file unformatted",
         )
     })
+}
+
+/// Print a Markdown file as a blind reader or publisher sees it, without any HTML comments.
+pub fn prose(file: &Path, root: Option<&Path>) -> Result<Value> {
+    if is_symlink(file) {
+        return Err(Error::new(
+            format!("{} is a link", file.display()),
+            "Name the file it leads to",
+        ));
+    }
+    let find = || -> Result<Value> {
+        let project = Project::open(&find_root(root)?)?;
+        let doc = find_markdown(&project, file)?;
+        let text = project.parsed.documents.get(&doc).ok_or_else(|| {
+            Error::new(
+                format!("No readable text for {doc}"),
+                "Name a UTF-8 Markdown file inside the project",
+            )
+        })?;
+        Ok(json!({"ok":true,"doc_id":doc,"markdown":text.visible}))
+    };
+    match find() {
+        Err(_) if root.is_none() => {}
+        result => return result,
+    }
+    let path = at(file, canonical(file))?;
+    if !path.is_file() {
+        return Err(Error::new(
+            format!("Not a file: {}", file.display()),
+            "Name a Markdown file",
+        ));
+    }
+    let text = at(&path, std::fs::read_to_string(&path))?;
+    let clean = strip_comments(&text);
+    Ok(json!({
+        "ok": true,
+        "doc_id": file.display().to_string(),
+        "markdown": clean,
+    }))
 }
 
 /// How a page in one folder names another folder: `../`, `../story/` or nothing.
@@ -136,7 +181,7 @@ fn link_prefix(from: &Path, to: &Path) -> String {
 }
 
 fn page_footer(body: &[u8]) -> String {
-    format!("<!-- ikb render: {:x} -->\n", Sha256::digest(body))
+    format!("<!-- iceberg-render: {:x} -->\n", Sha256::digest(body))
 }
 
 fn generated_page(bytes: &[u8]) -> bool {
@@ -149,22 +194,12 @@ fn generated_page(bytes: &[u8]) -> bool {
 
 /// The whole project as a page, which `out` names the file of.
 pub fn render(project: &Project, out: Option<&Path>) -> Result<Value> {
-    let mut texts = Strings::new();
-    let prose = ProseSource::folder(&project.root)?;
-    for (map, records) in project.maps.maps() {
-        let records = records
-            .iter()
-            .filter_map(|(id, json)| Record::parse(map, id, json).ok());
-        for span in records.flat_map(|r| r.spans) {
-            if let Ok(text) = prose.load(&span.doc_id) {
-                texts.insert(span.doc_id, text.to_string());
-            }
-        }
-    }
+    let parsed = &project.parsed;
     let Some(out) = out else {
-        return Ok(
-            json!({"ok": true, "markdown": render_project_markdown(&project.maps, &texts, "")?}),
-        );
+        return Ok(json!({
+            "ok": true,
+            "markdown": render_project_markdown_with_passages(&parsed.maps, &parsed.passages, &parsed.documents, "")?,
+        }));
     };
     let folder = match out.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
@@ -172,7 +207,12 @@ pub fn render(project: &Project, out: Option<&Path>) -> Result<Value> {
     };
     let folder = at(folder, canonical(folder))?;
     let prefix = link_prefix(&folder, &project.root);
-    let page = render_project_markdown(&project.maps, &texts, &prefix)?;
+    let page = render_project_markdown_with_passages(
+        &parsed.maps,
+        &parsed.passages,
+        &parsed.documents,
+        &prefix,
+    )?;
     let old = match std::fs::read(out) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         read => Some(at(out, read)?),

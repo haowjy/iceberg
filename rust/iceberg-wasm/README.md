@@ -26,14 +26,17 @@ diagnostics[0].advice; // what to change
 | `validate(kb, options?)` | Checks a whole knowledge base |
 | `validateTransaction(before, after, options?)` | Says which errors a change introduced |
 | `planMerge(base, target, branch, options?)` | Merges two branches and lists the conflicts |
-| `parseDslFiles(files)` | Reads records from `[path, text]` pairs: `.ikb` files and fenced `ikb` blocks in `.md` files |
+| `parseDslFiles(files)` | Reads records from `[path, text]` pairs: `.ikb` files, hidden `<!-- ikb` blocks, and visible fenced `ikb` blocks in `.md` files (with paragraph `passages`) |
+| `stripComments(text)` | Removes HTML comments from Markdown, leaving what a blind reader or publisher sees |
+| `paragraphs(text)` | Extracts reader-visible paragraphs with real line ranges and hashes |
+| `queryPassage(files, file, line?, options?)` | Author-only: lists records on `file` or `file:line` and those one step away with relations and `file:line` |
 | `applyAllows(diagnostics, kb, allows)` | Sets aside the warnings an `@allow` line suppresses |
 | `projectPov(kb, charId, options?)` | Returns only the records one character may know of |
 | `projectReader(kb, page, options?)` | Returns only the records a reader has been shown by a page |
 | `findRecords(kb, key, query, options?)` | Searches the records of one view |
 | `runSlice(kb, slice, target?, options?)` | Answers one author's question, such as which setups are still open |
 | `toMermaid(kb, key, options?)` | Draws one view as a Mermaid diagram |
-| `renderProjectMarkdown(kb, sourceTexts?)` | Writes the whole project as Markdown for its author, secrets included, with links and quotes |
+| `renderProjectMarkdown(kb, sourceTexts?, passages?)` | Writes the whole project as Markdown for its author, secrets included, with links and quotes |
 | `diagnosticCodes()` | Lists every rule and code |
 | `skillHelp(topic)` | Returns a section of the schema or error repair guide (`"schema:Event"`, `"errors:epistemic-leak-secret"`) |
 | `abiVersion()` | The validator's format version |
@@ -47,7 +50,7 @@ record as a JSON string. Field and option names are the same as in the Rust crat
 included.
 
 It works in browsers and in Node 22.12 or later, with `import` or `require`. The WebAssembly is embedded, so there is
-nothing to load first; it adds about 940 KB compressed to a bundle. A page with a content security policy must allow
+nothing to load first; it adds about 1.1 MB compressed to a bundle. A page with a content security policy must allow
 `'wasm-unsafe-eval'`. Hosts that forbid compiling WebAssembly at run time, such as Cloudflare Workers, can't use it.
 
 The native CLI (`ikb`) and MCP server are in

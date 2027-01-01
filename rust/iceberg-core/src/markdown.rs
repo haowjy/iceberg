@@ -4,7 +4,6 @@ use crate::dsl::is_id_field;
 use crate::parts::Telling;
 use crate::schema::*;
 use serde_json::Value;
-use std::ops::Range;
 
 fn spaced(name: &str) -> String {
     name.replace('_', " ")
@@ -193,59 +192,38 @@ pub struct CheckBase {
     pub unread_lines: usize,
 }
 
-/// A paragraph that changed since the chapter's notes were reviewed.
+/// A passage elsewhere whose record rests on a record of an edited paragraph.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct ParagraphChange {
-    pub change: String,
-    pub was: Option<String>,
-    pub now: Option<String>,
-    pub line: Option<usize>,
-    pub preview: Option<String>,
-}
-
-/// A record whose quote is no longer in the chapter as it was recorded.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct UnanchoredQuote {
+pub struct AffectedPassage {
     pub record_id: String,
-    pub quote: Option<String>,
-    pub status: String,
-    pub reason: String,
-    pub file: Option<String>,
+    pub file: String,
+    pub line: usize,
+}
+
+/// A paragraph that changed since the base commit while one or more records on it did not.
+/// When the passage is gone (`removed: true`), `line` is `None` (never a fabricated or declaration line).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct EditNote {
+    pub file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<usize>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct ChapterCheck {
-    pub doc_id: String,
-    pub status: String,
     #[serde(default)]
-    pub paragraphs: usize,
-    pub changes: Vec<ParagraphChange>,
-    pub unanchored: Vec<UnanchoredQuote>,
-}
-
-/// Which chapters' notes were last reviewed against the prose as it stands.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct StampCounts {
-    pub total: usize,
-    pub current: Vec<String>,
-    pub stale: Vec<String>,
-    pub unstamped: Vec<String>,
-    pub missing: Vec<String>,
-    /// Stamps, as `file:line`, that count for nothing because their file is not a chapter's.
+    pub removed: bool,
+    pub preview: Option<String>,
+    pub records: Vec<String>,
     #[serde(default)]
-    pub misplaced: Vec<String>,
+    pub rests_on_passages: Vec<AffectedPassage>,
 }
 
 /// What a check of a project found.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CheckReport {
     pub diagnostics: Vec<CheckRow>,
+    #[serde(default)]
+    pub edit_notes: Vec<EditNote>,
     pub base: Option<CheckBase>,
     #[serde(default)]
     pub suppressed: Vec<AllowedDiagnostic>,
-    pub chapter: Option<ChapterCheck>,
-    pub stamps: Option<StampCounts>,
 }
 
 impl CheckRow {
@@ -301,59 +279,34 @@ impl AllowedDiagnostic {
     }
 }
 
-impl StampCounts {
-    pub fn line(&self) -> String {
-        let mut stale = self.stale.clone();
-        stale.extend(self.missing.iter().map(|c| format!("{c} is missing")));
-        let behind: Vec<_> = [("stale", &stale), ("unstamped", &self.unstamped)]
-            .into_iter()
-            .filter(|(_, docs)| !docs.is_empty())
-            .map(|(name, docs)| format!("{name}: {}", docs.join(", ")))
-            .collect();
-        let listed = if behind.is_empty() {
-            String::new()
-        } else {
-            format!(" ({})", behind.join("; "))
-        };
-        format!(
-            "reviewed: {}/{} chapters current{listed} — note: @reviewed-at tracks review against prose, not extraction completeness",
-            self.current.len(),
-            self.total
-        )
+impl EditNote {
+    pub fn place(&self) -> String {
+        match self.line {
+            Some(line) => format!("{}:{line}", self.file),
+            None => self.file.clone(),
+        }
     }
-}
 
-impl ChapterCheck {
     pub fn lines(&self) -> Vec<String> {
-        let doc = &self.doc_id;
-        let changes = self.changes.iter().map(|c| {
-            let was = c.was.as_deref().unwrap_or_default();
-            let (Some(now), Some(line)) = (&c.now, c.line) else {
-                return format!("{doc}: removed {was}");
-            };
-            let moved = if was.is_empty() || was == now {
-                String::new()
-            } else {
-                format!(" (was {was})")
-            };
-            let preview = c.preview.as_deref().unwrap_or_default();
-            format!("{doc}:{line}: {} {now}{moved}: {preview}", c.change)
-        });
-        let quotes = self.unanchored.iter().map(|q| {
-            let at = match (&q.file, q.line) {
-                (Some(file), Some(line)) => format!("{file}:{line}: "),
-                _ => String::new(),
-            };
-            let quote = match q.quote.as_deref().filter(|q| !q.is_empty()) {
-                Some(quote) => format!(" “{}”", one_line(quote)),
-                None => String::new(),
-            };
-            format!(
-                "{at}{} quotes text that is {} ({}){quote}",
-                q.record_id, q.status, q.reason
-            )
-        });
-        changes.chain(quotes).collect()
+        let what = if self.removed {
+            "paragraph removed"
+        } else {
+            "paragraph changed"
+        };
+        let mut lines = vec![format!(
+            "{}: note: {what}, records unchanged: {}",
+            self.place(),
+            self.records.join(", ")
+        )];
+        if !self.rests_on_passages.is_empty() {
+            let elsewhere: Vec<_> = self
+                .rests_on_passages
+                .iter()
+                .map(|p| format!("{}:{} ({})", p.file, p.line, p.record_id))
+                .collect();
+            lines.push(format!("  rests on them: {}", elsewhere.join(", ")));
+        }
+        lines
     }
 }
 
@@ -395,18 +348,32 @@ pub fn render_check_markdown(report: &CheckReport) -> String {
     }
     let suppressed = report.suppressed.iter().map(|s| format!("- {}", s.line()));
     push_section(&mut lines, "Suppressed warnings", suppressed.collect());
-    if let Some(chapter) = &report.chapter {
-        let mut rows: Vec<_> = chapter.lines().iter().map(|l| format!("- {l}")).collect();
-        if chapter.status == "current" && chapter.unanchored.is_empty() {
-            rows.push("Nothing changed since it was last reviewed.".into());
-        }
-        let heading = format!("## `{}`: {}", chapter.doc_id, chapter.status);
-        lines.extend([String::new(), heading, String::new()]);
-        lines.extend(rows);
-    }
-    if let Some(stamps) = &report.stamps {
-        lines.extend([String::new(), stamps.line()]);
-    }
+    let edited: Vec<_> = report
+        .edit_notes
+        .iter()
+        .map(|n| {
+            let what = if n.removed {
+                "paragraph removed"
+            } else {
+                "paragraph changed"
+            };
+            let mut row = format!(
+                "- `{}` {what}; records unchanged: {}",
+                n.place(),
+                n.records.join(", ")
+            );
+            if !n.rests_on_passages.is_empty() {
+                let elsewhere: Vec<_> = n
+                    .rests_on_passages
+                    .iter()
+                    .map(|p| format!("`{}:{}` ({})", p.file, p.line, p.record_id))
+                    .collect();
+                row += &format!(" — rests on them: {}", elsewhere.join(", "));
+            }
+            row
+        })
+        .collect();
+    push_section(&mut lines, "Edited paragraphs: check these records", edited);
     lines.join("\n")
 }
 
@@ -422,7 +389,17 @@ const CONTEXT: usize = 160;
 /// folder the IDs are relative to.
 pub fn render_project_markdown(
     maps: &RawKbMaps,
-    source_texts: &Strings,
+    source_texts: &Documents,
+    link_prefix: &str,
+) -> Result<String, ProjectionError> {
+    render_project_markdown_with_passages(maps, &BTreeMap::new(), source_texts, link_prefix)
+}
+
+/// Like `render_project_markdown`, also quoting paragraphs attached via hidden `<!-- ikb` blocks.
+pub fn render_project_markdown_with_passages(
+    maps: &RawKbMaps,
+    passages: &BTreeMap<String, Passage>,
+    source_texts: &Documents,
     link_prefix: &str,
 ) -> Result<String, ProjectionError> {
     let q = QueryContext {
@@ -432,6 +409,7 @@ pub fn render_project_markdown(
     let snap = snapshot(maps, &q)?;
     let page = Page {
         snap: &snap,
+        passages,
         texts: source_texts,
         link_prefix,
     };
@@ -440,7 +418,8 @@ pub fn render_project_markdown(
 
 struct Page<'a> {
     snap: &'a Snapshot,
-    texts: &'a Strings,
+    passages: &'a BTreeMap<String, Passage>,
+    texts: &'a Documents,
     link_prefix: &'a str,
 }
 
@@ -788,26 +767,42 @@ impl Page<'_> {
     /// Each passage a record was found in, as a block quote with a link to its document.
     fn sources(&self, r: &Record, indent: &str) -> String {
         let mut out = String::new();
-        for span in &r.spans {
-            let mut lines: Vec<String> = Vec::new();
-            match self.passage(span) {
-                Some(passage) => lines.extend(passage),
-                None => {
-                    if let Some(quote) = span.quote.as_deref().filter(|q| !q.trim().is_empty()) {
-                        lines.extend(quote.trim().lines().map(str::to_string));
-                        if span.text(self.texts).is_some() {
-                            lines.extend([
-                                String::new(),
-                                "*(not in the document as it stands)*".into(),
-                            ]);
+        let implicit = self.passages.get(&r.id).filter(|_| r.spans.is_empty());
+        let sources = r
+            .spans
+            .iter()
+            .map(|s| (s.doc_id.as_str(), s.quote.as_deref(), Some(s)))
+            .chain(implicit.map(|p| (p.file.as_str(), Some(p.quote.as_str()), None)));
+        for (file, quote, span) in sources {
+            let Some(quote) = quote else {
+                continue;
+            };
+            let mut lines: Vec<_> = quote.trim().lines().map(str::to_string).collect();
+            if let Some(doc) = self.texts.get(file) {
+                if let Some(span) = span {
+                    match resolve_span(doc, span) {
+                        SpanResolution::Unique(hit) => {
+                            lines = Self::passage(&doc.visible, hit.visible_range)
                         }
+                        SpanResolution::Missing => lines
+                            .extend([String::new(), "*(not in the document as it stands)*".into()]),
+                        SpanResolution::Ambiguous { .. } => lines.extend([
+                            String::new(),
+                            "*(more than one match in the document)*".into(),
+                        ]),
                     }
+                } else if let Some(p) = doc
+                    .paragraphs
+                    .iter()
+                    .find(|p| Some(p.line) == implicit.map(|i| i.line) && p.text == quote)
+                {
+                    lines = Self::passage(&doc.visible, p.visible_range.clone());
                 }
             }
             if !lines.is_empty() {
                 lines.push(String::new());
             }
-            lines.push(format!("— {}", link_to(self.link_prefix, &span.doc_id)));
+            lines.push(format!("— {}", link_to(self.link_prefix, file)));
             out += "\n";
             for line in lines {
                 out += format!("{indent}> {}", line.trim_end()).trim_end();
@@ -817,10 +812,8 @@ impl Page<'_> {
         out
     }
 
-    /// The passage with the nearest line of text on each side of it.
-    fn passage(&self, span: &SourceSpan) -> Option<Vec<String>> {
-        let text = span.text(self.texts)?;
-        let at = span.find(text)?;
+    /// The passage with the nearest line of text on each side of it, resolved via the single span resolver.
+    fn passage(text: &str, at: std::ops::Range<usize>) -> Vec<String> {
         let start = text[..at.start].rfind('\n').map_or(0, |i| i + 1);
         let end = text[at.end..].find('\n').map_or(text.len(), |i| at.end + i);
         let shown = |line: &&str| !line.trim().is_empty();
@@ -839,7 +832,7 @@ impl Page<'_> {
         if let Some(after) = text[end..].lines().find(shown) {
             lines.extend([String::new(), clipped_end(after.trim())]);
         }
-        Some(lines)
+        lines
     }
 }
 
@@ -883,28 +876,5 @@ fn link_to(prefix: &str, doc: &str) -> String {
         format!("[{label}](<{}>)", one_line(&target))
     } else {
         format!("[{label}]({target})")
-    }
-}
-
-impl SourceSpan {
-    /// Where the span's text is in the document: at its offsets if they still hold its quote, else the copy of the
-    /// quote nearest to them.
-    fn find(&self, text: &str) -> Option<Range<usize>> {
-        let quote = self.quote.as_deref().filter(|q| !q.is_empty());
-        let at = self.byte_range(text);
-        let Some(quote) = quote else { return at };
-        if let Some(at) = at.clone().filter(|at| text[at.clone()] == *quote) {
-            return Some(at);
-        }
-        let near = at.map_or(0, |at| at.start);
-        text.match_indices(quote)
-            .map(|(i, _)| i..i + quote.len())
-            .min_by_key(|found| found.start.abs_diff(near))
-    }
-
-    fn byte_range(&self, text: &str) -> Option<Range<usize>> {
-        let a = self.byte_at(text, self.start?).ok()?;
-        let b = self.byte_at(text, self.end?).ok()?;
-        (a < b).then_some(a..b)
     }
 }
