@@ -270,7 +270,7 @@ When fixes do not hold, stop patching locally and check how far up the problem g
 
 Read `order` for the IDs in priority order. After the requested Part, shared causes come first, sorted by how many complaints they explain, then by how deep their lowest common Part lies. A cycle counts once. Parallel explanations can both appear. `shared_causes: 0` means the complaints have no recorded cause in common.
 
-In `without`, read `lost` for the missing records grouped by what they did. Losing a required record or the last reason makes a record fall. With another reason it is shaken. Losing a setup, payoff, sole reveal or Part premise leaves a loose end. A record with several ends falls if it loses them all. Only falls propagate. Kept records come first after the target. `assertions` counts other fallen links, beliefs, reveals, deliveries, sayings and signals together.
+In `without`, read `lost` for the missing records grouped by what they did. Losing a required record or the last reason makes a record fall. With another reason it is shaken. Losing a setup, payoff, sole reveal or Part premise leaves a loose end, and so does a scene that loses someone in it or its place: cut a character and you get every scene to recast. A record with several ends falls if it loses them all. Only falls propagate. Kept records come first after the target. `assertions` counts other fallen links, beliefs, reveals, deliveries, sayings and signals together.
 
 Removing a Part takes its nested Parts and records dated on its pages. An `unplaced` Part still has explicit links and children. A character forgetting a fact or the reader losing its reveal leaves the fact itself in the story.
 

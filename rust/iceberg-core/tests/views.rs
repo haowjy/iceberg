@@ -1741,7 +1741,8 @@ c:ann -relates_to-> c:bo ^bond [committed] {"keep":true}
         &SliceOptions::default(),
     )
     .unwrap();
-    assert_eq!(char_out.totals["keeps"], 1);
+    assert_eq!(char_out.totals["keeps"], 2);
+    assert_eq!(char_out.notes["e:kept_scene"]["status"], "left_hanging");
     assert_eq!(char_out.notes["^bond"]["status"], "falls");
     assert_eq!(char_out.notes["^bond"]["lost"]["source"], json!(["c:ann"]));
 }

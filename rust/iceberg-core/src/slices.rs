@@ -836,6 +836,9 @@ pub(crate) type Dependencies<'a> = HashMap<&'a str, Vec<(&'a str, Option<&'a Rec
 pub(crate) fn dependency_links(snap: &Snapshot, forward: bool) -> Dependencies<'_> {
     let mut links = Dependencies::new();
     visit_dependencies(snap, |link| {
+        if !link.explains() {
+            return;
+        }
         let (parent, child, edge) = (link.from, link.to, link.edge);
         let (from, to) = if forward {
             (parent, child)

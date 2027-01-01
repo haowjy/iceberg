@@ -11,6 +11,8 @@ enum Strength {
     Must,
     Reason,
     End,
+    /// Who and where. A scene has to be recast without them, but they don't explain it.
+    Setting,
 }
 
 #[derive(Clone, Copy)]
@@ -72,6 +74,12 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
                         link(payoff, plant, End, "payoff");
                     }
                     _ => {}
+                }
+            }
+            Body::Event(e) => {
+                needs(e.location_id.as_ref(), Setting, "place");
+                for who in e.present_chars().collect::<BTreeSet<_>>() {
+                    add(who, id, Setting, "character", None);
                 }
             }
             Body::Belief(b) => {
@@ -138,7 +146,14 @@ struct Inputs<'a> {
 pub(crate) struct Loss {
     reasons: usize,
     ends: usize,
+    setting: bool,
     falls: bool,
+}
+
+impl Link<'_> {
+    pub(crate) fn explains(&self) -> bool {
+        self.strength != Strength::Setting
+    }
 }
 
 impl<'a> DepIndex<'a> {
@@ -159,6 +174,10 @@ impl<'a> DepIndex<'a> {
 
     fn incoming(&self, id: &str) -> &[Link<'a>] {
         self.back.get(id).map_or(&[], |i| &i.links)
+    }
+
+    fn explanations(&self, id: &str) -> impl Iterator<Item = &Link<'a>> {
+        self.incoming(id).iter().filter(|l| l.explains())
     }
 
     /// Each fallen record joins the work list once. A partial loss never propagates.
@@ -190,6 +209,10 @@ impl<'a> DepIndex<'a> {
                                 other.strength == Strength::End && other.from != link.from
                             })
                     }
+                    Strength::Setting => {
+                        loss.setting = true;
+                        false
+                    }
                 };
                 if loss.falls {
                     pending.push(to);
@@ -210,7 +233,7 @@ struct Impact<'a> {
 
 impl Loss {
     pub(crate) fn breaks_keep(&self) -> bool {
-        self.falls || self.ends > 0
+        self.falls || self.ends > 0 || self.setting
     }
 
     fn status(&self) -> &'static str {
@@ -359,7 +382,7 @@ impl<'a> DepIndex<'a> {
                     stack.push((id, true));
                 }
                 hits.push(problem);
-                stack.extend(self.incoming(id).iter().map(|l| (l.from, false)));
+                stack.extend(self.explanations(id).map(|l| (l.from, false)));
             }
         }
 
@@ -373,7 +396,7 @@ impl<'a> DepIndex<'a> {
                 nearest.push(id);
                 let mut stack = vec![id];
                 while let Some(cur) = stack.pop() {
-                    for link in self.incoming(cur) {
+                    for link in self.explanations(cur) {
                         if explains[link.from].len() == explains[id].len()
                             && covered.insert(link.from)
                         {
