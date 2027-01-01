@@ -79,6 +79,7 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
                             }
                         }
                     }
+                    Rel::Needs => link(b, a, Reason, "needs"),
                     Rel::Rationalizes => link(b, a, Reason, "rationalizes"),
                     Rel::Enables => link(a, b, Reason, "enabler"),
                     Rel::PayoffFor | Rel::Foreshadows => {
@@ -121,6 +122,17 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
                 needs(s.event_id.as_ref(), Must, "event");
                 needs(s.target.as_ref(), Must, "target");
                 needs(s.liken_as.as_ref(), Must, "image");
+            }
+            Body::Want(w) => {
+                needs(Some(&w.owner), Must, "owner");
+                needs(w.for_who.as_ref(), Must, "for");
+                needs(w.from.as_ref(), Reason, "from");
+            }
+            Body::Expectation(x) => {
+                needs(Some(&x.target), Must, "target");
+                for cause in &x.because_of {
+                    needs(Some(cause), Reason, "cue");
+                }
             }
             Body::Reader(x) => {
                 needs(Some(&x.target), Must, "target");

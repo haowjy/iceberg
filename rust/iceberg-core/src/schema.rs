@@ -16,6 +16,8 @@ pub const NODE_KINDS: &[&str] = &[
     "Image",
     "Problem",
     "Scheme",
+    "Want",
+    "Expectation",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize, Serialize)]
@@ -525,6 +527,12 @@ pub enum Rel {
     Holds,
     Controls,
     Hinders,
+    Advances,
+    Grants,
+    Costs,
+    Ends,
+    Opposes,
+    Needs,
     Violates,
     Refutes,
     CountsAgainst,
@@ -570,7 +578,8 @@ impl Prop {
                 Evokes | DependsOn | CausedBy | Enables | Foreshadows | PayoffFor | CountsAgainst
                 | BoundBy | Violates,
                 "ground",
-            ) => Prop::Text,
+            )
+            | (Costs, "price") => Prop::Text,
             (Violates, "waiver_ref") => Prop::NodeId,
             (DisposedBy, "decision") => Prop::OneOf(&["adopt", "reject"]),
             _ => return None,
@@ -754,8 +763,6 @@ pub struct Char {
     #[serde(default)]
     pub skills_and_limits: Vec<String>,
     #[serde(default)]
-    pub wants: Vec<String>,
-    #[serde(default)]
     pub boundaries: Vec<String>,
     #[serde(default)]
     pub motive: String,
@@ -890,8 +897,6 @@ pub struct Thread {
     pub setup_event_id: Option<String>,
     pub payoff_event_id: Option<String>,
     pub deadline: Option<i64>,
-    #[serde(default)]
-    pub projected_outcome: String,
     #[serde(default)]
     pub visible_sign: String,
     #[serde(default)]
@@ -1163,6 +1168,57 @@ pub struct Problem {
     pub status: ProblemStatus,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Aim {
+    #[default]
+    Get,
+    Keep,
+    Escape,
+}
+
+/// A character or group can want something without the reader ever waiting for it.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Want {
+    pub owner: String,
+    #[serde(rename = "for")]
+    pub for_who: Option<String>,
+    pub from: Option<String>,
+    #[serde(default)]
+    pub aim: Aim,
+    pub text: String,
+    #[serde(default)]
+    pub visibility: Visibility,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Outcome {
+    Confirmed,
+    Overturned,
+}
+
+/// What the reader expects. Omit `text` when `target` is a Fact or Event they expect as stated.
+/// Omit `outcome` when the book never settles it.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Expectation {
+    pub target: String,
+    pub text: Option<String>,
+    pub outcome: Option<Outcome>,
+    #[serde(default)]
+    pub because_of: Vec<String>,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
 impl Fact {
     pub(crate) fn is_canon(&self) -> bool {
         use FactRole::*;
@@ -1304,6 +1360,8 @@ pub enum Body {
     Image(Image),
     Problem(Problem),
     Scheme(Scheme),
+    Want(Want),
+    Expectation(Expectation),
     Play(Play),
     Edge(Edge),
     Delivery(Delivery),
@@ -1343,6 +1401,8 @@ impl Serialize for Body {
             Body::Image(x) => node("Image", x, s),
             Body::Problem(x) => node("Problem", x, s),
             Body::Scheme(x) => node("Scheme", x, s),
+            Body::Want(x) => node("Want", x, s),
+            Body::Expectation(x) => node("Expectation", x, s),
             Body::Play(x) => x.serialize(s),
             Body::Edge(x) => x.serialize(s),
             Body::Delivery(x) => x.serialize(s),
@@ -1390,6 +1450,8 @@ impl Record {
             Body::Image(_) => "Image",
             Body::Problem(_) => "Problem",
             Body::Scheme(_) => "Scheme",
+            Body::Want(_) => "Want",
+            Body::Expectation(_) => "Expectation",
             Body::Play(_) => "Play",
             Body::Edge(_) => "Edge",
             Body::Delivery(_) => "Delivery",
@@ -1415,7 +1477,7 @@ impl Record {
             _ => "nodes",
         }
     }
-    /// What a node is called: its name, a Fact's text, or the summary of an Event, Thread or Part.
+    /// A node's name, text or summary. An expectation without `text` borrows its target's ID.
     pub fn label(&self) -> Option<&str> {
         Some(match &self.body {
             Body::Char(x) => &x.name,
@@ -1431,6 +1493,8 @@ impl Record {
             Body::Fact(x) => &x.text,
             Body::Problem(x) => &x.text,
             Body::Scheme(x) => &x.name,
+            Body::Want(x) => &x.text,
+            Body::Expectation(x) => x.text.as_deref().unwrap_or(&x.target),
             _ => return None,
         })
     }
@@ -1449,6 +1513,8 @@ impl Record {
             Body::Image(x) => &x.description,
             Body::Problem(x) => &x.description,
             Body::Scheme(x) => &x.description,
+            Body::Want(x) => &x.description,
+            Body::Expectation(x) => &x.description,
             _ => "",
         }
     }
@@ -1467,6 +1533,8 @@ impl Record {
             Body::Image(x) => &x.tags,
             Body::Problem(x) => &x.tags,
             Body::Scheme(x) => &x.tags,
+            Body::Want(x) => &x.tags,
+            Body::Expectation(x) => &x.tags,
             _ => &[],
         }
     }
@@ -1491,7 +1559,8 @@ impl Record {
         }
         match self.body {
             Body::Delivery(_) | Body::Belief(_) => "B",
-            Body::Reader(_) => "R",
+            Body::Reader(_) | Body::Expectation(_) => "R",
+            Body::Want(_) => "B",
             Body::Thread(_)
             | Body::Signal(_)
             | Body::Part(_)
@@ -1506,9 +1575,9 @@ impl Record {
     }
     pub fn visibility(&self) -> Option<Visibility> {
         match self.body {
-            Body::Fact(Fact { visibility, .. }) | Body::Thread(Thread { visibility, .. }) => {
-                Some(visibility)
-            }
+            Body::Fact(Fact { visibility, .. })
+            | Body::Thread(Thread { visibility, .. })
+            | Body::Want(Want { visibility, .. }) => Some(visibility),
             _ => None,
         }
     }

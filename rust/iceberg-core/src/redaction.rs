@@ -116,6 +116,24 @@ fn body(body: Body) -> Body {
             needs_plant_before_page: x.needs_plant_before_page,
             ..Default::default()
         }),
+        Body::Want(x) => Body::Want(Want {
+            owner: x.owner,
+            for_who: x.for_who,
+            from: x.from,
+            aim: x.aim,
+            text: stub(&x.text),
+            visibility: x.visibility,
+            tags: x.tags,
+            ..Default::default()
+        }),
+        Body::Expectation(x) => Body::Expectation(Expectation {
+            target: x.target,
+            text: x.text.as_deref().map(stub),
+            outcome: x.outcome,
+            because_of: x.because_of,
+            tags: x.tags,
+            ..Default::default()
+        }),
         Body::Fact(x) => Body::Fact(Fact {
             tags: x.tags,
             text: stub(&x.text),

@@ -174,8 +174,23 @@ pub(crate) type Links<'a> = HashMap<&'a str, BTreeSet<&'a str>>;
 
 fn editorial(rec: &Record) -> bool {
     match &rec.body {
-        Body::Problem(_) | Body::Scheme(_) | Body::Play(_) => true,
-        Body::Edge(e) => e.rel == Rel::Rationalizes || e.annotated(),
+        Body::Problem(_)
+        | Body::Want(_)
+        | Body::Expectation(_)
+        | Body::Scheme(_)
+        | Body::Play(_) => true,
+        Body::Edge(e) => {
+            matches!(
+                e.rel,
+                Rel::Rationalizes
+                    | Rel::Needs
+                    | Rel::Advances
+                    | Rel::Grants
+                    | Rel::Costs
+                    | Rel::Ends
+                    | Rel::Opposes
+            ) || e.annotated()
+        }
         Body::Constraint(c) => c.layer == Layer::Style,
         Body::Saying(s) => s.target.as_deref().is_some_and(|id| id.starts_with('^')),
         _ => false,
@@ -848,7 +863,6 @@ impl<'a> View<'a> {
                 };
                 Body::Char(if own {
                     Char {
-                        wants: x.wants,
                         motive: x.motive,
                         wound: x.wound,
                         blind_spots: x.blind_spots,
@@ -951,6 +965,8 @@ impl<'a> View<'a> {
             | Body::Voice(_)
             | Body::Image(_)
             | Body::Problem(_)
+            | Body::Want(_)
+            | Body::Expectation(_)
             | Body::Scheme(_)
             | Body::Play(_) => {
                 unreachable!("author-only record")
@@ -1072,6 +1088,17 @@ pub(crate) fn node_links(snap: &Snapshot) -> Links<'_> {
             Body::Part(p) => vec![&p.parent_id],
             Body::Voice(v) => vec![&v.char_id, &v.to],
             Body::Image(i) => vec![&i.parent_id],
+            Body::Want(w) => {
+                link(&mut links, &n.id, &w.owner);
+                vec![&w.for_who, &w.from]
+            }
+            Body::Expectation(x) => {
+                link(&mut links, &n.id, &x.target);
+                for cause in &x.because_of {
+                    link(&mut links, &n.id, cause);
+                }
+                vec![]
+            }
             Body::Problem(p) => {
                 for id in p.on.iter().chain(&p.because_of) {
                     link(&mut links, &n.id, id);

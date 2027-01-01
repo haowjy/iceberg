@@ -41,7 +41,7 @@ You tried to do what only the author, or the text, may. Your records are `model_
 - `memory-committed`, `memory-replaced-ungrounded`: a `from_memory` record stays `tentative` until the text or the author confirms it.
 - `anachrony-unconfirmed`: remove `anachrony`, or fix the times.
 - `protected-record-removed`: the author or the text said this. Put the line back; to retire it, propose that to the author.
-- `visibility-lowered`: only the author may open a fact or thread to more people (`secret` to `local` or `common`, `local` to `common`). If one character learned it, record a delivery and a `knows_true` belief instead.
+- `visibility-lowered`: only the author may open a fact, thread or want to more people (`secret` to `local` or `common`, `local` to `common`). If one character learned it, record a delivery and a `knows_true` belief instead.
 - `keep-unauthored` means a model marked or changed a kept record, or took away its support. Restore the record and its links. Ask the author to make the change.
 - `cannot-suppress-error`: an `@allow` names an error, and only warnings can be suppressed. Delete it and repair the record.
 
@@ -113,7 +113,7 @@ A warning, `unresolved-refutation`: two live committed canon facts overlap in th
 
 ## `R2_CAUSAL_CYCLE`
 
-A chain leads back to its own start. `causal-cycle` through `caused_by` and `enables`, `thread-parent-cycle`, `part-parent-cycle` and `image-parent-cycle` through `parent_id`, `warrant-cycle` through `implies` edges. Remove the link that is not true, or reject it to keep the reason.
+A chain leads back to its own start. `causal-cycle` through `caused_by` and `enables`, `thread-parent-cycle`, `part-parent-cycle` and `image-parent-cycle` through `parent_id`, `want-from-cycle` through `from`, `warrant-cycle` through `implies` edges. Remove the link that is not true, or reject it to keep the reason.
 
 ```ikb
 e:brew -caused_by-> e:toast ^back [rejected] {"disposition_reason":"The toast did not cause the brewing"}

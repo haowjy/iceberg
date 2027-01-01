@@ -2,6 +2,75 @@
   "version": "0.7.0",
   "cases": [
     {
+      "name": "wants_expectations_and_terms",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c": "{\"id\":\"c\",\"kind\":\"Char\",\"name\":\"B\"}",
+          "g": "{\"id\":\"g\",\"kind\":\"Group\",\"name\":\"Guild\"}",
+          "w": "{\"id\":\"w\",\"kind\":\"Want\",\"owner\":\"c\",\"for\":\"g\",\"text\":\"Home\",\"aim\":\"keep\",\"visibility\":\"secret\"}",
+          "w2": "{\"id\":\"w2\",\"kind\":\"Want\",\"owner\":\"g\",\"from\":\"w\",\"text\":\"Safe harbour\"}",
+          "e": "{\"id\":\"e\",\"kind\":\"Event\",\"summary\":\"Storm\",\"t_page\":2}",
+          "f": "{\"id\":\"f\",\"kind\":\"Fact\",\"text\":\"The roof holds\"}",
+          "x": "{\"id\":\"x\",\"kind\":\"Expectation\",\"target\":\"f\",\"because_of\":[\"e\"]}",
+          "x2": "{\"id\":\"x2\",\"kind\":\"Expectation\",\"target\":\"c\",\"text\":\"B will stay\",\"because_of\":[\"e\"]}"
+        },
+        "edges": {
+          "^g": "{\"id\":\"^g\",\"src\":\"e\",\"rel\":\"grants\",\"dst\":\"w\"}",
+          "^n": "{\"id\":\"^n\",\"src\":\"e\",\"rel\":\"needs\",\"dst\":\"f\"}"
+        }
+      },
+      "expected_rule_ids": []
+    },
+    {
+      "name": "wrong_owner_and_truth",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "c": "{\"id\":\"c\",\"kind\":\"Char\",\"name\":\"B\"}",
+          "w": "{\"id\":\"w\",\"kind\":\"Want\",\"owner\":\"e\",\"text\":\"Home\",\"aim\":\"keep\"}",
+          "e": "{\"id\":\"e\",\"kind\":\"Event\",\"summary\":\"Storm\",\"t_page\":2}",
+          "f": "{\"id\":\"f\",\"kind\":\"Fact\",\"text\":\"The roof holds\"}",
+          "x": "{\"id\":\"x\",\"kind\":\"Expectation\",\"target\":\"c\",\"because_of\":[\"e\"]}"
+        }
+      },
+      "expected_rule_ids": [
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "w"
+        ],
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "x"
+        ]
+      ]
+    },
+    {
+      "name": "want_from_cycle",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "c": "{\"id\":\"c\",\"kind\":\"Char\",\"name\":\"B\"}",
+          "w1": "{\"id\":\"w1\",\"kind\":\"Want\",\"owner\":\"c\",\"from\":\"w2\",\"text\":\"One\"}",
+          "w2": "{\"id\":\"w2\",\"kind\":\"Want\",\"owner\":\"c\",\"from\":\"w1\",\"text\":\"Two\"}"
+        }
+      },
+      "expected_rule_ids": [
+        [
+          "R2_CAUSAL_CYCLE",
+          "error",
+          "w1"
+        ],
+        [
+          "R2_CAUSAL_CYCLE",
+          "error",
+          "w2"
+        ]
+      ]
+    },
+    {
       "name": "joint_reason_objection_dissent_and_style",
       "pack": "fiction",
       "maps": {
@@ -4835,6 +4904,41 @@
   ],
   "wire": [
     {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Char\",\"name\":\"A\",\"wants\":[\"B\"]}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Thread\",\"summary\":\"X\",\"projected_outcome\":\"B\"}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Want\",\"text\":\"B\",\"owner\":\"c\",\"aim\":\"bad\"}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Want\",\"text\":\"B\",\"owner\":\"c\",\"hidden\":true}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Want\",\"text\":\"B\",\"owner\":\"c\",\"unconscious\":true}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Expectation\",\"target\":\"f\",\"instead\":\"B\"}",
+      "valid": false
+    },
+    {
+      "map": "edges",
+      "record": "{\"id\":\"^u\",\"src\":\"e\",\"rel\":\"uses\",\"dst\":\"f\"}",
+      "valid": false
+    },
+    {
       "map": "edges",
       "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":[]}",
       "valid": false
@@ -4862,6 +4966,41 @@
     {
       "map": "edges",
       "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":\"b\",\"props\":{\"ground\":2}}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Char\",\"name\":\"A\",\"wants\":[\"B\"]}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Thread\",\"summary\":\"X\",\"projected_outcome\":\"B\"}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Want\",\"text\":\"B\",\"owner\":\"c\",\"aim\":\"bad\"}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Want\",\"text\":\"B\",\"owner\":\"c\",\"hidden\":true}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Want\",\"text\":\"B\",\"owner\":\"c\",\"unconscious\":true}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Expectation\",\"target\":\"f\",\"instead\":\"B\"}",
+      "valid": false
+    },
+    {
+      "map": "edges",
+      "record": "{\"id\":\"^u\",\"src\":\"e\",\"rel\":\"uses\",\"dst\":\"f\"}",
       "valid": false
     },
     {

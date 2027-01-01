@@ -260,9 +260,20 @@ fn endpoints(rel: Rel) -> (&'static [&'static str], &'static [&'static str]) {
             &["Char", "Group", "Constraint", "Place", "Object", "Event"],
         ),
         Hinders => (
-            &["Event", "Fact", "Constraint", "Char", "Group", "Object"],
-            &["Event", "Thread"],
+            &[
+                "Event",
+                "Part",
+                "Fact",
+                "Constraint",
+                "Char",
+                "Group",
+                "Object",
+            ],
+            &["Event", "Thread", "Want"],
         ),
+        Advances | Grants | Costs | Ends => (&["Event", "Part"], &["Want"]),
+        Opposes => (&["Want"], &["Want"]),
+        Needs => (&["Event", "Part", "Saying"], NODE_KINDS),
         DisposedBy => (&["Thread"], &["Event", "Thread"]),
         Implies => (
             &["Constraint", "Fact"],
@@ -486,6 +497,7 @@ pub(super) fn validate(
         }
     }
     let mut images = Dag::default();
+    let mut wants = Dag::default();
     let mut places: HashMap<_, Dag> = HashMap::new();
 
     let mut canon_deaths: HashMap<(&str, Option<&str>), i64> = HashMap::new();
@@ -513,6 +525,48 @@ pub(super) fn validate(
             }) => {
                 check("parent_place_id", parent, &["Place"]);
                 places.entry(frame).or_default().add(parent, id);
+            }
+            Body::Want(w) => {
+                check("owner", &w.owner, &["Char", "Group"]);
+                if let Some(beneficiary) = &w.for_who {
+                    check("for", beneficiary, &["Char", "Group"]);
+                }
+                if let Some(prev) = &w.from {
+                    check("from", prev, &["Want"]);
+                    wants.add(prev, id);
+                }
+            }
+            Body::Expectation(x) => {
+                check("target", &x.target, NODE_KINDS);
+                for cause in &x.because_of {
+                    check("because_of", cause, &[]);
+                }
+                if x.text.as_deref().is_some_and(|t| t.trim().is_empty()) {
+                    report.emit(
+                        RECORD_INVALID,
+                        id,
+                        "text",
+                        &[&x.target],
+                        "Expectation text cannot be blank",
+                        format!("Write what the reader expects in text on {id}, or omit text when target is a Fact, Event or Want"),
+                    );
+                } else if x.text.is_none()
+                    && live.get(x.target.as_str()).is_some_and(|t| {
+                        !matches!(t.body, Body::Fact(_) | Body::Event(_) | Body::Want(_))
+                    })
+                {
+                    report.emit(
+                        RECORD_INVALID,
+                        id,
+                        "text",
+                        &[&x.target],
+                        "Expectation needs text unless its target is a Fact, Event or Want",
+                        format!(
+                            "Add text to {id} saying what the reader expects about {}",
+                            x.target
+                        ),
+                    );
+                }
             }
             Body::Thread(Thread {
                 setup_event_id,
@@ -948,6 +1002,7 @@ pub(super) fn validate(
     parents.check(THREAD_CYCLE, "parent_id", live, report);
     parts.check(PART_CYCLE, "parent_id", live, report);
     images.check(IMAGE_CYCLE, "parent_id", live, report);
+    wants.check(WANT_CYCLE, "from", live, report);
     let outline = live.iter().filter_map(|(&id, r)| match &r.body {
         Body::Part(p) => Some((id, p)),
         _ => None,
@@ -1272,6 +1327,8 @@ impl<'a> Canon<'a> {
                 | Body::Voice(_)
                 | Body::Image(_)
                 | Body::Problem(_)
+                | Body::Want(_)
+                | Body::Expectation(_)
                 | Body::Scheme(_) => continue,
                 _ => r.tags(),
             };

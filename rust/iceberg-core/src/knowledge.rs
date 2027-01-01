@@ -120,6 +120,7 @@ impl<'a> TellingIndex<'a> {
             Body::Fact(f) if f.is_canon() => HoldsTrue,
             Body::Fact(_) => NotRecorded,
             Body::Event(e) if e.staging_mode != StagingMode::Dream => HoldsTrue,
+            Body::Want(_) => HoldsTrue,
             _ => return result,
         };
         for &(edge, source) in self.refuters.get(target).into_iter().flatten() {
@@ -185,44 +186,59 @@ impl<'a> TellingIndex<'a> {
             _ => None,
         };
         let Some(holder) = holder else { return result };
-        let key = (holder, target, line.frame_id.as_deref());
-        let Some(history) = self.beliefs.get(&key) else {
-            return result;
-        };
         let at = self.time(line);
-        if at.story.is_none()
-            && history
-                .iter()
-                .any(|b| b.start.is_some() || b.record.valid_until_story.is_some())
-        {
-            result.kind = Unsure;
-            return result;
-        }
-        let split = history.partition_point(|b| b.start <= at.story);
-        let active = |b: &&BeliefAt| {
-            applies(b.start, b.record.valid_until_story, at.story)
-                && applies(b.record.valid_from_page, b.record.valid_until_page, at.page)
-        };
-        let mut candidates = history[..split].iter().rev().filter(active);
-        let latest = candidates.next();
-        if at.story.is_some() {
-            result.later_belief = history[split..]
-                .iter()
-                .find(|b| latest.is_none_or(|l| l.state != b.state))
-                .map(|b| b.record.id.as_str());
-        }
-        let Some(latest) = latest else { return result };
-        result.kind = match latest.state {
-            Epistemic::KnowsTrue => HoldsTrue,
-            Epistemic::BelievesFalse => HoldsFalse,
-            Epistemic::Unaware => Unaware,
-            _ => Unsure,
-        };
-        result.rests_on.push(&latest.record.id);
-        for b in candidates.take_while(|b| b.start == latest.start) {
-            result.rests_on.push(&b.record.id);
-            if b.state != latest.state {
+        let key = (holder, target, line.frame_id.as_deref());
+        let latest = if let Some(history) = self.beliefs.get(&key) {
+            if at.story.is_none()
+                && history
+                    .iter()
+                    .any(|b| b.start.is_some() || b.record.valid_until_story.is_some())
+            {
                 result.kind = Unsure;
+                return result;
+            }
+            let split = history.partition_point(|b| b.start <= at.story);
+            let active = |b: &&BeliefAt| {
+                applies(b.start, b.record.valid_until_story, at.story)
+                    && applies(b.record.valid_from_page, b.record.valid_until_page, at.page)
+            };
+            let mut candidates = history[..split].iter().rev().filter(active);
+            let latest = candidates.next();
+            if at.story.is_some() {
+                result.later_belief = history[split..]
+                    .iter()
+                    .find(|b| latest.is_none_or(|l| l.state != b.state))
+                    .map(|b| b.record.id.as_str());
+            }
+            if let Some(latest) = latest {
+                result.kind = match latest.state {
+                    Epistemic::KnowsTrue => HoldsTrue,
+                    Epistemic::BelievesFalse => HoldsFalse,
+                    Epistemic::Unaware => Unaware,
+                    _ => Unsure,
+                };
+                result.rests_on.push(&latest.record.id);
+                for b in candidates.take_while(|b| b.start == latest.start) {
+                    result.rests_on.push(&b.record.id);
+                    if b.state != latest.state {
+                        result.kind = Unsure;
+                    }
+                }
+            }
+            latest
+        } else {
+            None
+        };
+        if latest.is_none() {
+            if let Some(&rec) = self.records.get(target) {
+                if matches!(&rec.body, Body::Want(w) if w.owner == holder)
+                    && Self::in_frame(rec, line)
+                    && applies(rec.valid_from_story, rec.valid_until_story, at.story)
+                    && applies(rec.valid_from_page, rec.valid_until_page, at.page)
+                {
+                    result.kind = HoldsTrue;
+                    result.rests_on.push(target);
+                }
             }
         }
         result

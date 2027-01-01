@@ -15,6 +15,16 @@ test("whole-graph cases match the parity fixtures", () => {
   }
 });
 
+test("scene, reader, and character remain distinct", () => {
+  const { maps } = fixtures.cases.find(c => c.name === "wants_expectations_and_terms");
+  assert.equal(iceberg.runSlice(maps, "wants", "e").notes["^g"].owner, "c");
+  assert.equal(iceberg.runSlice(maps, "wants", "e").notes["^g"].for, "g");
+  assert.deepEqual(iceberg.runSlice(maps, "wants", "w").order, ["w", "^g", "w2"]);
+  assert.equal(iceberg.runSlice(maps, "expectations", "f").notes.x.page, 2);
+  assert.equal(iceberg.runSlice(maps, "expectations", "c").notes.x2.outcome, "open");
+  assert.equal(iceberg.runSlice(maps, "needs", "e").notes["^n"].told_by_then, false);
+});
+
 test("transactions match the parity fixtures", () => {
   for (const { name, before, after, ctx, expected } of fixtures.transactions) {
     const result = iceberg.validateTransaction(before, after, { context: ctx });

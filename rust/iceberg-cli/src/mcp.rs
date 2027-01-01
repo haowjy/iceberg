@@ -234,7 +234,9 @@ fn author_tools() -> Vec<Tool> {
              for the top), without (what falls, is shaken, is left hanging, and which keeps are among them without a \
              record or Part), voice (a Voice or Char: lies, mistakes, withholdings, names and likenings), image (an \
              Image: appearances in page order, real things, unlinked pairs), told (everything said about a record, \
-             naming delay, unlabelled mentions, recognition).",
+             naming delay, unlabelled mentions, recognition), wants (scene, character, group, want or whole book), \
+             expectations (a target, expectation or whole book: guesses, clues, reveal and who knew), \
+             needs (a passage, term or whole book and when each was explained).",
             &["slice_name"],
             with(with(slice, slice_only), with(view.clone(), levels.clone())),
         ),

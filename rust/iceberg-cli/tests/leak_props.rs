@@ -118,6 +118,11 @@ proptest! {
             ("story/ch01.md", &wrap_chapter(&bare_para)),
         ]);
         let hidden_world = format!(r#"{world}
+:: wish [Want committed] {{"owner":"c:ann","text":"ZZSECRET","visibility":"secret"}}
+believes(c:ann, wish, unaware) ^blind [committed] {{"acquisition":"initial"}}
+:: guess [Expectation committed] {{"target":"f:clue","because_of":["e:beat"],"text":"ZZSECRET","outcome":"overturned"}}
+e:beat -ends-> wish ^end [committed] {{}}
+e:beat -needs-> f:clue ^need [committed] {{}}
 :: zz [Scheme committed] {{"name":"ZZSECRET","steps":[{{"name":"cup"}}],"roles":["spy"]}}
 plays(e:beat, zz, cup) ^zz_step [committed] {{"implied":true}}
 plays(c:ann, zz, spy) ^zz_role [committed] {{"valid_from_page":2}}

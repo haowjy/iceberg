@@ -34,10 +34,13 @@ pub enum Slice {
     Voice,
     Image,
     Told,
+    Wants,
+    Expectations,
+    Needs,
 }
 
 impl Slice {
-    pub const ALL: [Slice; 16] = [
+    pub const ALL: [Slice; 19] = [
         Slice::WhatKnows,
         Slice::Sightlines,
         Slice::OpenSetups,
@@ -54,6 +57,9 @@ impl Slice {
         Slice::Voice,
         Slice::Image,
         Slice::Told,
+        Slice::Wants,
+        Slice::Expectations,
+        Slice::Needs,
     ];
     pub fn name(self) -> String {
         word(&self)
@@ -63,7 +69,15 @@ impl Slice {
         use Slice::*;
         matches!(
             self,
-            NeedsPlant | Readiness | Shape | Scheme | Without | Problems
+            NeedsPlant
+                | Readiness
+                | Shape
+                | Scheme
+                | Without
+                | Problems
+                | Wants
+                | Expectations
+                | Needs
         )
     }
     fn author_only(self) -> bool {
@@ -75,13 +89,13 @@ impl Slice {
         match self {
             Slice::WhatKnows => Some("char_id"),
             Slice::Sightlines => Some("place_id"),
-            Slice::TraceBack | Slice::TraceForward => Some("target_id"),
+            Slice::TraceBack | Slice::TraceForward | Slice::Without | Slice::Told => {
+                Some("target_id")
+            }
             Slice::Relations => Some("entity_id"),
-            Slice::Without => Some("target_id"),
             Slice::Scheme => Some("scheme_id"),
             Slice::Voice => Some("voice_id"),
             Slice::Image => Some("image_id"),
-            Slice::Told => Some("target_id"),
             _ => None,
         }
     }
@@ -239,7 +253,10 @@ pub fn run_slice(
         };
         *counts.entry(map).or_default() += 1;
     }
-    let dsl = if matches!(slice, Slice::Problems | Slice::Without) {
+    let dsl = if matches!(
+        slice,
+        Slice::Problems | Slice::Without | Slice::Wants | Slice::Expectations | Slice::Needs
+    ) {
         res.order
             .iter()
             .map(|id| render_record(&res.snapshot.records[id], options.detail))
@@ -273,8 +290,13 @@ pub fn slice_records(
                 "slice '{name}' needs {arg}, the record to start from"
             ))
         }
-        // Without one, `shape` starts from the top of the outline and `problems` scans the whole book.
-        (None, Some(_)) if !matches!(slice, Slice::Shape | Slice::Problems) => {
+        // Without one, start at the top of the outline or scan the whole book.
+        (None, Some(_))
+            if !matches!(
+                slice,
+                Slice::Shape | Slice::Problems | Slice::Wants | Slice::Expectations | Slice::Needs
+            ) =>
+        {
             return invalid(format!("slice '{name}' takes no record to start from"))
         }
         (_, target) => target.map(nfc).unwrap_or_default(),
@@ -348,7 +370,7 @@ pub fn slice_records(
         q.as_of_page = None;
         q.include_tentative = true;
     }
-    let (snap, _) = crate::snapshot::cut_records(&records, &q, slice == Slice::Voice);
+    let (snap, dates) = crate::snapshot::cut_records(&records, &q, slice == Slice::Voice);
     Ok(match slice {
         Slice::WhatKnows => unreachable!("already projected"),
         Slice::Sightlines => sightlines(&snap, &target, options.max_hops.unwrap_or(2), limit),
@@ -395,6 +417,9 @@ pub fn slice_records(
         Slice::Voice => voice_slice(&snap, &target, limit)?,
         Slice::Image => image_slice(&snap, &target, limit)?,
         Slice::Told => told_slice(&snap, &target, limit)?,
+        Slice::Wants | Slice::Expectations | Slice::Needs => {
+            crate::reading::read(&snap, &dates, slice, &target, limit)?
+        }
     })
 }
 
@@ -435,6 +460,9 @@ fn slice_view(
         | Slice::Problems
         | Slice::Voice
         | Slice::Image
+        | Slice::Wants
+        | Slice::Expectations
+        | Slice::Needs
         | Slice::Told => {
             unreachable!("refused above")
         }

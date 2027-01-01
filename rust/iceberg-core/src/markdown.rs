@@ -26,7 +26,7 @@ fn capitalized(text: &str) -> String {
     }
 }
 
-const BRIEF_SECTIONS: [(&str, &[&str]); 14] = [
+const BRIEF_SECTIONS: [(&str, &[&str]); 16] = [
     ("Outline", &["Part"]),
     ("Schemes", &["Scheme", "Play"]),
     (
@@ -36,6 +36,8 @@ const BRIEF_SECTIONS: [(&str, &[&str]); 14] = [
     ("Events", &["Event"]),
     ("Facts", &["Fact"]),
     ("Threads", &["Thread"]),
+    ("Wants", &["Want"]),
+    ("Reader expectations", &["Expectation"]),
     ("Rules", &["Constraint"]),
     ("Problems", &["Problem"]),
     ("How they relate", &["Edge"]),
@@ -483,6 +485,8 @@ impl Page<'_> {
             ("Schemes", all(nodes(&["Scheme"]))),
             ("Steps and roles", self.plays()),
             ("Characters", all(nodes(&["Char"]))),
+            ("Wants", all(nodes(&["Want"]))),
+            ("Reader expectations", all(nodes(&["Expectation"]))),
             ("Voices & Images", all(nodes(&["Voice", "Image"]))),
             ("Places & Objects", all(nodes(&["Place", "Object"]))),
             ("Groups & Rules", all(nodes(&["Group", "Constraint"]))),
@@ -674,7 +678,10 @@ impl Page<'_> {
     }
 
     fn node(&self, r: &Record) -> String {
-        let title = one_line(r.label().unwrap_or_default());
+        let title = match &r.body {
+            Body::Expectation(x) if x.text.is_none() => self.name(&x.target),
+            _ => one_line(r.label().unwrap_or_default()),
+        };
         let mut out = format!("\n### {title}\n\n`{}`", r.id);
         let mut marks = Vec::new();
         if matches!(r.body, Body::Object(_) | Body::Constraint(_)) {
