@@ -809,12 +809,15 @@ fn scheme_text(result: &Value, full: bool) -> String {
                 sites.push(site);
             }
             let detail = match sites.len() {
-                0 if optional.contains(&name) => "missing (optional)".into(),
+                0 if optional.contains(&name) => continue,
                 0 => "missing".into(),
                 1 => sites.pop().unwrap(),
                 n => format!("{n} times — {}", sites.join(", ")),
             };
             lines.push(format!("# {name} — {detail}"));
+        }
+        if !optional.is_empty() {
+            lines.push(format!("# Absent, optional — {}", optional.join(", ")));
         }
         let out = strings(&line["out_of_place"]);
         if !out.is_empty() {

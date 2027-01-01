@@ -38,7 +38,7 @@ fn a_role_changes_hands_in_the_middle_of_the_story() {
     dir.ikb(&["slice", "scheme", "s"])
         .exits(0)
         .has("a instead of keeper")
-        .has("missing (optional)");
+        .has("Absent, optional — bury");
     dir.ikb(&["slice", "scheme", "s", "--page", "1"]).exits(1);
     dir.ikb(&["slice", "scheme", "s", "--story", "1"]).exits(1);
     let shape = dir.ikb(&["slice", "shape", "--json"]).exits(0).json();
