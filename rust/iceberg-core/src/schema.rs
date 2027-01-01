@@ -622,6 +622,12 @@ impl Targets {
     }
 }
 
+impl AsRef<str> for Targets {
+    fn as_ref(&self) -> &str {
+        self.first()
+    }
+}
+
 impl Serialize for Targets {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self.0.as_slice() {
