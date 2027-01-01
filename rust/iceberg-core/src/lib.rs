@@ -25,8 +25,8 @@ pub use docs::{
     error_rules, lookup_error, lookup_schema, skill_help, ERRORS_MD, SCHEMA_MD, SCHEMA_TOPICS,
 };
 pub use dsl::{
-    nfc, parse_dsl_files, scan_markdown, AllowDirective, AllowedBy, HiddenBlock, MdRecordLine,
-    MdScan, ParseDiagnostic, ParseResult, Passage, ReviewedAtDirective, SourceLocation,
+    nfc, parse_dsl_files, AllowDirective, AllowedBy, ParseDiagnostic, ParseResult, Passage,
+    SourceLocation,
 };
 pub use dsl_render::*;
 pub use markdown::*;

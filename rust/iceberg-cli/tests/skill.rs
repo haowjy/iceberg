@@ -270,7 +270,7 @@ fn the_schema_examples_check() {
         format!("<!-- ikb\n{directives}\n-->\n"),
     )]);
     assert!(
-        parsed.errors.is_empty() && parsed.stamps.len() == 1 && parsed.allows.len() == 1,
+        parsed.errors.is_empty() && parsed.allows.len() == 1,
         "{:?}",
         parsed.errors
     );
@@ -300,7 +300,7 @@ fn skill_show_filters_schema_and_errors() {
         .lacks("## Relations");
 
     let directives = dir.ikb(&["skill", "show", "schema", "directives"]).exits(0);
-    directives.has("@reviewed-at").has("@allow");
+    directives.has("@allow");
 
     // Filtered error lookup by rule ID and by diagnostic code
     let by_rule = dir

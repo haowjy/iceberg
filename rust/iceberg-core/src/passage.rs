@@ -1,8 +1,9 @@
 //! Author-side passage lookup: the records on a passage (`FILE.md` or `FILE.md:LINE`), and those one step away.
 use super::*;
-use crate::dsl::{scan_markdown, Passage, SourceLocation};
-use crate::prose::{line_at_byte, paragraphs_with_ranges, scan_reader_lines};
+use crate::dsl::{is_id_field, Passage, SourceLocation};
+use crate::prose::{parse_markdown, resolve_span_location, ParsedMarkdown};
 use crate::schema::*;
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,13 +46,27 @@ fn preview(text: &str) -> String {
     }
 }
 
-/// Where a record's own passage sits (`file:line`), or else where the record was declared.
-/// The boolean is true when the location is a Markdown passage rather than a `.ikb` declaration.
-pub fn passage_location_of(
+/// Lazily parse and cache Markdown files from `source_texts` so each file is parsed at most once.
+fn parse_docs<'a>(
+    source_texts: &'a Strings,
+    cache: &mut BTreeMap<String, ParsedMarkdown>,
+    doc_id: &str,
+) -> Option<&'a str> {
+    let text = source_texts.get(doc_id)?.as_str();
+    if !cache.contains_key(doc_id) {
+        cache.insert(doc_id.to_string(), parse_markdown(text));
+    }
+    Some(text)
+}
+
+/// Resolve a record's passage location (`file:line`) using the single `ParsedMarkdown` + `resolve_span` rule,
+/// falling back to its declaration location when it is not attached to a Markdown passage.
+/// The boolean is true when the location is a live Markdown passage rather than a `.ikb` declaration.
+pub fn passage_location_with_docs(
     rec: &Record,
     locations: &BTreeMap<String, SourceLocation>,
     passages: &BTreeMap<String, Passage>,
-    source_texts: &Strings,
+    docs: &BTreeMap<String, ParsedMarkdown>,
 ) -> (Option<SourceLocation>, bool) {
     if let Some(p) = passages.get(&rec.id) {
         return (
@@ -63,12 +78,12 @@ pub fn passage_location_of(
         );
     }
     if let Some(span) = rec.spans.first() {
-        if let Some(text) = span.text(source_texts) {
-            if let Some(range) = span.find_in(text) {
+        if let Some(doc) = docs.get(&span.doc_id) {
+            if let Some(resolved) = resolve_span_location(doc, span) {
                 return (
                     Some(SourceLocation {
                         file: span.doc_id.clone(),
-                        line: line_at_byte(text, range.start),
+                        line: resolved.line,
                     }),
                     true,
                 );
@@ -78,126 +93,39 @@ pub fn passage_location_of(
     (locations.get(&rec.id).cloned(), false)
 }
 
-/// Every `(field, target_id)` reference carried directly on a record (excluding edge `src`/`dst`).
-fn record_refs(r: &Record) -> Vec<(&'static str, &str)> {
-    let mut refs = Vec::new();
-    if let Some(id) = r.supersedes.as_deref() {
-        refs.push(("supersedes", id));
-    }
-    if let Some(id) = r.frame_id.as_deref() {
-        refs.push(("frame_id", id));
-    }
-    match &r.body {
-        Body::Place(p) => {
-            if let Some(id) = p.parent_place_id.as_deref() {
-                refs.push(("parent_place_id", id));
-            }
+/// Walk a record's JSON with the single `ID_FIELDS` list to extract every `(field_path, target_id)` link.
+fn collect_json_refs(
+    value: &Value,
+    prefix: &str,
+    skip_edge_ends: bool,
+    out: &mut Vec<(String, String)>,
+) {
+    let Some(obj) = value.as_object() else { return };
+    for (k, v) in obj {
+        if k == "id" || (skip_edge_ends && matches!(k.as_str(), "src" | "dst")) {
+            continue;
         }
-        Body::Event(e) => {
-            if let Some(id) = e.location_id.as_deref() {
-                refs.push(("location_id", id));
-            }
-            for id in &e.actors {
-                refs.push(("actors", id));
-            }
-            for id in &e.participants {
-                refs.push(("participants", id));
-            }
-            for id in &e.observers {
-                refs.push(("observers", id));
-            }
-            for id in &e.kills {
-                refs.push(("kills", id));
-            }
-            for id in &e.posthumous_actors {
-                refs.push(("posthumous_actors", id));
-            }
-            for id in &e.mentions {
-                refs.push(("mentions", id));
-            }
-            if let Some(id) = e.referenced_event_id.as_deref() {
-                refs.push(("referenced_event_id", id));
-            }
-        }
-        Body::Thread(t) => {
-            if let Some(id) = t.parent_id.as_deref() {
-                refs.push(("parent_id", id));
-            }
-            if let Some(id) = t.setup_event_id.as_deref() {
-                refs.push(("setup_event_id", id));
-            }
-            if let Some(id) = t.payoff_event_id.as_deref() {
-                refs.push(("payoff_event_id", id));
-            }
-            for id in &t.closed_by {
-                refs.push(("closed_by", id));
-            }
-            if let Some(stakes) = &t.stakes {
-                for id in &stakes.at_risk {
-                    refs.push(("stakes.at_risk", id));
+        let path = if prefix.is_empty() {
+            k.clone()
+        } else {
+            format!("{prefix}.{k}")
+        };
+        if is_id_field(k) {
+            match v {
+                Value::String(s) if !s.is_empty() => out.push((path, s.clone())),
+                Value::Array(arr) => {
+                    for item in arr {
+                        if let Some(s) = item.as_str().filter(|s| !s.is_empty()) {
+                            out.push((path.clone(), s.to_string()));
+                        }
+                    }
                 }
-                for id in &stakes.for_char {
-                    refs.push(("stakes.for_char", id));
-                }
+                _ => {}
             }
+        } else if v.is_object() {
+            collect_json_refs(v, &path, false, out);
         }
-        Body::Group(g) => {
-            if let Some(id) = g.leader_id.as_deref() {
-                refs.push(("leader_id", id));
-            }
-            if let Some(id) = g.home_place_id.as_deref() {
-                refs.push(("home_place_id", id));
-            }
-        }
-        Body::Constraint(c) => {
-            if let Some(id) = c.enforced_by.as_deref() {
-                refs.push(("enforced_by", id));
-            }
-        }
-        Body::Part(p) => {
-            if let Some(id) = p.parent_id.as_deref() {
-                refs.push(("parent_id", id));
-            }
-        }
-        Body::Delivery(d) => {
-            refs.push(("recipient_id", &d.recipient_id));
-            if let Some(id) = d.event_id.as_deref() {
-                refs.push(("event_id", id));
-            }
-            if let Some(id) = d.fact_id.as_deref() {
-                refs.push(("fact_id", id));
-            }
-            for id in &d.addressed_to {
-                refs.push(("addressed_to", id));
-            }
-        }
-        Body::Belief(b) => {
-            refs.push(("holder", &b.holder));
-            refs.push(("target", &b.target));
-            if let Some(id) = b.origin_event_id.as_deref() {
-                refs.push(("origin_event_id", id));
-            }
-            if let Some(id) = b.source_event.as_deref() {
-                refs.push(("source_event", id));
-            }
-            if let Some(id) = b.delivery_id.as_deref() {
-                refs.push(("delivery_id", id));
-            }
-        }
-        Body::Reader(x) => {
-            refs.push(("target", &x.target));
-            if let Some(id) = x.narrator_id.as_deref() {
-                refs.push(("narrator_id", id));
-            }
-        }
-        Body::Signal(s) => {
-            if let Some(id) = s.target.as_deref() {
-                refs.push(("target", id));
-            }
-        }
-        Body::Char(_) | Body::Object(_) | Body::Fact(_) | Body::Edge(_) => {}
     }
-    refs
 }
 
 /// Author-side query for the records on `file` (or `file:line`), and the records one step away.
@@ -219,72 +147,62 @@ pub fn query_passage(
     };
     let snap = snapshot(maps, &q)?;
 
+    let mut docs: BTreeMap<String, ParsedMarkdown> = BTreeMap::new();
     let mut paragraph_label = None;
     let mut paragraph_preview = None;
     let mut effective_line = line;
     let mut on_passage_ids: BTreeSet<String> = BTreeSet::new();
 
     if let Some(target_line) = line {
-        let text = source_texts
-            .get(file)
-            .ok_or_else(|| ProjectionError::Invalid(format!("No text available for {file}")))?;
-        let total_lines = text.split_inclusive('\n').count();
+        if parse_docs(source_texts, &mut docs, file).is_none() {
+            return Err(ProjectionError::Invalid(format!(
+                "No text available for {file}"
+            )));
+        }
+        let doc = &docs[file];
+        let total_lines = doc.line_starts.len();
         if target_line == 0 || target_line > total_lines {
             return Err(ProjectionError::Invalid(format!(
                 "{file} has {total_lines} line(s); line {target_line} is out of range"
             )));
         }
-        let paras = paragraphs_with_ranges(text);
-        let direct = paras
+        let direct = doc
+            .paragraphs
             .iter()
-            .find(|(p, _)| p.line <= target_line && target_line <= p.end_line);
+            .enumerate()
+            .find(|(_, p)| p.line <= target_line && target_line <= p.end_line);
         let target_para = if let Some(found) = direct {
             Some(found)
-        } else {
-            let scan = scan_markdown(file, text);
-            if let Some(block) = scan
-                .hidden_blocks
-                .iter()
-                .find(|b| b.open_line <= target_line && target_line <= b.close_line)
-            {
-                if let Some(att) = &block.attached {
-                    paras.iter().find(|(p, _)| p.line == att.line)
-                } else {
-                    // Unattached hidden block: return the records declared inside this block.
+        } else if let Some(comment) = doc
+            .comments
+            .iter()
+            .find(|c| c.open_line <= target_line && target_line <= c.close_line)
+        {
+            if let Some(p) = doc.next_paragraph_after(comment.range.end) {
+                doc.paragraphs
+                    .iter()
+                    .enumerate()
+                    .find(|(_, cand)| cand.line == p.line)
+            } else {
+                if comment.is_ikb {
                     for r in snap.records.values() {
                         if let Some(loc) = locations.get(&r.id) {
                             if loc.file == file
-                                && loc.line >= block.open_line
-                                && loc.line <= block.close_line
+                                && loc.line >= comment.open_line
+                                && loc.line <= comment.close_line
                             {
                                 on_passage_ids.insert(r.id.clone());
                             }
                         }
                     }
-                    None
                 }
-            } else {
-                // If target_line is a plain comment right above a paragraph, resolve to that paragraph.
-                let scanned = scan_reader_lines(text);
-                if scanned
-                    .get(target_line - 1)
-                    .is_some_and(|r| r.visible.trim().is_empty() && r.had_comment)
-                {
-                    let next_prose = scanned
-                        .iter()
-                        .skip(target_line)
-                        .take_while(|r| !r.visible.trim().is_empty() || r.had_comment)
-                        .find(|r| !r.visible.trim().is_empty())
-                        .map(|r| r.line);
-                    next_prose
-                        .and_then(|l| paras.iter().find(|(p, _)| p.line <= l && l <= p.end_line))
-                } else {
-                    None
-                }
+                None
             }
+        } else {
+            None
         };
 
-        if let Some((para, range)) = target_para {
+        if let Some((para_idx, para)) = target_para {
             effective_line = Some(para.line);
             paragraph_label = Some(para.label.clone());
             paragraph_preview = Some(preview(&para.text));
@@ -298,13 +216,8 @@ pub fn query_passage(
                 }
                 let span_hits = r.spans.iter().any(|s| {
                     s.doc_id == file
-                        && (s
-                            .find_in(text)
-                            .is_some_and(|at| at.start < range.end && at.end > range.start)
-                            || s.quote
-                                .as_deref()
-                                .filter(|q| !q.is_empty())
-                                .is_some_and(|q| para.text.contains(q)))
+                        && resolve_span_location(doc, s)
+                            .is_some_and(|resolved| resolved.paragraph == Some(para_idx))
                 });
                 if span_hits {
                     on_passage_ids.insert(r.id.clone());
@@ -322,11 +235,19 @@ pub fn query_passage(
         }
     }
 
+    // Parse any additional Markdown files referenced by explicit spans of records we will report.
+    let ensure_doc = |rec: &Record, docs: &mut BTreeMap<String, ParsedMarkdown>| {
+        if let Some(span) = rec.spans.first() {
+            let _ = parse_docs(source_texts, docs, &span.doc_id);
+        }
+    };
+
     let mut on_passage: Vec<PassageRecord> = on_passage_ids
         .iter()
         .filter_map(|id| snap.get(id))
         .map(|r| {
-            let (at, _) = passage_location_of(r, locations, passages, source_texts);
+            ensure_doc(r, &mut docs);
+            let (at, _) = passage_location_with_docs(r, locations, passages, &docs);
             PassageRecord {
                 id: r.id.clone(),
                 kind: r.kind().into(),
@@ -350,7 +271,7 @@ pub fn query_passage(
         a_key.cmp(&b_key)
     });
 
-    // Collect every record one step away from `on_passage_ids`.
+    // Collect every record one step away from `on_passage_ids` using `ID_FIELDS` over record JSON.
     let mut neighbor_via: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut link = |neighbor: &str, via: String| {
         if !on_passage_ids.contains(neighbor) && snap.get(neighbor).is_some() {
@@ -366,9 +287,6 @@ pub fn query_passage(
         if on_passage_ids.contains(&r.id) {
             link(&e.src, edge_label.clone());
             link(&e.dst, edge_label.clone());
-            if let Some(w) = e.waiver() {
-                link(w, format!("{}.waiver_ref -> {w}", r.id));
-            }
         } else {
             if on_passage_ids.contains(&e.src) {
                 link(&e.dst, edge_label.clone());
@@ -376,22 +294,28 @@ pub fn query_passage(
             if on_passage_ids.contains(&e.dst) {
                 link(&e.src, edge_label.clone());
             }
-            if let Some(w) = e.waiver() {
-                if on_passage_ids.contains(w) {
-                    link(&e.src, format!("{edge_label} (waiver_ref: {w})"));
-                }
-            }
         }
     }
 
-    for r in snap.records.values() {
-        for (field, target) in record_refs(r) {
-            let via = format!("{}.{field} -> {target}", r.id);
-            if on_passage_ids.contains(&r.id) {
-                link(target, via.clone());
+    for (map_name, map) in maps.maps() {
+        let is_edges = map_name == "edges";
+        for (id, raw_json) in map {
+            if snap.get(id).is_none() {
+                continue;
             }
-            if on_passage_ids.contains(target) {
-                link(&r.id, via);
+            let Ok(val) = serde_json::from_str::<Value>(raw_json) else {
+                continue;
+            };
+            let mut refs = Vec::new();
+            collect_json_refs(&val, "", is_edges, &mut refs);
+            for (field, target) in refs {
+                let via = format!("{id}.{field} -> {target}");
+                if on_passage_ids.contains(id) {
+                    link(&target, via.clone());
+                }
+                if on_passage_ids.contains(&target) {
+                    link(id, via);
+                }
             }
         }
     }
@@ -406,7 +330,8 @@ pub fn query_passage(
         .into_iter()
         .filter_map(|(id, via)| {
             let r = snap.get(&id)?;
-            let (at, has_passage) = passage_location_of(r, locations, passages, source_texts);
+            ensure_doc(r, &mut docs);
+            let (at, has_passage) = passage_location_with_docs(r, locations, passages, &docs);
             Some((
                 !has_passage,
                 !has_passage && is_static_entity(r),

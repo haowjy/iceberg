@@ -1,4 +1,4 @@
-//! Writing several files so that a failure leaves them as they were, and the lock that `stamp` holds.
+//! Writing `.ikb` files so that a failure leaves them as they were, and the project lock `fmt` holds.
 use crate::error::{at, Error, Result};
 use crate::project::is_symlink;
 use std::fs::{File, OpenOptions};

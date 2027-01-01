@@ -1,7 +1,6 @@
 #![doc = include_str!("../README.md")]
 mod check;
 mod cli;
-mod drift;
 mod error;
 mod files;
 mod mcp;

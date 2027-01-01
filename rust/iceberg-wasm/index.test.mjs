@@ -26,7 +26,7 @@ test("transactions match the parity fixtures", () => {
 
 test("Line-DSL files match the parity fixtures", () => {
   const filled = (maps) => Object.fromEntries(Object.entries(maps).filter(([, m]) => Object.keys(m).length));
-  for (const { name, files, maps, locations, passages, stamps, allows, errors } of fixtures.dsl) {
+  for (const { name, files, maps, locations, passages, allows, errors } of fixtures.dsl) {
     const got = iceberg.parseDslFiles(files);
     assert.deepEqual(filled(got.maps), maps, name);
     const at = Object.fromEntries(Object.entries(got.locations).map(([id, l]) => [id, [l.file, l.line]]));
@@ -37,7 +37,7 @@ test("Line-DSL files match the parity fixtures", () => {
       );
       assert.deepEqual(p, passages, name);
     }
-    assert.deepEqual([got.stamps, got.allows], [stamps, allows], name);
+    assert.deepEqual(got.allows, allows, name);
     assert.deepEqual(got.errors.map((e) => [e.file, e.line, e.code]), errors, name);
   }
 });
@@ -211,4 +211,10 @@ Ann set down the cup.
   assert.ok(collapse, "connected should include e:collapse");
   assert.deepEqual(collapse.at, { file: "story/ch02.md", line: 7 });
   assert.ok(collapse.via.some((v) => v.includes("caused_by")));
+
+  // Explicit span in same file resolves against reader-visible prose (line 4), never its own JSON (line 2).
+  const explicitMd = "<!-- ikb\r\n:: c:a [Char committed] {\"name\":\"Ann\",\"spans\":[{\"doc_id\":\"a.md\",\"quote\":\"Cup fell.\"}]}\r\n-->\r\nCup <!--note--> fell.\r\n";
+  const explicitReport = iceberg.queryPassage([["a.md", explicitMd]], "a.md", 4);
+  assert.deepEqual(explicitReport.records[0].at, { file: "a.md", line: 4 });
+  assert.deepEqual(explicitReport.records[0].defined_at, { file: "a.md", line: 2 });
 });

@@ -42,7 +42,6 @@ struct Dsl {
     locations: BTreeMap<String, (String, usize)>,
     #[serde(default)]
     passages: Option<BTreeMap<String, (String, usize, String, String)>>,
-    stamps: Vec<ReviewedAtDirective>,
     allows: Vec<AllowDirective>,
     errors: Vec<(String, usize, String)>,
 }
@@ -157,7 +156,6 @@ fn dsl_files() {
         if let Some(expected_passages) = c.passages {
             assert_eq!(expected_passages, passages, "{}", c.name);
         }
-        assert_eq!(got.stamps, c.stamps, "{}", c.name);
         assert_eq!(got.allows, c.allows, "{}", c.name);
         assert_eq!(errors, c.errors, "{}", c.name);
     }

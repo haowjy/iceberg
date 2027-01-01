@@ -43,7 +43,7 @@ fn committed() -> Dir {
 fn a_folder_with_a_config_of_its_own_is_another_project() {
     let dir = project();
     let inside = dir
-        .command(&["check", "ch01.md"])
+        .command(&["check"])
         .current_dir(dir.path("story"))
         .output();
     assert!(inside.unwrap().status.success());
@@ -100,7 +100,7 @@ fn lines_that_cannot_be_read_come_first_and_stop_every_read() {
         &["find", "wine"],
         &["render"],
         &["warnings"],
-        &["stamp", "story/ch01.md"],
+        &["passage", "story/ch01.md"],
     ] {
         dir.ikb(read)
             .exits(2)
@@ -302,126 +302,76 @@ fn an_error_cannot_be_suppressed() {
         .has("allow.ikb:2: error [cannot-suppress-error]");
 }
 
-// --- stamps ----------------------------------------------------------------
-
-#[test]
-fn a_stamp_is_not_renewed_without_a_review() {
-    let dir = project();
-    let inline_ch01 =
-        format!("# One\n\n<!-- ikb\n{TOAST}-->\nBo raised the cup.\n\nAnn saw the cook flinch.\n");
-    std::fs::remove_file(dir.path("kb/events.ikb")).unwrap();
-    dir.write("story/ch01.md", &inline_ch01);
-
-    dir.ikb(&["check"])
-        .has("reviewed: 0/1 chapters current (unstamped: story/ch01.md)");
-    dir.ikb(&["stamp", "story/ch01.md", "--page", "4"])
-        .exits(0)
-        .has("first stamp");
-    let stamped = dir.read("story/ch01.md");
-    assert!(
-        stamped.starts_with(&inline_ch01),
-        "stamp must leave every prior byte alone:\n{stamped}"
-    );
-    let tail = &stamped[inline_ch01.len()..];
-    assert!(
-        tail.contains("<!-- ikb\n@reviewed-at page=4 records=")
-            && tail.contains("paragraphs=[p1:")
-            && tail.ends_with("\n-->\n"),
-        "{tail}"
-    );
-    dir.ikb(&["check"])
-        .has("reviewed: 1/1 chapters current — note: @reviewed-at tracks review against prose");
-    dir.ikb(&["check", "story/ch01.md", "--format", "md"])
-        .has("Nothing changed since it was last reviewed.");
-
-    // A comment and new line breaks change no paragraph.
-    dir.edit(
-        "story/ch01.md",
-        "\nBo raised the cup.\n",
-        "\nBo raised\n<!-- check\n\nthis -->\nthe cup.\n",
-    );
-    dir.ikb(&["check", "story/ch01.md"]).has("reviewed: 1/1");
-
-    // Edit prose while keeping the inline record and stamp block.
-    dir.edit(
-        "story/ch01.md",
-        "Bo raised\n<!-- check\n\nthis -->\nthe cup.\n\nAnn saw the cook flinch.",
-        "Ann saw the cook smile.\n\nNobody drank.\n\nRain.",
-    );
-    dir.ikb(&["check", "story/ch01.md"])
-        .exits(0)
-        .has("reviewed: 0/1 chapters current (stale: story/ch01.md)")
-        .has("edited p2: Ann saw the cook smile.")
-        .has("added p4: Rain.")
-        .has("story/ch01.md:4: e:toast quotes text that is ");
-    let before = dir.read("story/ch01.md");
-    dir.ikb(&["stamp", "story/ch01.md"])
-        .exits(2)
-        .has("--unchanged")
-        .has("added p4");
-    assert_eq!(dir.read("story/ch01.md"), before);
-    // Spacing and field order are not a review.
-    dir.edit("story/ch01.md", ":: e:toast [", "::   e:toast   [");
-    dir.ikb(&["stamp", "story/ch01.md"]).exits(2);
-    dir.ikb(&["stamp", "story/ch01.md", "--unchanged"]).exits(0);
-
-    // Append prose after the stamp and edit a record (including U+2028 + @reviewed-at in JSON):
-    // re-stamping moves the stamp cleanly to the end without touching the record text.
-    dir.append("story/ch01.md", "\nMore.\n");
-    dir.edit(
-        "story/ch01.md",
-        "A toast",
-        "A refused toast\u{2028}@reviewed-at the table",
-    );
-    dir.ikb(&["stamp", "story/ch01.md"]).exits(0);
-    let text = dir.read("story/ch01.md");
-    assert!(
-        text.contains("toast\u{2028}@reviewed-at the") && text.ends_with("\n-->\n"),
-        "{text}"
-    );
-    assert_eq!(text.matches("@reviewed-at").count(), 2);
-    assert!(text.contains("More.\n\n<!-- ikb\n@reviewed-at page=4 "));
-
-    // A stamp placed in an .ikb file counts for nothing.
-    dir.write(
-        "kb/bad-stamp.ikb",
-        "@reviewed-at page=1 records=00000000 paragraphs=[p1:00000000]\n",
-    );
-    dir.ikb(&["check"])
-        .exits(0)
-        .has("kb/bad-stamp.ikb:1")
-        .has("only one in a chapter .md file does");
-
-    // Stamping a CRLF chapter preserves CRLF and leaves every prior byte identical.
-    let crlf = "# Two\r\n\r\nRain fell.\r\n";
-    dir.write("story/ch02.md", crlf);
-    dir.ikb(&["stamp", "story/ch02.md", "--page", "5"]).exits(0);
-    let stamped_crlf = dir.read("story/ch02.md");
-    assert!(stamped_crlf.starts_with(crlf), "{stamped_crlf:?}");
-    assert!(
-        stamped_crlf.ends_with("\r\n<!-- ikb\r\n@reviewed-at page=5 ")
-            || stamped_crlf.contains("\r\n<!-- ikb\r\n@reviewed-at page=5 ")
-                && stamped_crlf.ends_with("\r\n-->\r\n"),
-        "{stamped_crlf:?}"
-    );
-}
+// --- symlinks and manuscript immutability ----------------------------------
 
 #[test]
 #[cfg(unix)]
-fn stamp_and_fmt_write_through_no_link() {
+fn fmt_and_render_write_through_no_link() {
     let dir = project();
     let link = |target: &str, name: &str| {
         std::os::unix::fs::symlink(dir.path(target), dir.path(name)).unwrap()
     };
     link("story/ch01.md", "story/ch02.md");
     link("world.ikb", "kb/link.ikb");
-    dir.ikb(&["stamp", "story/ch02.md"]).exits(1);
     dir.ikb(&["fmt", "kb/link.ikb"]).exits(1);
     dir.ikb(&["fmt", "story/ch02.md"]).exits(1);
+    dir.ikb(&["passage", "story/ch02.md"]).exits(1);
+    dir.ikb(&["prose", "story/ch02.md"]).exits(1);
     dir.ikb(&["render", "--out", "kb/link.ikb"]).exits(1);
     dir.ikb(&["fmt"]).exits(0);
     assert_eq!(dir.read("world.ikb"), WORLD);
     assert_eq!(dir.read("story/ch01.md"), CHAPTER);
+}
+
+#[test]
+fn no_command_ever_modifies_a_markdown_chapter() {
+    let ch = concat!(
+        "# Chapter 1\r\n\r\n",
+        "<!-- plain  comment -->\r\n",
+        "<!-- IKB\r\n",
+        "  :: e:cup   [Event committed]   {\"actors\": [\"c:ann\"], \"summary\": \"Ann sets down the cup\", \"t_page\": 1}\r\n",
+        "-->\r\n\r\n",
+        "Ann  set down   the cup.\r\n",
+    );
+    let dir = Dir::new(&[
+        ("iceberg.toml", ""),
+        ("world.ikb", WORLD),
+        ("story/ch01.md", ch),
+    ]);
+    dir.commit();
+
+    let ok_cmds: &[&[&str]] = &[
+        &["check"],
+        &["check", "--format", "md"],
+        &["check", "--json"],
+        &["warnings"],
+        &["fmt"],
+        &["passage", "story/ch01.md"],
+        &["passage", "story/ch01.md:8"],
+        &["prose", "story/ch01.md"],
+        &["pov", "c:ann"],
+        &["find", "cup"],
+        &["recall", "e:cup"],
+        &["slice", "relations", "e:cup"],
+        &["mermaid"],
+        &["verify-spans"],
+        &["render"],
+    ];
+    for args in ok_cmds {
+        dir.ikb(args).exits(0);
+        assert_eq!(
+            std::fs::read(dir.path("story/ch01.md")).unwrap(),
+            ch.as_bytes(),
+            "command {args:?} modified story/ch01.md"
+        );
+    }
+    // Formatting a Markdown file directly or rendering over an existing chapter is refused.
+    dir.ikb(&["fmt", "story/ch01.md"]).exits(1);
+    dir.ikb(&["render", "--out", "story/ch01.md"]).exits(1);
+    assert_eq!(
+        std::fs::read(dir.path("story/ch01.md")).unwrap(),
+        ch.as_bytes()
+    );
 }
 
 // --- fmt -------------------------------------------------------------------
@@ -705,7 +655,7 @@ fn render_links_and_quotes_every_source() {
 // --- hidden records, passage, edit notes, prose, and zero-leak -------------
 
 #[test]
-fn hidden_records_attach_to_paragraph_below_and_handle_edge_cases() {
+fn hidden_records_attachment_case_code_containers_and_comments() {
     let dir = Dir::new(&[
         ("iceberg.toml", ""),
         ("world.ikb", WORLD),
@@ -719,101 +669,145 @@ fn hidden_records_attach_to_paragraph_below_and_handle_edge_cases() {
                 "not valid dsl at all\r\n",
                 "```\r\n",
                 "-->\r\n",
-                "<!-- ikb\r\n",
+                "<!-- IKB\r\n",
                 ":: e:cup [Event committed] {\"summary\":\"Ann sets down the cup --\\u003e safely\",\"t_page\":1,\"actors\":[\"c:ann\"]}\r\n",
-                "-->\r\n",
+                "-->\r\n\r\n",
                 "<!-- ikb\r\n",
                 ":: f:chip [Fact committed] {\"text\":\"The rim is chipped\",\"visibility\":\"common\"}\r\n",
                 "-->\r\n",
                 "<!-- editorial note between comment and prose -->\r\n",
                 "Ann set down the cup.\r\n\r\n",
-                "<!-- ikb\r\n",
-                ":: f:explicit [Fact committed] {\"text\":\"Explicit quote kept\",\"visibility\":\"common\",\"spans\":[{\"doc_id\":\"story/ch01.md\",\"quote\":\"Ann set down the cup.\"}]}\r\n",
-                "-->\r\n",
-                "She looked away.\r\n\r\n",
-                "<!-- ikb\r\n",
-                ":: f:blank [Fact committed] {\"text\":\"Separated by blank line\",\"visibility\":\"common\"}\r\n",
-                "-->\r\n\r\n",
-                "Another paragraph.\r\n\r\n",
-                "<!-- ikb\r\n",
+                "<!-- ikb :: c:one [Char committed] {\"name\":\"One\"} --><!-- ikb :: c:two [Char committed] {\"name\":\"Two\"} -->\r\n",
+                "Two characters.\r\n\r\n",
+                "<!-- ikb :: c:dia [Char committed] {\"name\":\"Dia\"} -->\"Hello\"\r\n\r\n",
+                "- ```md\r\n",
+                "  <!-- ikb\r\n",
+                "  :: c:code [Char committed] { \"name\" : \"Code\" }\r\n",
+                "  -->\r\n",
+                "  ```\r\n\r\n",
+                "Before indented code.\r\n\r\n",
+                "    <!-- indented literal -->\r\n\r\n",
+                "`<!--\r\nmultiline code span\r\n-->`\r\n\r\n",
+                "<!-- Ikb\r\n",
                 ":: f:eof [Fact committed] {\"text\":\"No paragraph below\",\"visibility\":\"common\"}\r\n",
                 "-->\r\n",
             ),
         ),
     ]);
 
-    dir.ikb(&["check"]).exits(0);
+    assert_eq!(dir.ikb(&["check", "--json"]).exits(0).json()["ok"], true);
 
-    // Both stacked hidden blocks attach to "Ann set down the cup." (line 15, CRLF).
+    // Case-insensitive `<!-- IKB` attaches across blank lines; stacked comment attaches too (CRLF line 16).
     let cup = dir.ikb(&["recall", "e:cup", "--json"]).exits(0).json();
     assert_eq!(cup["label"], "Ann sets down the cup --> safely");
-    assert_eq!(cup["spans"][0]["line"], 15);
+    assert_eq!(cup["spans"][0]["line"], 16);
     assert_eq!(cup["spans"][0]["quote"], "Ann set down the cup.");
     let chip = dir.ikb(&["recall", "f:chip", "--json"]).exits(0).json();
-    assert_eq!(chip["spans"][0]["line"], 15);
-    assert_eq!(chip["spans"][0]["quote"], "Ann set down the cup.");
+    assert_eq!(chip["spans"][0]["line"], 16);
 
-    // Explicit spans are kept instead of replaced by the paragraph below.
-    let explicit = dir.ikb(&["recall", "f:explicit", "--json"]).exits(0).json();
-    assert_eq!(explicit["spans"][0]["quote"], "Ann set down the cup.");
+    // Two comments on one line both attach to "Two characters." (line 19).
+    let two = dir
+        .ikb(&["passage", "story/ch01.md:19", "--json"])
+        .exits(0)
+        .json();
+    assert_eq!(
+        two["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["c:one", "c:two"]
+    );
 
-    // Blank-line separated and EOF blocks stay valid and unattached.
-    let blank = dir.ikb(&["recall", "f:blank", "--json"]).exits(0).json();
-    assert_eq!(blank["spans"], json!([]));
+    // Valid dialogue right after a closing `-->` parses cleanly and stays visible prose (line 21).
+    let dia = dir
+        .ikb(&["passage", "story/ch01.md:21", "--json"])
+        .exits(0)
+        .json();
+    assert_eq!(dia["preview"], "\"Hello\"");
+    assert_eq!(dia["records"][0]["id"], "c:dia");
+
+    // Literal code containers are never parsed as records and never stripped by `prose`.
+    let all = dir
+        .ikb(&["passage", "story/ch01.md", "--json"])
+        .exits(0)
+        .json();
+    assert!(!all["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["id"] == "c:code"));
+    let prose = dir.ikb(&["prose", "story/ch01.md"]).exits(0).stdout;
+    assert!(prose.contains("<!-- indented literal -->"));
+    assert!(prose.contains("`<!--\r\nmultiline code span\r\n-->`"));
+    assert!(prose.contains(":: c:code"));
+    assert!(prose.contains("\"Hello\""));
+    assert!(!prose.contains("not valid dsl"));
+    assert!(!prose.contains("editorial note"));
+
+    // Comment at EOF with no paragraph after it stays valid and unattached.
     let eof = dir.ikb(&["recall", "f:eof", "--json"]).exits(0).json();
     assert_eq!(eof["spans"], json!([]));
 
-    // Literal `-->` inside a hidden record fails at the real CRLF line number with `--\u003e` advice.
+    // Literal `-->` inside JSON fails on the real CRLF line (line 4) with `--\u003e` hint in advice.
     dir.write(
         "story/bad.md",
         "# Bad\r\n\r\n<!-- ikb\r\n:: f:bad [Fact committed] {\"text\":\"a --> b\"}\r\n-->\r\nText.\r\n",
     );
-    dir.ikb(&["check"])
-        .exits(2)
-        .has("story/bad.md:4")
-        .has("--\\u003e");
+    let bad = dir.ikb(&["check", "--json"]).exits(2).json();
+    assert_eq!(bad["diagnostics"][0]["file"], "story/bad.md");
+    assert_eq!(bad["diagnostics"][0]["line"], 4);
+    assert!(bad["diagnostics"][0]["advice"]
+        .as_str()
+        .unwrap()
+        .contains("--\\u003e"));
 }
 
 #[test]
-fn fmt_formats_md_record_lines_without_touching_any_other_byte() {
-    let dir = project();
-    let ch = concat!(
-        "# One\r\n\r\n",
-        "<!-- plain  comment  untouched -->\r\n",
-        "<!-- ikb\r\n",
-        "  :: e:cup   [Event committed]   {\"actors\": [\"c:ann\"], \"summary\": \"A --\\u003e B\", \"t_page\": 1}\r\n",
-        "-->\r\n",
-        "Ann  set down   the cup.\r\n\r\n",
-        "```ikb\r\n",
-        ":: f:note   [Fact committed]  {\"visibility\": \"common\", \"text\": \"Keep me\"}\r\n",
-        "```"
-    );
-    dir.write("story/messy.md", ch);
-    dir.ikb(&["fmt", "story/messy.md", "--check"])
-        .exits(2)
-        .has("Would format story/messy.md");
-    assert_eq!(dir.read("story/messy.md"), ch);
-
-    dir.ikb(&["fmt", "story/messy.md"]).exits(0);
-    let expected = concat!(
-        "# One\r\n\r\n",
-        "<!-- plain  comment  untouched -->\r\n",
-        "<!-- ikb\r\n",
-        "  :: e:cup [Event committed] {\"actors\":[\"c:ann\"],\"summary\":\"A --\\u003e B\",\"t_page\":1}\r\n",
-        "-->\r\n",
-        "Ann  set down   the cup.\r\n\r\n",
-        "```ikb\r\n",
-        ":: f:note [Fact committed] {\"text\":\"Keep me\",\"visibility\":\"common\"}\r\n",
-        "```"
-    );
-    assert_eq!(dir.read("story/messy.md"), expected);
-    dir.ikb(&["fmt", "story/messy.md", "--check"]).exits(0);
-    dir.ikb(&["check"]).exits(0);
-}
-
-#[test]
-fn passage_reports_records_here_and_one_step_away() {
+fn passage_and_explicit_spans_use_visible_prose_and_offsets() {
+    // Repro 5a: explicit span in the same file matches reader-visible prose (line 4), never its own JSON (line 2).
     let dir = Dir::new(&[
+        ("iceberg.toml", ""),
+        (
+            "a.md",
+            "<!-- ikb\r\n:: c:a [Char committed] {\"name\":\"Ann\",\"spans\":[{\"doc_id\":\"a.md\",\"quote\":\"Cup fell.\"}]}\r\n-->\r\nCup <!--note--> fell.\r\n",
+        ),
+    ]);
+    assert_eq!(
+        dir.ikb(&["verify-spans", "--json"]).exits(0).json()["counts"]["clean"],
+        1
+    );
+    let p = dir.ikb(&["passage", "a.md:4", "--json"]).exits(0).json();
+    assert_eq!(p["line"], 4);
+    assert_eq!(p["preview"], "Cup fell.");
+    assert_eq!(p["records"][0]["id"], "c:a");
+    assert_eq!(p["records"][0]["at"], json!({"file": "a.md", "line": 4}));
+    assert_eq!(
+        p["records"][0]["defined_at"],
+        json!({"file": "a.md", "line": 2})
+    );
+
+    // Repro 5b: duplicate paragraphs with explicit offsets match ONLY line 1, not line 3.
+    let dup = Dir::new(&[
+        ("iceberg.toml", ""),
+        ("a.md", "Cup fell.\n\nCup fell.\n"),
+        (
+            "b.ikb",
+            ":: c:a [Char committed] {\"name\":\"Ann\",\"spans\":[{\"doc_id\":\"a.md\",\"quote\":\"Cup fell.\",\"start\":0,\"end\":9}]}\n",
+        ),
+    ]);
+    assert_eq!(
+        dup.ikb(&["passage", "a.md:1", "--json"]).exits(0).json()["records"][0]["id"],
+        "c:a"
+    );
+    assert_eq!(
+        dup.ikb(&["passage", "a.md:3", "--json"]).exits(0).json()["records"],
+        json!([])
+    );
+
+    // Connections one step away + comment-line lookup + limit truncation + text smoke check.
+    let linked = Dir::new(&[
         ("iceberg.toml", ""),
         ("world.ikb", WORLD),
         (
@@ -838,142 +832,131 @@ fn passage_reports_records_here_and_one_step_away() {
             ),
         ),
     ]);
-
-    // Query by prose line (line 6) and by comment line above it (line 4) both hit e:cup.
     for target in ["story/ch01.md:6", "story/ch01.md:4"] {
-        let out = dir.ikb(&["passage", target]).exits(0);
-        out.has("e:cup")
-            .has("story/ch01.md:6")
-            .has("e:confront")
-            .has("story/ch02.md:7")
-            .has("caused_by");
+        let got = linked.ikb(&["passage", target, "--json"]).exits(0).json();
+        assert_eq!(got["records"][0]["id"], "e:cup");
+        assert!(got["connected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == "e:confront"
+                && c["at"] == json!({"file": "story/ch02.md", "line": 7})));
     }
-
-    // Whole-file query works too.
-    dir.ikb(&["passage", "story/ch02.md"])
-        .exits(0)
-        .has("e:confront")
-        .has("e:cup")
-        .has("story/ch01.md:6");
-
-    // Limit truncates and says how many were omitted.
-    let cut = dir
-        .ikb(&["passage", "story/ch01.md:6", "--limit", "1"])
-        .exits(0);
-    cut.has("omitted");
-    let cut_json = dir
+    let cut = linked
         .ikb(&["passage", "story/ch01.md:6", "--limit", "1", "--json"])
         .exits(0)
         .json();
-    assert_eq!(cut_json["truncated"], true);
-    assert!(cut_json["omitted"].as_u64().unwrap() >= 1);
-}
-
-#[test]
-fn check_reports_edit_notes_when_paragraph_changes_without_record_update() {
-    let dir = Dir::new(&[
-        ("iceberg.toml", ""),
-        ("world.ikb", WORLD),
-        (
-            "story/ch01.md",
-            concat!(
-                "# Chapter 1\n\n",
-                "<!-- ikb\n",
-                ":: e:cup [Event committed] {\"summary\":\"Ann sets down the cup\",\"t_page\":1,\"actors\":[\"c:ann\"]}\n",
-                "-->\n",
-                "Ann set down the cup.\n",
-            ),
-        ),
-        (
-            "story/ch02.md",
-            concat!(
-                "# Chapter 2\n\n",
-                "<!-- ikb\n",
-                ":: e:confront [Event committed] {\"summary\":\"Ann confronts Bo\",\"t_page\":2,\"actors\":[\"c:ann\",\"c:bo\"]}\n",
-                "e:confront -caused_by-> e:cup ^why [committed] {}\n",
-                "-->\n",
-                "Ann turned to Bo.\n",
-            ),
-        ),
-    ]);
-    dir.commit();
-
-    // Edit the paragraph in ch01 without updating e:cup -> note (exit 0), listing e:cup and ch02:7.
-    dir.edit(
-        "story/ch01.md",
-        "Ann set down the cup.",
-        "Ann hurled the cup against the wall.",
-    );
-    dir.ikb(&["check"])
+    assert_eq!(cut["truncated"], true);
+    assert!(cut["omitted"].as_u64().unwrap() >= 1);
+    // One short text rendering smoke check.
+    linked
+        .ikb(&["passage", "story/ch01.md:6"])
         .exits(0)
-        .has("story/ch01.md:6: note: paragraph changed, records unchanged: e:cup")
-        .has("story/ch02.md:7")
-        .has("e:confront");
-    dir.ikb(&["check", "--format", "md"])
-        .exits(0)
-        .has("## Edited paragraphs: check these records")
-        .has("`story/ch01.md:6`");
-    let data = dir.ikb(&["check", "--json"]).exits(0).json();
-    assert_eq!(data["ok"], true);
-    assert_eq!(data["edit_notes"].as_array().unwrap().len(), 1);
-    assert_eq!(data["edit_notes"][0]["records"], json!(["e:cup"]));
-
-    // Updating the record clears the note.
-    dir.edit(
-        "story/ch01.md",
-        "Ann sets down the cup",
-        "Ann hurls the cup against the wall",
-    );
-    dir.ikb(&["check"])
-        .exits(0)
-        .lacks("paragraph changed, records unchanged");
-
-    // Moving the paragraph (with its comment) clears any note.
-    dir.commit();
-    dir.edit(
-        "story/ch01.md",
-        "# Chapter 1\n\n",
-        "# Chapter 1\n\nA cold draft swept the room.\n\n",
-    );
-    dir.ikb(&["check"])
-        .exits(0)
-        .lacks("paragraph changed, records unchanged");
-
-    // Removing the paragraph below an unchanged record emits an edit note too.
-    dir.commit();
-    dir.edit(
-        "story/ch01.md",
-        "Ann hurled the cup against the wall.\n",
-        "",
-    );
-    dir.ikb(&["check"])
-        .exits(0)
-        .has("paragraph removed, records unchanged: e:cup")
+        .has("story/ch01.md:6")
         .has("story/ch02.md:7");
 }
 
 #[test]
-fn prose_prints_markdown_without_comments_matching_paragraphs() {
+fn edit_notes_compare_by_record_id_and_list_every_dependent_passage() {
+    // Repro 6a: rename without changing paragraph text -> no note; rename + edit -> note at new file:line.
     let dir = Dir::new(&[
         ("iceberg.toml", ""),
         (
-            "story/ch01.md",
-            concat!(
-                "# One\n\n",
-                "<!-- ikb\n:: f:secret [Fact committed] {\"text\":\"TOPSECRET\",\"visibility\":\"secret\"}\n-->\n",
-                "Ann <!-- hidden note --> smiled.\n\n",
-                "Keep `<!-- literal code -->`.\n\n",
-                "```html\n<!-- kept inside fence -->\n```\n",
-            ),
+            "a.md",
+            "<!-- ikb\n:: c:a [Char committed] {\"name\":\"Ann\"}\n-->\nCup fell.\n",
         ),
     ]);
-    let out = dir.ikb(&["prose", "story/ch01.md"]).exits(0);
-    out.lacks("TOPSECRET")
-        .lacks("hidden note")
-        .has("# One")
-        .has("Ann smiled.")
-        .has("Keep `<!-- literal code -->`.")
-        .has("<!-- kept inside fence -->");
+    dir.commit();
+    std::fs::rename(dir.path("a.md"), dir.path("b.md")).unwrap();
+    assert_eq!(
+        dir.ikb(&["check", "--json"]).exits(0).json()["edit_notes"],
+        json!([])
+    );
+    dir.edit("b.md", "Cup fell.", "Cup broke.");
+    let renamed = dir.ikb(&["check", "--json"]).exits(0).json();
+    assert_eq!(renamed["ok"], true);
+    assert_eq!(
+        renamed["edit_notes"],
+        json!([{
+            "file": "b.md",
+            "line": 4,
+            "removed": false,
+            "preview": "Cup broke.",
+            "records": ["c:a"],
+            "rests_on_passages": []
+        }])
+    );
+
+    // Repro 6b: explicit span in b.ikb:5 pointing at 1-line a.md -> removed note has NO fabricated line 5.
+    let span_dir = Dir::new(&[
+        ("iceberg.toml", ""),
+        ("a.md", "Cup fell.\n"),
+        (
+            "b.ikb",
+            "#1\n#2\n#3\n#4\n:: c:a [Char committed] {\"name\":\"Ann\",\"spans\":[{\"doc_id\":\"a.md\",\"quote\":\"Cup fell.\"}]}\n",
+        ),
+    ]);
+    span_dir.commit();
+    span_dir.edit("a.md", "Cup fell.", "Cup broke.");
+    let gone = span_dir.ikb(&["check", "--json"]).exits(0).json();
+    assert_eq!(gone["edit_notes"][0]["file"], "a.md");
+    assert!(gone["edit_notes"][0].get("line").is_none());
+    assert_eq!(gone["edit_notes"][0]["removed"], true);
+    assert_eq!(gone["edit_notes"][0]["records"], json!(["c:a"]));
+    span_dir.ikb(&["check"]).exits(0).lacks("a.md:5");
+
+    // Repro 6c: surrounding prose changed while a quoted substring remained -> edit note at live line 1.
+    let sub_dir = Dir::new(&[
+        ("iceberg.toml", ""),
+        ("a.md", "Cup fell.\n"),
+        (
+            "b.ikb",
+            ":: c:a [Char committed] {\"name\":\"Ann\",\"spans\":[{\"doc_id\":\"a.md\",\"quote\":\"Cup\"}]}\n",
+        ),
+    ]);
+    sub_dir.commit();
+    sub_dir.edit("a.md", "Cup fell.", "Cup broke.");
+    let sub = sub_dir.ikb(&["check", "--json"]).exits(0).json();
+    assert_eq!(sub["edit_notes"][0]["file"], "a.md");
+    assert_eq!(sub["edit_notes"][0]["line"], 1);
+    assert_eq!(sub["edit_notes"][0]["removed"], false);
+
+    // Repro 7: 10 dependent passages in b.md -> ALL 10 are listed (never silently capped at 7).
+    let mut b_md = String::new();
+    for i in 0..10 {
+        b_md.push_str(&format!(
+            "<!-- ikb\n:: e:n{i} [Event committed] {{\"summary\":\"After {i}\",\"t_page\":{}}}\ne:n{i} -caused_by-> e:cup ^edge{i} [committed] {{}}\n-->\nLater {i}.\n\n",
+            i + 2
+        ));
+    }
+    let many = Dir::new(&[
+        ("iceberg.toml", ""),
+        (
+            "a.md",
+            "<!-- ikb\n:: e:cup [Event committed] {\"summary\":\"Cup fell\",\"t_page\":1}\n-->\nCup fell.\n",
+        ),
+        ("b.md", &b_md),
+    ]);
+    many.commit();
+    many.edit("a.md", "Cup fell.\n", "Cup shattered.\n");
+    let got = many.ikb(&["check", "--json"]).exits(0).json();
+    let rests = got["edit_notes"][0]["rests_on_passages"]
+        .as_array()
+        .unwrap();
+    for i in 0..10 {
+        assert!(
+            rests
+                .iter()
+                .any(|p| p["record_id"] == format!("e:n{i}") && p["file"] == "b.md"),
+            "missing dependent e:n{i} in {rests:?}"
+        );
+    }
+    // One short smoke check for text and md renderers.
+    many.ikb(&["check"]).exits(0).has("a.md:4").has("e:n9");
+    many.ikb(&["check", "--format", "md"])
+        .exits(0)
+        .has("`a.md:4`")
+        .has("e:n9");
 }
 
 #[test]

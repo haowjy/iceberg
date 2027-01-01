@@ -1,9 +1,9 @@
-//! The command line: 15 commands that print text, or with `--json` what they found as data.
+//! The command line: 14 commands that print text, or with `--json` what they found as data.
 use crate::check::{check, warnings, Base, Options};
 use crate::error::{Error, Result};
 use crate::project::{find_root, Project};
 use crate::spans::{verify, ProseSource};
-use crate::{drift, mcp, reads, text};
+use crate::{mcp, reads, text};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::error::{ContextKind, ErrorKind};
 use clap::{Args, CommandFactory, Parser, Subcommand};
@@ -148,9 +148,6 @@ impl Against {
 enum Cmd {
     /// Check the project for contradictions
     Check {
-        /// Also list what changed in this chapter since its notes were stamped, and quotes it no longer holds
-        #[arg(value_name = "CHAPTER.md")]
-        chapter: Option<PathBuf>,
         #[command(flatten)]
         against: Against,
         /// Also list the warnings that an @allow suppresses
@@ -171,18 +168,7 @@ enum Cmd {
         #[command(flatten)]
         against: Against,
     },
-    /// Record that a chapter's notes were reviewed against it
-    Stamp {
-        #[arg(value_name = "CHAPTER.md")]
-        chapter: PathBuf,
-        /// The page the chapter ends on (kept from the last stamp)
-        #[arg(long, value_name = "N", allow_negative_numbers = true)]
-        page: Option<i64>,
-        /// You read the changed paragraphs, and no record needs to change
-        #[arg(long)]
-        unchanged: bool,
-    },
-    /// Put record lines in .ikb and .md files in canonical form
+    /// Put .ikb files in canonical form
     Fmt {
         /// Files or folders (default: the whole project)
         #[arg(value_name = "PATH")]
@@ -450,7 +436,6 @@ fn run_command(cli: &Cli) -> Result<Answer> {
     let reader = || open()?.readable();
     match &cli.command {
         Cmd::Check {
-            chapter,
             against,
             include_suppressed,
             pack,
@@ -458,7 +443,6 @@ fn run_command(cli: &Cli) -> Result<Answer> {
         } => {
             let project = open()?;
             let options = Options {
-                chapter: chapter.as_deref(),
                 pack: *pack,
                 ..against.options()
             };
@@ -480,24 +464,6 @@ fn run_command(cli: &Cli) -> Result<Answer> {
         } => {
             let (json, text) = warnings(&open()?, &against.options(), *suppressed)?;
             answer(json, text)
-        }
-        Cmd::Stamp {
-            chapter,
-            page,
-            unchanged,
-        } => {
-            let result = drift::stamp(&root()?, chapter, *page, *unchanged)?;
-            let mut lines = change_lines(&result);
-            let since = match result["first"] == true {
-                true => "first stamp".into(),
-                false => format!("{} change(s) since the last stamp", lines.len()),
-            };
-            let doc = result["doc_id"].as_str().unwrap_or_default();
-            lines.push(format!(
-                "Stamped {} paragraph(s) in {doc} ({since})",
-                result["paragraphs"]
-            ));
-            answer(result, lines.join("\n"))
         }
         Cmd::Fmt { paths, check } => {
             let result = text::format(paths, common.root.as_deref(), *check)?;
@@ -692,20 +658,6 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             answer(Value::Null, "")
         }
     }
-}
-
-/// The changed paragraphs that a payload lists.
-fn change_lines(payload: &Value) -> Vec<String> {
-    let changes: Vec<ParagraphChange> =
-        serde_json::from_value(payload["changes"].clone()).unwrap_or_default();
-    ChapterCheck {
-        doc_id: payload["doc_id"].as_str().unwrap_or_default().into(),
-        status: String::new(),
-        paragraphs: 0,
-        changes,
-        unanchored: vec![],
-    }
-    .lines()
 }
 
 fn recalled(result: &Value) -> String {
@@ -916,7 +868,6 @@ fn failure_text(payload: &Value) -> String {
     if !options.is_empty() {
         lines.push(format!("  valid options: {}", options.join(", ")));
     }
-    lines.extend(change_lines(payload).iter().map(|line| format!("  {line}")));
     let rows: Vec<CheckRow> =
         serde_json::from_value(payload["diagnostics"].clone()).unwrap_or_default();
     lines.extend(rows.iter().map(CheckRow::to_string));

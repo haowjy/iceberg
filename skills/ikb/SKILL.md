@@ -26,17 +26,16 @@ Runs locally as a native binary on macOS, Linux, or Windows (not browser-only or
 Yield to the project's `AGENTS.md`, layout, and author instructions first. Put shared world records (cast, places, rules, outline) in `.ikb` files or visible fenced `ikb` blocks in `kb/` notes; put passage-bound records directly in hidden `<!-- ikb ... -->` comments right above their paragraph in `.md` chapters.
 
 - **Record only what connects.** Do not annotate every line or paragraph. Record only what something else rests on, conceals, contradicts, or pays off: thin entities (`Char`, `Place`, `Object`, `Group`), turning-point `Event` records and causal links, secrets + deliveries + beliefs + reader reveals (facts and threads start `visibility=local`; mark world basics `common` and guarded ones `secret`), `promised` threads, hard `Constraint` rules, and unique custody/locations. Keep voice guides, character depth, worldbuilding prose, brainstorms, and session state in plain Markdown `kb/` notes.
-- **Hidden from readers.** Comments opening with `<!-- ikb` hold records right above their paragraph (no blank line between `-->` and the prose; write `--\u003e` in JSON instead of literal `-->`). Any other HTML comment is ignored. Use `ikb prose CHAPTER.md` for blind readers or publishing so no comment or hidden record ever appears.
-- **Full loop at natural checkpoints.** Write inline `<!-- ikb` blocks on load-bearing paragraphs -> edit prose -> run `ikb check` (read any edited-paragraph notes and passages elsewhere resting on them) -> fix records -> ask `ikb passage FILE.md:LINE` to inspect what connects -> run `ikb fmt` and `ikb stamp CHAPTER.md` (writes `@reviewed-at` in a hidden block at the end of the chapter). Only the author may pass `--as author`.
+- **Hidden from readers.** Comments opening with `<!-- ikb` (any letter case) attach records to the next paragraph below them (blank lines or not; write `--\u003e` in JSON instead of literal `-->`). Any other HTML comment is ignored. Use `ikb prose CHAPTER.md` for blind readers or publishing so no comment or hidden record ever appears.
+- **Full loop at natural checkpoints.** Write inline `<!-- ikb` blocks on load-bearing paragraphs -> edit prose -> run `ikb check` (read any edited-paragraph notes and every passage elsewhere resting on them) -> fix records -> ask `ikb passage FILE.md:LINE` to inspect what connects -> run `ikb fmt` (formats `.ikb` files only; Iceberg never writes to a `.md` chapter). Only the author may pass `--as author`.
 - **Accepted prose is ground truth.** When prose, `kb/`, and Iceberg disagree, check accepted chapters and flag the contradiction to the author.
-- **State actual coverage.** `ikb check` returning `OK` only checks recorded facts, and a current stamp only says the chapter was reviewed — name which chapters or scope have records.
+- **State actual coverage.** `ikb check` returning `OK` only checks recorded facts — name which chapters or scope have records.
 
 ## Common Mistakes
 
 | Instead of | Do |
 |---|---|
 | Recording every paragraph | Record only beats something else rests on or connects to |
-| Leaving a blank line after `-->` for a paragraph record | Put `-->` right above its paragraph (blank line detaches it) |
 | Writing `-->` inside a JSON string in `<!-- ikb` | Write `--\u003e` |
 | A second line for an ID, to add a field | Edit the first line |
 | `{"door":"locked"}` as an edge's JSON | `{"props":{"door":"locked"}}` |

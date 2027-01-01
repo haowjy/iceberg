@@ -14,8 +14,8 @@ Iceberg keeps a story's hard continuity facts as linked records, one per line, i
 - **Hidden records inside chapters.** Put `<!-- ikb ... -->` right above a load-bearing paragraph in a `.md` chapter; each record belongs to the paragraph right below it automatically, so it moves with the prose. Other HTML comments are ignored, and `ikb prose CHAPTER.md` prints the Markdown without comments for blind readers or publishing.
 - **Character and reader views.** A fact or thread stays out of a character's `ikb pov` view until something gives them access: mark it `visibility=common` if everyone knows it and `visibility=secret` if knowing it takes a recorded disclosure. Query `ikb pov` for one character's view up to a given page (`--page`) or in-world time (`--story`), or `ikb find --mode reader` for what the reader knows so far. No text from a hidden record or comment can leak into a `pov` or `reader` view. You can also lock the built-in MCP server (`ikb mcp --profile pov-read`) to one character's or reader's view.
 - **Ask what connects.** `ikb passage FILE.md[:LINE]` lists the records on that passage and the records one step away across the whole book, each with its linking relation and `file:line`.
-- **Shows the ripple of a change.** In a git repo, `ikb check` compares your edit with the last commit: when a paragraph changed and the records on it did not, it notes those records and the passages elsewhere resting on them. When a record changed, it lists the beliefs and dependents that rested on it, and stops an agent from opening a secret or removing what the author stated.
-- **Knows which chapters to reread.** `ikb stamp CHAPTER.md` writes `@reviewed-at` in a hidden `<!-- ikb` block at the end of the chapter; `ikb check CHAPTER.md` lists the paragraphs that changed since. `ikb fmt` formats record lines in `.ikb` and `.md` files without touching any other byte of a `.md` file.
+- **Shows the ripple of a change.** In a git repo, `ikb check` compares your edit with the last commit (`--base REF` for another): when a paragraph changed and the records on it did not, it notes those records and every passage elsewhere resting on them. When a record changed, it lists the beliefs and dependents that rested on it, and stops an agent from opening a secret or removing what the author stated.
+- **Never rewrites your manuscript.** Iceberg never writes to a `.md` chapter. `ikb fmt` formats `.ikb` files only.
 - **Readable author view.** `ikb render` translates the whole knowledge base into a readable Markdown page with clickable `.md` links and inline quoted passage previews.
 - **Complements Markdown story notes.** Keep voice guides, character depth, worldbuilding prose, and outlines in plain Markdown; keep checked continuity records in `.ikb` files, visible fenced `ikb` blocks in notes, or hidden `<!-- ikb` comments in chapters.
 - **Native CLI, MCP server, Rust crate, and WebAssembly.** Ships as a single native binary (`ikb`) with built-in stdio MCP tools and zero runtime dependencies, plus a pure-Rust library (`meridian-iceberg-core`) compiled to WebAssembly (`meridian-iceberg` on npm).
@@ -137,7 +137,7 @@ exec ikb check --as author
 
 ### Write inline records, edit, check, and ask what connects
 
-Put hidden `<!-- ikb ... -->` comments right above the paragraphs that something else rests on or connects to (not every line). A record belongs to the paragraph right below its comment with no blank line between them; write `--\u003e` inside JSON strings instead of literal `-->`.
+Put hidden `<!-- ikb ... -->` comments (in any letter case) above the paragraphs that something else rests on or connects to (not every line). Each record attaches to the next paragraph below its comment (blank lines or not; unattached only if no paragraph follows). Write `--\u003e` inside JSON strings instead of literal `-->`.
 
 ```sh
 touch iceberg.toml
@@ -166,9 +166,7 @@ e:accuse -caused_by-> e:cup ^because_cup [committed] {}
 Ann asked Bo why he had stared at the cup.
 MD
 
-ikb fmt                         # formats record lines in .ikb and .md without touching prose
-ikb stamp story/ch01.md --page 1
-ikb stamp story/ch02.md --page 5
+ikb fmt                         # formats .ikb files only; never touches .md chapters
 ikb passage story/ch01.md:6     # records on that paragraph and one step away, with file:line
 ikb prose story/ch01.md         # reader-clean Markdown with all comments stripped
 ```
@@ -180,11 +178,8 @@ git init -q && git add . && git commit -qm "Draft chapters 1-2"
 sed -i.bak 's/Ann set down the cup./Ann shattered the cup./' story/ch01.md && rm story/ch01.md.bak
 ikb check                       # notes story/ch01.md:6 -> e:cup, and story/ch02.md:7 (e:accuse) resting on it
 sed -i.bak 's/Ann sets down the cup/Ann shatters the cup/' story/ch01.md && rm story/ch01.md.bak
-ikb check story/ch01.md         # paragraphs changed since stamp + continuity check
-ikb stamp story/ch01.md         # renews @reviewed-at at the end of story/ch01.md
+ikb check                       # edit note clears once the record is updated
 ```
-
-If paragraphs changed and no record in the chapter did, `ikb stamp` refuses until you pass `--unchanged` to say you read them. A stamp says the chapter's records were reviewed against the prose, not that every fact was recorded.
 
 ### Read the whole knowledge base as Markdown
 

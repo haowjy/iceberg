@@ -1,15 +1,17 @@
 //! Whether the quotes on records are still in the prose.
 //!
-//! Offsets count characters of the raw text, or UTF-16 units in a Flow block (`block_id` set), as in `iceberg_core`.
+//! Uses `iceberg_core::parse_markdown` and `iceberg_core::resolve_span` so span verification,
+//! passage lookup, rendering, and edit notes share one single definition of reader-visible text
+//! and span resolution.
 use crate::error::{Error, Result};
 use crate::project::{canonical, doc_id, entries, extension, Project};
 use iceberg_core::schema::{Record, SourceSpan, Status};
 use iceberg_core::{
-    dependents, paragraphs_with_ranges, snapshot, strip_comments, QueryContext, Snapshot, Strings,
+    dependents, full_sha256, parse_markdown, resolve_span, resolve_span_in_block, snapshot,
+    ParsedMarkdown, QueryContext, Snapshot, SpanResolution, Strings, MAX_SPAN_CANDIDATES,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 use similar::{capture_diff_slices, Algorithm, DiffOp, TextDiff};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -17,20 +19,20 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
-/// How many copies of a quote to look for, and how many passages to compare it with.
-const CANDIDATES: usize = 5;
 const MAX_DIFF: usize = 2000;
 /// Share of a quote's words a passage must keep, in order, to count as the edited version of it.
 const SAME_PASSAGE: f64 = 0.6;
 
 /// The live text, or the reason there is none.
 type Prose = std::result::Result<Rc<str>, &'static str>;
+type ParsedProse = std::result::Result<Rc<ParsedMarkdown>, &'static str>;
 
-/// Live prose: the files under a folder, or texts keyed `doc_id`, `doc_id:block_id` or `block_id`. Each is read at most
-/// once, so make a new source for each request.
+/// Live prose: the files under a folder, or texts keyed `doc_id`, `doc_id:block_id` or `block_id`.
+/// Each file is read and parsed at most once per source.
 pub struct ProseSource {
     from: From,
     loaded: RefCell<HashMap<String, Prose>>,
+    parsed: RefCell<HashMap<String, ParsedProse>>,
 }
 
 enum From {
@@ -59,7 +61,6 @@ fn resolve(root: &Path, doc: &str) -> Option<PathBuf> {
             .strip_prefix(root)
             .is_ok_and(|p| !hidden(p))
             .then_some(path),
-        // Nothing is there. Say so only if it would have been inside.
         Err(_) => {
             let parent = path.ancestors().skip(1).find_map(|p| canonical(p).ok())?;
             let inside = parent.strip_prefix(root).is_ok_and(|p| !hidden(p));
@@ -70,15 +71,20 @@ fn resolve(root: &Path, doc: &str) -> Option<PathBuf> {
 
 impl ProseSource {
     fn new(from: From) -> Self {
-        let loaded = Default::default();
-        Self { from, loaded }
+        Self {
+            from,
+            loaded: Default::default(),
+            parsed: Default::default(),
+        }
     }
+
     pub fn folder(root: &Path) -> Result<Self> {
         Ok(Self::new(From::Folder(crate::error::at(
             root,
             canonical(root),
         )?)))
     }
+
     /// Folder source pre-populated with files already read by `Project::open`.
     pub fn folder_with_cache(root: &Path, cached: &BTreeMap<String, Vec<u8>>) -> Result<Self> {
         let source = Self::folder(root)?;
@@ -95,6 +101,7 @@ impl ProseSource {
         drop(loaded);
         Ok(source)
     }
+
     pub fn texts(texts: Strings) -> Self {
         Self::new(From::Texts(texts))
     }
@@ -129,23 +136,18 @@ impl ProseSource {
         loaded.entry(key).or_insert_with(read).clone()
     }
 
-    /// Reader-visible prose for a document (HTML comments stripped via `iceberg_core::strip_comments`).
-    pub fn load_clean(&self, doc: &str) -> Prose {
-        self.load(doc).map(|text| {
-            if text.contains("<!--") {
-                Rc::<str>::from(strip_comments(&text))
-            } else {
-                text
-            }
-        })
+    /// Parse and cache a document through `iceberg_core::parse_markdown`.
+    pub fn load_parsed(&self, doc: &str) -> ParsedProse {
+        let key = self.key(doc);
+        if let Some(hit) = self.parsed.borrow().get(&key) {
+            return hit.clone();
+        }
+        let parsed = self.load(doc).map(|text| Rc::new(parse_markdown(&text)));
+        self.parsed.borrow_mut().insert(key, parsed.clone());
+        parsed
     }
 
-    /// The document or Flow block a span points into. Whole-file Markdown spans are checked against
-    /// reader-visible prose (HTML comments stripped) so a hidden `<!-- ikb` block never matches its own quote.
-    fn load_span(&self, span: &SourceSpan) -> Prose {
-        let Some(block) = &span.block_id else {
-            return self.load_clean(&span.doc_id);
-        };
+    fn load_block(&self, span: &SourceSpan, block: &str) -> Prose {
         match &self.from {
             From::Folder(_) => self.load(&span.doc_id).and(Err("block_missing")),
             From::Texts(_) => {
@@ -201,14 +203,6 @@ impl ProseSource {
     }
 }
 
-/// The paragraph byte ranges as a reader sees them (single owner in `iceberg_core`).
-fn paragraph_ranges(text: &str) -> Vec<Range<usize>> {
-    paragraphs_with_ranges(text)
-        .into_iter()
-        .map(|(_, range)| range)
-        .collect()
-}
-
 /// Written without spaces between words, so each character counts as one.
 fn unspaced(c: char) -> bool {
     matches!(c,
@@ -250,13 +244,19 @@ fn counted(words: &[String]) -> HashMap<&str, usize> {
 /// The passage that looks like an edited version of `quote`.
 fn nearest(text: &str, quote: &str) -> Option<Range<usize>> {
     let want = words(quote);
-    let width = paragraph_ranges(quote).len();
+    let q_paras = parse_markdown(quote).paragraphs;
+    let width = q_paras.len();
     if want.is_empty() || width == 0 {
         return None;
     }
     let counts = counted(&want);
     let need = SAME_PASSAGE * want.len() as f64;
-    let mut likely: Vec<(usize, Range<usize>, Vec<String>)> = paragraph_ranges(text)
+    let ranges: Vec<_> = parse_markdown(text)
+        .paragraphs
+        .into_iter()
+        .map(|p| p.visible_range)
+        .collect();
+    let mut likely: Vec<(usize, Range<usize>, Vec<String>)> = ranges
         .windows(width)
         .filter_map(|window| {
             let at = window[0].start..window[width - 1].end;
@@ -272,8 +272,7 @@ fn nearest(text: &str, quote: &str) -> Option<Range<usize>> {
     likely.sort_by_key(|(shared, at, _)| (std::cmp::Reverse(*shared), at.start));
     let mut best = (need, 0.0);
     let mut nearest = None;
-    // Word order is the slow part to compare, so compare it for the likeliest passages only.
-    for (_, at, found) in likely.into_iter().take(CANDIDATES) {
+    for (_, at, found) in likely.into_iter().take(MAX_SPAN_CANDIDATES) {
         let same: Vec<_> = capture_diff_slices(Algorithm::Myers, &want, &found)
             .into_iter()
             .filter_map(|op| match op {
@@ -281,7 +280,6 @@ fn nearest(text: &str, quote: &str) -> Option<Range<usize>> {
                 _ => None,
             })
             .collect();
-        // Lone common words line up in any long paragraph; runs of two do not.
         let runs: usize = same.iter().filter(|n| **n > 1).sum();
         let ratio = 2.0 * same.iter().sum::<usize>() as f64 / (want.len() + found.len()) as f64;
         if (runs as f64, ratio) > best {
@@ -296,7 +294,6 @@ fn nearest(text: &str, quote: &str) -> Option<Range<usize>> {
 fn sentences(text: &str) -> Vec<String> {
     let mut found = vec![String::new()];
     let mut chars = text.chars().peekable();
-    // What ended a sentence that a space, or in Chinese and Japanese nothing, may still have to confirm.
     let mut ended: Option<char> = None;
     while let Some(c) = chars.next() {
         if c == '\n' {
@@ -346,32 +343,12 @@ fn diff(old: &str, new: &str) -> String {
     }
 }
 
-fn sha(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))
-}
-
-/// The size of a text in the units its spans count.
 fn size(text: &str, utf16: bool) -> i64 {
     if utf16 {
         text.encode_utf16().count() as i64
     } else {
         text.chars().count() as i64
     }
-}
-
-/// The first few exact copies of a quote, overlapping ones included.
-fn copies(text: &str, quote: &str) -> Vec<Range<usize>> {
-    let mut found = Vec::new();
-    let mut from = 0;
-    while let Some(i) = text[from..]
-        .find(quote)
-        .filter(|_| found.len() < CANDIDATES)
-    {
-        let start = from + i;
-        found.push(start..start + quote.len());
-        from = start + quote.chars().next().map_or(1, char::len_utf8);
-    }
-    found
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -387,17 +364,15 @@ fn anchor(text: &str, at: &Range<usize>, utf16: bool) -> Anchor {
     Anchor {
         start,
         end: start + size(exact, utf16),
-        sha256: sha(exact),
+        sha256: full_sha256(exact),
     }
 }
 
 #[derive(Debug, Default, PartialEq)]
 struct Check {
-    /// `clean`, `drifted`, `orphaned` or `unverifiable`.
     status: &'static str,
     reason: &'static str,
     ranges: Vec<Range<usize>>,
-    /// `suggested_anchor`, `candidates` or `diff`.
     detail: Map<String, Value>,
 }
 
@@ -407,13 +382,11 @@ impl Check {
         reason: &'static str,
         ranges: impl IntoIterator<Item = Range<usize>>,
     ) -> Self {
-        let ranges = ranges.into_iter().collect();
-        let detail = Map::new();
         Self {
             status,
             reason,
-            ranges,
-            detail,
+            ranges: ranges.into_iter().collect(),
+            detail: Map::new(),
         }
     }
     fn with(mut self, key: &str, value: impl Serialize) -> Self {
@@ -422,112 +395,96 @@ impl Check {
     }
 }
 
-/// Find a span's text. A quote is enough: offsets only choose between copies of it.
-fn check_span(prose: &Prose, span: &SourceSpan) -> Check {
-    let text: &str = match prose {
-        Ok(text) => text,
-        Err("unreadable") => return Check::new("unverifiable", "unreadable", None),
-        Err(reason) => return Check::new("orphaned", reason, None),
-    };
+/// Check a span using `iceberg_core::resolve_span` (or `resolve_span_in_block` for Flow blocks).
+fn check_span(source: &ProseSource, span: &SourceSpan) -> (Check, Option<String>) {
     let utf16 = span.block_id.is_some();
-    let quote = span.quote.as_deref().filter(|q| !q.is_empty());
-    let hits = quote.map(|q| copies(text, q)).unwrap_or_default();
-    let hashed = |t: &str| span.sha256.as_ref().is_none_or(|s| *s == sha(t));
-    if quote.is_some_and(|q| !hashed(q)) {
-        return Check::new("drifted", "quote_hash_mismatch", hits);
-    }
-    // The offsets it has now are suggested when the span lacks them.
-    let clean = |at: Range<usize>| {
-        let now = anchor(text, &at, utf16);
-        let moved = (span.start, span.end) != (Some(now.start), Some(now.end));
-        let check = Check::new("clean", "", Some(at));
-        if moved {
-            check.with("suggested_anchor", now)
-        } else {
-            check
-        }
-    };
-
-    let mut reason = "text_changed";
-    let mut live = None;
-    if let (Some(start), Some(end)) = (span.start, span.end) {
-        let first = span.byte_at(text, start);
-        match (first, span.byte_at(text, end)) {
-            (Ok(a), Ok(b)) if a <= b => {
-                let exact = &text[a..b];
-                if quote.is_none() && span.sha256.is_none() {
-                    return Check::new("unverifiable", "no_quote_or_hash", Some(a..b))
-                        .with("suggested_anchor", anchor(text, &(a..b), utf16));
-                }
-                if quote.is_none_or(|q| q == exact) && hashed(exact) {
-                    return Check::new("clean", "", Some(a..b));
-                }
-                live = Some(a..b);
+    let (text, resolution) = match &span.block_id {
+        Some(block) => match source.load_block(span, block) {
+            Ok(text) => {
+                let res = resolve_span_in_block(&text, span);
+                (text.to_string(), res)
             }
-            (_, Err((_, why))) if why == "out_of_range" => reason = why,
-            (Err((_, why)), _) | (_, Err((_, why))) => reason = why,
-            _ => reason = "out_of_range",
-        }
-        if let Some(quote) = quote.filter(|_| !hits.is_empty()) {
-            let start = first.unwrap_or_else(|(at, _)| at);
-            // The nearest copy may come after the few in `hits`.
-            let nearest = text
-                .match_indices(quote)
-                .min_by_key(|&(at, _)| (at.abs_diff(start), at))
-                .unwrap()
-                .0;
-            return clean(nearest..nearest + quote.len());
-        }
-    } else if quote.is_none() {
-        return Check::new("unverifiable", "no_offsets_or_quote", None);
-    } else if let [at] = &hits[..] {
-        return clean(at.clone());
-    } else if !hits.is_empty() {
-        let candidates: Vec<_> = hits.iter().map(|at| anchor(text, at, utf16)).collect();
-        return Check::new("unverifiable", "quote_not_unique", hits).with("candidates", candidates);
-    }
-
-    // The recorded text is gone. Show what replaced it when something recognisably did.
-    let near = quote.and_then(|q| nearest(text, q));
-    if near.is_none() && span.start.is_none() && span.sha256.is_none() && !utf16 {
-        return Check::new("orphaned", "quote_missing", None);
-    }
-    let at = near.or(live);
-    let now = match &at {
-        Some(at) => Some(&text[at.clone()]),
-        None => utf16.then_some(text),
+            Err("unreadable") => return (Check::new("unverifiable", "unreadable", None), None),
+            Err(reason) => return (Check::new("orphaned", reason, None), None),
+        },
+        None => match source.load_parsed(&span.doc_id) {
+            Ok(doc) => {
+                let res = resolve_span(&doc, span);
+                (doc.visible.clone(), res)
+            }
+            Err("unreadable") => return (Check::new("unverifiable", "unreadable", None), None),
+            Err(reason) => return (Check::new("orphaned", reason, None), None),
+        },
     };
-    let check = Check::new("drifted", reason, at);
-    match (quote, now) {
-        (Some(quote), Some(now)) => check.with("diff", diff(quote, now)),
-        _ => check,
-    }
+
+    let check = match resolution {
+        SpanResolution::Resolved { resolved, moved } => {
+            let at = resolved.visible_range;
+            let c = Check::new("clean", "", Some(at.clone()));
+            if moved {
+                c.with("suggested_anchor", anchor(&text, &at, utf16))
+            } else {
+                c
+            }
+        }
+        SpanResolution::Ambiguous(cands) => {
+            let ranges: Vec<_> = cands.into_iter().map(|c| c.visible_range).collect();
+            let anchors: Vec<_> = ranges.iter().map(|at| anchor(&text, at, utf16)).collect();
+            Check::new("unverifiable", "quote_not_unique", ranges).with("candidates", anchors)
+        }
+        SpanResolution::Unmatched {
+            status,
+            reason,
+            at_offsets,
+            hits,
+        } => {
+            if reason == "quote_hash_mismatch" {
+                Check::new("drifted", "quote_hash_mismatch", hits)
+            } else if reason == "no_quote_or_hash" {
+                let mut c = Check::new("unverifiable", "no_quote_or_hash", at_offsets.clone());
+                if let Some(at) = at_offsets {
+                    c = c.with("suggested_anchor", anchor(&text, &at, utf16));
+                }
+                c
+            } else if reason == "no_offsets_or_quote" {
+                Check::new("unverifiable", "no_offsets_or_quote", None)
+            } else {
+                let quote = span.quote.as_deref().filter(|q| !q.is_empty());
+                let near = quote.and_then(|q| nearest(&text, q));
+                if near.is_none() && status == "orphaned" {
+                    Check::new("orphaned", reason, None)
+                } else {
+                    let at = near.or(at_offsets);
+                    let now = match &at {
+                        Some(at) => Some(&text[at.clone()]),
+                        None => utf16.then_some(text.as_str()),
+                    };
+                    let c = Check::new("drifted", reason, at);
+                    match (quote, now) {
+                        (Some(q), Some(now)) => c.with("diff", diff(q, now)),
+                        _ => c,
+                    }
+                }
+            }
+        }
+    };
+    (check, Some(text))
 }
 
-/// Where a span's text is in the live prose, and whether it still reads as recorded.
+/// Where a span's text is in the live reader-visible prose, and whether it still reads as recorded.
 pub fn locate(source: &ProseSource, span: &SourceSpan) -> Value {
-    let prose = source.load_span(span);
-    locate_in(&prose, span)
-}
-
-/// Like `locate`, over comment-stripped reader prose (so hidden comments never change offsets or status).
-pub fn locate_clean(source: &ProseSource, span: &SourceSpan) -> Value {
-    let prose = source
-        .load_span(span)
-        .map(|text| Rc::<str>::from(strip_comments(&text)));
-    locate_in(&prose, span)
-}
-
-fn locate_in(prose: &Prose, span: &SourceSpan) -> Value {
-    let check = check_span(prose, span);
-    let found: Vec<_> = check
-        .ranges
-        .iter()
-        .map(|at| {
-            let at = anchor(prose.as_deref().unwrap(), at, span.block_id.is_some());
-            json!({"start": at.start, "end": at.end})
-        })
-        .collect();
+    let (check, text) = check_span(source, span);
+    let found: Vec<_> = match text {
+        Some(text) => check
+            .ranges
+            .iter()
+            .map(|at| {
+                let at = anchor(&text, at, span.block_id.is_some());
+                json!({"start": at.start, "end": at.end})
+            })
+            .collect(),
+        None => vec![],
+    };
     json!({"status": check.status, "reason": check.reason, "found_at": found})
 }
 
@@ -557,8 +514,7 @@ pub struct Verified {
     pub untracked: Option<Vec<Value>>,
 }
 
-/// Committed and tentative records. Only a committed record retires the one it supersedes, so a tentative replacement
-/// cannot hide a committed record's spans from a check.
+/// Committed and tentative records. Only a committed record retires the one it supersedes.
 fn live_snapshot(project: &Project) -> Result<Snapshot> {
     let q = QueryContext {
         include_tentative: true,
@@ -623,7 +579,7 @@ pub fn verify(
     };
     let mut ranges: HashMap<String, Vec<Range<usize>>> = HashMap::new();
     for (r, span_index, span) in linked {
-        let check = check_span(&source.load_span(span), span);
+        let (check, _) = check_span(source, span);
         *result.counts.get_mut(check.status).unwrap() += 1;
         if span.block_id.is_none() {
             ranges
@@ -668,24 +624,20 @@ pub fn verify(
     }
     result.ok = result.findings.is_empty();
     if report_untracked {
-        // Paragraphs attached via hidden `<!-- ikb` blocks count as tracked too.
         for (id, passage) in &project.passages {
             if snap.get(id).is_some() {
                 let key = source.key(&passage.file);
-                if let (Ok(raw), Ok(clean)) = (source.load(&key), source.load_clean(&key)) {
-                    let raw_paras = paragraphs_with_ranges(&raw);
-                    if let Some(idx) = raw_paras.iter().position(|(p, _)| p.line == passage.line) {
-                        if let Some((_, at)) = paragraphs_with_ranges(&clean).into_iter().nth(idx) {
-                            ranges.entry(key).or_default().push(at);
-                        }
+                if let Ok(doc) = source.load_parsed(&key) {
+                    if let Some(p) = doc.paragraphs.iter().find(|p| p.line == passage.line) {
+                        ranges.entry(key).or_default().push(p.visible_range.clone());
                     }
                 }
             }
         }
         let rows = documents
             .iter()
-            .flat_map(|doc| match source.load_clean(doc) {
-                Ok(text) => untracked(doc, &text, ranges.get(doc).map_or(&[], Vec::as_slice)),
+            .flat_map(|doc| match source.load_parsed(doc) {
+                Ok(parsed) => untracked(doc, &parsed, ranges.get(doc).map_or(&[], Vec::as_slice)),
                 Err(_) => vec![],
             });
         result.untracked = Some(rows.collect());
@@ -694,18 +646,17 @@ pub fn verify(
 }
 
 /// The paragraphs that no span or attached hidden record touches.
-fn untracked(doc: &str, text: &str, linked: &[Range<usize>]) -> Vec<Value> {
-    paragraphs_with_ranges(text)
-        .into_iter()
-        .filter(|(p, at)| {
-            let shown = &text[at.clone()];
-            let headings = shown.split('\n').all(|line| line.trim_start().starts_with('#'));
-            !headings
-                && !words(&p.text).is_empty()
+fn untracked(doc: &str, parsed: &ParsedMarkdown, linked: &[Range<usize>]) -> Vec<Value> {
+    parsed
+        .paragraphs
+        .iter()
+        .filter(|p| {
+            let at = &p.visible_range;
+            !words(&p.text).is_empty()
                 && !linked.iter().any(|l| l.start < at.end && l.end > at.start)
         })
-        .map(|(p, at)| {
-            let place = anchor(text, &at, false);
+        .map(|p| {
+            let place = anchor(&parsed.visible, &p.visible_range, false);
             let preview = preview(&p.text);
             json!({"doc_id": doc, "status": "untracked", "start": place.start, "end": place.end, "preview": preview})
         })

@@ -2,11 +2,11 @@
 use crate::error::{at, Error, Result};
 use iceberg_core::schema::Record;
 use iceberg_core::{
-    parse_dsl_files, scan_markdown, AllowDirective, Pack, ParseDiagnostic, ParseResult, Passage,
-    RawKbMaps, ReviewedAtDirective, SourceLocation,
+    parse_dsl_files, AllowDirective, Pack, ParseDiagnostic, ParseResult, Passage, RawKbMaps,
+    SourceLocation,
 };
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -18,8 +18,6 @@ const CONFIG: &str = "iceberg.toml";
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub pack: Pack,
-    /// Folders whose chapters are tracked even before they have notes.
-    pub story_dirs: Vec<String>,
     /// Folders, files or globs to leave out.
     pub exclude: Vec<String>,
 }
@@ -76,7 +74,7 @@ fn load_config(root: &Path) -> Result<Config> {
     })
 }
 
-/// A folder as `exclude` and `story_dirs` name it, in one spelling. The project folder itself is empty.
+/// A folder as `exclude` names it, in one spelling. The project folder itself is empty.
 fn plain_folder(folder: &str) -> String {
     let parts = folder.split('/').filter(|p| !p.is_empty() && *p != ".");
     parts.collect::<Vec<_>>().join("/")
@@ -156,10 +154,8 @@ pub struct Project {
     pub maps: RawKbMaps,
     pub files: Vec<String>,
     pub file_bytes: BTreeMap<String, Vec<u8>>,
-    pub hidden_files: BTreeSet<String>,
     pub locations: BTreeMap<String, SourceLocation>,
     pub passages: BTreeMap<String, Passage>,
-    pub stamps: Vec<ReviewedAtDirective>,
     pub allows: Vec<AllowDirective>,
     /// Lines that cannot be read. They are nowhere else.
     pub errors: Vec<ParseDiagnostic>,
@@ -174,32 +170,9 @@ impl Project {
         errors.append(&mut parsed.errors);
         errors.append(&mut drop_invalid(&mut parsed));
         errors.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
-        let mut hidden_files: BTreeSet<String> = parsed
-            .passages
-            .values()
-            .map(|p| p.file.clone())
-            .chain(
-                parsed
-                    .stamps
-                    .iter()
-                    .filter(|s| matches!(extension(&s.file).as_str(), "md" | "markdown"))
-                    .map(|s| s.file.clone()),
-            )
-            .collect();
         let mut file_bytes = BTreeMap::new();
         let mut files = Vec::with_capacity(found.len());
         for (doc, raw) in found {
-            if !hidden_files.contains(&doc)
-                && matches!(extension(&doc).as_str(), "md" | "markdown")
-                && raw.windows(4).any(|w| w == b"<!--")
-                && raw.windows(3).any(|w| w == b"ikb")
-            {
-                if let Ok(text) = std::str::from_utf8(&raw) {
-                    if !scan_markdown(&doc, text).hidden_blocks.is_empty() {
-                        hidden_files.insert(doc.clone());
-                    }
-                }
-            }
             files.push(doc.clone());
             file_bytes.insert(doc, raw);
         }
@@ -209,10 +182,8 @@ impl Project {
             maps: parsed.maps,
             files,
             file_bytes,
-            hidden_files,
             locations: parsed.locations,
             passages: parsed.passages,
-            stamps: parsed.stamps,
             allows: parsed.allows,
             errors,
         })
@@ -232,6 +203,46 @@ impl Project {
         !self.config.excludes(doc)
             && !folders.any(|d| !d.as_os_str().is_empty() && is_root(&self.root.join(d)))
     }
+}
+
+/// The root-relative name of a Markdown file given by a path from here or from the project folder.
+pub fn find_markdown(project: &Project, target: &Path) -> Result<String> {
+    let root = &project.root;
+    if is_symlink(target) || is_symlink(&root.join(target)) {
+        return Err(Error::new(
+            format!("{} is a link", target.display()),
+            "Name the file it leads to",
+        ));
+    }
+    let file = |path: &Path| canonical(path).ok().filter(|p| p.is_file());
+    let path = file(target).or_else(|| file(&root.join(target)));
+    let doc = path
+        .as_deref()
+        .and_then(|p| p.strip_prefix(root).ok())
+        .map(doc_id);
+    let doc = doc.ok_or_else(|| {
+        Error::new(
+            format!(
+                "No file {:?} in {}",
+                target.display().to_string(),
+                root.display()
+            ),
+            "Name a Markdown file inside the project folder",
+        )
+    })?;
+    if !project.owns(&doc) {
+        return Err(Error::new(
+            format!("{doc} is outside this project"),
+            "Check the project root and exclude list",
+        ));
+    }
+    if !matches!(extension(&doc).as_str(), "md" | "markdown") {
+        return Err(Error::new(
+            format!("{doc} is not a Markdown file"),
+            "Name a Markdown file",
+        ));
+    }
+    Ok(doc)
 }
 
 /// The project folder: `root`, or the nearest one up from here with an `iceberg.toml` or `.git`.
@@ -314,7 +325,7 @@ pub fn parse_files(files: &[(String, Vec<u8>)]) -> (ParseResult, Vec<ParseDiagno
     let mut texts = Vec::new();
     let mut errors = Vec::new();
     for (doc, raw) in files {
-        if extension(doc) != "ikb" && !raw.windows(3).any(|w| w == b"ikb") {
+        if extension(doc) != "ikb" && !raw.windows(3).any(|w| w.eq_ignore_ascii_case(b"ikb")) {
             continue;
         }
         match std::str::from_utf8(raw) {

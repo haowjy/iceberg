@@ -1,8 +1,7 @@
 //! The reads that the command line and the MCP server share. Each answers with the JSON both print.
-use crate::drift::find_chapter;
 use crate::error::{Error, Result};
-use crate::project::Project;
-use crate::spans::{is_markdown, locate, locate_clean, ProseSource};
+use crate::project::{find_markdown, Project};
+use crate::spans::{is_markdown, locate, ProseSource};
 use iceberg_core::schema::{Body, Record, Rel, SourceSpan, Status};
 use iceberg_core::*;
 use serde_json::{json, Value};
@@ -243,22 +242,14 @@ pub fn recall(
                 out["end_line"] = json!(p.end_line);
             }
             if let Some(prose) = prose {
-                out["live"] = if author {
-                    locate(prose, &span)
-                } else {
-                    locate_clean(prose, &span)
-                };
+                out["live"] = locate(prose, &span);
             }
             return vec![out];
         }
         let shown = r.spans.iter().map(|span| {
             let mut out = json!(span);
             if let Some(prose) = prose {
-                out["live"] = if author {
-                    locate(prose, span)
-                } else {
-                    locate_clean(prose, span)
-                };
+                out["live"] = locate(prose, span);
             }
             out
         });
@@ -303,7 +294,7 @@ fn parse_passage_target(target: &str) -> Result<(&str, Option<usize>)> {
 /// Author-only query: the records on `FILE.md` or `FILE.md:LINE`, and the records one step away.
 pub fn passage(project: &Project, target: &str, detail: Detail, limit: usize) -> Result<Value> {
     let (file, line) = parse_passage_target(target)?;
-    let doc = find_chapter(project, Path::new(file))?;
+    let doc = find_markdown(project, Path::new(file))?;
     let source_texts: Strings = project
         .file_bytes
         .iter()

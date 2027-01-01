@@ -18,14 +18,15 @@ reader_knows(f:poison, 12, reliable) ^r1 [committed] {"exposure":"prominent"}
 signal(tension, c:ann, 0.8) ^s1 [committed] {"t_page":3}
 ```
 
-A `*.ikb` file holds these lines as they are. A `.md` file holds them in hidden `<!-- ikb ... -->` comments right above the paragraph they describe (so they move with the prose and stay hidden from readers), or in visible fenced `ikb` blocks in story notes. Any other HTML comment is ignored, including one containing a fence. Write `--\u003e` inside JSON strings instead of `-->` so a record never closes its HTML comment early. Two directives may stand among them; `ikb stamp` and `ikb warnings` write them for you:
+A `*.ikb` file holds these lines as they are. A `.md` file holds them in hidden `<!-- ikb ... -->` comments (in any letter case) above the paragraph they describe — each record attaches to the next paragraph below its comment (blank lines or not, unattached only if no paragraph follows) — or in visible fenced `ikb` blocks in story notes. Any other HTML comment is ignored, and literal code (fenced or indented code blocks, inline code spans) is never treated as a record or stripped. Write `--\u003e` inside JSON strings instead of `-->` so a record never closes its HTML comment early.
+
+The `@allow` directive sets one warning aside until `target` or a record in `refs` changes (`ikb warnings` writes it for you):
 
 ```text
-@reviewed-at page=12 records=0a1b2c3d paragraphs=[p1:0a1b2c3d, p2:4e5f6a7b]
 @allow(stale-dependent, target=f:fear, refs=[f:poison], hash=0a1b2c3d, by=author, reason="They fear it anyway")
 ```
 
-`@reviewed-at` records what a chapter's records were last checked against, and lives in a hidden `<!-- ikb` block at the end of that chapter's `.md` file. `page` and `records` are optional. `@allow` sets one warning aside until `target` or a record in `refs` changes. With `refs` it covers only a warning about those records; without, every warning of that code on `target`.
+With `refs`, `@allow` covers only a warning about those records; without, every warning of that code on `target`.
 
 ## Every record
 

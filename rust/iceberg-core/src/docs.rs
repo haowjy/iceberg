@@ -120,16 +120,16 @@ pub fn lookup_schema(query: &str) -> Option<String> {
         return extract_h2_section(SCHEMA_MD, |title| title.eq_ignore_ascii_case(heading));
     }
 
-    // 2. Directives (`@reviewed-at`, `@allow`) inside `## Line-DSL`
+    // 2. Directives (`@allow`) inside `## Line-DSL`
     if matches!(
         lower.as_str(),
-        "directives" | "directive" | "@reviewed-at" | "reviewed-at" | "@allow" | "allow"
+        "directives" | "directive" | "@allow" | "allow"
     ) {
         let dsl = extract_h2_section(SCHEMA_MD, |title| title.eq_ignore_ascii_case("Line-DSL"))?;
         let lines: Vec<&str> = dsl.lines().collect();
         let start = lines
             .iter()
-            .position(|l| l.contains("Two directives"))
+            .position(|l| l.contains("`@allow`"))
             .unwrap_or(0);
         let mut out = vec!["## Directives", ""];
         out.extend_from_slice(&lines[start..]);

@@ -89,14 +89,6 @@ export interface Passage {
   quote: string;
 }
 
-/** `@reviewed-at`: what a chapter's notes were last checked against. */
-export interface ReviewedAtDirective extends SourceLocation {
-  page: number | null;
-  records: string | null;
-  /** Label and hash of each paragraph, in the order written. */
-  paragraphs: [label: string, hash: string][];
-}
-
 /** `@allow(...)`: suppresses one warning until `target` or a record in `refs` changes. */
 export interface AllowDirective extends SourceLocation {
   code: string;
@@ -121,7 +113,6 @@ export interface ParseResult {
   locations: Record<string, SourceLocation>;
   /** Paragraph attachments for hidden `<!-- ikb` records without explicit `spans`, by ID. */
   passages: Record<string, Passage>;
-  stamps: ReviewedAtDirective[];
   allows: AllowDirective[];
   errors: ParseDiagnostic[];
 }

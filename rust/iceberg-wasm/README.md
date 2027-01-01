@@ -50,7 +50,7 @@ record as a JSON string. Field and option names are the same as in the Rust crat
 included.
 
 It works in browsers and in Node 22.12 or later, with `import` or `require`. The WebAssembly is embedded, so there is
-nothing to load first; it adds about 940 KB compressed to a bundle. A page with a content security policy must allow
+nothing to load first; it adds about 1.1 MB compressed to a bundle. A page with a content security policy must allow
 `'wasm-unsafe-eval'`. Hosts that forbid compiling WebAssembly at run time, such as Cloudflare Workers, can't use it.
 
 The native CLI (`ikb`) and MCP server are in

@@ -38,13 +38,13 @@ IKB
 ikb check
 ```
 
-`iceberg.toml` is optional in a git repo. It takes `pack` (`fiction` or `core`), `story_dirs` (chapter folders to track, such as `["story"]`) and `exclude` (folders, files or globs to leave out). A subfolder with its own `iceberg.toml` is a separate project.
+`iceberg.toml` is optional in a git repo. It takes `pack` (`fiction` or `core`) and `exclude` (folders, files or globs to leave out). A subfolder with its own `iceberg.toml` is a separate project.
 
 Every field and relation, and the form of every line: `ikb skill show schema` (or `ikb skill show schema <Kind>` for one kind/section). Add `--json` to any command for structured output.
 
 ## Write records inside chapters
 
-Put a chapter's records in hidden `<!-- ikb ... -->` comments right above the paragraph they describe, with no blank line between the comment and the paragraph:
+Put a chapter's records in hidden `<!-- ikb ... -->` comments (any letter case) above the paragraph they describe:
 
 ```markdown
 <!-- ikb
@@ -53,10 +53,10 @@ Put a chapter's records in hidden `<!-- ikb ... -->` comments right above the pa
 Ann set down the cup.
 ```
 
-- **Paragraph attachment is automatic**: a record in `<!-- ikb ... -->` belongs to the paragraph right below it (two comments stacked right above a paragraph both belong to it). Nothing is stored, so it moves with the paragraph. Leave a blank line below the comment (or put it at the end of the file) for chapter-level records that belong to no single paragraph. A record with its own `spans` keeps them.
-- **Hidden from readers**: any other HTML comment is ignored (including one containing a code fence). Run `ikb prose CHAPTER.md` to print a Markdown file without comments for blind readers or publishing.
+- **Paragraph attachment is automatic**: a record in `<!-- ikb ... -->` belongs to the next paragraph below its comment, blank lines or not (stacked comments both belong to it). Nothing is stored, so it moves with the paragraph. Only a comment with no paragraph after it (at the end of a file) is unattached. A record with its own `spans` keeps them.
+- **Hidden from readers**: any other HTML comment is ignored, and literal code (fenced or indented code blocks, inline code spans) is never treated as a record or stripped. Run `ikb prose CHAPTER.md` to print a Markdown file without comments for blind readers or publishing.
 - **Escaping `-->`**: a literal `-->` inside a hidden record closes the HTML comment early. Write `--\u003e` inside JSON strings instead.
-- **Formatting**: `ikb fmt` formats record lines in `.ikb` and `.md` files and never changes any other byte of a `.md` file.
+- **Manuscripts are never rewritten**: Iceberg never writes to a `.md` chapter. `ikb fmt` formats `.ikb` files only.
 
 ## Look before you write
 
@@ -109,7 +109,7 @@ ikb check
 
 ## Chapter loop: write, edit, check, fix, ask what connects
 
-Write hidden `<!-- ikb` blocks only on paragraphs that matter to later scenes. Stamp the chapter when reviewed (writes `@reviewed-at` in a hidden block at the end of the chapter). After editing prose, `ikb check` notes every changed paragraph whose records did not change — and lists the passages elsewhere in the book whose records rest on them. Ask `ikb passage FILE.md[:LINE]` to see what sits on a passage and what connects one step away.
+Write hidden `<!-- ikb` blocks only on paragraphs that matter to later scenes. After editing prose in a git repo, `ikb check` notes every changed or removed paragraph whose records did not change — and lists every passage elsewhere in the book whose records rest on them. Ask `ikb passage FILE.md[:LINE]` to see what sits on a passage and what connects one step away.
 
 ```bash
 mkdir -p story
@@ -133,9 +133,7 @@ e:confront -caused_by-> e:flinch ^because_flinch [committed] {}
 -->
 Down in the cellar, Ann asked why he had flinched.
 MD
-ikb fmt
-ikb stamp story/ch01.md --page 3             # writes @reviewed-at at the end of story/ch01.md
-ikb stamp story/ch02.md --page 8
+ikb fmt                                      # formats .ikb files only; never touches .md chapters
 ikb passage story/ch01.md:7                  # records on that paragraph + one step away with file:line
 ikb prose story/ch01.md                      # reader-clean Markdown with all comments stripped
 git init -q && git config user.email test@example.com && git config user.name Test
@@ -143,11 +141,8 @@ git add . && git commit -qm "Chapters 1 and 2"
 sed -i.bak 's/Ann saw the cook flinch/Ann saw the steward flinch/' story/ch01.md && rm story/ch01.md.bak
 ikb check                                    # notes the changed paragraph, unchanged records, and story/ch02.md:7 resting on them
 sed -i.bak 's/The cook flinches at the toast/The steward flinches at the toast/' story/ch01.md && rm story/ch01.md.bak
-ikb check story/ch01.md                      # chapter drift + continuity check
-ikb stamp story/ch01.md                      # renew stamp now that records match prose
+ikb check                                    # edit note clears once the record is updated
 ```
-
-If prose paragraphs changed and no record in the chapter did, `ikb stamp` refuses until you pass `--unchanged`, which says you read them and nothing needs recording. A stamp shows that records were reviewed against the text, not that every fact was recorded. HTML comments and line wrapping do not count as changes.
 
 ## Check
 
@@ -232,7 +227,6 @@ To keep the old version on record, add a new line with a new ID and `"supersedes
 | Instead of | Do |
 |---|---|
 | Recording every paragraph of a chapter | Record only beats something else rests on or connects to |
-| Leaving a blank line between `<!-- ikb ... -->` and its paragraph | Put `-->` on the line right above the paragraph (blank line makes it chapter-level) |
 | Writing literal `-->` inside a JSON string in `<!-- ikb` | Write `--\u003e` so it does not close the HTML comment early |
 | A second line for an ID, to add a field | Edit the first line |
 | `{"door":"locked"}` as an edge's JSON | `{"props":{"door":"locked"}}` |
@@ -240,4 +234,3 @@ To keep the old version on record, add a new line with a new ID and `"supersedes
 | `suspects` on the secret itself | `suspects` on a separate `local` fact in the character's words |
 | An undated edge you expect in `ikb pov --page N` | `valid_from_page` on it |
 | `origin_event_id` for how they found out | `source_event` is what they witnessed; `origin_event_id` is background only |
-| `ikb stamp --unchanged` to clear a stale chapter | Read the listed paragraphs first |

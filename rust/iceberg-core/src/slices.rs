@@ -373,6 +373,47 @@ pub fn dependents(snap: &Snapshot, id: &str) -> SliceResult {
     trace(snap, id, &dependency_links(snap, true), MAX_HOPS, MAX_LIMIT)
 }
 
+/// Unbounded forward dependency graph built once from a snapshot for edit-impact analysis.
+pub struct DependencyGraph<'a> {
+    snap: &'a Snapshot,
+    forward: Dependencies<'a>,
+}
+
+impl<'a> DependencyGraph<'a> {
+    pub fn build(snap: &'a Snapshot) -> Self {
+        Self {
+            snap,
+            forward: dependency_links(snap, true),
+        }
+    }
+
+    /// Every record that transitively rests on `id` (excluding `id` itself), unbounded.
+    pub fn all_dependents(&self, id: &str) -> Vec<&'a Record> {
+        let Some(root) = self.snap.get(id) else {
+            return vec![];
+        };
+        let mut seen: HashSet<&str> = HashSet::from([root.id.as_str()]);
+        let mut queue = VecDeque::from([root.id.as_str()]);
+        let mut out = Vec::new();
+        while let Some(cur) = queue.pop_front() {
+            for &(to, edge) in self.forward.get(cur).into_iter().flatten() {
+                if let Some(r) = self.snap.get(to) {
+                    if seen.insert(r.id.as_str()) {
+                        out.push(r);
+                        queue.push_back(r.id.as_str());
+                    }
+                }
+                if let Some(edge) = edge {
+                    if seen.insert(edge.id.as_str()) {
+                        out.push(edge);
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
 /// The first `limit` distinct records.
 fn bounded<'a>(limit: usize, records: impl IntoIterator<Item = &'a Record>) -> SliceResult {
     let mut result = SliceResult::default();

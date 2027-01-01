@@ -4,7 +4,6 @@ use crate::dsl::is_id_field;
 use crate::parts::Telling;
 use crate::schema::*;
 use serde_json::Value;
-use std::ops::Range;
 
 fn spaced(name: &str) -> String {
     name.replace('_', " ")
@@ -193,50 +192,6 @@ pub struct CheckBase {
     pub unread_lines: usize,
 }
 
-/// A paragraph that changed since the chapter's notes were reviewed.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct ParagraphChange {
-    pub change: String,
-    pub was: Option<String>,
-    pub now: Option<String>,
-    pub line: Option<usize>,
-    pub preview: Option<String>,
-}
-
-/// A record whose quote is no longer in the chapter as it was recorded.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct UnanchoredQuote {
-    pub record_id: String,
-    pub quote: Option<String>,
-    pub status: String,
-    pub reason: String,
-    pub file: Option<String>,
-    pub line: Option<usize>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct ChapterCheck {
-    pub doc_id: String,
-    pub status: String,
-    #[serde(default)]
-    pub paragraphs: usize,
-    pub changes: Vec<ParagraphChange>,
-    pub unanchored: Vec<UnanchoredQuote>,
-}
-
-/// Which chapters' notes were last reviewed against the prose as it stands.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct StampCounts {
-    pub total: usize,
-    pub current: Vec<String>,
-    pub stale: Vec<String>,
-    pub unstamped: Vec<String>,
-    pub missing: Vec<String>,
-    /// Stamps, as `file:line`, that count for nothing because their file is not a chapter's.
-    #[serde(default)]
-    pub misplaced: Vec<String>,
-}
-
 /// A passage elsewhere whose record rests on a record of an edited paragraph.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct AffectedPassage {
@@ -246,10 +201,12 @@ pub struct AffectedPassage {
 }
 
 /// A paragraph that changed since the base commit while one or more records on it did not.
+/// When the passage is gone (`removed: true`), `line` is `None` (never a fabricated or declaration line).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct EditNote {
     pub file: String,
-    pub line: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
     #[serde(default)]
     pub removed: bool,
     pub preview: Option<String>,
@@ -267,8 +224,6 @@ pub struct CheckReport {
     pub base: Option<CheckBase>,
     #[serde(default)]
     pub suppressed: Vec<AllowedDiagnostic>,
-    pub chapter: Option<ChapterCheck>,
-    pub stamps: Option<StampCounts>,
 }
 
 impl CheckRow {
@@ -324,63 +279,14 @@ impl AllowedDiagnostic {
     }
 }
 
-impl StampCounts {
-    pub fn line(&self) -> String {
-        let mut stale = self.stale.clone();
-        stale.extend(self.missing.iter().map(|c| format!("{c} is missing")));
-        let behind: Vec<_> = [("stale", &stale), ("unstamped", &self.unstamped)]
-            .into_iter()
-            .filter(|(_, docs)| !docs.is_empty())
-            .map(|(name, docs)| format!("{name}: {}", docs.join(", ")))
-            .collect();
-        let listed = if behind.is_empty() {
-            String::new()
-        } else {
-            format!(" ({})", behind.join("; "))
-        };
-        format!(
-            "reviewed: {}/{} chapters current{listed} — note: @reviewed-at tracks review against prose, not extraction completeness",
-            self.current.len(),
-            self.total
-        )
-    }
-}
-
-impl ChapterCheck {
-    pub fn lines(&self) -> Vec<String> {
-        let doc = &self.doc_id;
-        let changes = self.changes.iter().map(|c| {
-            let was = c.was.as_deref().unwrap_or_default();
-            let (Some(now), Some(line)) = (&c.now, c.line) else {
-                return format!("{doc}: removed {was}");
-            };
-            let moved = if was.is_empty() || was == now {
-                String::new()
-            } else {
-                format!(" (was {was})")
-            };
-            let preview = c.preview.as_deref().unwrap_or_default();
-            format!("{doc}:{line}: {} {now}{moved}: {preview}", c.change)
-        });
-        let quotes = self.unanchored.iter().map(|q| {
-            let at = match (&q.file, q.line) {
-                (Some(file), Some(line)) => format!("{file}:{line}: "),
-                _ => String::new(),
-            };
-            let quote = match q.quote.as_deref().filter(|q| !q.is_empty()) {
-                Some(quote) => format!(" “{}”", one_line(quote)),
-                None => String::new(),
-            };
-            format!(
-                "{at}{} quotes text that is {} ({}){quote}",
-                q.record_id, q.status, q.reason
-            )
-        });
-        changes.chain(quotes).collect()
-    }
-}
-
 impl EditNote {
+    pub fn place(&self) -> String {
+        match self.line {
+            Some(line) => format!("{}:{line}", self.file),
+            None => self.file.clone(),
+        }
+    }
+
     pub fn lines(&self) -> Vec<String> {
         let what = if self.removed {
             "paragraph removed"
@@ -388,9 +294,8 @@ impl EditNote {
             "paragraph changed"
         };
         let mut lines = vec![format!(
-            "{}:{}: note: {what}, records unchanged: {}",
-            self.file,
-            self.line,
+            "{}: note: {what}, records unchanged: {}",
+            self.place(),
             self.records.join(", ")
         )];
         if !self.rests_on_passages.is_empty() {
@@ -453,9 +358,8 @@ pub fn render_check_markdown(report: &CheckReport) -> String {
                 "paragraph changed"
             };
             let mut row = format!(
-                "- `{}:{}` {what}; records unchanged: {}",
-                n.file,
-                n.line,
+                "- `{}` {what}; records unchanged: {}",
+                n.place(),
                 n.records.join(", ")
             );
             if !n.rests_on_passages.is_empty() {
@@ -470,18 +374,6 @@ pub fn render_check_markdown(report: &CheckReport) -> String {
         })
         .collect();
     push_section(&mut lines, "Edited paragraphs: check these records", edited);
-    if let Some(chapter) = &report.chapter {
-        let mut rows: Vec<_> = chapter.lines().iter().map(|l| format!("- {l}")).collect();
-        if chapter.status == "current" && chapter.unanchored.is_empty() {
-            rows.push("Nothing changed since it was last reviewed.".into());
-        }
-        let heading = format!("## `{}`: {}", chapter.doc_id, chapter.status);
-        lines.extend([String::new(), heading, String::new()]);
-        lines.extend(rows);
-    }
-    if let Some(stamps) = &report.stamps {
-        lines.extend([String::new(), stamps.line()]);
-    }
     lines.join("\n")
 }
 
@@ -515,14 +407,15 @@ pub fn render_project_markdown_with_passages(
         ..Default::default()
     };
     let snap = snapshot(maps, &q)?;
-    let cleaned: Strings = source_texts
+    let parsed: BTreeMap<String, ParsedMarkdown> = source_texts
         .iter()
-        .map(|(k, v)| (k.clone(), crate::prose::strip_comments(v)))
+        .map(|(k, v)| (k.clone(), crate::prose::parse_markdown(v)))
         .collect();
     let page = Page {
         snap: &snap,
         passages,
-        texts: &cleaned,
+        texts: source_texts,
+        parsed: &parsed,
         link_prefix,
     };
     Ok(page.render())
@@ -532,6 +425,7 @@ struct Page<'a> {
     snap: &'a Snapshot,
     passages: &'a BTreeMap<String, Passage>,
     texts: &'a Strings,
+    parsed: &'a BTreeMap<String, ParsedMarkdown>,
     link_prefix: &'a str,
 }
 
@@ -927,10 +821,26 @@ impl Page<'_> {
         out
     }
 
-    /// The passage with the nearest line of text on each side of it.
+    /// The passage with the nearest line of text on each side of it, resolved via the single span resolver.
     fn passage(&self, span: &SourceSpan) -> Option<Vec<String>> {
-        let text = span.text(self.texts)?;
-        let at = span.find_in(text)?;
+        let (text, at) = if span.block_id.is_some() {
+            let block = span.text(self.texts)?;
+            match crate::prose::resolve_span_in_block(block, span) {
+                SpanResolution::Resolved { resolved, .. } => {
+                    (block.as_str(), resolved.visible_range)
+                }
+                SpanResolution::Unmatched {
+                    reason: "no_quote_or_hash",
+                    at_offsets: Some(r),
+                    ..
+                } => (block.as_str(), r),
+                _ => return None,
+            }
+        } else {
+            let doc = self.parsed.get(&span.doc_id)?;
+            let resolved = crate::prose::resolve_span_location(doc, span)?;
+            (doc.visible.as_str(), resolved.visible_range)
+        };
         let start = text[..at.start].rfind('\n').map_or(0, |i| i + 1);
         let end = text[at.end..].find('\n').map_or(text.len(), |i| at.end + i);
         let shown = |line: &&str| !line.trim().is_empty();
@@ -993,28 +903,5 @@ fn link_to(prefix: &str, doc: &str) -> String {
         format!("[{label}](<{}>)", one_line(&target))
     } else {
         format!("[{label}]({target})")
-    }
-}
-
-impl SourceSpan {
-    /// Where the span's text is in the document: at its offsets if they still hold its quote, else the copy of the
-    /// quote nearest to them.
-    pub(crate) fn find_in(&self, text: &str) -> Option<Range<usize>> {
-        let quote = self.quote.as_deref().filter(|q| !q.is_empty());
-        let at = self.byte_range(text);
-        let Some(quote) = quote else { return at };
-        if let Some(at) = at.clone().filter(|at| text[at.clone()] == *quote) {
-            return Some(at);
-        }
-        let near = at.map_or(0, |at| at.start);
-        text.match_indices(quote)
-            .map(|(i, _)| i..i + quote.len())
-            .min_by_key(|found| found.start.abs_diff(near))
-    }
-
-    fn byte_range(&self, text: &str) -> Option<Range<usize>> {
-        let a = self.byte_at(text, self.start?).ok()?;
-        let b = self.byte_at(text, self.end?).ok()?;
-        (a < b).then_some(a..b)
     }
 }

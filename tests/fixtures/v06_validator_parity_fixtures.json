@@ -4642,7 +4642,6 @@
           3
         ]
       },
-      "stamps": [],
       "allows": [],
       "errors": []
     },
@@ -4670,7 +4669,6 @@
           17
         ]
       },
-      "stamps": [],
       "allows": [],
       "errors": []
     },
@@ -4691,7 +4689,6 @@
           "record-invalid"
         ]
       ],
-      "stamps": [],
       "allows": []
     },
     {
@@ -4713,7 +4710,6 @@
           2
         ]
       },
-      "stamps": [],
       "allows": [],
       "errors": []
     },
@@ -4745,7 +4741,6 @@
           2
         ]
       },
-      "stamps": [],
       "allows": [],
       "errors": [
         [
@@ -4760,40 +4755,15 @@
       "files": [
         [
           "ch1.ikb",
-          "@reviewed-at page=300 records=0A1B2C3D paragraphs=[p1:11111111, p2:22222222]\n@reviewed-at paragraphs=[]\n@allow(stale-dependent, target=f:a, refs=[f:b, f:c], hash=0a1b2c3d, by=author, reason=\"He (Bo) said \\\"fine\\\", so\")"
+          "@allow(stale-dependent, target=f:a, refs=[f:b, f:c], hash=0a1b2c3d, by=author, reason=\"He (Bo) said \\\"fine\\\", so\")"
         ]
       ],
       "maps": {},
       "locations": {},
-      "stamps": [
-        {
-          "file": "ch1.ikb",
-          "line": 1,
-          "page": 300,
-          "records": "0a1b2c3d",
-          "paragraphs": [
-            [
-              "p1",
-              "11111111"
-            ],
-            [
-              "p2",
-              "22222222"
-            ]
-          ]
-        },
-        {
-          "file": "ch1.ikb",
-          "line": 2,
-          "page": null,
-          "records": null,
-          "paragraphs": []
-        }
-      ],
       "allows": [
         {
           "file": "ch1.ikb",
-          "line": 3,
+          "line": 1,
           "code": "stale-dependent",
           "target": "f:a",
           "refs": [
@@ -4812,12 +4782,11 @@
       "files": [
         [
           "bad.ikb",
-          "nonsense\n:: c:a [Char committed] {\"name\":}\n:: c:a [Char committed] {\"name\":\"A\",\"canon_status\":\"tentative\"}\nc:a -located_at-> p:b ^x [committed] {\"valid_from_page\":5,\"valid_until_page\":5}\nc:a -located_at-> p:b x [committed] {}\n@later\n@reviewed-at page=3\n@allow(no-such-code, target=c:a, hash=0a1b2c3d, by=agent, reason=\"r\")\n@allow(stale-belief, target=c:a, hash=0a1b2c3d, by=editor, reason=\"r\")\n@allow(stale-belief, target=c:a, hash=short, by=agent, reason=\"r\")\n@allow(stale-belief, target=c:a, hash=0a1b2c3d, by=agent)\n"
+          "nonsense\n:: c:a [Char committed] {\"name\":}\n:: c:a [Char committed] {\"name\":\"A\",\"canon_status\":\"tentative\"}\nc:a -located_at-> p:b ^x [committed] {\"valid_from_page\":5,\"valid_until_page\":5}\nc:a -located_at-> p:b x [committed] {}\n@later\n@allow(no-such-code, target=c:a, hash=0a1b2c3d, by=agent, reason=\"r\")\n@allow(stale-belief, target=c:a, hash=0a1b2c3d, by=editor, reason=\"r\")\n@allow(stale-belief, target=c:a, hash=short, by=agent, reason=\"r\")\n@allow(stale-belief, target=c:a, hash=0a1b2c3d, by=agent)\n"
         ]
       ],
       "maps": {},
       "locations": {},
-      "stamps": [],
       "allows": [],
       "errors": [
         [
@@ -4869,11 +4838,6 @@
           "bad.ikb",
           10,
           "record-invalid"
-        ],
-        [
-          "bad.ikb",
-          11,
-          "record-invalid"
         ]
       ]
     },
@@ -4882,7 +4846,7 @@
       "files": [
         [
           "story/ch01.md",
-          "# One\r\n\r\n<!-- ikb\r\n:: e:cup [Event committed] {\"summary\":\"Ann sets down the cup\"}\r\n-->\r\n<!-- plain note\r\n```ikb\r\n:: c:ignored [Char committed] {\"name\":\"Ignored\"}\r\n```\r\n-->\r\n<!-- ikb\r\n:: f:secret [Fact committed] {\"text\":\"Poisoned --\\u003e deadly\",\"visibility\":\"secret\"}\r\n-->\r\nAnn set down the cup.\r\n\r\n<!-- ikb\r\n:: f:explicit [Fact committed] {\"text\":\"Explicit\",\"spans\":[{\"doc_id\":\"story/ch02.md\",\"quote\":\"Later.\"}]}\r\n-->\r\nAnother line.\r\n\r\n<!-- ikb\r\n:: f:tail [Fact committed] {\"text\":\"Chapter note\"}\r\n-->\r\n"
+          "# One\r\n\r\n<!-- IKB\r\n:: e:cup [Event committed] {\"summary\":\"Ann sets down the cup\"}\r\n-->\r\n\r\n<!-- plain note\r\n```ikb\r\n:: c:ignored [Char committed] {\"name\":\"Ignored\"}\r\n```\r\n-->\r\n<!-- ikb\r\n:: f:secret [Fact committed] {\"text\":\"Poisoned --\\u003e deadly\",\"visibility\":\"secret\"}\r\n-->\r\nAnn set down the cup.\r\n\r\n<!-- ikb\r\n:: f:explicit [Fact committed] {\"text\":\"Explicit\",\"spans\":[{\"doc_id\":\"story/ch02.md\",\"quote\":\"Later.\"}]}\r\n-->\r\nAnother line.\r\n\r\n- ```md\r\n  <!-- ikb\r\n  :: c:code [Char committed] {\"name\":\"Code\"}\r\n  -->\r\n  ```\r\n\r\n<!-- ikb :: c:hello [Char committed] {\"name\":\"Ann\"} -->\"Hello\"\r\n\r\n<!-- ikb\r\n:: f:tail [Fact committed] {\"text\":\"Chapter note\"}\r\n-->\r\n"
         ]
       ],
       "maps": {
@@ -4890,7 +4854,8 @@
           "e:cup": "{\"canon_status\":\"committed\",\"id\":\"e:cup\",\"kind\":\"Event\",\"summary\":\"Ann sets down the cup\"}",
           "f:explicit": "{\"canon_status\":\"committed\",\"id\":\"f:explicit\",\"kind\":\"Fact\",\"spans\":[{\"doc_id\":\"story/ch02.md\",\"quote\":\"Later.\"}],\"text\":\"Explicit\"}",
           "f:secret": "{\"canon_status\":\"committed\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"text\":\"Poisoned --> deadly\",\"visibility\":\"secret\"}",
-          "f:tail": "{\"canon_status\":\"committed\",\"id\":\"f:tail\",\"kind\":\"Fact\",\"text\":\"Chapter note\"}"
+          "f:tail": "{\"canon_status\":\"committed\",\"id\":\"f:tail\",\"kind\":\"Fact\",\"text\":\"Chapter note\"}",
+          "c:hello": "{\"canon_status\":\"committed\",\"id\":\"c:hello\",\"kind\":\"Char\",\"name\":\"Ann\"}"
         }
       },
       "locations": {
@@ -4898,34 +4863,43 @@
           "story/ch01.md",
           4
         ],
-        "f:explicit": [
-          "story/ch01.md",
-          17
-        ],
         "f:secret": [
           "story/ch01.md",
-          12
+          13
+        ],
+        "f:explicit": [
+          "story/ch01.md",
+          18
+        ],
+        "c:hello": [
+          "story/ch01.md",
+          28
         ],
         "f:tail": [
           "story/ch01.md",
-          22
+          31
         ]
       },
       "passages": {
         "e:cup": [
           "story/ch01.md",
-          14,
-          "p2",
+          15,
+          "p1",
           "Ann set down the cup."
         ],
         "f:secret": [
           "story/ch01.md",
-          14,
-          "p2",
+          15,
+          "p1",
           "Ann set down the cup."
+        ],
+        "c:hello": [
+          "story/ch01.md",
+          28,
+          "p3",
+          "\"Hello\""
         ]
       },
-      "stamps": [],
       "allows": [],
       "errors": []
     },
@@ -4940,7 +4914,6 @@
       "maps": {},
       "locations": {},
       "passages": {},
-      "stamps": [],
       "allows": [],
       "errors": [
         [
