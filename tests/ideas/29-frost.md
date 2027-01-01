@@ -10,7 +10,7 @@ At dawn the dipper broke a skin of ice at the north and south pools. At the quar
 <!-- ikb
 :: all [Fact committed] {"text":"All three pools froze."}
 :: some [Fact committed] {"text":"At least one pool froze."}
-all -depends_on-> a ^survey [committed] {"props":{"and":["b","c"]}}
+all -depends_on-> a + b + c ^survey [committed] {}
 some -depends_on-> a ^north [committed] {}
 some -depends_on-> b ^south [committed] {}
 some -depends_on-> c ^quarry [committed] {}

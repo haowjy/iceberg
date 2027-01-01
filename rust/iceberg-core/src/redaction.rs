@@ -213,7 +213,14 @@ fn body(body: Body) -> Body {
             props: x
                 .props
                 .into_iter()
-                .filter(|(key, _)| Prop::of(x.rel, key).is_some_and(|p| p != Prop::Text))
+                .filter_map(|(key, v)| match Prop::of(x.rel, &key)? {
+                    Prop::Text if key == "ground" => Some((
+                        key,
+                        serde_json::Value::from(stub(v.as_str().unwrap_or_default())),
+                    )),
+                    Prop::Text => None,
+                    _ => Some((key, v)),
+                })
                 .collect(),
             src: x.src,
             rel: x.rel,

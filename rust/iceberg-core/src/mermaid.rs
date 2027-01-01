@@ -138,13 +138,17 @@ fn near(snap: &Snapshot, center: &str, hops: usize) -> Result<BTreeSet<String>, 
         }
     }
     for (r, e) in snap.edges() {
-        // A warrant concerns whatever the edge it backs connects.
+        // A warrant or objection concerns whatever the edge it targets connects.
         let mut seen = HashSet::from([r.id.as_str()]);
-        let mut backed = &e.dst;
-        while let Some(target) = snap.edge(backed).filter(|_| seen.insert(backed)) {
-            link(&mut links, &e.src, &target.src);
-            link(&mut links, &e.src, &target.dst);
-            backed = &target.dst;
+        let mut stack: Vec<&str> = e.dst.iter().collect();
+        while let Some(backed) = stack.pop() {
+            if let Some(target) = snap.edge(backed).filter(|_| seen.insert(backed)) {
+                link(&mut links, &e.src, &target.src);
+                for dst in target.dst.iter() {
+                    link(&mut links, &e.src, dst);
+                    stack.push(dst);
+                }
+            }
         }
     }
     Ok(distances([center.id.as_str()], &links)
@@ -164,9 +168,7 @@ fn draw_node(r: &Record) -> String {
 
 fn shown_edges<'a>(snap: &'a Snapshot, shown: &HashSet<&str>) -> Vec<(&'a Record, &'a Edge)> {
     snap.edges()
-        .filter(|(_, e)| {
-            shown.contains(e.src.as_str()) && e.destinations().all(|d| shown.contains(d))
-        })
+        .filter(|(_, e)| shown.contains(e.src.as_str()) && e.dst.iter().all(|d| shown.contains(d)))
         .collect()
 }
 
@@ -175,10 +177,7 @@ fn arrow(e: &Edge) -> String {
         "  {} -->|{}| {}",
         node_id(&e.src),
         label(&word(&e.rel), 32),
-        e.destinations()
-            .map(node_id)
-            .collect::<Vec<_>>()
-            .join(" & ")
+        e.dst.iter().map(node_id).collect::<Vec<_>>().join(" & ")
     )
 }
 
@@ -197,14 +196,14 @@ fn homes(snap: &Snapshot) -> HashMap<&str, &str> {
     // Without a cutoff the snapshot holds every past location, so the latest wins.
     let mut at: Vec<_> = snap
         .edges()
-        .filter(|(_, e)| e.rel == Rel::LocatedAt && homes.contains_key(e.dst.as_str()))
+        .filter(|(_, e)| e.rel == Rel::LocatedAt && homes.contains_key(e.dst.first()))
         .filter(|(_, e)| {
             matches!(snap.get(&e.src), Some(r) if matches!(r.body, Body::Char(_) | Body::Object(_)))
         })
         .collect();
     at.sort_by_key(|(r, _)| (r.valid_from_story, r.valid_from_page, &r.id));
     for (_, e) in at {
-        homes.insert(&e.src, &e.dst);
+        homes.insert(&e.src, e.dst.first());
     }
     // A fact may be about a rule, so rules are placed first.
     for rel in [Rel::BoundBy, Rel::About] {
@@ -213,11 +212,11 @@ fn homes(snap: &Snapshot) -> HashMap<&str, &str> {
             .filter(|(_, e)| e.rel == rel)
             .filter_map(|(_, e)| {
                 let (known, new) = if rel == Rel::BoundBy {
-                    (&e.src, &e.dst)
+                    (e.src.as_str(), e.dst.first())
                 } else {
-                    (&e.dst, &e.src)
+                    (e.dst.first(), e.src.as_str())
                 };
-                Some((*homes.get(known.as_str())?, new.as_str()))
+                Some((*homes.get(known)?, new))
             })
             .collect();
         found.sort_unstable();
@@ -255,13 +254,17 @@ fn by_place(snap: &Snapshot, kept: &[&Record], pack: Pack) -> Vec<String> {
     // Mermaid styles a link by its position among the links.
     let mut position = edges
         .iter()
-        .map(|(_, e)| e.destinations().count())
+        .map(|(_, e)| e.dst.as_slice().len())
         .sum::<usize>();
     let mut styles = Vec::new();
     for d in graph_errors(&snap.records, pack) {
         let subject = d.subject_id.as_str();
         let ends = match snap.edge(subject) {
-            Some(e) => Some((e.src.as_str(), e.dst.as_str())),
+            Some(e) => e
+                .dst
+                .iter()
+                .find(|dst| shown.contains(dst))
+                .map(|dst| (e.src.as_str(), dst)),
             None => d
                 .witness_ids
                 .iter()
@@ -306,19 +309,28 @@ fn causal(snap: &Snapshot, kept: &[&Record]) -> Vec<String> {
     // What a warrant on each drawn edge attaches to.
     let mut drawn: HashMap<&str, Vec<String>> = edges
         .iter()
-        .map(|(r, e)| (r.id.as_str(), vec![node_id(&e.src), node_id(&e.dst)]))
+        .map(|(r, e)| {
+            (
+                r.id.as_str(),
+                std::iter::once(node_id(&e.src))
+                    .chain(e.dst.iter().map(node_id))
+                    .collect(),
+            )
+        })
         .collect();
     let mut waiting: Vec<_> = snap
         .edges()
         .filter(|(_, e)| {
-            e.rel == Rel::Implies && snap.edge(&e.dst).is_some() && shown.contains(e.src.as_str())
+            e.rel == Rel::Implies
+                && e.dst.single().is_some_and(|d| snap.edge(d).is_some())
+                && shown.contains(e.src.as_str())
         })
         .collect();
     // A warrant can back another warrant, so each is drawn once its target is.
     loop {
         let (ready, rest): (Vec<_>, Vec<_>) = waiting
             .into_iter()
-            .partition(|(_, e)| drawn.contains_key(e.dst.as_str()));
+            .partition(|(_, e)| drawn.contains_key(e.dst.first()));
         if ready.is_empty() {
             return lines;
         }
@@ -330,7 +342,7 @@ fn causal(snap: &Snapshot, kept: &[&Record]) -> Vec<String> {
                 label(&format!("warrant: {claim}"), 48)
             ));
             lines.push(format!("  {} -.->|warrants| {mark}", node_id(&e.src)));
-            let ends = &drawn[e.dst.as_str()];
+            let ends = &drawn[e.dst.first()];
             for (i, end) in ends.iter().enumerate() {
                 let role = if i + 1 == ends.len() {
                     "supports"

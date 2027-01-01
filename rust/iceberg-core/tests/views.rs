@@ -68,7 +68,7 @@ const HIDDEN: &[(&str, &str)] = &[
     (
         "reasons",
         r#"
-f:oil -depends_on-> e:meet ^pair [committed] {"props":{"and":["o:lamp"]},"valid_from_page":1}
+f:oil -depends_on-> e:meet + o:lamp ^pair [committed] {"valid_from_page":1}
 f:oil -depends_on-> e:trip ^scope [committed] {"props":{"ground":"UNSEEN exception"},"valid_from_page":1}
 f:tide -counts_against-> f:oil ^against [committed] {"valid_from_page":1}
 o:lamp -counts_against-> ^road ^objection [committed] {"valid_from_page":1}
@@ -1717,16 +1717,22 @@ reader_knows(f:sky, 1, reliable) ^r [committed] {"keep":true}
 
 #[test]
 fn a_joint_reason_waits_for_its_last_clue_and_keeps_objections_separate() {
-    let maps = kb(r#"
-:: key [Fact committed] {"text":"The key"}
-:: café [Fact committed] {"text":"An empty hour","valid_from_page":7}
-:: left [Fact committed] {"text":"He got out"}
-:: doubt [Fact committed] {"text":"It was dark"}
-:: reader [Voice committed] {"name":"R"}
-left -depends_on-> key ^pair [committed] {"props":{"and":["cafe\u0301"]}}
-doubt -counts_against-> left ^dark [committed] {"props":{"ground":"Only the witness saw him."}}
-says(reader,^pair,denies) ^no [committed] {"t_page":1}
-"#);
+    let maps = kb(concat!(
+        r#":: key [Fact committed] {"text":"The key"}"#,
+        "\n",
+        r#":: café [Fact committed] {"text":"An empty hour","valid_from_page":7}"#,
+        "\n",
+        r#":: left [Fact committed] {"text":"He got out"}"#,
+        "\n",
+        r#":: doubt [Fact committed] {"text":"It was dark"}"#,
+        "\n",
+        r#":: reader [Voice committed] {"name":"R"}"#,
+        "\n",
+        "left -depends_on-> key + cafe\u{0301} ^pair [committed] {}\n",
+        r#"doubt -counts_against-> left ^dark [committed] {"props":{"ground":"Only the witness saw him."}}"#,
+        "\n",
+        r#"says(reader,^pair,denies) ^no [committed] {"t_page":1}"#,
+    ));
     let page = |page| SliceOptions {
         as_of_page: Some(page),
         ..Default::default()

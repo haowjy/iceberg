@@ -9,7 +9,7 @@ Two punts on this reach, Kit’s and her brother’s. The boy had seen the pole 
 <!-- ikb
 :: call [Fact committed] {"text":"Kit gave her name on the wireless."}
 :: kit [Fact committed] {"text":"Kit made the crossing."}
-kit -depends_on-> punt ^pair [committed] {"props":{"and":["hand"]}}
+kit -depends_on-> punt + hand ^pair [committed] {}
 kit -depends_on-> call ^alone [committed] {}
 -->
 “Kit here. I’m across. Send the van.”

@@ -59,7 +59,7 @@ fn bullet(r: &Record, labels: &HashMap<&str, String>, names_only: bool) -> Strin
                 "{} → {} → {}",
                 name(&e.src),
                 spaced(&word(&e.rel)),
-                name(&e.dst)
+                e.dst.iter().map(name).collect::<Vec<_>>().join(" and ")
             ),
         ),
         Body::Delivery(d) => (
@@ -608,9 +608,13 @@ impl Page<'_> {
             Some(r) => match &r.body {
                 Body::Edge(e) => format!(
                     "“{} {} {}”",
-                    self.name(&e.src),
+                    self.node_name(&e.src),
                     spaced(&word(&e.rel)),
-                    self.node_name(&e.dst)
+                    e.dst
+                        .iter()
+                        .map(|d| self.node_name(d))
+                        .collect::<Vec<_>>()
+                        .join(" and ")
                 ),
                 Body::Delivery(d) => format!("“{}”", one_line(&d.summary)),
                 Body::Saying(s) => {
@@ -706,7 +710,15 @@ impl Page<'_> {
         for (r, e) in self.snap.edges().filter(|(_, e)| e.src == r.id) {
             rows += &self.item(
                 r,
-                &format!("{} {}", spaced(&word(&e.rel)), self.name(&e.dst)),
+                &format!(
+                    "{} {}",
+                    spaced(&word(&e.rel)),
+                    e.dst
+                        .iter()
+                        .map(|d| self.name(d))
+                        .collect::<Vec<_>>()
+                        .join(" and ")
+                ),
                 &["src", "rel", "dst"],
             );
         }
@@ -874,7 +886,11 @@ impl Page<'_> {
                     "{} {} {}",
                     self.name(&e.src),
                     spaced(&word(&e.rel)),
-                    self.name(&e.dst)
+                    e.dst
+                        .iter()
+                        .map(|d| self.name(d))
+                        .collect::<Vec<_>>()
+                        .join(" and ")
                 );
                 self.item(r, &claim, &["src", "rel", "dst"])
             })

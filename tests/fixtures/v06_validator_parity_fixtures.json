@@ -15,7 +15,7 @@
           "rule": "{\"id\":\"rule\",\"canon_status\":\"committed\",\"kind\":\"Constraint\",\"name\":\"R\",\"statement\":\"Keep quiet\",\"layer\":\"style\"}"
         },
         "edges": {
-          "^pair": "{\"id\":\"^pair\",\"canon_status\":\"committed\",\"src\":\"c\",\"rel\":\"depends_on\",\"dst\":\"a\",\"props\":{\"and\":[\"b\"],\"ground\":\"At noon\"}}",
+          "^pair": "{\"id\":\"^pair\",\"canon_status\":\"committed\",\"src\":\"c\",\"rel\":\"depends_on\",\"dst\":[\"a\",\"b\"],\"props\":{\"ground\":\"At noon\"}}",
           "^weak": "{\"id\":\"^weak\",\"canon_status\":\"committed\",\"src\":\"b\",\"rel\":\"counts_against\",\"dst\":\"^pair\"}",
           "^bound": "{\"id\":\"^bound\",\"canon_status\":\"committed\",\"src\":\"v\",\"rel\":\"bound_by\",\"dst\":\"rule\"}",
           "^once": "{\"id\":\"^once\",\"canon_status\":\"committed\",\"src\":\"p\",\"rel\":\"violates\",\"dst\":\"rule\"}"
@@ -35,7 +35,7 @@
           "c": "{\"id\":\"c\",\"canon_status\":\"committed\",\"kind\":\"Fact\",\"text\":\"C\"}"
         },
         "edges": {
-          "^pair": "{\"id\":\"^pair\",\"canon_status\":\"committed\",\"src\":\"c\",\"rel\":\"depends_on\",\"dst\":\"a\",\"props\":{\"and\":[\"b\"],\"ground\":\"At noon\"}}"
+          "^pair": "{\"id\":\"^pair\",\"canon_status\":\"committed\",\"src\":\"c\",\"rel\":\"depends_on\",\"dst\":[\"a\",\"b\"],\"props\":{\"ground\":\"At noon\"}}"
         }
       },
       "expected_rule_ids": [
@@ -4836,17 +4836,27 @@
   "wire": [
     {
       "map": "edges",
-      "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":\"b\",\"props\":{\"and\":\"b\"}}",
+      "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":[]}",
       "valid": false
     },
     {
       "map": "edges",
-      "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":\"b\",\"props\":{\"and\":[]}}",
+      "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":[\"b\"]}",
       "valid": false
     },
     {
       "map": "edges",
-      "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":\"b\",\"props\":{\"and\":[2]}}",
+      "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":[\"b\",2]}",
+      "valid": false
+    },
+    {
+      "map": "edges",
+      "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":[\"b\",\"b\"]}",
+      "valid": false
+    },
+    {
+      "map": "edges",
+      "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"located_at\",\"dst\":[\"b\",\"c\"]}",
       "valid": false
     },
     {

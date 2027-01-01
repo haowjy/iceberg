@@ -51,30 +51,34 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
         };
         match &r.body {
             Body::Edge(e) => {
-                let (a, b) = (&e.src, &e.dst);
-                needs(Some(a), Must, "source");
-                for dst in e.destinations() {
+                let (a, b) = (e.src.as_str(), e.dst.first());
+                add(a, id, Must, "source", None);
+                for dst in e.dst.iter() {
                     add(dst, id, Must, "destination", None);
                 }
                 let mut link = |from, to, strength, word| add(from, to, strength, word, Some(r));
                 match e.rel {
                     Rel::DependsOn
-                        if !e.props.contains_key("and")
+                        if !e.dst.is_joint()
                             && snap.get(a).is_some_and(|r| matches!(r.body, Body::Part(_)))
                             && snap.get(b).is_some_and(|r| matches!(r.body, Body::Fact(_))) =>
                     {
                         link(b, a, End, "premise");
                     }
-                    Rel::DependsOn => {
+                    Rel::DependsOn | Rel::CausedBy => {
+                        let word = if e.rel == Rel::DependsOn {
+                            "depends_on"
+                        } else {
+                            "cause"
+                        };
                         // Trace every premise. The sweep takes them out together at
                         // the edge, which itself falls on the first missing endpoint.
-                        if e.destinations().all(|d| snap.get(d).is_some()) {
-                            for dst in e.destinations() {
-                                link(dst, a, Reason, "depends_on");
+                        if e.dst.iter().all(|d| snap.get(d).is_some()) {
+                            for dst in e.dst.iter() {
+                                link(dst, a, Reason, word);
                             }
                         }
                     }
-                    Rel::CausedBy => link(b, a, Reason, "cause"),
                     Rel::Rationalizes => link(b, a, Reason, "rationalizes"),
                     Rel::Enables => link(a, b, Reason, "enabler"),
                     Rel::PayoffFor | Rel::Foreshadows => {
@@ -473,7 +477,7 @@ pub(crate) fn with_reasons<'a>(
     let mut comments = Vec::new();
     for r in snap.records.values() {
         let (target, source) = match &r.body {
-            Body::Edge(e) if e.rel == Rel::CountsAgainst => (e.dst.as_str(), Some(e.src.as_str())),
+            Body::Edge(e) if e.rel == Rel::CountsAgainst => (e.dst.first(), Some(e.src.as_str())),
             Body::Saying(s) => match s.target.as_deref() {
                 Some(t) if t.starts_with('^') => (t, None),
                 _ => continue,
@@ -695,8 +699,8 @@ pub(crate) fn problems_slice<'a>(
         include(r, &parts, roots);
     }
     for (r, e) in snap.edges().filter(|(_, e)| e.rel == Rel::Rationalizes) {
-        let parts = [telling.location(&e.src), telling.location(&e.dst)];
-        include(r, &parts, std::slice::from_ref(&e.dst));
+        let parts = [telling.location(&e.src), telling.location(e.dst.first())];
+        include(r, &parts, e.dst.as_slice());
     }
     if root.is_none() && enclosing.is_empty() {
         enclosing.extend(layout.parts.keys().copied());

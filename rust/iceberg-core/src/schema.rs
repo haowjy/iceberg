@@ -538,7 +538,6 @@ pub(crate) enum Prop {
     Flag,
     Text,
     NodeId,
-    RecordIds,
     Count,
     Scale,
     OneOf(&'static [&'static str]),
@@ -567,8 +566,11 @@ impl Prop {
             | (MemberOf, "role")
             | (DisposedBy, "reason")
             | (Violates, "waiver_scope" | "cost_note")
-            | (Evokes | DependsOn | CountsAgainst | BoundBy | Violates, "ground") => Prop::Text,
-            (DependsOn, "and") => Prop::RecordIds,
+            | (
+                Evokes | DependsOn | CausedBy | Enables | Foreshadows | PayoffFor | CountsAgainst
+                | BoundBy | Violates,
+                "ground",
+            ) => Prop::Text,
             (Violates, "waiver_ref") => Prop::NodeId,
             (DisposedBy, "decision") => Prop::OneOf(&["adopt", "reject"]),
             _ => return None,
@@ -579,15 +581,70 @@ impl Prop {
             Prop::Flag => v.is_boolean(),
             Prop::Text => v.is_string(),
             Prop::NodeId => v.as_str().is_some_and(|s| valid_id(s, false)),
-            Prop::RecordIds => v.as_array().is_some_and(|ids| {
-                !ids.is_empty()
-                    && ids
-                        .iter()
-                        .all(|id| id.as_str().is_some_and(|s| valid_id(s, s.starts_with('^'))))
-            }),
             Prop::Count => v.is_u64(),
             Prop::Scale => matches!(v.as_i64(), Some(-2..=2)),
             Prop::OneOf(words) => v.as_str().is_some_and(|s| words.contains(&s)),
+        }
+    }
+}
+
+/// One destination ID on an edge, or two or more required together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Targets(Vec<String>);
+
+impl Targets {
+    pub(crate) fn empty() -> Self {
+        Self(vec![String::new()])
+    }
+    pub fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
+    }
+    pub fn is_joint(&self) -> bool {
+        self.0.len() > 1
+    }
+    pub fn first(&self) -> &str {
+        &self.0[0]
+    }
+    pub fn single(&self) -> Option<&str> {
+        (self.0.len() == 1).then(|| self.0[0].as_str())
+    }
+    pub fn contains(&self, id: &str) -> bool {
+        self.0.iter().any(|d| d == id)
+    }
+    pub fn join(&self, sep: &str) -> String {
+        self.0.join(sep)
+    }
+    pub(crate) fn as_set(&self) -> BTreeSet<&str> {
+        self.iter().collect()
+    }
+}
+
+impl Serialize for Targets {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self.0.as_slice() {
+            [one] => s.serialize_str(one),
+            many => many.serialize(s),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Targets {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            One(String),
+            Many(Vec<String>),
+        }
+        match Raw::deserialize(d)? {
+            Raw::One(one) => Ok(Self(vec![one])),
+            Raw::Many(many) if many.len() >= 2 => Ok(Self(many)),
+            Raw::Many(_) => Err(serde::de::Error::custom(
+                "joint dst requires at least two IDs",
+            )),
         }
     }
 }
@@ -597,26 +654,16 @@ impl Prop {
 pub struct Edge {
     pub src: String,
     pub rel: Rel,
-    pub dst: String,
+    pub dst: Targets,
     #[serde(default)]
     pub props: BTreeMap<String, Value>,
 }
 
 impl Edge {
-    /// All the destinations of one edge are needed together.
-    pub(crate) fn destinations(&self) -> impl Iterator<Item = &str> {
-        let more = (self.rel == Rel::DependsOn)
-            .then(|| self.props.get("and")?.as_array())
-            .flatten();
-        std::iter::once(self.dst.as_str())
-            .chain(more.into_iter().flatten().filter_map(Value::as_str))
-    }
-
     pub(crate) fn annotated(&self) -> bool {
         self.rel == Rel::CountsAgainst
-            || (self.rel == Rel::DependsOn && self.props.contains_key("and"))
-            || (matches!(self.rel, Rel::DependsOn | Rel::BoundBy | Rel::Violates)
-                && self.props.contains_key("ground"))
+            || self.dst.is_joint()
+            || (Prop::of(self.rel, "ground").is_some() && self.props.contains_key("ground"))
     }
 
     pub fn waiver(&self) -> Option<&str> {
@@ -628,6 +675,20 @@ impl Edge {
         self.props.get(key).and_then(Value::as_bool) == Some(true)
     }
     fn check(&self) -> Result<(), String> {
+        if self.dst.is_joint() {
+            if !matches!(self.rel, Rel::DependsOn | Rel::CausedBy) {
+                return Err(format!(
+                    "Joint dst is only allowed on depends_on and caused_by, not {:?}",
+                    self.rel
+                ));
+            }
+            let mut seen = HashSet::new();
+            for d in self.dst.iter() {
+                if !valid_id(d, d.starts_with('^')) || !seen.insert(d) {
+                    return Err(format!("Invalid or duplicate dst: {d}"));
+                }
+            }
+        }
         match self
             .props
             .iter()

@@ -945,14 +945,17 @@ fn a_model_cannot_trim_a_joint_reason_for_a_keep() {
 :: a [Fact committed] {"text":"A"}
 :: b [Fact committed] {"text":"B"}
 :: c [Fact committed] {"text":"C","keep":true}
-c -depends_on-> a ^both [committed] {"props":{"and":["b"]}}
+c -depends_on-> a + b ^both [committed] {}
 "#);
     let mut after = before.clone();
-    update(&mut after.edges, "^both", json!({"props":{}}));
+    update(&mut after.edges, "^both", json!({"dst":"a"}));
     assert!(tx(&before, &after)
         .new_errors
         .iter()
         .any(|d| d.code == "keep-unauthored"));
+    let mut reordered = before.clone();
+    update(&mut reordered.edges, "^both", json!({"dst":["b","a"]}));
+    assert!(tx(&before, &reordered).new_errors.is_empty());
 }
 
 #[test]

@@ -423,7 +423,7 @@ fn saying_non_interference_holds_on_cli_and_locked_mcp() {
          says(c:bo, f:zz_secret, hides) ^hide_bo [committed] {\"event_id\":\"e:talk\"}\n\
          says(v:nar, f:zz_secret, hides) ^hide_nar [committed] {\"t_page\":3}\n\
          says(v:bo, f:zz_secret, asserts) ^bo_nar [committed] {\"event_id\":\"e:talk\",\"words\":\"ZZSECRET bo narration\"}\n\
-         c:ann -depends_on-> c:bo ^step [committed] {\"props\":{\"and\":[\"e:talk\"],\"ground\":\"ZZSECRET\"},\"valid_from_page\":1}\n\
+         c:ann -depends_on-> c:bo + e:talk ^step [committed] {\"props\":{\"ground\":\"ZZSECRET\"},\"valid_from_page\":1}\n\
          c:ann -counts_against-> e:talk ^objection [committed] {\"valid_from_page\":1}\n\
          says(c:bo, ^step, denies) ^dissent [committed] {\"event_id\":\"e:talk\",\"words\":\"ZZSECRET\"}\n\
          :: k:style [Constraint committed] {\"name\":\"ZZSECRET\",\"statement\":\"ZZSECRET\",\"layer\":\"style\"}\n\

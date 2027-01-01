@@ -513,9 +513,17 @@ fn what_knows(view: &Snapshot, char_id: &str, limit: usize) -> SliceResult {
         known.extend(view.get(&b.target));
     }
     let nodes = view.nodes().map(|r| (hop(&r.id), 0, r));
-    let edges = view
-        .edges()
-        .map(|(r, e)| (hop(&e.src).max(hop(&e.dst)), 1, r));
+    let edges = view.edges().map(|(r, e)| {
+        (
+            std::iter::once(e.src.as_str())
+                .chain(e.dst.iter())
+                .map(hop)
+                .max()
+                .unwrap_or(0),
+            1,
+            r,
+        )
+    });
     let mut nearest: Vec<_> = nodes.chain(edges).collect();
     nearest.sort_by_key(|&(hop, order, r)| (hop, order, &r.id));
     known.extend(nearest.into_iter().map(|(.., r)| r));
@@ -539,12 +547,17 @@ fn sightlines(snap: &Snapshot, place_id: &str, max_hops: usize, limit: usize) ->
                 Some("closed" | "locked")
             )
         })
-        .flat_map(|(_, e)| [(e.src.as_str(), e.dst.as_str()), (&e.dst, &e.src)])
+        .flat_map(|(_, e)| {
+            [
+                (e.src.as_str(), e.dst.first()),
+                (e.dst.first(), e.src.as_str()),
+            ]
+        })
         .collect();
     let mut outgoing: HashMap<&str, Vec<(&Record, &Edge)>> = HashMap::new();
     for (r, e) in snap.edges() {
         if e.rel == Rel::SoundBleedsTo
-            || (e.rel == Rel::SightlineTo && !blocked.contains(&(e.src.as_str(), e.dst.as_str())))
+            || (e.rel == Rel::SightlineTo && !blocked.contains(&(e.src.as_str(), e.dst.first())))
         {
             outgoing.entry(&e.src).or_default().push((r, e));
         }
@@ -557,7 +570,9 @@ fn sightlines(snap: &Snapshot, place_id: &str, max_hops: usize, limit: usize) ->
             continue;
         }
         for &(r, e) in outgoing.get(id).into_iter().flatten() {
-            let Some(to) = place(&e.dst) else { continue };
+            let Some(to) = place(e.dst.first()) else {
+                continue;
+            };
             found.push(r);
             if seen.insert(&to.id) {
                 found.push(to);
@@ -568,7 +583,7 @@ fn sightlines(snap: &Snapshot, place_id: &str, max_hops: usize, limit: usize) ->
     found.extend(
         doors
             .into_iter()
-            .filter(|(_, e)| seen.contains(e.src.as_str()) && seen.contains(e.dst.as_str()))
+            .filter(|(_, e)| seen.contains(e.src.as_str()) && seen.contains(e.dst.first()))
             .map(|(r, _)| r),
     );
     bounded(limit, found)
@@ -583,10 +598,12 @@ fn last_touched_pages(snap: &Snapshot, page: Option<i64>) -> HashMap<&str, i64> 
     let mut tied: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut echoes: HashMap<&str, Vec<&str>> = HashMap::new();
     for (_, e) in snap.edges() {
-        for (a, b) in [(&e.src, &e.dst), (&e.dst, &e.src)] {
-            tied.entry(a).or_default().push(b);
-            if matches!(e.rel, Rel::Foreshadows | Rel::PayoffFor) {
-                echoes.entry(a).or_default().push(b);
+        for dst in e.dst.iter() {
+            for (a, b) in [(e.src.as_str(), dst), (dst, e.src.as_str())] {
+                tied.entry(a).or_default().push(b);
+                if matches!(e.rel, Rel::Foreshadows | Rel::PayoffFor) {
+                    echoes.entry(a).or_default().push(b);
+                }
             }
         }
     }
@@ -662,8 +679,8 @@ fn open_setups(
     let is_wanted = |id: &str| notes.contains_key(id);
     let is_thread = |id: &str| matches!(snap.get(id), Some(r) if matches!(r.body, Body::Thread(_)));
     let listed = |e: &Edge| {
-        if is_thread(&e.src) || is_thread(&e.dst) {
-            return is_wanted(&e.src) || is_wanted(&e.dst);
+        if is_thread(&e.src) || is_thread(e.dst.first()) {
+            return is_wanted(&e.src) || is_wanted(e.dst.first());
         }
         match set_up_by.get(e.src.as_str()) {
             Some(owners) => owners.iter().any(|id| is_wanted(id)),
@@ -673,12 +690,12 @@ fn open_setups(
     let paid: HashSet<(&str, &str)> = snap
         .edges()
         .filter(|(_, e)| e.rel == Rel::PayoffFor && snap.node(&e.src).is_some())
-        .map(|(_, e)| (e.dst.as_str(), e.src.as_str()))
+        .map(|(_, e)| (e.dst.first(), e.src.as_str()))
         .collect();
     let mut found: Vec<_> = wanted.into_iter().map(|(.., r)| r).collect();
     for (r, e) in snap.edges().filter(|(_, e)| e.rel == Rel::Foreshadows) {
         if let Some(setup) = snap.node(&e.src) {
-            if !paid.contains(&(e.src.as_str(), e.dst.as_str())) && listed(e) {
+            if !paid.contains(&(e.src.as_str(), e.dst.first())) && listed(e) {
                 found.extend([r, setup]);
             }
         }
@@ -774,10 +791,11 @@ fn readiness(snap: &Snapshot, what_if: &Snapshot, page: Option<i64>, limit: usiz
     let mut needs: HashMap<&str, BTreeSet<&str>> = HashMap::new();
     for (_, e) in snap.edges() {
         match e.rel {
-            Rel::DependsOn | Rel::CausedBy => {
-                needs.entry(&e.src).or_default().extend(e.destinations())
-            }
-            Rel::Enables => needs.entry(&e.dst).or_default().extend([e.src.as_str()]),
+            Rel::DependsOn | Rel::CausedBy => needs.entry(&e.src).or_default().extend(e.dst.iter()),
+            Rel::Enables => needs
+                .entry(e.dst.first())
+                .or_default()
+                .extend([e.src.as_str()]),
             _ => continue,
         };
     }
@@ -930,7 +948,7 @@ fn relations(snap: &Snapshot, entity_id: &str, kind: Option<&str>, limit: usize)
     };
     let mut found = vec![root];
     for (r, e) in snap.edges() {
-        if e.src != root.id && !e.destinations().any(|d| d == root.id) {
+        if e.src != root.id && !e.dst.contains(&root.id) {
             continue;
         }
         if let Some(kind) = kind {
@@ -939,9 +957,9 @@ fn relations(snap: &Snapshot, entity_id: &str, kind: Option<&str>, limit: usize)
             }
         }
         if let Some(src) = snap.get(&e.src) {
-            if e.destinations().all(|d| snap.get(d).is_some()) {
+            if e.dst.iter().all(|d| snap.get(d).is_some()) {
                 found.extend([r, src]);
-                found.extend(e.destinations().filter_map(|d| snap.get(d)));
+                found.extend(e.dst.iter().filter_map(|d| snap.get(d)));
             }
         }
     }

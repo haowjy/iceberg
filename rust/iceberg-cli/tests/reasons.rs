@@ -16,7 +16,7 @@ fn fifty_thousand_records() {
 :: c{n} [Fact committed] {{"text":"He escaped"}}
 :: d{n} [Char committed] {{"name":"Fry"}}
 :: e{n} [Fact committed] {{"text":"A faulty clock"}}
-c{n} -depends_on-> a{n} ^step{n} [committed] {{"props":{{"and":["b{n}"],"ground":"Only before noon"}}}}
+c{n} -depends_on-> a{n} + b{n} ^step{n} [committed] {{"props":{{"ground":"Only before noon"}}}}
 e{n} -counts_against-> ^step{n} ^doubt{n} [committed] {{}}
 says(d{n},^step{n},denies) ^no{n} [committed] {{}}
 :: p{n} [Problem committed] {{"text":"How?","on":["c{n}"]}}

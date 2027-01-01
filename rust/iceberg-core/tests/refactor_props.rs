@@ -25,19 +25,20 @@ proptest! {
             writeln!(story, r#":: e{i} [Event committed] {{"summary":"E","t_page":{page},"actors":{actors}}}"#).unwrap();
         }
         for (i, &(a, b, end, other)) in links.iter().enumerate() {
-            let mut body = json!({});
+            let other = other.filter(|&c| !end && c != b);
             let rel = if end {
                 ends[a].insert(b);
                 ends[b].insert(a);
                 "foreshadows"
             } else {
                 reasons[a].push((b, other));
-                if let Some(c) = other {
-                    body = json!({"props":{"and":[format!("e{c}")]}});
-                }
                 "depends_on"
             };
-            writeln!(story, "e{a} -{rel}-> e{b} ^l{i} [committed] {body}").unwrap();
+            let dst = match other {
+                Some(c) => format!("e{b} + e{c}"),
+                None => format!("e{b}"),
+            };
+            writeln!(story, "e{a} -{rel}-> {dst} ^l{i} [committed] {{}}").unwrap();
         }
         for (i, sites) in roots.iter().enumerate() {
             let on: Vec<_> = sites.iter().map(|s| format!("e{s}")).collect();
@@ -68,7 +69,7 @@ proptest! {
             prop_assert_eq!(actual, status);
         }
         prop_assert_eq!(costs.totals["assertions"], links.iter()
-            .filter(|(a,b,end,c)| gone.contains(a) || gone.contains(b) || (!end && c.is_some_and(|c| gone.contains(&c)))).count());
+            .filter(|(a,b,end,c)| gone.contains(a) || gone.contains(b) || (!end && c.is_some_and(|c| c != *b && gone.contains(&c)))).count());
 
         // Reachability includes zero steps. Compare sets explicitly, collapsing
         // mutually reachable records only when checking the representative.

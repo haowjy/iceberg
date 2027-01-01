@@ -147,7 +147,7 @@ impl Record {
         };
         refs.into_iter().flatten().chain(
             step.into_iter()
-                .flat_map(|e| std::iter::once(e.src.as_str()).chain(e.destinations())),
+                .flat_map(|e| std::iter::once(e.src.as_str()).chain(e.dst.iter())),
         )
     }
 
