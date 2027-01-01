@@ -477,24 +477,7 @@ impl Page<'_> {
         for (heading, body) in [
             ("Outline", self.outline()),
             ("Schemes", all(nodes(&["Scheme"]))),
-            (
-                "Steps and roles",
-                self.snap
-                    .plays()
-                    .map(|(r, p)| {
-                        self.item(
-                            r,
-                            &format!(
-                                "“{}” plays {} in {}",
-                                self.name(&p.what),
-                                p.name,
-                                self.name(&p.scheme)
-                            ),
-                            &["what", "name", "scheme"],
-                        )
-                    })
-                    .collect(),
-            ),
+            ("Steps and roles", self.plays()),
             ("Characters", all(nodes(&["Char"]))),
             ("Voices & Images", all(nodes(&["Voice", "Image"]))),
             ("Places & Objects", all(nodes(&["Place", "Object"]))),
@@ -599,7 +582,7 @@ impl Page<'_> {
                 for step in steps {
                     said.push(format!(
                         "{} ({} earlier)",
-                        step["name"].as_str().unwrap(),
+                        step["name"].as_str().unwrap_or_default(),
                         step["before"]
                     ));
                 }
@@ -644,6 +627,12 @@ impl Page<'_> {
                         self.node_name(&s.speaker)
                     }
                 }
+                Body::Play(p) => format!(
+                    "“{}” plays {} in {}",
+                    self.node_name(&p.what),
+                    p.name,
+                    self.node_name(&p.scheme)
+                ),
                 _ => self.node_name(id),
             },
             None => format!("`{id}`"),
@@ -822,6 +811,30 @@ impl Page<'_> {
                     claim += &format!(": “{}”", one_line(&s.words));
                 }
                 self.item(r, &claim, &["speaker", "target", "how", "words"])
+            })
+            .collect();
+        if rows.is_empty() {
+            rows
+        } else {
+            format!("\n{rows}")
+        }
+    }
+
+    fn plays(&self) -> String {
+        let rows: String = self
+            .snap
+            .plays()
+            .map(|(r, p)| {
+                self.item(
+                    r,
+                    &format!(
+                        "“{}” plays {} in {}",
+                        self.name(&p.what),
+                        p.name,
+                        self.name(&p.scheme)
+                    ),
+                    &["what", "name", "scheme"],
+                )
             })
             .collect();
         if rows.is_empty() {

@@ -591,8 +591,16 @@ pub(super) fn validate(
                 if let Some(storyline) = &p.storyline {
                     check("in", storyline, &["Thread", "Part"]);
                 }
-                if let Some(player) = live.get(p.what.as_str()) {
-                    let step = matches!(player.body, Body::Part(_) | Body::Event(_));
+                if let Some(step) = live
+                    .get(p.what.as_str())
+                    .and_then(|player| match player.body {
+                        Body::Part(_) | Body::Event(_) => Some(true),
+                        Body::Char(_) | Body::Group(_) | Body::Fact(_) | Body::Object(_) => {
+                            Some(false)
+                        }
+                        _ => None,
+                    })
+                {
                     if matches!(
                         live.get(p.scheme.as_str()).map(|r| &r.body),
                         Some(Body::Scheme(_))

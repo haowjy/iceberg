@@ -756,20 +756,25 @@ fn passaged(result: &Value) -> String {
 
 /// A Scheme has one record and a whole reading in its notes.
 fn scheme_text(result: &Value, full: bool) -> String {
-    let id = result["order"][0].as_str().unwrap();
+    fn str_of(v: &Value) -> &str {
+        v.as_str().unwrap_or_default()
+    }
+    fn arr_of(v: &Value) -> &[Value] {
+        v.as_array().map(Vec::as_slice).unwrap_or_default()
+    }
+    let id = str_of(&result["order"][0]);
     let note = &result["notes"][id];
-    let dsl = result["dsl"].as_str().unwrap();
     let mut lines = vec![if full {
-        dsl.into()
+        str_of(&result["dsl"]).to_string()
     } else {
         format!(
             "{id} [Scheme] {} (clock {})",
-            note["name"].as_str().unwrap(),
-            note["clock"].as_str().unwrap()
+            str_of(&note["name"]),
+            str_of(&note["clock"])
         )
     }];
     let describe = |p: &Value| {
-        let mut name = p["what"].as_str().unwrap().to_string();
+        let mut s = str_of(&p["what"]).to_string();
         for key in [
             "page",
             "story",
@@ -779,40 +784,40 @@ fn scheme_text(result: &Value, full: bool) -> String {
             "until_story",
         ] {
             if let Some(t) = p[key].as_i64() {
-                name += &format!(" {} {t}", key.replace('_', " "));
+                s += &format!(" {} {t}", key.replace('_', " "));
             }
         }
         for key in ["implied", "reversed"] {
             if p[key] == true {
-                name += &format!(" ({key})");
+                s += &format!(" ({key})");
             }
         }
-        name
+        s
     };
-    for line in note["storylines"].as_array().unwrap() {
+    for line in arr_of(&note["storylines"]) {
         if let Some(name) = line["in"].as_str() {
             lines.push(format!("# In {name}"));
         }
         let optional = strings(&line["optional_missing"]);
-        for step in line["steps"].as_array().unwrap() {
-            let name = step["name"].as_str().unwrap();
-            let mut sites = Vec::new();
-            for play in step["plays"].as_array().unwrap() {
-                let mut site = describe(play);
-                if play["instead"].is_array() {
-                    site += &format!(
-                        " ({} instead of {})",
-                        strings(&play["instead"]).join(", "),
-                        step["by"].as_str().unwrap()
-                    );
-                }
-                sites.push(site);
-            }
-            let detail = match sites.len() {
-                0 if optional.contains(&name) => continue,
-                0 => "missing".into(),
-                1 => sites.pop().unwrap(),
-                n => format!("{n} times — {}", sites.join(", ")),
+        for step in arr_of(&line["steps"]) {
+            let name = str_of(&step["name"]);
+            let by = str_of(&step["by"]);
+            let sites: Vec<_> = arr_of(&step["plays"])
+                .iter()
+                .map(|p| {
+                    let mut site = describe(p);
+                    if p["instead"].is_array() {
+                        site +=
+                            &format!(" ({} instead of {by})", strings(&p["instead"]).join(", "));
+                    }
+                    site
+                })
+                .collect();
+            let detail = match sites.as_slice() {
+                [] if optional.contains(&name) => continue,
+                [] => "missing".into(),
+                [one] => one.clone(),
+                many => format!("{} times — {}", many.len(), many.join(", ")),
             };
             lines.push(format!("# {name} — {detail}"));
         }
@@ -828,15 +833,15 @@ fn scheme_text(result: &Value, full: bool) -> String {
             };
             lines.push(format!("# Out of place — {}{tie}", out.join(", ")));
         }
-        for (role, players) in line["roles"].as_object().unwrap() {
-            let names: Vec<_> = players.as_array().unwrap().iter().map(describe).collect();
+        for (role, players) in line["roles"].as_object().into_iter().flatten() {
+            let names: Vec<_> = arr_of(players).iter().map(describe).collect();
             lines.push(format!("# {role} — {}", names.join(", ")));
         }
         let vacant = strings(&line["vacant"]);
         if !vacant.is_empty() {
             lines.push(format!("# Unfilled — {}", vacant.join(", ")));
         }
-        for (who, roles) in line["multiple_roles"].as_object().unwrap() {
+        for (who, roles) in line["multiple_roles"].as_object().into_iter().flatten() {
             lines.push(format!("# {who} plays {}", strings(roles).join(", ")));
         }
     }

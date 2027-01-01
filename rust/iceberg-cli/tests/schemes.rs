@@ -39,6 +39,9 @@ fn a_role_changes_hands_in_the_middle_of_the_story() {
         .exits(0)
         .has("a instead of keeper")
         .has("Absent, optional — bury");
+    dir.ikb(&["render"])
+        .exits(0)
+        .has("## Steps and roles\n\n- ");
     dir.ikb(&["slice", "scheme", "s", "--page", "1"]).exits(1);
     dir.ikb(&["slice", "scheme", "s", "--story", "1"]).exits(1);
     let shape = dir.ikb(&["slice", "shape", "--json"]).exits(0).json();
@@ -203,6 +206,19 @@ fn only_declared_steps_and_roles_can_be_played() {
         dir.write("bad.ikb", &format!("{STORY}{line}\n"));
         dir.ikb(&["check"]).exits(2);
     }
+    // Wrong kind on Play.what must report REF_WRONG_KIND without a spurious REF_MISSING on name.
+    dir.write(
+        "bad.ikb",
+        &format!("{STORY}plays(s,s,cast) ^oops [committed] {{}}\n"),
+    );
+    let report = dir.ikb(&["check", "--json"]).exits(2).json();
+    let codes: Vec<_> = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(codes, vec!["ref-wrong-kind"]);
 }
 
 #[test]
