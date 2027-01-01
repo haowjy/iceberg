@@ -511,19 +511,13 @@ fn read(kb: &Kb, tool: &str, key: &ProjectionKey, args: Args, locked: bool) -> R
         "ikb_slice" => {
             let slice = args.slice_name.expect("it is required");
             let options = SliceOptions {
-                mode: key.mode,
-                pov_char_id: key.pov_char_id.clone(),
-                as_of_story: key.as_of_story,
-                as_of_page: key.as_of_page,
-                include_tentative: key.include_tentative,
-                include_undated_reveals: key.include_undated_reveals,
-                max_content_rating: key.max_content_rating,
                 max_hops: args.max_hops,
                 kind: args.kind,
                 commitment: args.commitment,
                 before_page: args.before_page,
                 detail,
                 limit: Some(limit),
+                ..SliceOptions::for_key(key)
             };
             reads::slice(kb, slice, args.target_id.as_deref(), &options)
         }

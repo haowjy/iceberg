@@ -109,6 +109,18 @@ pub struct SliceOptions {
 }
 
 impl SliceOptions {
+    pub fn for_key(key: &ProjectionKey) -> Self {
+        Self {
+            mode: key.mode,
+            pov_char_id: key.pov_char_id.clone(),
+            as_of_story: key.as_of_story,
+            as_of_page: key.as_of_page,
+            include_tentative: key.include_tentative,
+            include_undated_reveals: key.include_undated_reveals,
+            max_content_rating: key.max_content_rating,
+            ..Default::default()
+        }
+    }
     fn key(&self) -> ProjectionKey {
         ProjectionKey {
             pov_char_id: self.pov_char_id.clone(),
@@ -118,16 +130,6 @@ impl SliceOptions {
             include_undated_reveals: self.include_undated_reveals,
             max_content_rating: self.max_content_rating,
             ..ProjectionKey::new(self.mode)
-        }
-    }
-    fn query(&self) -> QueryContext {
-        QueryContext {
-            as_of_story: self.as_of_story,
-            as_of_page: self.as_of_page,
-            include_tentative: self.include_tentative,
-            include_undated_reveals: self.include_undated_reveals,
-            max_content_rating: self.max_content_rating,
-            ..Default::default()
         }
     }
 }
@@ -275,35 +277,62 @@ pub fn slice_records(
 
     let key = options.key();
     key.check()?;
-    if options.mode != ProjectionMode::Author {
-        return slice_view(maps, slice, &target, options, &key);
-    }
-
-    let mut records = load(maps)?;
-    if slice == Slice::WhatKnows {
-        keep_story(&mut records);
-    }
-    let mut q = options.query();
-    if slice == Slice::Readiness {
-        // The page says what counts as planned.
-        q.as_of_page = None;
-        q.include_tentative = true;
-    }
-    let (snap, dates) = cut(&records, &q);
-    Ok(match slice {
-        Slice::WhatKnows => {
-            match project_pov(&snap, &target, &[], &undated_ids(&snap, &dates, &q)) {
-                Ok(view) => what_knows(&view, &target, limit),
-                Err(_) => SliceResult::default(),
-            }
+    let author = options.mode == ProjectionMode::Author;
+    let (snap, author_ctx) = if author {
+        let mut records = load(maps)?;
+        if slice == Slice::WhatKnows {
+            keep_story(&mut records);
         }
+        let mut q = key.query();
+        if slice == Slice::Readiness {
+            // The page says what counts as planned.
+            q.as_of_page = None;
+            q.include_tentative = true;
+        }
+        let (snap, dates) = cut(&records, &q);
+        (snap, Some((records, dates, q)))
+    } else {
+        if options.commitment.is_some() {
+            return invalid("commitment is for author mode only: no other view shows it");
+        }
+        if slice == Slice::WhatKnows
+            && key.pov_char_id.as_deref().map(nfc).as_deref() != Some(target.as_str())
+        {
+            return invalid("what_knows answers only for the character who is asking");
+        }
+        // A restricted view reads its projected records and nothing else.
+        (project_snapshot(maps, &key)?, None)
+    };
+    Ok(match slice {
+        Slice::WhatKnows => match author_ctx {
+            Some((_, dates, q)) => {
+                match project_pov(&snap, &target, &[], &undated_ids(&snap, &dates, &q)) {
+                    Ok(view) => what_knows(&view, &target, limit),
+                    Err(_) => SliceResult::default(),
+                }
+            }
+            None => what_knows(&snap, &target, limit),
+        },
         Slice::Sightlines => sightlines(&snap, &target, options.max_hops.unwrap_or(2), limit),
         Slice::OpenSetups => {
-            let tier = options.commitment.unwrap_or(Tier::Promised);
-            open_setups(&snap, options.as_of_page, tier, limit)
+            let tier = if author {
+                options.commitment.unwrap_or(Tier::Promised)
+            } else {
+                Tier::All
+            };
+            let mut res = open_setups(&snap, options.as_of_page, tier, limit);
+            if !author {
+                // It would always say no: a view leaves the target page out.
+                for note in res.notes.values_mut() {
+                    note.remove("overdue");
+                }
+                res.notes.retain(|_, note| !note.is_empty());
+            }
+            res
         }
         Slice::NeedsPlant => needs_plant(&snap, options.before_page, limit),
         Slice::Readiness => {
+            let (records, _, mut q) = author_ctx.expect("author mode");
             // Read apart: a hypothetical replacement must not hide the record it might replace.
             q.include_hypothetical = true;
             readiness(&snap, &cut(&records, &q).0, options.as_of_page, limit)
@@ -327,48 +356,6 @@ pub fn slice_records(
             } else {
                 lift_out(&snap, &telling, &target, limit)
             }
-        }
-    })
-}
-
-/// A slice of a restricted view. It reads the projected records and nothing else.
-fn slice_view(
-    maps: &RawKbMaps,
-    slice: Slice,
-    target: &str,
-    options: &SliceOptions,
-    key: &ProjectionKey,
-) -> Result<SliceResult, ProjectionError> {
-    if options.commitment.is_some() {
-        return invalid("commitment is for author mode only: no other view shows it");
-    }
-    let own = key.pov_char_id.as_deref().map(nfc);
-    if slice == Slice::WhatKnows && own.as_deref() != Some(target) {
-        return invalid("what_knows answers only for the character who is asking");
-    }
-    let view = project_snapshot(maps, key)?;
-    let limit = options.limit.unwrap_or(MAX_LIMIT);
-    let hops = options.max_hops;
-    Ok(match slice {
-        Slice::WhatKnows => what_knows(&view, target, limit),
-        Slice::Sightlines => sightlines(&view, target, hops.unwrap_or(2), limit),
-        Slice::OpenSetups => {
-            let mut res = open_setups(&view, options.as_of_page, Tier::All, limit);
-            // It would always say no: a view leaves the target page out.
-            for note in res.notes.values_mut() {
-                note.remove("overdue");
-            }
-            res.notes.retain(|_, note| !note.is_empty());
-            res
-        }
-        Slice::ReaderKnows => reader_knows(&view, limit),
-        Slice::TraceBack | Slice::TraceForward => {
-            let links = dependency_links(&view, slice == Slice::TraceForward);
-            trace(&view, target, &links, hops.unwrap_or(MAX_HOPS), limit)
-        }
-        Slice::Relations => relations(&view, target, options.kind.as_deref(), limit),
-        Slice::NeedsPlant | Slice::Readiness | Slice::Shape | Slice::LiftOut => {
-            unreachable!("refused above")
         }
     })
 }

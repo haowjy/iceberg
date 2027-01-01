@@ -595,19 +595,13 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             detail,
         } => {
             let options = SliceOptions {
-                mode: view.mode,
-                pov_char_id: view.pov.clone(),
-                as_of_story: view.cuts.story,
-                as_of_page: view.cuts.page,
-                include_tentative: view.cuts.include_tentative,
-                include_undated_reveals: view.cuts.include_undated,
-                max_content_rating: view.cuts.max_content_rating,
                 max_hops: *max_hops,
                 kind: kind.clone(),
                 commitment: *commitment,
                 before_page: *before_page,
                 detail: *detail,
                 limit: Some(*limit),
+                ..SliceOptions::for_key(&view.key())
             };
             let result = reads::slice(&reader()?, *slice, target.as_deref(), &options)?;
             let text = sliced(&result);
