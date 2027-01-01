@@ -787,9 +787,39 @@ fn voice_knowledge_and_part_perspective_warnings() {
 :: c:bo [Char committed] {"name":"Bo"}
 :: v:ann [Voice committed] {"name":"Ann narrating","char_id":"c:ann","person":"first","tense":"past"}
 :: f:secret [Fact committed] {"text":"Bo took the ring","visibility":"secret"}
-says(v:ann, f:secret, asserts) ^s [committed] {"t_page":2,"words":"Bo took the ring."}
+says(v:ann, f:secret, asserts) ^s [committed] {"t_page":2,"t_story":2,"words":"Bo took the ring."}
 "#);
     assert_eq!(rules(&m), ["R12_VOICE_KNOWLEDGE"]);
+    // If Ann only learns the secret at a later story time, R12 still fires and names the later belief.
+    let later = dsl(r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: v:ann [Voice committed] {"name":"Ann narrating","char_id":"c:ann"}
+:: f:secret [Fact committed] {"text":"Bo took the ring","visibility":"secret"}
+delivery(c:ann, initial_fact) ^d [committed] {"fact_id":"f:secret","t_story":9,"summary":"Later"}
+believes(c:ann, f:secret, knows_true) ^b_later [committed] {"acquisition":"initial","delivery_id":"^d","valid_from_story":9}
+says(v:ann, f:secret, asserts) ^s [committed] {"t_page":2,"t_story":2,"words":"Bo took the ring."}
+"#);
+    let later_diags = check(&later);
+    assert_eq!(rules(&later), ["R12_VOICE_KNOWLEDGE"]);
+    assert!(
+        later_diags[0].message.contains("^b_later"),
+        "{:?}",
+        later_diags
+    );
+    // A Voice saying is always narration (even with char_id and no person/tense), never authorizes a secret for listeners.
+    let voice_cannot_authorize = dsl(r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: c:bo [Char committed] {"name":"Bo"}
+:: v:bo [Voice committed] {"name":"Bo's voice","char_id":"c:bo"}
+:: e:talk [Event committed] {"summary":"Talk","t_page":2,"t_story":2,"actors":["c:ann","c:bo"]}
+:: f:secret [Fact committed] {"text":"Bo took the ring","visibility":"secret"}
+delivery(c:bo, initial_fact) ^d_bo [committed] {"fact_id":"f:secret","summary":"Bo did it"}
+believes(c:bo, f:secret, knows_true) ^b_bo [committed] {"acquisition":"initial","delivery_id":"^d_bo"}
+says(v:bo, f:secret, asserts) ^nar [committed] {"event_id":"e:talk","words":"Bo took the ring."}
+believes(c:ann, f:secret, knows_true) ^b_ann [committed] {"acquisition":"told_by","delivery_id":"^nar"}
+"#);
+    assert_eq!(rules(&voice_cannot_authorize), ["R6_EPISTEMIC_LEAK"]);
+
     update(&mut m.nodes, "v:ann", json!({"knows":"everything"}));
     assert!(check(&m).is_empty());
 

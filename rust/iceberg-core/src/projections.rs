@@ -174,7 +174,6 @@ pub(crate) fn author_ids(records: &Records) -> HashSet<String> {
                 Body::Belief(b) => [Some(&b.target), None],
                 Body::Delivery(d) => [d.fact_id.as_ref(), None],
                 Body::Signal(s) => [s.target.as_ref(), None],
-                Body::Saying(s) => [Some(&s.target), None],
                 _ => [None; 2],
             };
             about.into_iter().flatten().any(|id| ids.contains(id))
@@ -188,30 +187,17 @@ pub(crate) fn author_ids(records: &Records) -> HashSet<String> {
 }
 
 /// Take author-only records out before anything else is worked out, so a restricted view comes out as if they had
-/// never been written. Non-narrator character Voices on Sayings resolve to their `char_id`; narrator Voices are
-/// dropped in POV mode and anonymized to `NARRATOR_SPEAKER` in Reader mode.
+/// never been written. A Saying by a `Char` is speech; a Saying by a `Voice` is narration (dropped in POV, and
+/// anonymized to `NARRATOR_SPEAKER` in Reader). `hides` Sayings are always author-only.
 pub(crate) fn keep_story(records: &mut Records) {
     keep_story_for(records, ProjectionMode::Pov);
 }
 
 fn keep_story_for(records: &mut Records, mode: ProjectionMode) {
-    let pvoices: HashSet<String> = part_voices(records.values())
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-    let pv_refs: HashSet<&str> = pvoices.iter().map(String::as_str).collect();
-    // Map each Voice ID to `None` (narrator) or `Some(char_id)` (character speaking voice).
-    let voice_map: HashMap<String, Option<String>> = records
+    let voice_ids: HashSet<String> = records
         .values()
-        .filter_map(|r| match &r.body {
-            Body::Voice(v) => {
-                let char_speaker = (!is_narrator_voice(&r.id, v, &pv_refs))
-                    .then(|| v.char_id.clone())
-                    .flatten();
-                Some((r.id.clone(), char_speaker))
-            }
-            _ => None,
-        })
+        .filter(|r| matches!(r.body, Body::Voice(_)))
+        .map(|r| r.id.clone())
         .collect();
     let author = author_ids(records);
     records.retain(|id, r| {
@@ -219,22 +205,21 @@ fn keep_story_for(records: &mut Records, mode: ProjectionMode) {
             return false;
         }
         if let Body::Saying(s) = &r.body {
-            if s.how == SayingHow::Hides {
+            if s.how == Some(SayingHow::Hides) {
                 return false;
             }
-            if mode == ProjectionMode::Pov && matches!(voice_map.get(&s.speaker), Some(None)) {
+            if mode == ProjectionMode::Pov && voice_ids.contains(&s.speaker) {
                 return false;
             }
         }
         true
     });
-    for r in records.values_mut() {
-        if let Body::Saying(s) = &mut r.body {
-            if let Some(mapped) = voice_map.get(&s.speaker) {
-                s.speaker = match mapped {
-                    Some(char_id) => char_id.clone(),
-                    None => NARRATOR_SPEAKER.into(),
-                };
+    if mode == ProjectionMode::Reader {
+        for r in records.values_mut() {
+            if let Body::Saying(s) = &mut r.body {
+                if voice_ids.contains(&s.speaker) {
+                    s.speaker = NARRATOR_SPEAKER.into();
+                }
             }
         }
     }
@@ -326,14 +311,13 @@ pub(crate) fn project_pov(
         .deliveries()
         .filter(|(r, d)| d.recipient_id == pov && dated(r))
         .collect();
-    let empty_pv = HashSet::new();
-    // Narrator sayings and `hides` were already removed by `keep_story_for`.
+    // Narration (`Voice` sayings) and `hides` were already removed by `keep_story_for`.
     let sayings: Vec<_> = snap
         .sayings()
         .filter(|(r, s)| {
             dated(r)
-                && s.how != SayingHow::Hides
-                && (s.speaker == pov || can_hear_saying(s, pov, |id| snap.get(id), &empty_pv))
+                && s.how != Some(SayingHow::Hides)
+                && (s.speaker == pov || can_hear_saying(s, pov, |id| snap.get(id)))
         })
         .collect();
     let received: Ids = deliveries
@@ -470,7 +454,9 @@ pub(crate) fn project_pov(
         }
     }
     for (_, s) in &sayings {
-        if allowed.contains(s.target.as_str()) && allowed.contains(s.speaker.as_str()) {
+        let showable =
+            !s.words.trim().is_empty() || s.target.as_deref().is_some_and(|t| allowed.contains(t));
+        if showable && allowed.contains(s.speaker.as_str()) {
             link(&mut links, pov, &s.speaker);
         }
     }
@@ -528,6 +514,15 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
             named.insert(&e.dst);
         }
     }
+    let sayings: Vec<_> = snap
+        .sayings()
+        .filter(|(r, s)| !undated.contains(r.id.as_str()) && s.how != Some(SayingHow::Hides))
+        .collect();
+    for (_, s) in &sayings {
+        if s.speaker != NARRATOR_SPEAKER && !s.words.trim().is_empty() {
+            named.insert(s.speaker.as_str());
+        }
+    }
     let permitted = |r: &Record| {
         let told = revealed.contains(r.id.as_str());
         match &r.body {
@@ -557,10 +552,6 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
         .reader_assertions()
         .map(|(r, x)| (r, Some(x.target.as_str())));
     view.add_claims(&signals.chain(readers).collect::<Vec<_>>());
-    let sayings: Vec<_> = snap
-        .sayings()
-        .filter(|(_, s)| s.how != SayingHow::Hides)
-        .collect();
     view.add_sayings(&sayings);
     view.snap
 }
@@ -640,13 +631,17 @@ impl<'a> View<'a> {
         self.ids.extend(kept.iter().map(|r| r.id.as_str()));
     }
 
-    /// A saying's words can quote its target, so it stays only when its target (and non-narrator speaker) are visible.
+    /// Words heard or read are shown to everyone who could hear or read them; `target` and `how`
+    /// stay only when the target is visible in this view (handled in `View::public`).
     fn add_sayings(&mut self, sayings: &[(&'a Record, &'a Saying)]) {
         let kept: Vec<_> = sayings
             .iter()
             .filter(|(_, s)| {
-                self.ids.contains(s.target.as_str())
-                    && (s.speaker == NARRATOR_SPEAKER || self.ids.contains(s.speaker.as_str()))
+                let speaker_ok =
+                    s.speaker == NARRATOR_SPEAKER || self.ids.contains(s.speaker.as_str());
+                let content_ok = !s.words.trim().is_empty()
+                    || s.target.as_deref().is_some_and(|t| self.ids.contains(t));
+                speaker_ok && content_ok
             })
             .map(|(r, _)| *r)
             .collect();
@@ -926,11 +921,13 @@ impl<'a> View<'a> {
                 secret: x.secret,
             }),
             Body::Saying(x) => {
-                let liken_as = self.reference(&x.liken_as);
+                let target = self.reference(&x.target);
+                let how = x.how.filter(|_| target.is_some());
+                let liken_as = target.as_ref().and_then(|_| self.reference(&x.liken_as));
                 Body::Saying(Saying {
                     speaker: x.speaker,
-                    target: x.target,
-                    how: x.how,
+                    target,
+                    how,
                     words: x.words,
                     to: self.references(&x.to),
                     private: x.private,
@@ -1110,14 +1107,17 @@ pub fn build_world_packet(
                     hop(&d.recipient_id).max(hop(about.unwrap_or(&d.recipient_id))),
                 )
             }
-            Body::Saying(s) => (
-                3,
-                if s.speaker == NARRATOR_SPEAKER {
-                    hop(&s.target)
-                } else {
-                    hop(&s.speaker).max(hop(&s.target))
-                },
-            ),
+            Body::Saying(s) => {
+                let sp = (s.speaker != NARRATOR_SPEAKER).then(|| hop(&s.speaker));
+                let tg = s.target.as_deref().map(hop);
+                let dist = match (sp, tg) {
+                    (Some(a), Some(b)) => a.max(b),
+                    (Some(a), None) => a,
+                    (None, Some(b)) => b,
+                    (None, None) => s.event_id.as_deref().map(hop).unwrap_or(far),
+                };
+                (3, dist)
+            }
             Body::Belief(b) => (4, hop(&b.holder).max(hop(&b.target))),
             Body::Reader(x) if x.exposure == Exposure::Withheld => continue,
             Body::Reader(x) => (5, hop(&x.target)),

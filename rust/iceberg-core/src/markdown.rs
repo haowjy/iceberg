@@ -94,21 +94,18 @@ fn bullet(r: &Record, labels: &HashMap<&str, String>, names_only: bool) -> Strin
         ),
         Body::Saying(s) => (
             &["speaker", "target", "how", "words"],
-            if s.words.is_empty() {
-                format!(
-                    "{} {} {}",
-                    name(&s.speaker),
-                    spaced(&word(&s.how)),
-                    name(&s.target)
-                )
-            } else {
-                format!(
+            match (&s.target, s.how) {
+                (Some(t), Some(h)) if s.words.is_empty() => {
+                    format!("{} {} {}", name(&s.speaker), spaced(&word(&h)), name(t))
+                }
+                (Some(t), Some(h)) => format!(
                     "{} {} {}: “{}”",
                     name(&s.speaker),
-                    spaced(&word(&s.how)),
-                    name(&s.target),
+                    spaced(&word(&h)),
+                    name(t),
                     one_line(&s.words)
-                )
+                ),
+                _ => format!("{}: “{}”", name(&s.speaker), one_line(&s.words)),
             },
         ),
         _ => (&label_only[..], format!("**{}**", name(&r.id))),
@@ -597,15 +594,17 @@ impl Page<'_> {
                 ),
                 Body::Delivery(d) => format!("“{}”", one_line(&d.summary)),
                 Body::Saying(s) => {
-                    if s.words.is_empty() {
+                    if !s.words.is_empty() {
+                        format!("“{}”", one_line(&s.words))
+                    } else if let (Some(t), Some(h)) = (&s.target, s.how) {
                         format!(
                             "“{} {} {}”",
                             self.node_name(&s.speaker),
-                            spaced(&word(&s.how)),
-                            self.node_name(&s.target)
+                            spaced(&word(&h)),
+                            self.node_name(t)
                         )
                     } else {
-                        format!("“{}”", one_line(&s.words))
+                        self.node_name(&s.speaker)
                     }
                 }
                 _ => self.node_name(id),
@@ -771,12 +770,15 @@ impl Page<'_> {
         let rows: String = items
             .into_iter()
             .map(|(r, s)| {
-                let mut claim = format!(
-                    "{} {} {}",
-                    self.name(&s.speaker),
-                    spaced(&word(&s.how)),
-                    self.name(&s.target)
-                );
+                let mut claim = match (&s.target, s.how) {
+                    (Some(t), Some(h)) => format!(
+                        "{} {} {}",
+                        self.name(&s.speaker),
+                        spaced(&word(&h)),
+                        self.name(t)
+                    ),
+                    _ => self.name(&s.speaker),
+                };
                 if !s.words.is_empty() {
                     claim += &format!(": “{}”", one_line(&s.words));
                 }

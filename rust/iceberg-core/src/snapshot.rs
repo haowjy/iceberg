@@ -156,6 +156,13 @@ pub struct Floors {
 impl Floors {
     /// `records` must hold superseded ones too, since evidence for a memory may have been replaced.
     pub fn of(rec: &Record, records: &Records) -> Self {
+        Self::from_lookup(rec, |id| records.get(id))
+    }
+
+    pub(crate) fn from_lookup<'a>(
+        rec: &'a Record,
+        get: impl Fn(&str) -> Option<&'a Record>,
+    ) -> Self {
         let mut floors = Floors::default();
         let mut seen = HashSet::from([rec.id.as_str()]);
         let mut queue = vec![rec];
@@ -163,11 +170,7 @@ impl Floors {
             let own = r.own_dates();
             floors.page = floors.page.max(own.page);
             floors.story = floors.story.max(own.story);
-            queue.extend(
-                r.rests_on()
-                    .filter_map(|id| records.get(id))
-                    .filter(|r| seen.insert(&r.id)),
-            );
+            queue.extend(r.rests_on().filter_map(&get).filter(|r| seen.insert(&r.id)));
         }
         floors
     }

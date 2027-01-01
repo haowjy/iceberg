@@ -285,3 +285,265 @@ fn line_start_comment_repro_never_leaks_on_cli_or_locked_mcp() {
         }
     }
 }
+
+fn saying_story(
+    heard_target: &str,
+    heard_how: &str,
+    heard_extra: &str,
+    nar_target: &str,
+    nar_how: &str,
+    nar_extra: &str,
+    extras: &str,
+) -> String {
+    format!(
+        ":: c:ann [Char committed] {{\"name\":\"Ann\"}}\n\
+         :: c:bo [Char committed] {{\"name\":\"Bo\"}}\n\
+         :: v:nar [Voice committed] {{\"name\":\"Narrator\",\"person\":\"third\",\"tense\":\"past\"}}\n\
+         :: v:bo [Voice committed] {{\"name\":\"Bo telling\",\"char_id\":\"c:bo\"}}\n\
+         :: i:zz_img [Image committed] {{\"name\":\"ZZSECRET image\"}}\n\
+         :: f:zz_secret [Fact committed] {{\"text\":\"ZZSECRET gate is open\",\"visibility\":\"secret\"}}\n\
+         :: f:zz_local [Fact committed] {{\"text\":\"ZZSECRET local rumor\",\"visibility\":\"local\"}}\n\
+         :: f:zz_refuter [Fact committed] {{\"text\":\"ZZSECRET refuter\",\"visibility\":\"secret\"}}\n\
+         :: o:zz_tube [Object committed] {{\"name\":\"ZZSECRET telescope\",\"concealed\":true}}\n\
+         :: o:zz_other [Object committed] {{\"name\":\"ZZSECRET key\",\"concealed\":true}}\n\
+         :: e:talk [Event committed] {{\"summary\":\"They meet by the wall\",\"t_page\":2,\"t_story\":2,\"actors\":[\"c:ann\",\"c:bo\"]}}\n\
+         says(c:bo, {heard_target}, {heard_how}) ^heard [committed] {{\"event_id\":\"e:talk\",\"words\":\"The gate is locked.\"{heard_extra}}}\n\
+         says(v:nar, {nar_target}, {nar_how}) ^nar_strange [committed] {{\"t_page\":3,\"words\":\"A gleaming brass flute.\"{nar_extra}}}\n\
+         {extras}"
+    )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    #[test]
+    fn hidden_saying_details_never_change_restricted_views(
+        target_pick in 0u8..4,
+        how_pick in 0u8..3,
+        add_angle in any::<bool>(),
+        add_hides in any::<bool>(),
+        add_truth_change in any::<bool>(),
+        add_bo_narration in any::<bool>(),
+    ) {
+        let targets = ["f:zz_secret", "f:zz_local", "o:zz_tube", "i:zz_img"];
+        let t = targets[target_pick as usize];
+        let (how, liken_extra) = match how_pick {
+            0 => ("asserts", ""),
+            1 => ("denies", ""),
+            _ => ("likens", ",\"as\":\"i:zz_img\",\"form\":\"metaphor\",\"ground\":\"ZZGROUND\""),
+        };
+        let angle_extra = if add_angle {
+            ",\"angle\":\"unknowing\",\"recognized_at\":9,\"colored_by\":\"c:ann\""
+        } else {
+            ""
+        };
+        let heard_extra = format!("{liken_extra}{angle_extra}");
+        let nar_extra = format!("{liken_extra}{angle_extra}");
+
+        let mut extras = String::new();
+        if add_hides {
+            extras.push_str(
+                "says(c:bo, f:zz_secret, hides) ^hide_bo [committed] {\"event_id\":\"e:talk\",\"words\":\"ZZSECRET hidden\"}\n\
+                 says(v:nar, f:zz_secret, hides) ^hide_nar [committed] {\"t_page\":3,\"words\":\"ZZSECRET omitted\"}\n",
+            );
+        }
+        if add_truth_change {
+            extras.push_str(
+                "f:zz_refuter -refutes-> f:zz_secret ^ref [committed] {}\n\
+                 delivery(c:bo, initial_fact) ^d_bo [committed] {\"fact_id\":\"f:zz_secret\",\"summary\":\"ZZSECRET\"}\n\
+                 believes(c:bo, f:zz_secret, knows_true) ^b_bo [committed] {\"acquisition\":\"initial\",\"delivery_id\":\"^d_bo\"}\n",
+            );
+        }
+        let mut pov_extras = extras.clone();
+        if add_bo_narration {
+            pov_extras.push_str(
+                "says(v:bo, f:zz_secret, asserts) ^bo_nar [committed] {\"event_id\":\"e:talk\",\"words\":\"ZZSECRET narration\"}\n",
+            );
+        }
+
+        let base_world = saying_story("f:zz_local", "asserts", "", "o:zz_other", "asserts", "", "");
+        let pov_mut_world = saying_story(t, how, &heard_extra, t, how, &nar_extra, &pov_extras);
+        let reader_mut_world = saying_story(t, how, &heard_extra, t, how, &nar_extra, &extras);
+
+        let base = Dir::new(&[("iceberg.toml", ""), ("world.ikb", &base_world)]);
+        let pov_mut = Dir::new(&[("iceberg.toml", ""), ("world.ikb", &pov_mut_world)]);
+        let reader_mut = Dir::new(&[("iceberg.toml", ""), ("world.ikb", &reader_mut_world)]);
+
+        let pov_cmds: &[&[&str]] = &[
+            &["pov", "c:ann", "--page", "5", "--json"],
+            &["recall", "^heard", "--mode", "pov", "--pov", "c:ann", "--page", "5", "--json"],
+            &["find", "gate", "--mode", "pov", "--pov", "c:ann", "--page", "5", "--json"],
+            &["find", "ZZSECRET", "--mode", "pov", "--pov", "c:ann", "--page", "5", "--json"],
+        ];
+        for args in pov_cmds {
+            let a = base.ikb(args).exits(0).stdout;
+            let b = pov_mut.ikb(args).exits(0).stdout;
+            prop_assert_eq!(&a, &b, "POV output differed for {:?}", args);
+            for forbidden in ["ZZSECRET", "ZZGROUND", "zz_secret", "zz_local", "zz_tube", "zz_img", "unknowing", "\"colored_by\":\"", "denies", "likens"] {
+                prop_assert!(!b.contains(forbidden), "POV leaked {forbidden}: {b}");
+            }
+        }
+
+        let reader_cmds: &[&[&str]] = &[
+            &["recall", "^heard", "--mode", "reader", "--page", "5", "--json"],
+            &["recall", "^nar_strange", "--mode", "reader", "--page", "5", "--json"],
+            &["find", "flute", "--mode", "reader", "--page", "5", "--json"],
+            &["find", "ZZSECRET", "--mode", "reader", "--page", "5", "--json"],
+        ];
+        for args in reader_cmds {
+            let a = base.ikb(args).exits(0).stdout;
+            let b = reader_mut.ikb(args).exits(0).stdout;
+            prop_assert_eq!(&a, &b, "Reader output differed for {:?}", args);
+            for forbidden in ["ZZSECRET", "ZZGROUND", "zz_secret", "zz_local", "zz_tube", "zz_img", "unknowing", "\"colored_by\":\"", "denies", "likens"] {
+                prop_assert!(!b.contains(forbidden), "Reader leaked {forbidden}: {b}");
+            }
+        }
+    }
+}
+
+#[test]
+fn saying_non_interference_holds_on_cli_and_locked_mcp() {
+    let story_a = saying_story(
+        "f:zz_secret",
+        "denies",
+        ",\"angle\":\"refusing\",\"colored_by\":\"c:bo\"",
+        "o:zz_tube",
+        "asserts",
+        ",\"angle\":\"unknowing\",\"recognized_at\":7,\"colored_by\":\"c:ann\"",
+        "delivery(c:bo, initial_fact) ^d_bo [committed] {\"fact_id\":\"f:zz_secret\",\"summary\":\"ZZSECRET\"}\n\
+         believes(c:bo, f:zz_secret, knows_true) ^b_bo [committed] {\"acquisition\":\"initial\",\"delivery_id\":\"^d_bo\"}\n\
+         says(c:bo, f:zz_secret, hides) ^hide_bo [committed] {\"event_id\":\"e:talk\",\"words\":\"ZZSECRET hidden\"}\n\
+         says(v:nar, f:zz_secret, hides) ^hide_nar [committed] {\"t_page\":3,\"words\":\"ZZSECRET omitted\"}\n\
+         says(v:bo, f:zz_secret, asserts) ^bo_nar [committed] {\"event_id\":\"e:talk\",\"words\":\"ZZSECRET bo narration\"}\n",
+    );
+    let story_b = saying_story(
+        "o:zz_other",
+        "asserts",
+        "",
+        "f:zz_local",
+        "likens",
+        ",\"as\":\"i:zz_img\",\"form\":\"metaphor\",\"ground\":\"ZZGROUND\"",
+        "",
+    );
+    // For reader mode, exclude ^bo_nar (which IS a dated narrator saying shown to readers) so the
+    // two stories differ only in hidden fields, hides, targets, and how.
+    let story_a_reader = story_a.replace(
+        "says(v:bo, f:zz_secret, asserts) ^bo_nar [committed] {\"event_id\":\"e:talk\",\"words\":\"ZZSECRET bo narration\"}\n",
+        "",
+    );
+
+    let dir_a = Dir::new(&[("iceberg.toml", ""), ("world.ikb", &story_a)]);
+    let dir_a_reader = Dir::new(&[("iceberg.toml", ""), ("world.ikb", &story_a_reader)]);
+    let dir_b = Dir::new(&[("iceberg.toml", ""), ("world.ikb", &story_b)]);
+
+    // Asking for hidden targets directly fails identically in both stories on CLI.
+    for target in [
+        "f:zz_secret",
+        "o:zz_tube",
+        "o:zz_other",
+        "i:zz_img",
+        "^hide_bo",
+        "^hide_nar",
+        "^bo_nar",
+    ] {
+        let a = dir_a.ikb(&[
+            "recall", target, "--mode", "pov", "--pov", "c:ann", "--page", "5", "--json",
+        ]);
+        let b = dir_b.ikb(&[
+            "recall", target, "--mode", "pov", "--pov", "c:ann", "--page", "5", "--json",
+        ]);
+        assert_ne!(a.code, 0, "POV unexpectedly recalled {target}");
+        assert_eq!(a.code, b.code, "exit code differed for {target}");
+        assert_eq!(a.stdout, b.stdout, "refusal differed for {target}");
+    }
+
+    // Locked MCP in POV mode: byte-for-byte identical across all tools, including probing hidden IDs.
+    let pov_lock = [
+        "--profile",
+        "pov-read",
+        "--lock-mode",
+        "pov",
+        "--lock-pov",
+        "c:ann",
+        "--lock-page",
+        "5",
+    ];
+    let mut mcp_pov_a = McpClient::start(&dir_a, &pov_lock);
+    let mut mcp_pov_b = McpClient::start(&dir_b, &pov_lock);
+    for (tool, args) in [
+        ("ikb_recall", json!({"record_id": "^heard"})),
+        ("ikb_recall", json!({"record_id": "f:zz_secret"})),
+        ("ikb_recall", json!({"record_id": "o:zz_other"})),
+        ("ikb_recall", json!({"record_id": "^bo_nar"})),
+        ("ikb_recall", json!({"record_id": "^hide_bo"})),
+        ("ikb_find", json!({"query": "gate"})),
+        ("ikb_find", json!({"query": "ZZSECRET"})),
+        (
+            "ikb_slice",
+            json!({"slice_name": "what_knows", "target_id": "c:ann"}),
+        ),
+        ("ikb_mermaid", json!({})),
+    ] {
+        let a = mcp_pov_a.call(tool, args.clone());
+        let b = mcp_pov_b.call(tool, args.clone());
+        assert_eq!(a, b, "locked POV MCP differed for {tool} {args}");
+        let raw = a.to_string();
+        for forbidden in [
+            "ZZSECRET",
+            "ZZGROUND",
+            "f:zz_secret",
+            "o:zz_other",
+            "denies",
+            "refusing",
+        ] {
+            assert!(
+                !raw.contains(forbidden),
+                "locked POV MCP leaked {forbidden}: {raw}"
+            );
+        }
+    }
+
+    // Locked MCP in Reader mode: byte-for-byte identical, including probing hidden targets behind heard/read words.
+    let reader_lock = [
+        "--profile",
+        "pov-read",
+        "--lock-mode",
+        "reader",
+        "--lock-page",
+        "5",
+    ];
+    let mut mcp_r_a = McpClient::start(&dir_a_reader, &reader_lock);
+    let mut mcp_r_b = McpClient::start(&dir_b, &reader_lock);
+    for (tool, args) in [
+        ("ikb_recall", json!({"record_id": "^heard"})),
+        ("ikb_recall", json!({"record_id": "^nar_strange"})),
+        ("ikb_recall", json!({"record_id": "o:zz_tube"})),
+        ("ikb_recall", json!({"record_id": "f:zz_local"})),
+        ("ikb_recall", json!({"record_id": "^hide_nar"})),
+        ("ikb_find", json!({"query": "flute"})),
+        ("ikb_find", json!({"query": "ZZSECRET"})),
+        ("ikb_slice", json!({"slice_name": "reader_knows"})),
+        ("ikb_mermaid", json!({})),
+    ] {
+        let a = mcp_r_a.call(tool, args.clone());
+        let b = mcp_r_b.call(tool, args.clone());
+        assert_eq!(a, b, "locked Reader MCP differed for {tool} {args}");
+        let raw = a.to_string();
+        for forbidden in [
+            "ZZSECRET",
+            "ZZGROUND",
+            "o:zz_tube",
+            "f:zz_local",
+            "i:zz_img",
+            "unknowing",
+            "colored_by",
+            "denies",
+            "likens",
+        ] {
+            assert!(
+                !raw.contains(forbidden),
+                "locked Reader MCP leaked {forbidden}: {raw}"
+            );
+        }
+    }
+}

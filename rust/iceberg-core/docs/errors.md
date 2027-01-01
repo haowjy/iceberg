@@ -220,7 +220,7 @@ c:ann -controls-> p:cellar ^ann_runs [committed] {"props":{"exclusive":true},"va
 
 ## `R12_VOICE_KNOWLEDGE`
 
-A warning, `voice-out-of-knowledge`: a `Voice` whose `knows` is `own` speaks about a secret, an event its character neither attended nor knows of, or something its character is `unaware` of. Record how the character learns it, set `knows` to `everything` if the voice is omniscient, or suppress with `@allow`.
+A warning, `voice-out-of-knowledge`: a `Voice` whose `knows` is `own` speaks about something its character is recorded as `unaware` of at that story time, a secret with no belief recorded at that story time, or an event its character neither attended nor holds a belief about (noting any belief recorded at a later story time). Record how the character learns it, set `knows` to `everything` if the voice is omniscient, or suppress with `@allow`.
 
 ```ikb
 :: v:nar [Voice committed] {"name":"Ann's telling","char_id":"c:ann","knows":"everything"}

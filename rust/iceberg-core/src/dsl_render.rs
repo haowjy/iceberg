@@ -71,6 +71,9 @@ pub fn render_fields(map: &str, mut fields: Map<String, Value>) -> String {
     let front = match (map, args.as_slice()) {
         ("nodes", [id, kind, status]) => format!(":: {id} [{kind} {status}]"),
         ("edges", [src, rel, dst, id, status]) => format!("{src} -{rel}-> {dst} {id} [{status}]"),
+        ("sayings", [speaker, target, how, id, status]) if target == "-" && how == "-" => {
+            format!("says({speaker}) {id} [{status}]")
+        }
         (_, [args @ .., id, status]) => {
             let call = match map {
                 "deliveries" => "delivery",
@@ -180,7 +183,7 @@ impl Record {
                 }),
                 Body::Saying(s) => Body::Saying(Saying {
                     speaker: String::new(),
-                    target: String::new(),
+                    target: s.target.is_some().then(String::new),
                     how: s.how,
                     words: String::new(),
                     to: Vec::new(),
@@ -201,13 +204,14 @@ impl Record {
 
     /// The fields that differ from their default, or have none, in schema order. Those in `always` are kept.
     fn said(&self, always: &[&str]) -> Vec<(String, Value)> {
+        let defaults: HashMap<String, Value> = in_order(&self.blank()).into_iter().collect();
         in_order(self)
             .into_iter()
-            .zip(in_order(&self.blank()))
-            .filter(|((name, value), (_, default))| {
-                value != default || name == "acquisition" || always.contains(&name.as_str())
+            .filter(|(name, value)| {
+                defaults.get(name) != Some(value)
+                    || name == "acquisition"
+                    || always.contains(&name.as_str())
             })
-            .map(|(field, _)| field)
             .collect()
     }
 
@@ -333,7 +337,10 @@ pub fn render_record(rec: &Record, detail: Detail, stance: bool) -> String {
         ),
         Body::Saying(s) => (
             &["speaker", "target", "how"],
-            format!("says({}, {}, {})", s.speaker, s.target, word(&s.how)),
+            match (&s.target, s.how) {
+                (Some(t), Some(h)) => format!("says({}, {}, {})", s.speaker, t, word(&h)),
+                _ => format!("says({})", s.speaker),
+            },
         ),
         _ => (&label_only[..], one_line(rec.label().unwrap_or_default())),
     };

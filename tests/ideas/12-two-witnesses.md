@@ -32,10 +32,12 @@ Jonas shook his head when his turn came. "The shot came from the reeds before Fe
       "args": ["slice", "told", "e:duel", "--json"],
       "assertions": [
         {"path": "totals.sayings", "eq": 2},
-        {"path": "notes.e:duel.sayings.0.saying_id", "eq": "^w_ida"},
-        {"path": "notes.e:duel.sayings.0.speaker", "eq": "c:ida"},
-        {"path": "notes.e:duel.sayings.1.saying_id", "eq": "^w_jonas"},
-        {"path": "notes.e:duel.sayings.1.speaker", "eq": "c:jonas"}
+        {"path": "notes.e:duel.order.0", "eq": "^w_ida"},
+        {"path": "notes.e:duel.order.1", "eq": "^w_jonas"},
+        {"path": "notes.^w_ida.page", "eq": 3},
+        {"path": "notes.^w_jonas.page", "eq": 4},
+        {"path": "dsl", "contains": "says(c:ida, e:duel, asserts) ^w_ida"},
+        {"path": "dsl", "contains": "says(c:jonas, e:duel, asserts) ^w_jonas"}
       ]
     }
   ]

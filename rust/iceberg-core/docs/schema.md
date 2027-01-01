@@ -78,7 +78,7 @@ All also take `description` and `tags`. **Bold** is required.
 | Belief | **`holder`**, **`target`**, **`epistemic_state`** (`knows_true`, `believes_false` thinks target is untrue, `suspects`, `unaware`, `uncertain`, `misremembers`), **`acquisition`** (`observed`, `told_by`, `inferred`, `assumed`, `lied_to`, `initial`), `delivery_id` (a `Delivery` or `Saying`), `source_event`, `origin_event_id`, `value`, `modality` (`factual`, `lens` how they see it, not what they know) |
 | Reader | **`target`**, `revealed_at_page`, `exposure` (`withheld`, `buried`, `prominent`, `flagged`), `reliability` (`reliable`, `misreport`, `underreport`, `ambiguous`) |
 | Signal | **`concept`**, **`value`**, `target`, `t_page`, `t_story`, `phase`, `phase_label`, `cycle`, `note`, `secret` |
-| Saying | **`speaker`** (`Voice` or `Char`), **`target`** (any node), **`how`** (`names`, `asserts`, `denies`, `asks`, `promises`, `hides`, `likens`), `words` (a secret needs them), `to` (`Char`s it is said to), `private` (only `to` hears it; otherwise anyone present at `event_id` does), `event_id` (gives its page, story time and place), `t_page`, `t_story`, `as` (for `likens`: an `Image` or any node), `form` (`simile`, `metaphor`), `ground` (what the two share), `colored_by` (`Voice` or `Char`, free indirect style), `angle` (`unknowing`, `refusing`, `sense`, `place`, `parts`), `recognized_at` (page where it becomes plain what it is) |
+| Saying | **`speaker`** (`Char` is speech, heard in-world; `Voice` is narration, never heard in-world), **`target`** (any node; omitted with `how` in restricted views when hidden), **`how`** (`names`, `asserts`, `denies`, `asks`, `promises`, `hides`, `likens`), `words` (a secret needs them), `to` (`Char`s it is said to), `private` (only `to` hears it; otherwise anyone present at `event_id` does), `event_id` (gives its page, story time and place), `t_page`, `t_story`, `as` (for `likens`: an `Image` or any node), `form` (`simile`, `metaphor`), `ground` (what the two share), `colored_by` (`Voice` or `Char`, free indirect style), `angle` (`unknowing`, `refusing`, `sense`, `place`, `parts`), `recognized_at` (page where it becomes plain what it is) |
 
 ## Relations
 
@@ -110,6 +110,6 @@ All also take `description` and `tags`. **Bold** is required.
 | `controls` | Char, Group | Place, Object | `exclusive` |
 | `shaped_by` | Char, Group | Event | |
 | `rationalizes` | Event, Fact | Event, Object, Place | |
-| `evokes` | any | Image | Author only: the image appears without a comparison |
+| `evokes` | any | Image | `real` (true when the thing itself is real in the story; omit for mood), `ground` |
 
 `anachrony` on any causal or setup edge exempts it from time order. Only the author sets it.

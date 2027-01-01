@@ -29,12 +29,15 @@ When she saw the burned barracks she did not lower her voice. "You signed the or
       "args": ["slice", "voice", "c:elena", "--json"],
       "assertions": [
         {"path": "totals.names", "eq": 3},
-        {"path": "notes.c:elena.names.c:soren.0.page", "eq": 1},
-        {"path": "notes.c:elena.names.c:soren.0.words", "eq": "Your Excellency"},
-        {"path": "notes.c:elena.names.c:soren.1.page", "eq": 5},
-        {"path": "notes.c:elena.names.c:soren.1.words", "eq": "Soren"},
-        {"path": "notes.c:elena.names.c:soren.2.page", "eq": 9},
-        {"path": "notes.c:elena.names.c:soren.2.words", "eq": "you butcher"}
+        {"path": "notes.c:elena.name_order.c:soren.0", "eq": "^addr1"},
+        {"path": "notes.c:elena.name_order.c:soren.1", "eq": "^addr2"},
+        {"path": "notes.c:elena.name_order.c:soren.2", "eq": "^addr3"},
+        {"path": "notes.^addr1.page", "eq": 1},
+        {"path": "notes.^addr2.page", "eq": 5},
+        {"path": "notes.^addr3.page", "eq": 9},
+        {"path": "dsl", "contains": "\"words\":\"Your Excellency\""},
+        {"path": "dsl", "contains": "\"words\":\"Soren\""},
+        {"path": "dsl", "contains": "\"words\":\"you butcher\""}
       ]
     }
   ]

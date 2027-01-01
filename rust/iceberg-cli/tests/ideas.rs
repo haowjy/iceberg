@@ -23,6 +23,8 @@ struct Assertion {
     path: Option<String>,
     eq: Option<Value>,
     contains: Option<Value>,
+    absent: Option<bool>,
+    raw_contains: Option<String>,
     raw_not_contains: Option<String>,
 }
 
@@ -59,8 +61,8 @@ fn every_idea_in_tests_ideas_checks_and_answers() {
         .collect();
     files.sort();
     assert!(
-        files.len() >= 13,
-        "expected at least 13 idea files in {}, found {}",
+        files.len() >= 14,
+        "expected at least 14 idea files in {}, found {}",
         ideas_dir.display(),
         files.len()
     );
@@ -107,6 +109,13 @@ fn every_idea_in_tests_ideas_checks_and_answers() {
                 )
             });
             for a in &q.assertions {
+                if let Some(needle) = &a.raw_contains {
+                    assert!(
+                        out.stdout.contains(needle),
+                        "{name} check #{idx}: output missing {needle:?}\n{}",
+                        out.stdout
+                    );
+                }
                 if let Some(needle) = &a.raw_not_contains {
                     assert!(
                         !out.stdout.contains(needle),
@@ -115,6 +124,14 @@ fn every_idea_in_tests_ideas_checks_and_answers() {
                     );
                 }
                 if let Some(p) = &a.path {
+                    if a.absent == Some(true) {
+                        assert!(
+                            resolve(&parsed, p).is_none(),
+                            "{name} check #{idx}: path `{p}` should be absent in:\n{}",
+                            out.stdout
+                        );
+                        continue;
+                    }
                     let got = resolve(&parsed, p).unwrap_or_else(|| {
                         panic!(
                             "{name} check #{idx}: missing path `{p}` in:\n{}",
@@ -129,13 +146,23 @@ fn every_idea_in_tests_ideas_checks_and_answers() {
                         );
                     }
                     if let Some(needle) = &a.contains {
-                        let arr = got.as_array().unwrap_or_else(|| {
-                            panic!("{name} check #{idx}: path `{p}` is not an array: {got}")
-                        });
-                        assert!(
-                            arr.contains(needle),
-                            "{name} check #{idx}: path `{p}` ({arr:?}) missing {needle}"
-                        );
+                        if let Some(s) = got.as_str() {
+                            let sub = needle.as_str().unwrap_or_else(|| {
+                                panic!("{name} check #{idx}: string path `{p}` expects string needle, got {needle}")
+                            });
+                            assert!(
+                                s.contains(sub),
+                                "{name} check #{idx}: path `{p}` missing {sub:?} in:\n{s}"
+                            );
+                        } else {
+                            let arr = got.as_array().unwrap_or_else(|| {
+                                panic!("{name} check #{idx}: path `{p}` is not an array or string: {got}")
+                            });
+                            assert!(
+                                arr.contains(needle),
+                                "{name} check #{idx}: path `{p}` ({arr:?}) missing {needle}"
+                            );
+                        }
                     }
                 }
             }

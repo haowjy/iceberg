@@ -255,8 +255,14 @@ reader_knows(o:lamp, 1, reliable) ^r_lamp [committed] {}
 
   const reader = iceberg.projectReader(maps, 2);
   assert.equal(reader.sayings["^unlab"].speaker, "narrator");
+  assert.equal(reader.sayings["^unlab"].target, "o:lamp");
   assert.equal(reader.sayings["^unlab"].angle, null);
   assert.equal(reader.sayings["^unlab"].recognized_at, null);
+  // ^lie targets f:real (not visible to reader): reader sees narrator + words, never target or how.
+  assert.equal(reader.sayings["^lie"].speaker, "narrator");
+  assert.equal(reader.sayings["^lie"].words, "Bo never touched the lock.");
+  assert.equal(reader.sayings["^lie"].target, undefined);
+  assert.equal(reader.sayings["^lie"].how, undefined);
   assert.ok(!("v:nar" in reader.nodes));
   assert.ok(!("i:fire" in reader.nodes));
 });

@@ -1,928 +1,449 @@
-//! Author-only slices over voices, images, and what is told of a record.
-//!
-//! These are findings, not errors, and never scores. Every finding names the records it rests on.
+//! Author-only slices over voices, images, and what is told of a record, plus the shared
+//! speaker-knowledge and verdict judgment used by both `slice voice` and `R12_VOICE_KNOWLEDGE`.
 use super::*;
 use crate::projections::{folded, node_links};
 use crate::schema::*;
 use crate::slices::{bounded, Notes, SliceResult};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
-#[derive(Debug, Clone)]
-enum StoryTruth<'a> {
-    True(Vec<&'a str>),
-    False(Vec<&'a str>),
-    Undetermined,
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HoldingKind {
+    HoldsTrue,
+    HoldsFalse,
+    Unaware,
+    Unsure,
+    Misremembers,
+    #[default]
+    NotRecorded,
 }
 
-fn is_non_canon_fact(r: &Record) -> bool {
-    matches!(
-        r.body,
-        Body::Fact(Fact {
-            role: Some(
-                FactRole::Claim
-                    | FactRole::Alibi
-                    | FactRole::RedHerring
-                    | FactRole::HotNote
-                    | FactRole::Tombstone
-            ),
-            ..
-        })
-    )
+#[derive(Default)]
+pub(crate) struct Holding<'a> {
+    pub kind: HoldingKind,
+    pub rests_on: Vec<&'a str>,
+    pub later_belief: Option<&'a str>,
 }
 
-fn story_truth<'a>(snap: &'a Snapshot, target_id: &'a str) -> StoryTruth<'a> {
-    let Some(target) = snap.get(target_id) else {
-        return StoryTruth::Undetermined;
-    };
-    let mut refuters: Vec<(&'a str, &'a str)> = snap
-        .edges()
-        .filter(|(er, e)| {
-            e.rel == Rel::Refutes
-                && e.dst == target_id
-                && er.canon_status == Status::Committed
-                && snap.get(&e.src).is_some_and(|src| {
-                    src.canon_status == Status::Committed && !is_non_canon_fact(src)
-                })
-        })
-        .map(|(er, e)| (er.id.as_str(), e.src.as_str()))
-        .collect();
-    refuters.sort_unstable();
-    if let Some((edge_id, src_id)) = refuters.first() {
-        return StoryTruth::False(vec![target_id, edge_id, src_id]);
-    }
-    match &target.body {
-        Body::Fact(Fact {
-            role: Some(FactRole::Tombstone),
-            ..
-        }) => StoryTruth::False(vec![target_id]),
-        Body::Fact(_) if is_non_canon_fact(target) => StoryTruth::Undetermined,
-        Body::Fact(_) => StoryTruth::True(vec![target_id]),
-        Body::Event(ev) if ev.staging_mode != StagingMode::Dream => {
-            StoryTruth::True(vec![target_id])
-        }
-        _ => StoryTruth::Undetermined,
-    }
-}
+type Str = &'static str;
+type Out = Result<SliceResult, ProjectionError>;
+type Totals = BTreeMap<Str, usize>;
+type Row<'a> = (&'a Record, &'a Saying, Floors);
+type Verdict<'a> = (Str, Option<Str>, Vec<&'a str>, bool, Option<&'a str>);
 
-fn sorted_sayings(
-    snap: &Snapshot,
-    pred: impl Fn(&Record, &Saying) -> bool,
-) -> Vec<(&Record, &Saying, Floors)> {
-    let mut items: Vec<_> = snap
-        .sayings()
-        .filter(|(r, s)| pred(r, s))
-        .map(|(r, s)| (r, s, Floors::of(r, &snap.records)))
-        .collect();
-    items.sort_by_key(|(r, _, at)| {
-        (
-            at.page.is_none(),
-            at.page,
-            at.story.is_none(),
-            at.story,
-            &r.id,
-        )
+fn add_note(notes: &mut Notes, id: &str, v: Value) {
+    let Value::Object(mut m) = v else { return };
+    m.retain(|_, v| {
+        !v.is_null()
+            && v.as_str().is_none_or(|s| !s.is_empty())
+            && v.as_array().is_none_or(|a| !a.is_empty())
+            && v.as_object().is_none_or(|o| !o.is_empty())
     });
-    items
+    if !m.is_empty() {
+        notes.insert(id.into(), m);
+    }
 }
-
-fn dedup_ids(mut ids: Vec<&str>) -> Vec<&str> {
+fn non_canon(r: &Record) -> bool {
+    use FactRole::*;
+    matches!(&r.body, Body::Fact(f) if matches!(f.role, Some(Claim | Alibi | RedHerring | HotNote | Tombstone)))
+}
+fn dedup(mut ids: Vec<&str>) -> Vec<&str> {
     let mut seen = HashSet::new();
     ids.retain(|id| seen.insert(*id));
     ids
 }
-
-/// What a voice (or character speaking in their own voice) says: lies, mistakes, withholdings,
-/// forms of address in page order, and comparisons.
-pub(crate) fn voice_slice(
-    snap: &Snapshot,
-    target: &str,
-    limit: usize,
-) -> Result<SliceResult, ProjectionError> {
-    let Some(root) = snap.get(target) else {
-        return Err(ProjectionError::Invalid(format!(
-            "slice 'voice' reads a Voice or Char, and {target} is not one in this view"
-        )));
-    };
-    let (char_id, knows) = match &root.body {
-        Body::Voice(v) => (v.char_id.as_deref(), v.effective_knows()),
-        Body::Char(_) => (Some(root.id.as_str()), VoiceKnows::Own),
-        _ => {
-            return Err(ProjectionError::Invalid(format!(
-                "slice 'voice' reads a Voice or Char, and {target} is not one in this view"
-            )));
-        }
-    };
-
-    let mut beliefs_by_target: HashMap<&str, Vec<(&Record, &Belief, Floors)>> = HashMap::new();
-    if let Some(holder) = char_id {
-        for (r, b) in snap.beliefs() {
-            if b.holder == holder && b.modality == Modality::Factual {
-                beliefs_by_target
-                    .entry(b.target.as_str())
-                    .or_default()
-                    .push((r, b, Floors::of(r, &snap.records)));
-            }
+fn sorted_sayings(snap: &Snapshot, keep: impl Fn(&Saying) -> bool) -> Vec<Row<'_>> {
+    let mut out = Vec::new();
+    for (r, s) in snap.sayings() {
+        if keep(s) {
+            out.push((r, s, Floors::of(r, &snap.records)));
         }
     }
-
-    let sayings = sorted_sayings(snap, |_, s| s.speaker == target);
-    let mut notes = Notes::new();
-    let mut lies = Vec::new();
-    let mut mistakes = Vec::new();
-    let mut hidden_though_known = Vec::new();
-    let mut unknown_belief = Vec::new();
-    let mut names_by_target: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
-    let mut likens = Vec::new();
-    let mut colored_sayings = Vec::new();
-    let mut supporting: Vec<&Record> = Vec::new();
-
-    for &(r, s, at) in &sayings {
-        let mut s_note = Map::new();
-        s_note.insert("how".into(), json!(word(&s.how)));
-        s_note.insert("target".into(), json!(s.target));
-        if let Some(page) = at.page {
-            s_note.insert("page".into(), json!(page));
-        }
-        if let Some(cb) = &s.colored_by {
-            s_note.insert("colored_by".into(), json!(cb));
-            colored_sayings.push(json!({
-                "saying_id": r.id,
-                "target": s.target,
-                "colored_by": cb,
-                "page": at.page,
-            }));
-        }
-        if let Some(angle) = s.angle {
-            s_note.insert("angle".into(), json!(word(&angle)));
-        }
-        if let Some(rec) = s.recognized_at {
-            s_note.insert("recognized_at".into(), json!(rec));
-        }
-
-        let truth = story_truth(snap, &s.target);
-        let belief = beliefs_by_target
-            .get(s.target.as_str())
-            .and_then(|list| {
-                list.iter()
-                    .filter(|(_, _, bat)| {
-                        !matches!((bat.story, at.story), (Some(bt), Some(st)) if bt > st)
-                    })
-                    .max_by_key(|(br, _, bat)| (bat.story, bat.page, &br.id))
-            })
-            .copied();
-
-        match s.how {
-            SayingHow::Asserts => {
-                let (verdict, rests_on): (&str, Vec<&str>) = match (belief, &truth) {
-                    (Some((br, b, _)), _) if b.epistemic_state == Epistemic::BelievesFalse => {
-                        ("lie", vec![br.id.as_str(), s.target.as_str()])
-                    }
-                    (None, StoryTruth::False(tids)) if knows == VoiceKnows::Everything => {
-                        let mut v = vec![root.id.as_str()];
-                        v.extend(tids.iter().copied());
-                        ("lie", v)
-                    }
-                    (Some((br, b, _)), StoryTruth::False(tids))
-                        if b.epistemic_state == Epistemic::KnowsTrue =>
-                    {
-                        let mut v = vec![br.id.as_str()];
-                        v.extend(tids.iter().copied());
-                        ("mistake", v)
-                    }
-                    (Some((br, b, _)), _) if b.epistemic_state == Epistemic::Misremembers => {
-                        ("mistake", vec![br.id.as_str(), s.target.as_str()])
-                    }
-                    (Some((br, b, _)), StoryTruth::True(tids))
-                        if b.epistemic_state == Epistemic::KnowsTrue =>
-                    {
-                        let mut v = vec![br.id.as_str()];
-                        v.extend(tids.iter().copied());
-                        ("matches_belief", v)
-                    }
-                    (None, StoryTruth::True(tids)) if knows == VoiceKnows::Everything => {
-                        let mut v = vec![root.id.as_str()];
-                        v.extend(tids.iter().copied());
-                        ("matches_belief", v)
-                    }
-                    (Some((br, _, _)), _) => ("unknown", vec![br.id.as_str()]),
-                    (None, _) => ("unknown", vec![]),
-                };
-                let rests_on = dedup_ids(rests_on);
-                s_note.insert("verdict".into(), json!(verdict));
-                if !rests_on.is_empty() {
-                    s_note.insert("rests_on".into(), json!(rests_on));
-                } else {
-                    s_note.insert("belief".into(), json!("not_recorded"));
-                }
-                for &id in &rests_on {
-                    if let Some(rec) = snap.get(id) {
-                        supporting.push(rec);
-                    }
-                }
-                let entry = json!({
-                    "saying_id": r.id,
-                    "target": s.target,
-                    "page": at.page,
-                    "rests_on": rests_on,
-                });
-                match verdict {
-                    "lie" => lies.push(entry),
-                    "mistake" => mistakes.push(entry),
-                    "unknown" => unknown_belief.push(json!({
-                        "saying_id": r.id,
-                        "target": s.target,
-                        "how": "asserts",
-                        "page": at.page,
-                        "belief": if belief.is_none() { "not_recorded" } else { "inconclusive" },
-                    })),
-                    _ => {}
-                }
-            }
-            SayingHow::Denies => {
-                let (verdict, rests_on): (&str, Vec<&str>) = match (belief, &truth) {
-                    (Some((br, b, _)), StoryTruth::True(tids) | StoryTruth::False(tids))
-                        if b.epistemic_state == Epistemic::KnowsTrue =>
-                    {
-                        let mut v = vec![br.id.as_str()];
-                        v.extend(tids.iter().copied());
-                        ("lie", v)
-                    }
-                    (Some((br, b, _)), StoryTruth::Undetermined)
-                        if b.epistemic_state == Epistemic::KnowsTrue =>
-                    {
-                        ("lie", vec![br.id.as_str(), s.target.as_str()])
-                    }
-                    (None, StoryTruth::True(tids)) if knows == VoiceKnows::Everything => {
-                        let mut v = vec![root.id.as_str()];
-                        v.extend(tids.iter().copied());
-                        ("lie", v)
-                    }
-                    (Some((br, b, _)), StoryTruth::True(tids))
-                        if b.epistemic_state == Epistemic::BelievesFalse =>
-                    {
-                        let mut v = vec![br.id.as_str()];
-                        v.extend(tids.iter().copied());
-                        ("mistake", v)
-                    }
-                    (Some((br, b, _)), _) if b.epistemic_state == Epistemic::Misremembers => {
-                        ("mistake", vec![br.id.as_str(), s.target.as_str()])
-                    }
-                    (Some((br, b, _)), StoryTruth::False(tids))
-                        if b.epistemic_state == Epistemic::BelievesFalse =>
-                    {
-                        let mut v = vec![br.id.as_str()];
-                        v.extend(tids.iter().copied());
-                        ("matches_belief", v)
-                    }
-                    (None, StoryTruth::False(tids)) if knows == VoiceKnows::Everything => {
-                        let mut v = vec![root.id.as_str()];
-                        v.extend(tids.iter().copied());
-                        ("matches_belief", v)
-                    }
-                    (Some((br, _, _)), _) => ("unknown", vec![br.id.as_str()]),
-                    (None, _) => ("unknown", vec![]),
-                };
-                let rests_on = dedup_ids(rests_on);
-                s_note.insert("verdict".into(), json!(verdict));
-                if !rests_on.is_empty() {
-                    s_note.insert("rests_on".into(), json!(rests_on));
-                } else {
-                    s_note.insert("belief".into(), json!("not_recorded"));
-                }
-                for &id in &rests_on {
-                    if let Some(rec) = snap.get(id) {
-                        supporting.push(rec);
-                    }
-                }
-                let entry = json!({
-                    "saying_id": r.id,
-                    "target": s.target,
-                    "page": at.page,
-                    "rests_on": rests_on,
-                });
-                match verdict {
-                    "lie" => lies.push(entry),
-                    "mistake" => mistakes.push(entry),
-                    "unknown" => unknown_belief.push(json!({
-                        "saying_id": r.id,
-                        "target": s.target,
-                        "how": "denies",
-                        "page": at.page,
-                        "belief": if belief.is_none() { "not_recorded" } else { "inconclusive" },
-                    })),
-                    _ => {}
-                }
-            }
-            SayingHow::Hides => {
-                let (verdict, rests_on): (&str, Vec<&str>) = match (belief, &truth) {
-                    (Some((br, b, _)), _) if b.epistemic_state == Epistemic::KnowsTrue => (
-                        "hidden_though_known",
-                        vec![br.id.as_str(), s.target.as_str()],
-                    ),
-                    (None, StoryTruth::True(tids)) if knows == VoiceKnows::Everything => {
-                        let mut v = vec![root.id.as_str()];
-                        v.extend(tids.iter().copied());
-                        ("hidden_though_known", v)
-                    }
-                    (Some((br, b, _)), _) if b.epistemic_state == Epistemic::Unaware => {
-                        ("unaware", vec![br.id.as_str(), s.target.as_str()])
-                    }
-                    (Some((br, _, _)), _) => ("unknown", vec![br.id.as_str()]),
-                    (None, _) => ("unknown", vec![]),
-                };
-                let rests_on = dedup_ids(rests_on);
-                s_note.insert("verdict".into(), json!(verdict));
-                if !rests_on.is_empty() {
-                    s_note.insert("rests_on".into(), json!(rests_on));
-                } else {
-                    s_note.insert("belief".into(), json!("not_recorded"));
-                }
-                for &id in &rests_on {
-                    if let Some(rec) = snap.get(id) {
-                        supporting.push(rec);
-                    }
-                }
-                if verdict == "hidden_though_known" {
-                    hidden_though_known.push(json!({
-                        "saying_id": r.id,
-                        "target": s.target,
-                        "page": at.page,
-                        "rests_on": rests_on,
-                    }));
-                } else if verdict == "unknown" {
-                    unknown_belief.push(json!({
-                        "saying_id": r.id,
-                        "target": s.target,
-                        "how": "hides",
-                        "page": at.page,
-                        "belief": if belief.is_none() { "not_recorded" } else { "inconclusive" },
-                    }));
-                }
-            }
-            SayingHow::Names => {
-                s_note.insert("words".into(), json!(s.words));
-                names_by_target
-                    .entry(s.target.as_str())
-                    .or_default()
-                    .push(json!({
-                        "saying_id": r.id,
-                        "page": at.page,
-                        "words": s.words,
-                    }));
-            }
-            SayingHow::Likens => {
-                if let Some(a) = &s.liken_as {
-                    s_note.insert("as".into(), json!(a));
-                }
-                if let Some(form) = s.form {
-                    s_note.insert("form".into(), json!(word(&form)));
-                }
-                if !s.ground.is_empty() {
-                    s_note.insert("ground".into(), json!(s.ground));
-                }
-                likens.push(json!({
-                    "saying_id": r.id,
-                    "target": s.target,
-                    "as": s.liken_as,
-                    "form": s.form.map(|f| word(&f)),
-                    "ground": s.ground,
-                    "words": s.words,
-                    "page": at.page,
-                }));
-            }
-            SayingHow::Asks | SayingHow::Promises => {}
-        }
-        notes.insert(r.id.clone(), s_note);
-    }
-
-    let mut summary = Map::new();
-    summary.insert("knows".into(), json!(word(&knows)));
-    if let Some(c) = char_id {
-        summary.insert("char_id".into(), json!(c));
-    }
-    if !lies.is_empty() {
-        summary.insert("lies".into(), json!(lies));
-    }
-    if !mistakes.is_empty() {
-        summary.insert("mistakes".into(), json!(mistakes));
-    }
-    if !hidden_though_known.is_empty() {
-        summary.insert("hidden_though_known".into(), json!(hidden_though_known));
-    }
-    if !unknown_belief.is_empty() {
-        summary.insert("unknown_belief".into(), json!(unknown_belief));
-    }
-    if !names_by_target.is_empty() {
-        summary.insert("names".into(), json!(names_by_target));
-    }
-    if !likens.is_empty() {
-        summary.insert("likens".into(), json!(likens));
-    }
-    if !colored_sayings.is_empty() {
-        summary.insert("colored_sayings".into(), json!(colored_sayings));
-    }
-    notes.insert(root.id.clone(), summary);
-
-    let totals = BTreeMap::from([
-        ("sayings", sayings.len()),
-        ("lies", lies.len()),
-        ("mistakes", mistakes.len()),
-        ("hidden_though_known", hidden_though_known.len()),
-        ("unknown_belief", unknown_belief.len()),
-        (
-            "names",
-            names_by_target.values().map(Vec::len).sum::<usize>(),
-        ),
-        ("likens", likens.len()),
-    ]);
-    let found = std::iter::once(root)
-        .chain(sayings.iter().map(|(r, _, _)| *r))
-        .chain(supporting);
-    Ok(SliceResult {
-        totals,
-        ..bounded(limit, found).with_notes(notes)
-    })
+    let ord = |o: Option<i64>| o.unwrap_or(i64::MAX);
+    out.sort_by_key(|&(r, _, f)| (ord(f.page), ord(f.story), &r.id));
+    out
+}
+fn bad(slice: &str, want: &str, target: &str) -> ProjectionError {
+    ProjectionError::Invalid(format!("slice '{slice}' needs {want}, not {target}"))
+}
+fn finish(limit: usize, found: Vec<&Record>, notes: Notes, totals: impl Into<Totals>) -> Out {
+    let mut res = bounded(limit, found).with_notes(notes);
+    res.totals = totals.into();
+    Ok(res)
 }
 
-/// Every place an image (or one nested inside it) appears, in page order, with target and ground;
-/// whether it is also a real thing in the story; and unlinked pairs of targets likened to it.
-pub(crate) fn image_slice(
-    snap: &Snapshot,
-    target: &str,
-    limit: usize,
-) -> Result<SliceResult, ProjectionError> {
-    let Some(root) = snap.node(target) else {
-        return Err(ProjectionError::Invalid(format!(
-            "slice 'image' reads an Image (or a node used in 'as'), and {target} is not in this view"
-        )));
-    };
-    let is_image = matches!(root.body, Body::Image(_));
-    let used_as_liken = snap
-        .sayings()
-        .any(|(_, s)| s.how == SayingHow::Likens && s.liken_as.as_deref() == Some(target));
-    if !is_image && !used_as_liken {
-        return Err(ProjectionError::Invalid(format!(
-            "slice 'image' reads an Image (or a node likened to in a Saying), and {target} is neither"
-        )));
-    }
+/// Shared speaker-knowledge and verdict logic over any set of live records.
+pub(crate) struct TellingIndex<'a> {
+    records: HashMap<&'a str, &'a Record>,
+}
 
-    // Collect `target` and every descendant `Image` via `parent_id`.
-    let mut children_by_parent: HashMap<&str, Vec<&Record>> = HashMap::new();
-    for (r, img) in snap.images() {
-        if let Some(parent) = img.parent_id.as_deref() {
-            children_by_parent.entry(parent).or_default().push(r);
+impl<'a> TellingIndex<'a> {
+    pub(crate) fn new(iter: impl IntoIterator<Item = &'a Record>) -> Self {
+        Self {
+            records: iter.into_iter().map(|r| (r.id.as_str(), r)).collect(),
         }
     }
-    let mut family: BTreeSet<&str> = BTreeSet::from([root.id.as_str()]);
-    let mut child_records: Vec<&Record> = Vec::new();
-    let mut queue = vec![root.id.as_str()];
-    while let Some(cur) = queue.pop() {
-        if let Some(kids) = children_by_parent.get(cur) {
-            for &kid in kids {
-                if family.insert(kid.id.as_str()) {
-                    child_records.push(kid);
-                    queue.push(kid.id.as_str());
-                }
+    pub(crate) fn story_time(&self, r: &'a Record) -> Option<i64> {
+        Floors::from_lookup(r, |id| self.records.get(id).copied()).story
+    }
+
+    fn truth(&self, id: &'a str) -> Option<(bool, Vec<&'a str>)> {
+        let &t = self.records.get(id)?;
+        let mut refuter: Option<(&'a str, &'a str)> = None;
+        for &r in self.records.values() {
+            let Body::Edge(e) = &r.body else { continue };
+            let ok = e.rel == Rel::Refutes && e.dst == id && r.canon_status == Status::Committed;
+            let Some(&s) = ok.then(|| self.records.get(e.src.as_str())).flatten() else {
+                continue;
+            };
+            if s.canon_status == Status::Committed && !non_canon(s) {
+                let c = (r.id.as_str(), e.src.as_str());
+                refuter = Some(refuter.map_or(c, |m| m.min(c)));
             }
         }
+        if let Some((edge, src)) = refuter {
+            return Some((false, vec![id, edge, src]));
+        }
+        match &t.body {
+            Body::Fact(f) if f.role == Some(FactRole::Tombstone) => Some((false, vec![id])),
+            Body::Fact(_) if !non_canon(t) => Some((true, vec![id])),
+            Body::Event(ev) if ev.staging_mode != StagingMode::Dream => Some((true, vec![id])),
+            _ => None,
+        }
     }
-    child_records.sort_by_key(|r| &r.id);
 
-    enum Kind<'a> {
-        Likens(&'a Saying),
-        Evokes(&'a Edge),
-    }
-    struct Appearance<'a> {
-        rec: &'a Record,
-        kind: Kind<'a>,
-        image: &'a str,
+    /// What `speaker` holds about `target` at story time `at`.
+    pub(crate) fn speaker_holding(
+        &self,
+        speaker: &'a str,
         target: &'a str,
-        page: Option<i64>,
+        at: Option<i64>,
+    ) -> Holding<'a> {
+        use HoldingKind::*;
+        let holder = match self.records.get(speaker).map(|r| &r.body) {
+            Some(Body::Voice(v)) if v.effective_knows() == VoiceKnows::Everything => {
+                let Some((so, mut ids)) = self.truth(target) else {
+                    return Holding::default();
+                };
+                ids.insert(0, speaker);
+                let (kind, rests_on) = (if so { HoldsTrue } else { HoldsFalse }, dedup(ids));
+                return Holding {
+                    kind,
+                    rests_on,
+                    later_belief: None,
+                };
+            }
+            Some(Body::Voice(v)) => v.char_id.as_deref(),
+            Some(Body::Char(_)) => Some(speaker),
+            _ => None,
+        };
+        let Some(holder) = holder else {
+            return Holding::default();
+        };
+        let mut bs = Vec::new();
+        for &r in self.records.values() {
+            let Body::Belief(b) = &r.body else { continue };
+            if b.modality != Modality::Factual || b.holder != holder || b.target != target {
+                continue;
+            }
+            let bt = self.story_time(r);
+            let k = (bt, r.valid_from_page, r.id.as_str());
+            let after = matches!((bt, at), (Some(bt), Some(st)) if bt > st);
+            bs.push((k, b.epistemic_state, after));
+        }
+        let later_belief = bs
+            .iter()
+            .filter(|x| x.2)
+            .min_by_key(|x| x.0)
+            .map(|x| x.0 .2);
+        let (kind, rests_on) = match bs.iter().filter(|x| !x.2).max_by_key(|x| x.0) {
+            Some(&(k, Epistemic::KnowsTrue, _)) => (HoldsTrue, vec![k.2]),
+            Some(&(k, Epistemic::BelievesFalse, _)) => (HoldsFalse, vec![k.2]),
+            Some(&(k, Epistemic::Unaware, _)) => (Unaware, vec![k.2]),
+            Some(&(k, Epistemic::Suspects | Epistemic::Uncertain, _)) => (Unsure, vec![k.2]),
+            Some(&(k, Epistemic::Misremembers, _)) => (Misremembers, vec![k.2]),
+            None => (NotRecorded, Vec::new()),
+        };
+        Holding {
+            kind,
+            rests_on,
+            later_belief,
+        }
     }
 
-    let mut items: Vec<Appearance<'_>> = Vec::new();
+    fn judge(&self, r: &'a Record, s: &'a Saying) -> Option<Verdict<'a>> {
+        use {HoldingKind::*, SayingHow::*};
+        let how = s.how.filter(|h| matches!(h, Asserts | Denies | Hides))?;
+        let target = s.target.as_deref()?;
+        let h = self.speaker_holding(&s.speaker, target, self.story_time(r));
+        let truth = self.truth(target);
+        let so = truth.as_ref().map(|x| x.0);
+        let (label, tally, use_truth) = match (how, h.kind, so) {
+            (Asserts, HoldsFalse, _) | (Denies, HoldsTrue, _) => ("lie", Some("lies"), false),
+            (Asserts, HoldsTrue, Some(false)) => ("mistake", Some("mistakes"), true),
+            (Denies, HoldsFalse, Some(true)) => ("mistake", Some("mistakes"), true),
+            (Asserts | Denies, Misremembers, _) => ("mistake", Some("mistakes"), false),
+            (Asserts, HoldsTrue, s) | (Denies, HoldsFalse, s) => {
+                ("matches_belief", None, s.is_some())
+            }
+            (Hides, HoldsTrue, _) => ("hidden_though_known", Some("hidden_though_known"), false),
+            (Hides, Unaware, _) => ("unaware", None, false),
+            _ => ("unknown", Some("unknown_belief"), false),
+        };
+        let mut rests = h.rests_on;
+        if use_truth {
+            rests.extend(truth.iter().flat_map(|x| x.1.iter().copied()));
+        } else if !rests.is_empty() {
+            rests.push(target);
+        }
+        let (nr, rests) = (h.kind == NotRecorded, dedup(rests));
+        Some((label, tally, rests, nr, h.later_belief))
+    }
+}
+
+/// What a `Voice` (narration only) or `Char` (speech plus its `Voice`s' narration) says.
+pub(crate) fn voice_slice(snap: &Snapshot, target: &str, limit: usize) -> Out {
+    let err = || bad("voice", "a Voice or Char", target);
+    let root = snap.get(target).ok_or_else(err)?;
+    let (knows, char_id, mut voices) = match &root.body {
+        Body::Voice(v) => (v.effective_knows(), v.char_id.as_deref(), Vec::new()),
+        Body::Char(_) => {
+            let mut vs = Vec::new();
+            for (r, v) in snap.voices() {
+                if v.char_id.as_deref() == Some(target) {
+                    vs.push(r);
+                }
+            }
+            (VoiceKnows::Own, None, vs)
+        }
+        _ => return Err(err()),
+    };
+    voices.sort_by_key(|r| &r.id);
+    let vids: HashSet<&str> = voices.iter().map(|r| r.id.as_str()).collect();
+    let index = TellingIndex::new(snap.records.values());
+    let sayings = sorted_sayings(snap, |s| {
+        s.speaker == target || vids.contains(s.speaker.as_str())
+    });
+
+    let (mut notes, mut found) = (Notes::new(), vec![root]);
+    found.extend(voices.iter().copied());
+    let mut name_order: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let ks =
+        "sayings speech narration lies mistakes hidden_though_known unknown_belief names likens";
+    let mut totals: Totals = ks.split(' ').map(|k| (k, 0)).collect();
+    totals.insert("sayings", sayings.len());
+
+    for &(r, s, at) in &sayings {
+        found.push(r);
+        let narr = matches!(snap.get(&s.speaker).map(|x| &x.body), Some(Body::Voice(_)));
+        let kind = if narr { "narration" } else { "speech" };
+        *totals.entry(kind).or_insert(0) += 1;
+        let judged = index.judge(r, s);
+        if let Some((_, tally, ref rests, _, _)) = judged {
+            found.extend(rests.iter().filter_map(|id| snap.get(id)));
+            if let Some(k) = tally {
+                *totals.entry(k).or_insert(0) += 1;
+            }
+        } else if s.how == Some(SayingHow::Names) {
+            *totals.entry("names").or_insert(0) += 1;
+            if let Some(t) = s.target.as_deref() {
+                name_order.entry(t).or_default().push(&r.id);
+            }
+        } else if s.how == Some(SayingHow::Likens) {
+            *totals.entry("likens").or_insert(0) += 1;
+        }
+        let (verdict, rests, nr, later) =
+            judged.map_or((None, vec![], false, None), |j| (Some(j.0), j.2, j.3, j.4));
+        let v = json!({
+            "kind": kind, "page": at.page, "verdict": verdict, "rests_on": rests,
+            "belief": nr.then_some("not_recorded"), "belief_changes_later": later,
+        });
+        add_note(&mut notes, &r.id, v);
+    }
+
+    let vids_list: Vec<_> = voices.iter().map(|r| &r.id).collect();
+    let rv = json!({"knows": word(&knows), "char_id": char_id, "voices": vids_list, "name_order": name_order});
+    add_note(&mut notes, &root.id, rv);
+    finish(limit, found, notes, totals)
+}
+
+/// Every place an `Image` (or descendant) appears in page order, whether it is also explicitly real
+/// (`as` a story node, or `evokes` with `props.real: true`), and unlinked pairs of likened targets.
+pub(crate) fn image_slice(snap: &Snapshot, target: &str, limit: usize) -> Out {
+    let err = || bad("image", "an Image or likened node", target);
+    let root = snap.node(target).ok_or_else(err)?;
+    let is_img = matches!(root.body, Body::Image(_));
+    let used = |(_, s): (&Record, &Saying)| {
+        s.how == Some(SayingHow::Likens) && s.liken_as.as_deref() == Some(target)
+    };
+    if !is_img && !snap.sayings().any(used) {
+        return Err(err());
+    }
+
+    let (mut family, mut children) = (BTreeSet::from([root.id.as_str()]), Vec::new());
+    while let Some((r, _)) = snap.images().find(|(r, i)| {
+        !family.contains(r.id.as_str())
+            && i.parent_id.as_deref().is_some_and(|p| family.contains(p))
+    }) {
+        family.insert(&r.id);
+        children.push(r);
+    }
+    children.sort_by_key(|r| &r.id);
+
+    let page_of = |r| Floors::of(r, &snap.records).page;
+    let mut items = Vec::new();
     for (r, s) in snap.sayings() {
-        if s.how == SayingHow::Likens {
-            if let Some(img) = s.liken_as.as_deref().filter(|a| family.contains(a)) {
-                items.push(Appearance {
-                    rec: r,
-                    kind: Kind::Likens(s),
-                    image: img,
-                    target: s.target.as_str(),
-                    page: Floors::of(r, &snap.records).page,
-                });
+        if let (Some(SayingHow::Likens), Some(a), Some(t)) =
+            (s.how, s.liken_as.as_deref(), s.target.as_deref())
+        {
+            if family.contains(a) {
+                items.push((r, a, t, page_of(r)));
             }
         }
     }
     for (r, e) in snap.edges() {
         if e.rel == Rel::Evokes && family.contains(e.dst.as_str()) {
-            let page = Floors::of(r, &snap.records).page.or_else(|| {
-                snap.get(&e.src)
-                    .and_then(|src| Floors::of(src, &snap.records).page)
-            });
-            items.push(Appearance {
-                rec: r,
-                kind: Kind::Evokes(e),
-                image: e.dst.as_str(),
-                target: e.src.as_str(),
-                page,
-            });
+            let p = page_of(r).or_else(|| snap.get(&e.src).and_then(page_of));
+            items.push((r, e.dst.as_str(), e.src.as_str(), p));
         }
     }
-    items.sort_by_key(|a| (a.page.is_none(), a.page, &a.rec.id));
+    items.sort_by_key(|x| (x.3.unwrap_or(i64::MAX), &x.0.id));
 
-    let mut notes = Notes::new();
-    let mut appearances_summary = Vec::new();
-    let mut real_things = Vec::new();
-    let mut likened_targets: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    let mut extra_nodes: Vec<&Record> = Vec::new();
-
-    if !is_image {
-        real_things.push(json!({
-            "record_id": root.id,
-            "kind": root.kind(),
-            "via": root.id,
-            "page": Floors::of(root, &snap.records).page,
-        }));
+    let (mut notes, mut order, mut found) = (Notes::new(), Vec::new(), vec![root]);
+    found.extend(children.iter().copied());
+    let mut real = Vec::new();
+    if !is_img {
+        real.push(json!({"record_id": root.id, "via": root.id}));
     }
+    let mut likened: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
 
-    for item in &items {
-        let mut note = Map::new();
-        note.insert("image".into(), json!(item.image));
-        note.insert("target".into(), json!(item.target));
-        if let Some(page) = item.page {
-            note.insert("page".into(), json!(page));
-        }
-        if let Some(tnode) = snap.get(item.target) {
-            extra_nodes.push(tnode);
-        }
-        match item.kind {
-            Kind::Likens(s) => {
-                note.insert("kind".into(), json!("likens"));
-                note.insert("speaker".into(), json!(s.speaker));
-                if let Some(form) = s.form {
-                    note.insert("form".into(), json!(word(&form)));
-                }
-                if !s.ground.is_empty() {
-                    note.insert("ground".into(), json!(s.ground));
-                }
-                if !s.words.is_empty() {
-                    note.insert("words".into(), json!(s.words));
-                }
-                note.insert(
-                    "rests_on".into(),
-                    json!([item.rec.id, item.target, item.image]),
-                );
-                likened_targets
-                    .entry(item.target)
-                    .or_default()
-                    .push(item.rec.id.as_str());
-                appearances_summary.push(json!({
-                    "record_id": item.rec.id,
-                    "kind": "likens",
-                    "image": item.image,
-                    "target": item.target,
-                    "speaker": s.speaker,
-                    "form": s.form.map(|f| word(&f)),
-                    "ground": s.ground,
-                    "page": item.page,
-                }));
+    for &(rec, image, tgt, page) in &items {
+        order.push(rec.id.as_str());
+        found.push(rec);
+        found.extend(snap.get(tgt));
+        let (kind, is_real) = match &rec.body {
+            Body::Saying(_) => {
+                likened.entry(tgt).or_default().push(&rec.id);
+                ("likens", false)
             }
-            Kind::Evokes(e) => {
-                note.insert("kind".into(), json!("evokes"));
-                let ground = e
-                    .props
-                    .get("ground")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                if !ground.is_empty() {
-                    note.insert("ground".into(), json!(ground));
-                }
-                note.insert(
-                    "rests_on".into(),
-                    json!([item.rec.id, item.target, item.image]),
-                );
-                if let Some(src) = snap.get(item.target) {
-                    if matches!(
-                        src.body,
-                        Body::Char(_)
-                            | Body::Place(_)
-                            | Body::Object(_)
-                            | Body::Event(_)
-                            | Body::Group(_)
-                            | Body::Fact(_)
-                            | Body::Thread(_)
-                    ) {
-                        real_things.push(json!({
-                            "record_id": src.id,
-                            "kind": src.kind(),
-                            "via": item.rec.id,
-                            "page": item.page,
-                        }));
-                    }
-                }
-                appearances_summary.push(json!({
-                    "record_id": item.rec.id,
-                    "kind": "evokes",
-                    "image": item.image,
-                    "target": item.target,
-                    "ground": ground,
-                    "page": item.page,
-                }));
+            Body::Edge(e) if e.flag("real") => {
+                real.push(json!({"record_id": tgt, "via": rec.id}));
+                ("evokes", true)
             }
-        }
-        notes.insert(item.rec.id.clone(), note);
+            Body::Edge(_) => ("evokes", false),
+            _ => unreachable!(),
+        };
+        let v = json!({"kind": kind, "page": page, "real": is_real.then_some(true), "rests_on": [rec.id.as_str(), tgt, image]});
+        add_note(&mut notes, &rec.id, v);
     }
 
-    // Quiet links: pairs of targets likened to this image family that no record links directly.
     let links = node_links(snap);
-    let keys: Vec<&str> = likened_targets.keys().copied().collect();
-    let mut unlinked_pairs = Vec::new();
+    let keys: Vec<&str> = likened.keys().copied().collect();
+    let mut unlinked = Vec::new();
     for (i, &a) in keys.iter().enumerate() {
         for &b in &keys[i + 1..] {
-            let linked = links.get(a).is_some_and(|adj| adj.contains(b));
-            if !linked {
-                let mut rests_on = Vec::new();
-                rests_on.extend(likened_targets[a].iter().copied());
-                rests_on.extend(likened_targets[b].iter().copied());
-                unlinked_pairs.push(json!({
-                    "targets": [a, b],
-                    "rests_on": dedup_ids(rests_on),
-                }));
+            if !links.get(a).is_some_and(|adj| adj.contains(b)) {
+                let rests = dedup(likened[a].iter().chain(&likened[b]).copied().collect());
+                unlinked.push(json!({"targets": [a, b], "rests_on": rests}));
             }
         }
     }
 
-    let mut summary = Map::new();
-    if !child_records.is_empty() {
-        summary.insert(
-            "children".into(),
-            json!(child_records.iter().map(|r| &r.id).collect::<Vec<_>>()),
-        );
-    }
-    summary.insert("appearances".into(), json!(appearances_summary));
-    summary.insert("is_real_thing".into(), json!(!real_things.is_empty()));
-    if !real_things.is_empty() {
-        summary.insert("real_things".into(), json!(real_things));
-    }
-    if !unlinked_pairs.is_empty() {
-        summary.insert("unlinked_pairs".into(), json!(unlinked_pairs));
-    }
-    notes.insert(root.id.clone(), summary);
-
-    let totals = BTreeMap::from([
-        ("appearances", items.len()),
-        ("real_things", real_things.len()),
-        ("unlinked_pairs", unlinked_pairs.len()),
-    ]);
-    let found = std::iter::once(root)
-        .chain(child_records)
-        .chain(items.iter().map(|a| a.rec))
-        .chain(extra_nodes);
-    Ok(SliceResult {
-        totals,
-        ..bounded(limit, found).with_notes(notes)
-    })
+    let cids: Vec<_> = children.iter().map(|r| &r.id).collect();
+    let rv = json!({"children": cids, "order": order, "is_real_thing": !real.is_empty(), "real_things": real, "unlinked_pairs": unlinked});
+    add_note(&mut notes, &root.id, rv);
+    let (a, r, u) = (items.len(), real.len(), unlinked.len());
+    let t = [
+        ("appearances", a),
+        ("real_things", r),
+        ("unlinked_pairs", u),
+    ];
+    finish(limit, found, notes, t)
 }
 
-/// Everything said about one record, by whom, in page order: naming, likening, first sight vs
-/// first name, unlabelled mentions, and recognition delay.
-pub(crate) fn told_slice(
-    snap: &Snapshot,
-    target: &str,
-    limit: usize,
-) -> Result<SliceResult, ProjectionError> {
-    let Some(root) = snap.node(target) else {
-        return Err(ProjectionError::Invalid(format!(
-            "slice 'told' reads a node, and {target} is not one in this view"
-        )));
-    };
-
-    let mut terms: Vec<String> = Vec::new();
-    if let Some(label) = root.label() {
-        if !label.trim().is_empty() {
-            terms.push(folded(label));
-        }
-    }
+/// Everything said about one node in page order: first sight vs first name, unlabelled mentions,
+/// likenings, and recognition delay.
+pub(crate) fn told_slice(snap: &Snapshot, target: &str, limit: usize) -> Out {
+    let root = snap
+        .node(target)
+        .ok_or_else(|| bad("told", "a node", target))?;
+    let mut terms: Vec<_> = root.aliases().iter().map(|s| folded(s)).collect();
+    terms.extend(root.label().into_iter().map(folded));
     if let Body::Char(c) = &root.body {
-        if !c.public_name.trim().is_empty() {
-            terms.push(folded(&c.public_name));
+        terms.push(folded(&c.public_name));
+    }
+    terms.retain(|s| !s.is_empty());
+
+    let sayings = sorted_sayings(snap, |s| s.target.as_deref() == Some(target));
+    let mut first_seen: Option<(i64, &str)> = None;
+    for r in snap.records.values() {
+        let hit = match &r.body {
+            Body::Event(ev) => {
+                r.id == target
+                    || ev.location_id.as_deref() == Some(target)
+                    || ev.present_chars().any(|c| c == target)
+                    || ev.mentions.iter().any(|m| m == target)
+            }
+            Body::Edge(e) => e.src == target || e.dst == target,
+            Body::Reader(x) => x.target == target && x.exposure != Exposure::Withheld,
+            Body::Saying(s) => {
+                s.target.as_deref() == Some(target) && s.how != Some(SayingHow::Hides)
+            }
+            _ => false,
+        };
+        if let Some(p) = hit.then(|| Floors::of(r, &snap.records).page).flatten() {
+            let c = (p, r.id.as_str());
+            first_seen = Some(first_seen.map_or(c, |m| m.min(c)));
         }
     }
-    for alias in root.aliases() {
-        if !alias.trim().is_empty() {
-            terms.push(folded(alias));
+
+    let (mut first_named, mut names, mut likens, mut unlab) = (None, 0, 0, 0);
+    let (mut angles, mut order, mut notes) =
+        (HashMap::<Angle, usize>::new(), Vec::new(), Notes::new());
+
+    for &(r, s, at) in &sayings {
+        order.push(r.id.as_str());
+        let mut unlabelled = false;
+        if s.how != Some(SayingHow::Hides) && !s.words.is_empty() {
+            let f = folded(&s.words);
+            if terms.is_empty() || terms.iter().any(|t| f.contains(t.as_str())) {
+                first_named.get_or_insert((at.page, r.id.as_str()));
+            } else {
+                unlabelled = true;
+                unlab += 1;
+            }
         }
+        names += usize::from(s.how == Some(SayingHow::Names));
+        likens += usize::from(s.how == Some(SayingHow::Likens));
+        let mut prev = None;
+        if let Some(a) = s.angle {
+            let p = angles.entry(a).or_insert(0);
+            prev = (*p > 0).then_some(*p);
+            *p += 1;
+        }
+        let start = at.page.or(first_seen.map(|x| x.0));
+        let delay = s.recognized_at.and_then(|rec| start.map(|f| rec - f));
+        let v = json!({"page": at.page, "unlabelled": unlabelled.then_some(true), "same_angle_before": prev, "pages_until_recognized": delay});
+        add_note(&mut notes, &r.id, v);
     }
-    let holds_name = |words: &str| {
-        if terms.is_empty() {
-            return true;
-        }
-        let w = folded(words);
-        terms.iter().any(|t| w.contains(t.as_str()))
+
+    let fs = first_seen.map(|(p, id)| json!({"page": p, "record_id": id}));
+    let fn_ = first_named.map(|(p, id)| json!({"page": p, "record_id": id}));
+    let gap = match (first_seen, first_named) {
+        (Some((sp, _)), Some((Some(np), _))) if np >= sp => Some(np - sp),
+        _ => None,
     };
-
-    let sayings = sorted_sayings(snap, |_, s| s.target == target);
-
-    // First page where `target` appears on the page.
-    let mut seen_candidates: Vec<(i64, &str)> = Vec::new();
-    if let Body::Event(ev) = &root.body {
-        if let Some(p) = ev.t_page {
-            seen_candidates.push((p, root.id.as_str()));
-        }
-    }
-    for (r, ev) in snap.events() {
-        if let Some(p) = ev.t_page {
-            let involves = ev.present_chars().any(|c| c == target)
-                || ev.location_id.as_deref() == Some(target)
-                || ev.mentions.iter().any(|m| m == target);
-            if involves {
-                seen_candidates.push((p, r.id.as_str()));
-            }
-        }
-    }
-    for (r, e) in snap.edges() {
-        if e.src == target || e.dst == target {
-            if let Some(p) = Floors::of(r, &snap.records).page {
-                seen_candidates.push((p, r.id.as_str()));
-            }
-        }
-    }
-    for (r, x) in snap.reader_assertions() {
-        if x.target == target && x.exposure != Exposure::Withheld {
-            if let Some(p) = x.revealed_at_page {
-                seen_candidates.push((p, r.id.as_str()));
-            }
-        }
-    }
-    for &(r, s, at) in &sayings {
-        if s.how != SayingHow::Hides {
-            if let Some(p) = at.page {
-                seen_candidates.push((p, r.id.as_str()));
-            }
-        }
-    }
-    seen_candidates.sort_unstable();
-    let first_seen = seen_candidates.first().copied();
-
-    let mut first_named: Option<(Option<i64>, &str, &str)> = None;
-    let mut names = Vec::new();
-    let mut likens = Vec::new();
-    let mut unlabelled = Vec::new();
-    let mut recognition = Vec::new();
-    let mut all_sayings = Vec::new();
-    let mut angle_counts: HashMap<Angle, usize> = HashMap::new();
-    let mut notes = Notes::new();
-
-    for &(r, s, at) in &sayings {
-        let mut s_note = Map::new();
-        s_note.insert("speaker".into(), json!(s.speaker));
-        s_note.insert("how".into(), json!(word(&s.how)));
-        if let Some(page) = at.page {
-            s_note.insert("page".into(), json!(page));
-        }
-        if !s.words.is_empty() {
-            s_note.insert("words".into(), json!(s.words));
-        }
-        if let Some(cb) = &s.colored_by {
-            s_note.insert("colored_by".into(), json!(cb));
-        }
-        let is_unlabelled =
-            s.how != SayingHow::Hides && !s.words.is_empty() && !holds_name(&s.words);
-        if is_unlabelled {
-            s_note.insert("unlabelled".into(), json!(true));
-            unlabelled.push(json!({
-                "saying_id": r.id,
-                "speaker": s.speaker,
-                "how": word(&s.how),
-                "page": at.page,
-                "words": s.words,
-                "angle": s.angle.map(|a| word(&a)),
-            }));
-        }
-        if first_named.is_none()
-            && s.how != SayingHow::Hides
-            && !s.words.is_empty()
-            && holds_name(&s.words)
-        {
-            first_named = Some((at.page, r.id.as_str(), s.words.as_str()));
-        }
-        if s.how == SayingHow::Names {
-            names.push(json!({
-                "saying_id": r.id,
-                "speaker": s.speaker,
-                "page": at.page,
-                "words": s.words,
-            }));
-        }
-        if s.how == SayingHow::Likens {
-            if let Some(a) = &s.liken_as {
-                s_note.insert("as".into(), json!(a));
-            }
-            if let Some(form) = s.form {
-                s_note.insert("form".into(), json!(word(&form)));
-            }
-            if !s.ground.is_empty() {
-                s_note.insert("ground".into(), json!(s.ground));
-            }
-            likens.push(json!({
-                "saying_id": r.id,
-                "speaker": s.speaker,
-                "page": at.page,
-                "as": s.liken_as,
-                "form": s.form.map(|f| word(&f)),
-                "ground": s.ground,
-                "words": s.words,
-            }));
-        }
-        if s.angle.is_some() || s.recognized_at.is_some() {
-            if let Some(angle) = s.angle {
-                s_note.insert("angle".into(), json!(word(&angle)));
-                let prev = angle_counts.entry(angle).or_insert(0);
-                if *prev > 0 {
-                    s_note.insert("same_angle_before".into(), json!(*prev));
-                }
-                *prev += 1;
-            }
-            let from_page = at.page.or_else(|| first_seen.map(|(p, _)| p));
-            let delay = match (from_page, s.recognized_at) {
-                (Some(from), Some(rec)) => Some(rec - from),
-                _ => None,
-            };
-            if let Some(rec) = s.recognized_at {
-                s_note.insert("recognized_at".into(), json!(rec));
-            }
-            if let Some(d) = delay {
-                s_note.insert("pages_until_recognized".into(), json!(d));
-            }
-            recognition.push(json!({
-                "saying_id": r.id,
-                "speaker": s.speaker,
-                "angle": s.angle.map(|a| word(&a)),
-                "from_page": from_page,
-                "recognized_at": s.recognized_at,
-                "pages_until_recognized": delay,
-            }));
-        }
-        all_sayings.push(json!({
-            "saying_id": r.id,
-            "speaker": s.speaker,
-            "how": word(&s.how),
-            "page": at.page,
-            "words": s.words,
-        }));
-        notes.insert(r.id.clone(), s_note);
-    }
-
-    let mut summary = Map::new();
-    if let Some((page, rec_id)) = first_seen {
-        summary.insert(
-            "first_seen".into(),
-            json!({"page": page, "record_id": rec_id}),
-        );
-    }
-    if let Some((page, rec_id, words)) = first_named {
-        summary.insert(
-            "first_named".into(),
-            json!({"page": page, "record_id": rec_id, "words": words}),
-        );
-        if let (Some((seen_p, _)), Some(named_p)) = (first_seen, page) {
-            if named_p >= seen_p {
-                summary.insert("pages_until_named".into(), json!(named_p - seen_p));
-            }
-        }
-    }
-    if !all_sayings.is_empty() {
-        summary.insert("sayings".into(), json!(all_sayings));
-    }
-    if !names.is_empty() {
-        summary.insert("names".into(), json!(names));
-    }
-    if !likens.is_empty() {
-        summary.insert("likens".into(), json!(likens));
-    }
-    if !unlabelled.is_empty() {
-        summary.insert("unlabelled".into(), json!(unlabelled));
-    }
-    if !recognition.is_empty() {
-        summary.insert("recognition".into(), json!(recognition));
-    }
-    notes.insert(root.id.clone(), summary);
-
-    let totals = BTreeMap::from([
-        ("sayings", sayings.len()),
-        ("names", names.len()),
-        ("likens", likens.len()),
-        ("unlabelled", unlabelled.len()),
-    ]);
-    let seen_rec = first_seen
-        .and_then(|(_, id)| snap.get(id))
-        .filter(|r| r.id != root.id);
-    let found = std::iter::once(root)
-        .chain(seen_rec)
-        .chain(sayings.iter().map(|(r, _, _)| *r));
-    Ok(SliceResult {
-        totals,
-        ..bounded(limit, found).with_notes(notes)
-    })
+    let rv =
+        json!({"first_seen": fs, "first_named": fn_, "pages_until_named": gap, "order": order});
+    add_note(&mut notes, &root.id, rv);
+    let mut found = vec![root];
+    found.extend(first_seen.and_then(|(_, id)| snap.get(id)));
+    found.extend(sayings.iter().map(|x| x.0));
+    let n = sayings.len();
+    let t = [
+        ("sayings", n),
+        ("names", names),
+        ("likens", likens),
+        ("unlabelled", unlab),
+    ];
+    finish(limit, found, notes, t)
 }

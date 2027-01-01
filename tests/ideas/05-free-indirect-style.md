@@ -23,9 +23,10 @@ Clara set the teapot down with a polite smile. As if any sensible woman would ma
     {
       "args": ["slice", "voice", "v:nar", "--json"],
       "assertions": [
-        {"path": "notes.^fis.colored_by", "eq": "c:clara"},
-        {"path": "notes.v:nar.colored_sayings.0.saying_id", "eq": "^fis"},
-        {"path": "notes.v:nar.colored_sayings.0.colored_by", "eq": "c:clara"}
+        {"path": "totals.narration", "eq": 1},
+        {"path": "notes.^fis.kind", "eq": "narration"},
+        {"path": "notes.^fis.verdict", "eq": "matches_belief"},
+        {"path": "dsl", "contains": "\"colored_by\":\"c:clara\""}
       ]
     },
     {

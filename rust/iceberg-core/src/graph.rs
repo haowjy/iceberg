@@ -150,7 +150,6 @@ impl<'a> Perception<'a> {
     fn authorized(
         &self,
         live: &HashMap<&str, &Record>,
-        pvoices: &HashSet<&str>,
         r: &Record,
         b: &Belief,
         secret: bool,
@@ -160,7 +159,7 @@ impl<'a> Perception<'a> {
             return live.get(did.as_str()).is_some_and(|d| match &d.body {
                 Body::Delivery(d) => d.authorizes(b, secret, event, r.valid_from_story),
                 Body::Saying(s) => {
-                    saying_authorizes(live, pvoices, d, s, b, secret, event, r.valid_from_story)
+                    saying_authorizes(live, d, s, b, secret, event, r.valid_from_story)
                 }
                 _ => false,
             });
@@ -408,10 +407,8 @@ impl Delivery {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn saying_authorizes(
     live: &HashMap<&str, &Record>,
-    pvoices: &HashSet<&str>,
     rec: &Record,
     s: &Saying,
     b: &Belief,
@@ -419,14 +416,11 @@ fn saying_authorizes(
     event: bool,
     known: Option<i64>,
 ) -> bool {
-    if s.how == SayingHow::Hides || s.words.trim().is_empty() {
+    if s.how == Some(SayingHow::Hides) || s.words.trim().is_empty() || s.speaker == b.holder {
         return false;
     }
     let lookup = |id: &str| live.get(id).copied();
-    if is_narrator_saying(s, lookup, pvoices)
-        || saying_speaker_char(s, lookup) == Some(b.holder.as_str())
-        || !can_hear_saying(s, &b.holder, lookup, pvoices)
-    {
+    if !can_hear_saying(s, &b.holder, lookup) {
         return false;
     }
     let same_event =
@@ -437,14 +431,15 @@ fn saying_authorizes(
         .and_then(|id| live.get(id))
         .and_then(|r| r.event_time());
     let s_story = rec.valid_from_story.max(s.t_story).max(ev_story);
+    let matches_target = s.target.as_deref() == Some(b.target.as_str());
     if secret && b.epistemic_state == Epistemic::KnowsTrue {
-        return s.target == b.target
+        return matches_target
             && !matches!((s_story, known), (Some(t), Some(k)) if t > k)
             && (b.acquisition != Acquisition::Observed || same_event);
     }
     same_event
-        && ((event && (s.target == b.target || s.event_id.as_ref() == Some(&b.target)))
-            || (!event && s.target == b.target))
+        && ((event && (matches_target || s.event_id.as_ref() == Some(&b.target)))
+            || (!event && matches_target))
 }
 
 impl<'a> Perception<'a> {
@@ -755,7 +750,9 @@ pub(super) fn validate(
                 if let Some(cb) = &s.colored_by {
                     check("colored_by", cb, &["Voice", "Char"]);
                 }
-                graph.reference(report, id, "target", &s.target, NODE_KINDS, true);
+                if let Some(t) = &s.target {
+                    graph.reference(report, id, "target", t, NODE_KINDS, true);
+                }
                 if let Some(ev) = &s.event_id {
                     graph.reference(report, id, "event_id", ev, &["Event"], true);
                 }
@@ -926,7 +923,6 @@ pub(super) fn validate(
     check_part_perspective(live, &layout, report);
     check_voice_knowledge(live, report);
     warrants.check(WARRANT_CYCLE, "dst", live, report);
-    let pvoices = part_voices(live.values().copied());
     if pack == Pack::Fiction {
         for dag in places.into_values() {
             dag.check(PLACE_CYCLE, "parent_place_id", live, report);
@@ -955,7 +951,7 @@ pub(super) fn validate(
             if b.modality == Modality::Lens
                 || !(b.acquisition == Acquisition::Observed
                     || (secret && b.epistemic_state == Epistemic::KnowsTrue))
-                || perception.authorized(live, &pvoices, r, b, secret, event)
+                || perception.authorized(live, r, b, secret, event)
             {
                 continue;
             }
@@ -1062,42 +1058,12 @@ fn check_part_perspective(live: &HashMap<&str, &Record>, layout: &Layout<'_>, re
     }
 }
 
-/// A Voice with `knows: own` speaks about something its knowledge rules out.
+/// A Voice with `knows: own` speaks about something its character is recorded as unaware of,
+/// a secret/concealed record with no knowledge recorded, or an event its character neither attended
+/// nor holds a belief about — using the same speaker-holding judgment as `slice voice`.
 fn check_voice_knowledge(live: &HashMap<&str, &Record>, report: &mut Report) {
-    let belief_story = |r: &Record, b: &Belief| -> Option<i64> {
-        let src = b
-            .source_event
-            .as_deref()
-            .and_then(|id| live.get(id))
-            .and_then(|r| r.event_time());
-        let del = b.delivery_id.as_deref().and_then(|id| {
-            let d = live.get(id)?;
-            match &d.body {
-                Body::Delivery(x) => d.valid_from_story.max(x.t_story),
-                Body::Saying(x) => d.valid_from_story.max(x.t_story).max(
-                    x.event_id
-                        .as_deref()
-                        .and_then(|e| live.get(e))
-                        .and_then(|r| r.event_time()),
-                ),
-                _ => None,
-            }
-        });
-        r.valid_from_story.max(src).max(del)
-    };
-    type TimedBelief<'a> = (&'a Record, &'a Belief, Option<i64>);
-    let mut beliefs_by_pair: HashMap<(&str, &str), Vec<TimedBelief<'_>>> = HashMap::new();
-    for &r in live.values() {
-        if let Body::Belief(b) = &r.body {
-            if b.modality == Modality::Factual {
-                let t = belief_story(r, b);
-                beliefs_by_pair
-                    .entry((b.holder.as_str(), b.target.as_str()))
-                    .or_default()
-                    .push((r, b, t));
-            }
-        }
-    }
+    use crate::telling::{HoldingKind, TellingIndex};
+    let index = TellingIndex::new(live.values().copied());
 
     for (&id, &r) in live {
         let Body::Saying(s) = &r.body else { continue };
@@ -1107,108 +1073,84 @@ fn check_voice_knowledge(live: &HashMap<&str, &Record>, report: &mut Report) {
         if v.effective_knows() != VoiceKnows::Own {
             continue;
         }
-        let s_story = r.valid_from_story.max(s.t_story).max(
-            s.event_id
-                .as_deref()
-                .and_then(|e| live.get(e))
-                .and_then(|er| er.event_time()),
-        );
-        let mut check_target = |field: &str, target_id: &str| {
+        let at_story = index.story_time(r);
+        for (field, target_id) in [
+            ("target", s.target.as_deref()),
+            ("as", s.liken_as.as_deref()),
+        ] {
+            let Some(target_id) = target_id else { continue };
             let Some(&target_rec) = live.get(target_id) else {
-                return;
+                continue;
             };
             let is_secret = target_rec.visibility() == Some(Visibility::Secret)
                 || matches!(&target_rec.body, Body::Object(o) if o.concealed);
-            let event = match &target_rec.body {
+            let non_dream_event = match &target_rec.body {
                 Body::Event(ev) if ev.staging_mode != StagingMode::Dream => Some(ev),
                 _ => None,
             };
-            let Some(holder) = v.char_id.as_deref() else {
-                if is_secret || event.is_some() {
-                    report.emit(
-                        VOICE_OUT_OF_KNOWLEDGE,
-                        id,
-                        field,
-                        &[&s.speaker, target_id],
-                        format!(
-                            "Voice {} has knows=own with no char_id, so it cannot know {target_id}",
-                            s.speaker
-                        ),
-                        format!(
-                            "Set knows='everything' or char_id on {}, or remove {id}",
-                            s.speaker
-                        ),
-                    );
-                }
-                return;
-            };
-            let latest = beliefs_by_pair
-                .get(&(holder, target_id))
-                .into_iter()
-                .flatten()
-                .filter(|(_, _, bt)| !matches!((bt, s_story), (Some(bt), Some(st)) if *bt > st))
-                .max_by_key(|(br, _, bt)| (*bt, br.valid_from_page, &br.id));
-            if let Some((br, b, _)) = latest {
-                if b.epistemic_state == Epistemic::Unaware {
-                    report.emit(
-                        VOICE_OUT_OF_KNOWLEDGE,
-                        id,
-                        field,
-                        &[&s.speaker, holder, target_id, &br.id],
-                        format!(
-                            "Voice {} (knows=own via {holder}) says {target_id}, which {holder} is unaware of",
-                            s.speaker
-                        ),
-                        format!(
-                            "Record how {holder} learns {target_id} (superseding {}), set knows='everything' on {}, or remove {id}",
-                            br.id, s.speaker
-                        ),
-                    );
-                    return;
-                }
+            let holding = index.speaker_holding(&s.speaker, target_id, at_story);
+            let mut witnesses: Vec<&str> = vec![&s.speaker];
+            if let Some(h) = v.char_id.as_deref() {
+                witnesses.push(h);
             }
-            if is_secret {
-                let knows =
-                    latest.is_some_and(|(_, b, _)| b.epistemic_state == Epistemic::KnowsTrue);
-                if !knows {
+            witnesses.push(target_id);
+            witnesses.extend(holding.rests_on.iter().copied());
+            let later = holding
+                .later_belief
+                .map_or(String::new(), |b| format!(" (only learned later in {b})"));
+
+            if holding.kind == HoldingKind::Unaware {
+                report.emit(
+                    VOICE_OUT_OF_KNOWLEDGE,
+                    id,
+                    field,
+                    &witnesses,
+                    format!(
+                        "Voice {} (knows=own) says {target_id}, which its character is unaware of{later}",
+                        s.speaker
+                    ),
+                    format!(
+                        "Record how the character learns {target_id}, set knows='everything' on {}, or remove {id}",
+                        s.speaker
+                    ),
+                );
+            } else if is_secret && holding.kind == HoldingKind::NotRecorded {
+                report.emit(
+                    VOICE_OUT_OF_KNOWLEDGE,
+                    id,
+                    field,
+                    &witnesses,
+                    format!(
+                        "Voice {} (knows=own) says secret {target_id} without knowing it{later}",
+                        s.speaker
+                    ),
+                    format!(
+                        "Record a knows_true belief on {target_id}, set knows='everything' on {}, or remove {id}",
+                        s.speaker
+                    ),
+                );
+            } else if let Some(ev) = non_dream_event {
+                let attended = v
+                    .char_id
+                    .as_deref()
+                    .is_some_and(|h| ev.present_chars().any(|c| c == h));
+                if !attended && holding.kind == HoldingKind::NotRecorded {
                     report.emit(
                         VOICE_OUT_OF_KNOWLEDGE,
                         id,
                         field,
-                        &[&s.speaker, holder, target_id],
+                        &witnesses,
                         format!(
-                            "Voice {} (knows=own via {holder}) says secret {target_id} without knowing it",
+                            "Voice {} (knows=own) speaks of {target_id}, which its character neither attended nor knows of{later}",
                             s.speaker
                         ),
                         format!(
-                            "Record a knows_true belief for {holder} on {target_id}, set knows='everything' on {}, or remove {id}",
-                            s.speaker
-                        ),
-                    );
-                }
-            } else if let Some(ev) = event {
-                let attended = ev.present_chars().any(|c| c == holder);
-                if !attended && latest.is_none() {
-                    report.emit(
-                        VOICE_OUT_OF_KNOWLEDGE,
-                        id,
-                        field,
-                        &[&s.speaker, holder, target_id],
-                        format!(
-                            "Voice {} (knows=own via {holder}) speaks of {target_id}, which {holder} neither attended nor knows of",
-                            s.speaker
-                        ),
-                        format!(
-                            "Add {holder} to {target_id} or record a belief for {holder} on {target_id}, or set knows='everything' on {}",
+                            "Add the character to {target_id}, record a belief on {target_id}, or set knows='everything' on {}",
                             s.speaker
                         ),
                     );
                 }
             }
-        };
-        check_target("target", &s.target);
-        if let Some(a) = s.liken_as.as_deref() {
-            check_target("as", a);
         }
     }
 }

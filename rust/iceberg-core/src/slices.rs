@@ -690,7 +690,6 @@ fn needs_plant(snap: &Snapshot, before_page: Option<i64>, limit: usize) -> Slice
 
 /// Whether a delivery or hearable saying has let this character know or suspect the fact by then.
 fn told(snap: &Snapshot, char_id: &str, fact_id: &str, by_story: Option<i64>) -> bool {
-    let pvoices = part_voices(snap.records.values());
     snap.beliefs().any(|(r, b)| {
         if b.holder != char_id
             || b.target != fact_id
@@ -708,8 +707,8 @@ fn told(snap: &Snapshot, char_id: &str, fact_id: &str, by_story: Option<i64>) ->
             Body::Delivery(d) => (d.recipient_id == char_id, r.valid_from_story.max(d.t_story)),
             Body::Saying(s) => {
                 let can = !s.words.trim().is_empty()
-                    && s.target == fact_id
-                    && can_hear_saying(s, char_id, |id| snap.get(id), &pvoices);
+                    && s.target.as_deref() == Some(fact_id)
+                    && can_hear_saying(s, char_id, |id| snap.get(id));
                 let at = Floors::of(src, &snap.records).story;
                 (can, r.valid_from_story.max(at))
             }
@@ -859,7 +858,7 @@ pub(crate) fn dependency_links(snap: &Snapshot, forward: bool) -> Dependencies<'
         link(s.target.as_ref(), &r.id, None);
     }
     for (r, s) in snap.sayings() {
-        link(Some(&s.target), &r.id, None);
+        link(s.target.as_ref(), &r.id, None);
         link(s.event_id.as_ref(), &r.id, None);
         link(s.liken_as.as_ref(), &r.id, None);
     }

@@ -106,14 +106,14 @@ ikb check
 
 - `believes_false`, `misremembers` and `unaware` never show a character the record. When someone suspects or has a secret wrong, write what they think as its own `local` fact and point the belief there; aiming it at the secret warns `belief-on-hidden-secret`.
 - Others see a character's `name`, `aliases` and `public_role`, never `social_role`, `boundaries` or `skills_and_limits`. If `name` gives something away ("Amber (clone)"), set `public_name`: views then show it instead and drop the aliases.
-- A character's view shows a `Saying` they could hear and their own; it never shows that it was a lie, `hides`, `angle`, `ground`, `colored_by`, or any narrator's `Saying`. `Voice`, `Image` and `evokes` are author only. A `Saying` does not by itself add to what the reader knows or what a listener believes.
+- A character's view shows speech (`Saying` by a `Char`) they could hear and their own; if the target is hidden there, it shows only speaker and words, with neither `target` nor `how`. It never shows that it was a lie, `hides`, `angle`, `ground`, `colored_by`, or any `Voice`'s narration. `Voice`, `Image` and `evokes` are author only. A reader's view shows a Saying's words once its page has come (omitting `target` and `how` when the target is hidden). A `Saying` does not by itself add to what the reader knows or what a listener believes.
 - `ikb pov` takes a `Char` ID (not `Group`). Pass `--page N` so later chapters don't leak, or `--story N` for what they knew at that in-world time (use it for a flashback).
 - With `--page` or `--story`, a record waits for its latest date and that of the event, delivery or saying it cites. Put `valid_from_page` and `valid_from_story` on edges and beliefs, or cite a dated `event_id`, `source_event` or `delivery_id`. A dated belief can show its holder an undated fact or thread under the rules above. A dated `reader_knows` can show one to the reader, even if it is secret. Otherwise only `common` facts, rules and named people, places, things and groups may stay undated.
 - Silent secret acts can use `"acquisition":"observed"` with `source_event` when the character is in the non-dream event's `actors`, `participants`, or `observers`, the secret fact has an `about` edge to that event, and the belief does not predate the event.
 
 ## Voices, sayings and images
 
-Record a `Voice` only when there is something to say about how someone narrates or talks (`traits`, `person`, `tense`, `knows`, `to`); characters can speak directly in `says(c:ann, ...)` without a `Voice`.
+A `Saying` by a **`Char`** is speech, heard by those who can hear it. A `Saying` by a **`Voice`** is narration, and nobody in the story hears it. Record a `Voice` for a narrator or when you want to record how a character tells (`traits`, `person`, `tense`, `knows`, `to`); `slice voice c:ann` covers both her speech and her `Voice`s' narration, while `slice voice v:ann` covers only that telling. Use `evokes` for mood, and add `"props":{"real":true}` when the image also appears as a real thing in the story.
 
 **When to record a `Saying`:**
 - Something rests on it (a secret learned from speech, a promise, a witness account of an event).

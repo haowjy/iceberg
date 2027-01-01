@@ -33,13 +33,17 @@ When the council broke her seal, all that remained of her charter was an ember i
       "args": ["slice", "image", "i:fire", "--json"],
       "assertions": [
         {"path": "totals.appearances", "eq": 3},
+        {"path": "notes.i:fire.is_real_thing", "eq": false},
         {"path": "notes.i:fire.children.0", "eq": "i:ember"},
-        {"path": "notes.i:fire.appearances.0.page", "eq": 1},
-        {"path": "notes.i:fire.appearances.0.ground", "eq": "safe domestic warmth"},
-        {"path": "notes.i:fire.appearances.1.page", "eq": 5},
-        {"path": "notes.i:fire.appearances.1.ground", "eq": "reckless ambition"},
-        {"path": "notes.i:fire.appearances.2.page", "eq": 9},
-        {"path": "notes.i:fire.appearances.2.ground", "eq": "dying ruin"}
+        {"path": "notes.i:fire.order.0", "eq": "^fire_1"},
+        {"path": "notes.i:fire.order.1", "eq": "^fire_2"},
+        {"path": "notes.i:fire.order.2", "eq": "^fire_3"},
+        {"path": "notes.^fire_1.page", "eq": 1},
+        {"path": "notes.^fire_2.page", "eq": 5},
+        {"path": "notes.^fire_3.page", "eq": 9},
+        {"path": "dsl", "contains": "\"ground\":\"safe domestic warmth\""},
+        {"path": "dsl", "contains": "\"ground\":\"reckless ambition\""},
+        {"path": "dsl", "contains": "\"ground\":\"dying ruin\""}
       ]
     }
   ]

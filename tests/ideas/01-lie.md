@@ -24,8 +24,8 @@ When the watchman raised his lantern, Maren kept her hands in her coat. "The gat
 
 ---
 
-**Question:** `ikb slice voice c:maren` (and check that `ikb pov c:watch` sees the spoken alibi without knowing it is a lie or seeing `f:unlocked`).
-**Expected:** Both `^deny_gate` (denying a known fact) and `^claim_nobody` (asserting a believed-false claim) are flagged as `lie`, citing `^maren_knows` and `^maren_disbelieves`; `c:watch`'s POV shows `^claim_nobody` and never contains `"lie"` or `f:unlocked`.
+**Question:** `ikb slice voice c:maren` (and check that `ikb pov c:watch` sees both lines of dialogue she spoke, with `^deny_gate` showing only speaker and words — no target, no `denies`, no `lie`, no `f:unlocked`).
+**Expected:** Both `^deny_gate` (denying a known fact) and `^claim_nobody` (asserting a believed-false claim) are flagged as `lie`, citing `^maren_knows` and `^maren_disbelieves`; `c:watch`'s POV shows `^claim_nobody` and `^deny_gate`'s words, and never contains `"lie"`, `"denies"`, or `f:unlocked`.
 
 <!-- expect
 {
@@ -34,7 +34,9 @@ When the watchman raised his lantern, Maren kept her hands in her coat. "The gat
       "args": ["slice", "voice", "c:maren", "--json"],
       "assertions": [
         {"path": "totals.lies", "eq": 2},
+        {"path": "totals.speech", "eq": 2},
         {"path": "totals.mistakes", "eq": 0},
+        {"path": "notes.^deny_gate.kind", "eq": "speech"},
         {"path": "notes.^deny_gate.verdict", "eq": "lie"},
         {"path": "notes.^deny_gate.rests_on", "contains": "^maren_knows"},
         {"path": "notes.^claim_nobody.verdict", "eq": "lie"},
@@ -45,7 +47,12 @@ When the watchman raised his lantern, Maren kept her hands in her coat. "The gat
       "args": ["pov", "c:watch", "--page", "2", "--json"],
       "assertions": [
         {"path": "snapshot.sayings.^claim_nobody.words", "eq": "Not a soul went through after curfew."},
+        {"path": "snapshot.sayings.^deny_gate.speaker", "eq": "c:maren"},
+        {"path": "snapshot.sayings.^deny_gate.words", "eq": "The gate was bolted tight when I came down the lane."},
+        {"path": "snapshot.sayings.^deny_gate.target", "absent": true},
+        {"path": "snapshot.sayings.^deny_gate.how", "absent": true},
         {"raw_not_contains": "\"lie\""},
+        {"raw_not_contains": "\"denies\""},
         {"raw_not_contains": "f:unlocked"}
       ]
     }

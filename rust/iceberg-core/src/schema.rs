@@ -539,7 +539,8 @@ impl Prop {
             | (Violates, "detected" | "cost_paid" | "public")
             | (Controls, "exclusive")
             | (MemberOf, "covert")
-            | (RelatesTo, "public") => Prop::Flag,
+            | (RelatesTo, "public")
+            | (Evokes, "real") => Prop::Flag,
             (ConnectedTo, "door") => Prop::OneOf(&["open", "closed", "locked"]),
             (ConnectedTo, "distance_band") => {
                 Prop::OneOf(&["adjacent", "local", "regional", "distant"])
@@ -550,7 +551,8 @@ impl Prop {
             (RelatesTo, "status_label" | "frame")
             | (MemberOf, "role")
             | (DisposedBy, "reason")
-            | (Violates, "waiver_scope" | "cost_note") => Prop::Text,
+            | (Violates, "waiver_scope" | "cost_note")
+            | (Evokes, "ground") => Prop::Text,
             (Violates, "waiver_ref") => Prop::NodeId,
             (DisposedBy, "decision") => Prop::OneOf(&["adopt", "reject"]),
             _ => return None,
@@ -763,54 +765,16 @@ impl Event {
     }
 }
 
-/// Voices used as a `Part.voice` (telling a stretch of the story).
-pub(crate) fn part_voices<'a>(records: impl IntoIterator<Item = &'a Record>) -> HashSet<&'a str> {
-    records
-        .into_iter()
-        .filter_map(|r| match &r.body {
-            Body::Part(p) => p.voice.as_deref(),
-            _ => None,
-        })
-        .collect()
-}
-
-/// Whether `v` is a narrating voice (not diegetic speech in a scene).
-pub(crate) fn is_narrator_voice(id: &str, v: &Voice, part_voices: &HashSet<&str>) -> bool {
-    v.char_id.is_none() || v.person.is_some() || v.tense.is_some() || part_voices.contains(id)
-}
-
-/// Whether `s` is spoken by a narrating voice rather than a character in the scene.
-pub(crate) fn is_narrator_saying<'a>(
-    s: &Saying,
-    lookup: impl Fn(&str) -> Option<&'a Record>,
-    part_voices: &HashSet<&str>,
-) -> bool {
-    matches!(
-        lookup(&s.speaker).map(|r| &r.body),
-        Some(Body::Voice(v)) if is_narrator_voice(&s.speaker, v, part_voices)
-    )
-}
-
-/// The `Char` ID behind a Saying's speaker, if any.
-pub(crate) fn saying_speaker_char<'a>(
-    s: &'a Saying,
-    lookup: impl Fn(&str) -> Option<&'a Record>,
-) -> Option<&'a str> {
-    match lookup(&s.speaker).map(|r| &r.body) {
-        Some(Body::Char(_)) => Some(&s.speaker),
-        Some(Body::Voice(v)) => v.char_id.as_deref(),
-        _ => None,
-    }
-}
-
 /// Whether character `holder` can hear Saying `s` in the story world.
+/// A Saying by a `Char` is speech; a Saying by a `Voice` is narration and nobody in the story hears it.
 pub(crate) fn can_hear_saying<'a>(
     s: &Saying,
     holder: &str,
     lookup: impl Fn(&str) -> Option<&'a Record>,
-    part_voices: &HashSet<&str>,
 ) -> bool {
-    if s.how == SayingHow::Hides || is_narrator_saying(s, &lookup, part_voices) {
+    if s.how == Some(SayingHow::Hides)
+        || !matches!(lookup(&s.speaker).map(|r| &r.body), Some(Body::Char(_)))
+    {
         return false;
     }
     if s.to.iter().any(|c| c == holder) {
@@ -1013,12 +977,15 @@ pub struct Image {
 }
 
 /// A voice or character puts something into words, or hides it.
+/// `target` and `how` are always required on input; a restricted view drops both when the target is hidden.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Saying {
     pub speaker: String,
-    pub target: String,
-    pub how: SayingHow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub how: Option<SayingHow>,
     #[serde(default)]
     pub words: String,
     #[serde(default)]
@@ -1357,10 +1324,16 @@ impl Record {
                 &p.summary
             }
             Body::Saying(s) => {
-                if s.how == SayingHow::Likens && s.liken_as.is_none() {
+                let (Some(target), Some(how)) = (&s.target, s.how) else {
+                    return Err("Saying requires 'target' and 'how'".into());
+                };
+                if target.is_empty() {
+                    return Err("Saying requires non-empty 'target'".into());
+                }
+                if how == SayingHow::Likens && s.liken_as.is_none() {
                     return Err("likens requires 'as'".into());
                 }
-                if s.how != SayingHow::Likens
+                if how != SayingHow::Likens
                     && (s.liken_as.is_some() || s.form.is_some() || !s.ground.is_empty())
                 {
                     return Err("as, form and ground are only for how='likens'".into());
