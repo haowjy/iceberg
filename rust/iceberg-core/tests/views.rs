@@ -1694,6 +1694,11 @@ c:ann -relates_to-> c:bo ^bond [committed] {"keep":true}
     assert_eq!(full.totals["keeps"], 1);
     assert_eq!(full.notes["e:kept_scene"]["status"], "falls");
     assert_eq!(full.notes["e:kept_scene"]["keep"], true);
+    // The payoff edge falls because the scene did. The plant survives.
+    assert_eq!(
+        full.notes["e:kept_scene"]["lost"],
+        json!({"depends_on":["f:premise"]})
+    );
     assert_eq!(full.notes["e:shaken"]["status"], "shaken");
     assert_eq!(full.notes["e:shaken"]["remaining"], json!(["f:other"]));
     assert_eq!(
@@ -1907,4 +1912,9 @@ e:act -depends_on-> f:b ^second [committed] {}
     let out = run_slice(&maps, Slice::Without, Some("f:c"), &Default::default()).unwrap();
     assert_eq!(out.notes["e:act"]["lost"]["depends_on"], json!(["^first"]));
     assert_eq!(out.notes["e:act"]["remaining"], json!(["f:b"]));
+    let mut only = maps;
+    only.edges.remove("^second");
+    let out = run_slice(&only, Slice::Without, Some("f:c"), &Default::default()).unwrap();
+    assert_eq!(out.notes["e:act"]["status"], "falls");
+    assert_eq!(out.notes["e:act"]["lost"], json!({"depends_on":["^first"]}));
 }

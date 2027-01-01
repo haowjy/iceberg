@@ -5,6 +5,7 @@ use crate::schema::*;
 use crate::slices::{bounded, SliceResult};
 use serde_json::json;
 use std::cmp::Reverse;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -149,7 +150,7 @@ pub(crate) struct Loss {
     reasons: usize,
     ends: usize,
     setting: bool,
-    falls: bool,
+    fell_at: Option<usize>,
 }
 
 impl Link<'_> {
@@ -209,10 +210,15 @@ impl<'a> DepIndex<'a> {
 
     /// Each fallen record joins the work list once. A partial loss never propagates.
     pub(crate) fn sweep(&self, removed: &HashSet<&'a str>) -> HashMap<&'a str, Loss> {
-        let mut pending = vec![&self.detached];
-        pending.extend(removed.iter().filter_map(|id| self.forward.get(id)));
+        // Work in waves so a consequence never gets listed as its own cause.
+        let mut pending = VecDeque::from([(&self.detached, 1)]);
+        pending.extend(
+            removed
+                .iter()
+                .filter_map(|id| Some((self.forward.get(id)?, 1))),
+        );
         let mut losses = HashMap::<_, Loss>::new();
-        while let Some(links) = pending.pop() {
+        while let Some((links, wave)) = pending.pop_front() {
             for link in links {
                 let to = link.to;
                 if removed.contains(to) {
@@ -220,10 +226,10 @@ impl<'a> DepIndex<'a> {
                 }
                 let inputs = &self.back[to];
                 let loss = losses.entry(to).or_default();
-                if loss.falls {
+                if loss.fell_at.is_some() {
                     continue;
                 }
-                loss.falls = match link.strength {
+                let falls = match link.strength {
                     Strength::Must => true,
                     Strength::Reason => {
                         loss.reasons += 1;
@@ -242,8 +248,11 @@ impl<'a> DepIndex<'a> {
                         false
                     }
                 };
-                if loss.falls {
-                    pending.extend(self.forward.get(to));
+                if falls {
+                    loss.fell_at = Some(wave);
+                    if let Some(next) = self.forward.get(to) {
+                        pending.push_back((next, wave + 1));
+                    }
                 }
             }
         }
@@ -261,11 +270,11 @@ struct Impact<'a> {
 
 impl Loss {
     pub(crate) fn breaks_keep(&self) -> bool {
-        self.falls || self.ends > 0 || self.setting
+        self.fell_at.is_some() || self.ends > 0 || self.setting
     }
 
     fn status(&self) -> &'static str {
-        if self.falls {
+        if self.fell_at.is_some() {
             "falls"
         } else if self.reasons > 0 {
             "shaken"
@@ -299,7 +308,7 @@ impl<'a> Telling<'a> {
             let r = &self.snap.records[id];
             if r.is_node() || r.keep {
                 *counts.get_mut(loss.status()).unwrap() += 1;
-            } else if loss.falls {
+            } else if loss.fell_at.is_some() {
                 *counts.get_mut("assertions").unwrap() += 1;
             }
         }
@@ -340,7 +349,7 @@ pub(crate) fn without_slice<'a>(
         let page = r.own_dates().page;
         (
             !r.keep,
-            loss.map(|l| (!l.falls, !l.falls && l.reasons == 0)),
+            loss.map(|l| (l.fell_at.is_none(), l.fell_at.is_none() && l.reasons == 0)),
             page.is_none(),
             page,
             &r.id,
@@ -366,7 +375,13 @@ pub(crate) fn without_slice<'a>(
         };
         let mut lost = BTreeMap::<_, BTreeSet<_>>::new();
         let mut remaining = BTreeSet::new();
-        let gone = |id: &str| removed.contains(id) || losses.get(id).is_some_and(|l| l.falls);
+        let gone = |id: &str| {
+            removed.contains(id)
+                || losses
+                    .get(id)
+                    .and_then(|l| l.fell_at)
+                    .is_some_and(|wave| loss.fell_at.is_none_or(|here| wave < here))
+        };
         for link in telling.deps.incoming(id) {
             if gone(link.from) {
                 lost.entry(link.word).or_default().insert(link.from);
@@ -378,7 +393,7 @@ pub(crate) fn without_slice<'a>(
         }
         note.insert("status".into(), json!(loss.status()));
         note.insert("lost".into(), json!(lost));
-        if !loss.falls && loss.reasons > 0 {
+        if loss.fell_at.is_none() && loss.reasons > 0 {
             note.insert("remaining".into(), json!(remaining));
         }
     }
