@@ -9,7 +9,7 @@
 Alden buttered his toast with steady fingers and asked the maid whether the morning post had arrived.
 
 <!-- ikb
-says(v:nar, f:forged, hides) ^skip_ledger [committed] {"t_page":2,"words":"The narrator passes over the forged ledger in the drawer."}
+says(v:nar, f:forged, hides) ^skip_ledger [committed] {"t_page":2}
 -->
 Of the second ledger locked beneath his floorboards, nothing was said that morning, nor for three chapters after.
 
