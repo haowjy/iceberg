@@ -1,7 +1,7 @@
-//! The command line: 14 commands that print text, or with `--json` what they found as data.
+//! The command line: 13 commands that print text, or with `--json` what they found as data.
 use crate::check::{check, warnings, Base, Options};
 use crate::error::{Error, Result};
-use crate::project::Source;
+use crate::project::{find_root, Project};
 use crate::spans::{verify, ProseSource};
 use crate::{drift, mcp, reads, text};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::ffi::OsString;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 /// Check a story's facts for contradictions.
@@ -35,15 +35,9 @@ struct Cli {
 
 #[derive(Args)]
 struct Common {
-    /// A .loro store to read in place of the text project (or IKB_PATH, or kb in iceberg.toml)
-    #[arg(long, global = true, value_name = "FILE.loro")]
-    kb: Option<PathBuf>,
-    /// Project folder (default: the nearest with iceberg.toml or .git); with --kb, the manuscript folder
+    /// Project folder (default: the nearest with iceberg.toml or .git)
     #[arg(long, global = true, value_name = "DIR")]
     root: Option<PathBuf>,
-    /// Branch of a .loro store
-    #[arg(long, global = true, default_value = "main")]
-    branch: String,
     /// Output structured JSON
     #[arg(long, global = true)]
     json: bool,
@@ -307,17 +301,6 @@ enum Cmd {
         #[arg(long, value_name = "FILE.md")]
         out: Option<PathBuf>,
     },
-    /// Make a text project of one branch of a .loro store
-    Export {
-        #[arg(long, value_name = "OLD.loro")]
-        from_loro: PathBuf,
-        /// New folder
-        #[arg(long, value_name = "DIR")]
-        out: PathBuf,
-        /// Export records that text would not hold whole
-        #[arg(long)]
-        force: bool,
-    },
     /// Start an MCP server on stdio
     Mcp(McpArgs),
     /// The bundled guide for agents
@@ -445,8 +428,8 @@ fn strings(list: &Value) -> Vec<&str> {
 
 fn run_command(cli: &Cli) -> Result<Answer> {
     let common = &cli.common;
-    let source = || Source::find(common.kb.clone(), common.root.as_deref());
-    let open = || source()?.open(&common.branch);
+    let root = || find_root(common.root.as_deref());
+    let open = || Project::open(&root()?);
     let reader = || open()?.readable();
     match &cli.command {
         Cmd::Check {
@@ -456,32 +439,21 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             pack,
             format,
         } => {
-            let kb = open()?;
-            let text_only = chapter.is_some()
-                || against.base.is_some()
-                || against.no_base
-                || against.who.is_some()
-                || *include_suppressed;
-            if kb.project.is_none() && text_only {
-                return Err(Error::new(
-                    "A .loro store has no chapters, git base or @allow lines to check",
-                    "Leave out CHAPTER, --base, --no-base, --as and --include-suppressed, or check a text project",
-                ));
-            }
+            let project = open()?;
             let options = Options {
                 chapter: chapter.as_deref(),
                 pack: *pack,
                 ..against.options()
             };
-            let mut checked = check(&kb, &options)?;
-            let json = checked.json(&kb, *include_suppressed);
+            let mut checked = check(&project, &options)?;
+            let json = checked.json(&project, *include_suppressed);
             let text = if format == "md" {
                 if !include_suppressed {
                     checked.report.suppressed.clear();
                 }
                 render_check_markdown(&checked.report)
             } else {
-                checked.text(&kb, *include_suppressed)
+                checked.text(*include_suppressed)
             };
             answer(json, text)
         }
@@ -497,7 +469,7 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             page,
             unchanged,
         } => {
-            let result = drift::stamp(&source()?, chapter, *page, *unchanged)?;
+            let result = drift::stamp(&root()?, chapter, *page, *unchanged)?;
             let mut lines = change_lines(&result);
             let since = match result["first"] == true {
                 true => "first stamp".into(),
@@ -573,13 +545,13 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             include_quotes,
             detail,
         } => {
-            let kb = reader()?;
-            let prose = kb.home.as_deref().map(ProseSource::folder).transpose()?;
+            let project = reader()?;
+            let prose = ProseSource::folder(&project.root)?;
             let key = ProjectionKey {
                 include_quotes: *include_quotes,
                 ..view.key()
             };
-            let result = reads::recall(&kb, &key, record_id, prose.as_ref(), *detail)?;
+            let result = reads::recall(&project, &key, record_id, Some(&prose), *detail)?;
             let text = recalled(&result);
             answer(result, text)
         }
@@ -611,10 +583,10 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             doc,
             report_untracked,
         } => {
-            let kb = reader()?;
-            let prose = ProseSource::folder(kb.home.as_deref().unwrap_or(Path::new(".")))?;
+            let project = reader()?;
+            let prose = ProseSource::folder(&project.root)?;
             let docs = (!doc.is_empty()).then_some(&doc[..]);
-            let result = json!(verify(&kb, &prose, docs, *report_untracked)?);
+            let result = json!(verify(&project, &prose, docs, *report_untracked)?);
             let text = verified(&result);
             answer(result, text)
         }
@@ -645,34 +617,6 @@ fn run_command(cli: &Cli) -> Result<Answer> {
                 ),
                 None => held(result, "markdown"),
             }
-        }
-        Cmd::Export {
-            from_loro,
-            out,
-            force,
-        } => {
-            let result = text::export(from_loro, out, &common.branch, *force)?;
-            let mut lines = vec![format!(
-                "Exported {} record(s) of {} to {}",
-                result["records"],
-                common.branch,
-                out.display()
-            )];
-            let lost = strings(&result["changed_records"]);
-            if !lost.is_empty() {
-                lines.push(format!("Not held whole: {}", lost.join(", ")));
-            }
-            let others = strings(&result["other_branches"]);
-            if !others.is_empty() {
-                lines.push(format!(
-                    "Branches left out: {}. Export each with --branch NAME",
-                    others.join(", ")
-                ));
-            }
-            lines.push(
-                "Next: run 'ikb check --as author' in that folder, then commit the files".into(),
-            );
-            answer(result, lines.join("\n"))
         }
         Cmd::Skill {
             command: SkillCmd::Show { page, filter },
@@ -709,7 +653,7 @@ fn run_command(cli: &Cli) -> Result<Answer> {
         }
         Cmd::Mcp(args) => {
             let lock = args.lock()?;
-            mcp::serve(source()?, &common.branch, lock)?;
+            mcp::serve(root()?, lock)?;
             answer(Value::Null, "")
         }
     }

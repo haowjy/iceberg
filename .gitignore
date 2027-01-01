@@ -16,17 +16,6 @@ dist/
 /rust/target/
 target/
 
-# Local KB artifacts
-*.loro
-*.loro.lock
-*.sqlite
-*.sqlite-wal
-*.sqlite-shm
-
-# TLA+ / TLC scratch
-*_TTrace_*.tla
-states/
-
 # OS / editor
 .DS_Store
 *.swp

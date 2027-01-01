@@ -140,11 +140,7 @@ fn a_bad_command_line_exits_1_and_says_what_is_valid() {
         .exits(0)
         .has("Story-time cutoff (fabula)")
         .has("Page cutoff (syuzhet)");
-    let iceberg = std::process::Command::new(env!("CARGO_BIN_EXE_iceberg"))
-        .arg("--version")
-        .output()
-        .unwrap();
-    assert!(iceberg.status.success());
+    dir.ikb(&["--version"]).exits(0);
 }
 
 // --- git -------------------------------------------------------------------
@@ -622,7 +618,7 @@ fn quotes_are_looked_up_only_inside_the_project() {
 }
 
 #[test]
-fn only_author_reads_include_the_whole_project_frontier() {
+fn restricted_reads_are_unchanged_by_hidden_records() {
     let dir = project();
     for command in [["find", "wine"], ["slice", "open_setups"]] {
         let read = |view: &[&str]| {
@@ -630,7 +626,6 @@ fn only_author_reads_include_the_whole_project_frontier() {
                 .exits(0)
                 .json()
         };
-        assert!(read(&[])["frontier"].is_string());
         for view in [
             ["--mode", "reader", "--page", "1"],
             ["--mode", "pov", "--pov", "c:bo"],
@@ -668,135 +663,4 @@ fn render_links_and_quotes_every_source() {
     dir.edit("notes/story.md", "Story notes", "My notes");
     dir.ikb(&["render", "--out", "notes/story.md"]).exits(1);
     assert!(dir.read("notes/story.md").starts_with("# My notes"));
-}
-
-// --- .loro stores ----------------------------------------------------------
-
-#[cfg(not(feature = "loro"))]
-#[test]
-fn a_store_needs_the_loro_feature() {
-    let dir = project();
-    dir.ikb(&["--kb", "book.loro", "check"])
-        .exits(1)
-        .has("--features loro");
-}
-
-#[cfg(feature = "loro")]
-mod loro {
-    use super::*;
-    use common::store;
-
-    const MORE: &str = concat!(
-        ":: f:idea [Fact shelved] {\"text\":\"An idea\",\"disposition_reason\":\"later\"}\n",
-        ":: k:law [Constraint committed] {\"name\":\"Law\",\"statement\":\"No “magic”\",\"provenance\":\"author_stated\"}\n"
-    );
-
-    fn book() -> Dir {
-        let dir = Dir::new(&[("story/ch01.md", CHAPTER)]);
-        let story = [WORLD, TOAST, MORE].concat();
-        store(&dir.path("book.loro"), &story, &["draft", "../escape"]);
-        let draft = story + ":: c:cy [Char committed] {\"name\":\"Cy\"}\n";
-        store(&dir.path("book.branches/draft.loro"), &draft, &[]);
-        dir
-    }
-
-    #[test]
-    fn every_read_works_on_a_store_and_leaves_it_as_it_was() {
-        let dir = book();
-        let before = std::fs::read(dir.path("book.loro")).unwrap();
-        for read in [
-            &["check"][..],
-            &["find", "Ann"],
-            &["recall", "e:toast"],
-            &["pov", "c:ann"],
-            &["slice", "relations", "f:poison"],
-            &["mermaid"],
-            &["verify-spans"],
-            &["render"],
-        ] {
-            dir.ikb(&[&["--kb", "book.loro"], read].concat()).exits(0);
-        }
-        dir.ikb(&["--kb", "book.loro", "find", "Cy"])
-            .exits(0)
-            .lacks("c:cy");
-        dir.ikb(&["--kb", "book.loro", "find", "Cy", "--branch", "draft"])
-            .exits(0)
-            .has("c:cy");
-        dir.ikb(&["--kb", "book.loro", "find", "Cy", "--branch", "../escape"])
-            .exits(1)
-            .has("draft");
-        for text_only in [
-            &["stamp", "story/ch01.md"][..],
-            &["warnings"],
-            &["check", "story/ch01.md"],
-            &["check", "--no-base"],
-        ] {
-            dir.ikb(&[&["--kb", "book.loro"], text_only].concat())
-                .exits(1);
-        }
-        let by_env = dir
-            .command(&["find", "Ann"])
-            .env("IKB_PATH", "book.loro")
-            .output()
-            .unwrap();
-        assert!(String::from_utf8_lossy(&by_env.stdout).contains("c:ann"));
-        // From the config, the quotes are looked up in the project.
-        dir.write("iceberg.toml", "kb = \"book.loro\"\n");
-        dir.ikb(&["recall", "e:toast"]).exits(0).has("[clean]");
-        assert_eq!(std::fs::read(dir.path("book.loro")).unwrap(), before);
-    }
-
-    #[test]
-    fn export_keeps_every_record_and_overwrites_nothing() {
-        let dir = book();
-        let export = ["export", "--from-loro", "book.loro", "--out"];
-        let to = |out| dir.ikb(&[&export[..], &[out]].concat());
-        to("text").exits(0).has("Branches left out: draft");
-        dir.ikb(&["check", "--root", "text", "--as", "author"])
-            .exits(0)
-            .has("10 record(s)");
-        dir.ikb(&["recall", "f:idea", "--root", "text"])
-            .exits(0)
-            .has("An idea");
-        dir.ikb(&["recall", "k:law", "--root", "text"])
-            .exits(0)
-            .has("No “magic”");
-        let world = dir.read("text/world.ikb");
-        to("text").exits(1).has("Already there");
-        assert_eq!(dir.read("text/world.ikb"), world);
-        dir.ikb(&[&export[..], &["draft", "--branch", "draft"]].concat())
-            .exits(0);
-        assert!(dir.read("draft/world.ikb").contains("c:cy"));
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(dir.path("text"), dir.path("alias")).unwrap();
-            to("alias").exits(1).has("is a link");
-        }
-    }
-
-    #[test]
-    fn a_file_that_is_no_store_of_this_format_is_refused() {
-        let dir = Dir::new(&[("bad.loro", "not a store"), ("book.txt", "")]);
-        dir.ikb(&["--kb", "bad.loro", "check"])
-            .exits(1)
-            .has("bad.loro");
-        dir.ikb(&["--kb", "book.txt", "check"])
-            .exits(1)
-            .has("*.loro");
-        dir.ikb(&["--kb", "none.loro", "check"])
-            .exits(1)
-            .has("no such store");
-        let old = ::loro::LoroDoc::new();
-        old.get_map("meta")
-            .insert("schema_version", "0.6.0")
-            .unwrap();
-        std::fs::write(
-            dir.path("old.loro"),
-            old.export(::loro::ExportMode::Snapshot).unwrap(),
-        )
-        .unwrap();
-        dir.ikb(&["--kb", "old.loro", "check"])
-            .exits(1)
-            .has("0.6.0");
-    }
 }

@@ -31,8 +31,7 @@
 
 <!-- Walk through each behavior change as a writer or agent meets it, one ###
      block per change, in Changelog order. Each block gives:
-     - Setup: main or this branch, minimal `.ikb` / `.md` files (or `.loro`
-       store / WASM call).
+     - Setup: main or this branch, minimal `.ikb` / `.md` files (or WASM call).
      - Steps: exact `ikb` commands (or MCP JSON-RPC / WASM calls) and verbatim
        output.
      - Expect: what main does and what this branch does.
@@ -93,7 +92,7 @@
 
 ## Compatibility and risk
 
-<!-- What changes for existing `.ikb` projects, `.loro` stores, WASM/Rust
+<!-- What changes for existing `.ikb` projects, WASM/Rust
      callers, and zero-leak boundaries, and where a reviewer's time pays off
      most. Write "None." with the reason for an item that doesn't apply.
      - Breaking or changed for writers / callers: CLI flags, DSL syntax, JSON
@@ -114,11 +113,10 @@
      - Live CLI / MCP / WASM: real release-binary or npm runs exercised.
      - Tests: each test added, changed or deleted, with the risk it protects or
        why deleting it is safe.
-     - Not exercised: what you didn't run (e.g. Windows/macOS, TLC), and why.
+     - Not exercised: what you didn't run (e.g. Windows/macOS), and why.
      - Gates: `cargo fmt --manifest-path rust/Cargo.toml --all --check`,
        `cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings`,
        `cargo test --locked --manifest-path rust/Cargo.toml`,
-       `cargo test --locked --manifest-path rust/Cargo.toml -p meridian-iceberg-cli --no-default-features`,
        `cargo check --manifest-path rust/Cargo.toml -p meridian-iceberg-core --target wasm32-unknown-unknown`,
        `cargo package --locked --manifest-path rust/Cargo.toml -p meridian-iceberg-core -p meridian-iceberg-cli`,
        `(cd rust/iceberg-wasm && npm run build && npm test)`. -->

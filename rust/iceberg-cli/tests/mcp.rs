@@ -145,10 +145,6 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("ikb_find", json!({"query": "Bo", "page": 99})),
         (
             "ikb_find",
-            json!({"query": "Bo", "branch": "unseen-ending"}),
-        ),
-        (
-            "ikb_find",
             json!({"query": "Bo", "max_content_rating": "explicit"}),
         ),
         (
@@ -286,7 +282,7 @@ fn a_locked_server_answers_as_if_the_hidden_records_did_not_exist() {
             // A refusal may repeat what was sent.
             let refused = answer.contains("\"ok\":false") || answer.contains("\"code\":");
             assert!(refused || !answer.contains("unseen"), "{call}: {answer}");
-            for word in ["lock", "profile", "frontier", "hidden", ".ikb"] {
+            for word in ["lock", "profile", "hidden", ".ikb"] {
                 let told = answer.replace("not_found_or_hidden", "");
                 assert!(
                     !told.contains(word),
@@ -322,9 +318,7 @@ fn a_locked_server_offers_no_choice_of_view() {
                 .as_object()
                 .unwrap()
                 .clone();
-            for word in [
-                "mode", "view", "page", "story", "branch", "pov", "include", "rating",
-            ] {
+            for word in ["mode", "view", "page", "story", "pov", "include", "rating"] {
                 assert!(
                     !takes.keys().any(|name| name.contains(word)),
                     "{word}: {tool}"
@@ -541,21 +535,4 @@ fn it_speaks_json_rpc() {
         json!({"name": "ikb_recall", "arguments": {"record_id": "c:none"}}),
     );
     assert_eq!(failed["result"]["isError"], true);
-}
-
-#[cfg(feature = "loro")]
-#[test]
-fn a_locked_server_over_a_store_reads_one_branch_and_hides_the_rest() {
-    let dir = Dir::new(&[]);
-    common::store(
-        &dir.path("kb.loro"),
-        &(SHOWN.to_string() + HIDDEN),
-        &["unseen-ending"],
-    );
-    common::store(&dir.path("bare.loro"), SHOWN, &[]);
-    for lock in LOCKS {
-        let serve =
-            |kb: &str| everything(&mut Server::locked(&dir, &[&["--kb", kb], lock].concat()));
-        assert_eq!(serve("kb.loro"), serve("bare.loro"));
-    }
 }

@@ -1,7 +1,7 @@
-//! Everything wrong with a project or a store, and the warnings that an `@allow` can suppress.
+//! Everything wrong with a project, and the warnings that an `@allow` can suppress.
 use crate::drift::{chapter_state, find_chapter, freshness};
 use crate::error::{Error, Result};
-use crate::project::{parse_files, read_revision, Kb, Project};
+use crate::project::{parse_files, read_revision, Project};
 use crate::spans::{verify, ProseSource};
 use iceberg_core::*;
 use serde_json::{json, Value};
@@ -34,11 +34,8 @@ pub struct Checked {
     pub report: CheckReport,
 }
 
-fn row(kb: &Kb, d: &Diagnostic) -> CheckRow {
-    let at = kb
-        .project
-        .as_ref()
-        .and_then(|p| p.locations.get(&d.subject_id));
+fn row(project: &Project, d: &Diagnostic) -> CheckRow {
+    let at = project.locations.get(&d.subject_id);
     CheckRow {
         file: at.map(|at| at.file.clone()),
         line: at.map(|at| at.line),
@@ -68,9 +65,9 @@ fn unread(e: &ParseDiagnostic) -> CheckRow {
     }
 }
 
-fn chapter(kb: &Kb, project: &Project, prose: &ProseSource, doc: &str) -> Result<ChapterCheck> {
+fn chapter(project: &Project, prose: &ProseSource, doc: &str) -> Result<ChapterCheck> {
     let state = chapter_state(project, prose, doc);
-    let quotes = verify(kb, prose, Some(&[doc.into()]), false)?.findings;
+    let quotes = verify(project, prose, Some(&[doc.into()]), false)?.findings;
     let unanchored = quotes.into_iter().map(|f| {
         let at = &project.locations[&f.record_id];
         UnanchoredQuote {
@@ -91,77 +88,76 @@ fn chapter(kb: &Kb, project: &Project, prose: &ProseSource, doc: &str) -> Result
     })
 }
 
-/// Check the records, and for a text project compare them with git and with its chapters. What it finds is no error.
-pub fn check(kb: &Kb, options: &Options) -> Result<Checked> {
-    let pack = options.pack.unwrap_or(kb.pack);
-    let validate = || validate_raw_maps(&kb.maps, pack, None, None, None).diagnostics;
+/// Check the records, and compare them with git and with the project's chapters. What it finds is no error.
+pub fn check(project: &Project, options: &Options) -> Result<Checked> {
+    let pack = options.pack.unwrap_or(project.config.pack);
     let mut report = CheckReport::default();
-    let mut rows;
-    if let Some(project) = &kb.project {
-        let doc = options
-            .chapter
-            .map(|c| find_chapter(project, c))
-            .transpose()?;
-        let revision = match options.base {
-            Base::Default => read_revision(project, None)?,
-            Base::Named(reference) => read_revision(project, Some(reference))?,
-            Base::None => None,
-        };
-        let found = match revision {
-            None => validate(),
-            Some(revision) => {
-                let (before, unread) = parse_files(&revision.files);
-                report.base = Some(CheckBase {
-                    reference: revision.reference,
-                    commit: revision.commit,
-                    unread_lines: before.errors.len() + unread.len(),
-                });
-                let context = CommitContext {
-                    max_provenance: if options.author {
-                        Provenance::AuthorStated
-                    } else {
-                        Provenance::ModelInferred
-                    },
-                    allow_trust_override: options.author,
-                    allow_anachrony_exemption: options.author,
-                    ..Default::default()
-                };
-                validate_transaction(&before.maps, &kb.maps, &context, pack, None, None, None)
-                    .all_diagnostics
-            }
-        };
-        let allowed = apply_allows(found, &kb.maps, &project.allows);
-        // An @allow that does not hold is a fault of its own line, not of the record it names.
-        let refused = |d: &&Diagnostic| allowed.refused.iter().any(|r| r.diagnostic == **d);
-        rows = allowed
-            .active
-            .iter()
-            .filter(|d| !refused(d))
-            .map(|d| row(kb, d))
-            .collect::<Vec<_>>();
-        rows.extend(allowed.refused.iter().map(|r| CheckRow {
-            file: Some(r.allow.file.clone()),
-            line: Some(r.allow.line),
-            ..row(kb, &r.diagnostic)
-        }));
-        report.suppressed = allowed.suppressed;
-        let prose = ProseSource::folder(&project.root)?;
-        report.stamps = freshness(project, &prose)?;
-        report.chapter = doc
-            .map(|doc| chapter(kb, project, &prose, &doc))
-            .transpose()?;
-    } else {
-        rows = validate().iter().map(|d| row(kb, d)).collect();
-    }
+    let doc = options
+        .chapter
+        .map(|c| find_chapter(project, c))
+        .transpose()?;
+    let revision = match options.base {
+        Base::Default => read_revision(project, None)?,
+        Base::Named(reference) => read_revision(project, Some(reference))?,
+        Base::None => None,
+    };
+    let found = match revision {
+        None => validate_raw_maps(&project.maps, pack, None, None, None).diagnostics,
+        Some(revision) => {
+            let (before, unread) = parse_files(&revision.files);
+            report.base = Some(CheckBase {
+                reference: revision.reference,
+                commit: revision.commit,
+                unread_lines: before.errors.len() + unread.len(),
+            });
+            let context = CommitContext {
+                max_provenance: if options.author {
+                    Provenance::AuthorStated
+                } else {
+                    Provenance::ModelInferred
+                },
+                allow_trust_override: options.author,
+                allow_anachrony_exemption: options.author,
+            };
+            validate_transaction(
+                &before.maps,
+                &project.maps,
+                &context,
+                pack,
+                None,
+                None,
+                None,
+            )
+            .all_diagnostics
+        }
+    };
+    let allowed = apply_allows(found, &project.maps, &project.allows);
+    // An @allow that does not hold is a fault of its own line, not of the record it names.
+    let refused = |d: &&Diagnostic| allowed.refused.iter().any(|r| r.diagnostic == **d);
+    let mut rows = allowed
+        .active
+        .iter()
+        .filter(|d| !refused(d))
+        .map(|d| row(project, d))
+        .collect::<Vec<_>>();
+    rows.extend(allowed.refused.iter().map(|r| CheckRow {
+        file: Some(r.allow.file.clone()),
+        line: Some(r.allow.line),
+        ..row(project, &r.diagnostic)
+    }));
+    report.suppressed = allowed.suppressed;
+    let prose = ProseSource::folder(&project.root)?;
+    report.stamps = freshness(project, &prose)?;
+    report.chapter = doc.map(|doc| chapter(project, &prose, &doc)).transpose()?;
     rows.sort_by(|a, b| {
         let key = |r: &CheckRow| (r.severity != "error", r.file.is_none());
         (key(a), &a.file, a.line).cmp(&(key(b), &b.file, b.line))
     });
-    report.diagnostics = kb.unread().iter().map(unread).chain(rows).collect();
+    report.diagnostics = project.errors.iter().map(unread).chain(rows).collect();
     Ok(Checked {
         pack,
-        files: kb.project.as_ref().map_or(0, |p| p.files.len()),
-        records: kb
+        files: project.files.len(),
+        records: project
             .maps
             .maps()
             .iter()
@@ -180,34 +176,33 @@ impl Checked {
             .count()
     }
 
-    fn suppressed(&self, kb: &Kb) -> Value {
+    fn suppressed(&self, project: &Project) -> Value {
         let rows = self.report.suppressed.iter();
-        rows.map(|s| json!({"allow": s.allow, "diagnostic": row(kb, &s.diagnostic)}))
+        rows.map(|s| json!({"allow": s.allow, "diagnostic": row(project, &s.diagnostic)}))
             .collect()
     }
 
-    pub fn json(&self, kb: &Kb, include_suppressed: bool) -> Value {
+    pub fn json(&self, project: &Project, include_suppressed: bool) -> Value {
         let report = &self.report;
         let errors = self.errors();
         let mut out = json!({
-            "ok": errors == 0, "pack": self.pack, "records": self.records, "error_count": errors,
-            "warning_count": report.diagnostics.len() - errors, "diagnostics": report.diagnostics,
+            "ok": errors == 0,
+            "pack": self.pack,
+            "root": project.root.to_string_lossy(),
+            "files": self.files,
+            "records": self.records,
+            "error_count": errors,
+            "warning_count": report.diagnostics.len() - errors,
+            "diagnostics": report.diagnostics,
+            "base": report.base,
+            "stamps": report.stamps,
+            "suppressed_count": report.suppressed.len(),
         });
         if errors > 0 {
             out["advice"] = json!(report.diagnostics[0].advice);
         }
-        let Some(project) = &kb.project else {
-            out["branch_id"] = json!(kb.branch);
-            out["frontier"] = json!(kb.frontier);
-            return out;
-        };
-        out["root"] = json!(project.root.to_string_lossy());
-        out["files"] = json!(self.files);
-        out["base"] = json!(report.base);
-        out["stamps"] = json!(report.stamps);
-        out["suppressed_count"] = report.suppressed.len().into();
         if include_suppressed {
-            out["suppressed"] = self.suppressed(kb);
+            out["suppressed"] = self.suppressed(project);
         }
         if let Some(chapter) = &report.chapter {
             out["chapter"] = json!(chapter);
@@ -215,7 +210,7 @@ impl Checked {
         out
     }
 
-    pub fn text(&self, kb: &Kb, include_suppressed: bool) -> String {
+    pub fn text(&self, include_suppressed: bool) -> String {
         let report = &self.report;
         let mut lines: Vec<_> = report.diagnostics.iter().map(CheckRow::to_string).collect();
         if include_suppressed {
@@ -228,13 +223,7 @@ impl Checked {
             ));
             lines.extend(c.lines());
         }
-        let from = match &kb.project {
-            Some(_) => {
-                lines.push(report.base_line());
-                format!("in {} file(s)", self.files)
-            }
-            None => format!("on branch {}", kb.branch),
-        };
+        lines.push(report.base_line());
         if let Some(stamps) = &report.stamps {
             lines.push(stamps.line());
             let misplaced = stamps.misplaced.iter();
@@ -247,9 +236,10 @@ impl Checked {
             lines.push("Each code and how to repair it: ikb skill show errors".into());
         }
         lines.push(format!(
-            "{}: {} record(s) {from}, {errors} error(s), {} warning(s), {} suppressed",
+            "{}: {} record(s) in {} file(s), {errors} error(s), {} warning(s), {} suppressed",
             if errors == 0 { "OK" } else { "FAILED" },
             self.records,
+            self.files,
             report.diagnostics.len() - errors,
             report.suppressed.len(),
         ));
@@ -258,20 +248,19 @@ impl Checked {
 }
 
 /// The warnings in force, each with the `@allow` that would suppress it, or those already suppressed.
-pub fn warnings(kb: &Kb, options: &Options, suppressed: bool) -> Result<(Value, String)> {
-    let project = kb.text()?;
+pub fn warnings(project: &Project, options: &Options, suppressed: bool) -> Result<(Value, String)> {
     if !project.errors.is_empty() {
         return Err(Error::unread(&project.errors));
     }
-    let checked = check(kb, options)?;
+    let checked = check(project, options)?;
     let report = &checked.report;
     let mut lines = Vec::new();
     let mut out = json!({"ok": true, "base": report.base});
     if suppressed {
-        out["suppressed"] = checked.suppressed(kb);
+        out["suppressed"] = checked.suppressed(project);
         for s in &report.suppressed {
             lines.push(s.line());
-            lines.push(format!("  {}", row(kb, &s.diagnostic)));
+            lines.push(format!("  {}", row(project, &s.diagnostic)));
         }
     } else {
         let by = if options.author { "author" } else { "agent" };
@@ -287,7 +276,7 @@ pub fn warnings(kb: &Kb, options: &Options, suppressed: bool) -> Result<(Value, 
             let named = |w: &&String| *w != target && project.locations.contains_key(*w);
             let refs: Vec<_> = r.witness_ids.iter().filter(named).cloned().collect();
             let hash =
-                allow_hash(&kb.maps, target, &refs).filter(|_| r.code != "suppression-stale");
+                allow_hash(&project.maps, target, &refs).filter(|_| r.code != "suppression-stale");
             if let Some(hash) = hash {
                 let refs = match refs.is_empty() {
                     true => String::new(),

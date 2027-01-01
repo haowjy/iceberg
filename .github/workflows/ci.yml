@@ -30,8 +30,6 @@ jobs:
       - run: cargo fmt --manifest-path rust/Cargo.toml --all --check
       - run: cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked --manifest-path rust/Cargo.toml
-      # A text project needs no Loro.
-      - run: cargo test --locked --manifest-path rust/Cargo.toml -p meridian-iceberg-cli --no-default-features
       - run: cargo check --manifest-path rust/Cargo.toml -p meridian-iceberg-core --target wasm32-unknown-unknown
       # Compiles the crates from their packages, as crates.io users will.
       - run: cargo package --locked --manifest-path rust/Cargo.toml -p meridian-iceberg-core -p meridian-iceberg-cli
@@ -90,6 +88,5 @@ jobs:
           uv venv /tmp/wheel-smoke
           uv pip install --python /tmp/wheel-smoke/bin/python dist/*.whl
           /tmp/wheel-smoke/bin/ikb --version
-          /tmp/wheel-smoke/bin/iceberg --version
           /tmp/wheel-smoke/bin/ikb --help
           /tmp/wheel-smoke/bin/ikb skill show >/dev/null

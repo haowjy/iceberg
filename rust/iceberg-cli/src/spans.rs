@@ -2,7 +2,7 @@
 //!
 //! Offsets count characters of the raw text, or UTF-16 units in a Flow block (`block_id` set), as in `iceberg_core`.
 use crate::error::{Error, Result};
-use crate::project::{canonical, doc_id, entries, extension, Kb};
+use crate::project::{canonical, doc_id, entries, extension, Project};
 use iceberg_core::schema::{Record, SourceSpan, Status};
 use iceberg_core::{dependents, snapshot, QueryContext, Snapshot, Strings};
 use serde::Serialize;
@@ -519,8 +519,6 @@ pub struct Finding {
 #[derive(Debug, Serialize)]
 pub struct Verified {
     pub ok: bool,
-    pub branch_id: String,
-    pub frontier: String,
     pub counts: BTreeMap<&'static str, usize>,
     pub findings: Vec<Finding>,
     pub anchor_suggestions: Vec<Finding>,
@@ -530,13 +528,13 @@ pub struct Verified {
 
 /// Committed and tentative records. Only a committed record retires the one it supersedes, so a tentative replacement
 /// cannot hide a committed record's spans from a check.
-fn live_snapshot(kb: &Kb) -> Result<Snapshot> {
+fn live_snapshot(project: &Project) -> Result<Snapshot> {
     let q = QueryContext {
         include_tentative: true,
         include_superseded: true,
         ..Default::default()
     };
-    let mut snap = snapshot(&kb.maps, &q)?;
+    let mut snap = snapshot(&project.maps, &q)?;
     let committed = snap
         .records
         .values()
@@ -548,12 +546,12 @@ fn live_snapshot(kb: &Kb) -> Result<Snapshot> {
 
 /// Check every span of every live record, or those in `docs`. A quote may move freely.
 pub fn verify(
-    kb: &Kb,
+    project: &Project,
     source: &ProseSource,
     docs: Option<&[String]>,
     report_untracked: bool,
 ) -> Result<Verified> {
-    let snap = live_snapshot(kb)?;
+    let snap = live_snapshot(project)?;
     let mut linked: Vec<_> = snap
         .records
         .values()
@@ -585,8 +583,6 @@ pub fn verify(
 
     let mut result = Verified {
         ok: true,
-        branch_id: kb.branch.clone(),
-        frontier: kb.frontier.clone(),
         counts: ["clean", "drifted", "orphaned", "unverifiable"]
             .map(|s| (s, 0))
             .into(),

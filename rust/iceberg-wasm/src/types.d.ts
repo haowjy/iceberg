@@ -19,7 +19,6 @@ export type Provenance =
   | "author_stated";
 
 export interface CommitContext {
-  branch_id?: string;
   /** The most trusted provenance this writer may claim. Default `model_inferred`. */
   max_provenance?: Provenance;
   allow_trust_override?: boolean;

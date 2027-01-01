@@ -4,7 +4,6 @@ use serde_json::Value;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CommitContext {
-    pub branch_id: String,
     pub max_provenance: Provenance,
     pub allow_trust_override: bool,
     pub allow_anachrony_exemption: bool,
@@ -12,7 +11,6 @@ pub struct CommitContext {
 impl Default for CommitContext {
     fn default() -> Self {
         Self {
-            branch_id: "main".into(),
             max_provenance: Provenance::ModelInferred,
             allow_trust_override: false,
             allow_anachrony_exemption: false,

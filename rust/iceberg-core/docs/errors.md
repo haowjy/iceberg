@@ -34,7 +34,7 @@ believes(c:ann, f:poison, knows_true) ^knows [committed] {"acquisition":"told_by
 
 ## `E1_TRUST_VIOLATION`
 
-You tried to do what only the author, or the text, may. Your records are `model_inferred`. A text project compares your edit with the last commit; the author checks their own edits with `ikb check --as author`.
+You tried to do what only the author, or the text, may. Your records are `model_inferred`. In a git repo, `ikb check` compares your edit with the last commit; the author checks their own edits with `ikb check --as author`.
 
 - `provenance-above-ceiling`: leave `provenance` out.
 - `provenance-downgrade`: the author or the text said this. Put the record back and propose the change to the author.
@@ -86,7 +86,7 @@ c:ann -holds-> o:cup ^ann_cup [committed] {"valid_from_story":3}
 
 ## `R7_STALE_DEPENDENCY`
 
-A warning: something this rests on changed or left canon. `stale-belief`, `stale-dependent` and `stale-warrant` name the record to reread. If it still holds, point it at what replaced the old record, or suppress the warning with `@allow`. If not, correct or supersede it. In a text project these last until you commit, so settle them first.
+A warning: something this rests on changed or left canon. `stale-belief`, `stale-dependent` and `stale-warrant` name the record to reread. If it still holds, point it at what replaced the old record, or suppress the warning with `@allow`. If not, correct or supersede it. These last until you commit, so settle them first.
 
 `suppression-stale`: a record that an `@allow` names changed or is gone, so the warning it covered is back. Reread the records, then set the hash the advice gives, or delete the `@allow`.
 

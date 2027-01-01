@@ -143,30 +143,3 @@ impl Dir {
             .unwrap())
     }
 }
-
-/// Write a `.loro` store that holds the records of some Line-DSL.
-#[cfg(feature = "loro")]
-pub fn store(path: &Path, dsl: &str, branches: &[&str]) {
-    let parsed = iceberg_core::parse_dsl_files(&[("s.ikb".into(), dsl.into())]);
-    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
-    let doc = loro::LoroDoc::new();
-    let meta = doc.get_map("meta");
-    for (key, value) in [
-        ("schema_version", "0.7.0"),
-        ("pack", "fiction"),
-        ("project_id", "book"),
-    ] {
-        meta.insert(key, value).unwrap();
-    }
-    for branch in branches {
-        doc.get_map("branches").insert(branch, "{}").unwrap();
-    }
-    for (map, records) in parsed.maps.maps() {
-        for (id, json) in records {
-            doc.get_map(map).insert(id, json.as_str()).unwrap();
-        }
-    }
-    doc.commit();
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, doc.export(loro::ExportMode::Snapshot).unwrap()).unwrap();
-}

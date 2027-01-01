@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the native `ikb` (and `iceberg`) binaries from GitHub Releases.
+# Install the native `ikb` binary from GitHub Releases.
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/haowjy/iceberg/main/install.sh | sh
@@ -67,17 +67,16 @@ main() {
   curl -fsSL "$url" -o "${tmp_dir}/${archive}"
 
   tar -xzf "${tmp_dir}/${archive}" -C "$tmp_dir"
-  if [ ! -f "${tmp_dir}/ikb" ] || [ ! -f "${tmp_dir}/iceberg" ]; then
-    echo "error: archive ${archive} did not contain ikb and iceberg binaries" >&2
+  if [ ! -f "${tmp_dir}/ikb" ]; then
+    echo "error: archive ${archive} did not contain ikb binary" >&2
     exit 1
   fi
 
   mkdir -p "$INSTALL_DIR"
-  chmod +x "${tmp_dir}/ikb" "${tmp_dir}/iceberg"
+  chmod +x "${tmp_dir}/ikb"
   mv -f "${tmp_dir}/ikb" "${INSTALL_DIR}/ikb"
-  mv -f "${tmp_dir}/iceberg" "${INSTALL_DIR}/iceberg"
 
-  echo "Installed ikb and iceberg to ${INSTALL_DIR}"
+  echo "Installed ikb to ${INSTALL_DIR}"
   case ":${PATH}:" in
     *":${INSTALL_DIR}:"*) ;;
     *)
