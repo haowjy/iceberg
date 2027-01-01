@@ -595,19 +595,13 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             detail,
         } => {
             let options = SliceOptions {
-                mode: view.mode,
-                pov_char_id: view.pov.clone(),
-                as_of_story: view.cuts.story,
-                as_of_page: view.cuts.page,
-                include_tentative: view.cuts.include_tentative,
-                include_undated_reveals: view.cuts.include_undated,
-                max_content_rating: view.cuts.max_content_rating,
                 max_hops: *max_hops,
                 kind: kind.clone(),
                 commitment: *commitment,
                 before_page: *before_page,
                 detail: *detail,
                 limit: Some(*limit),
+                ..SliceOptions::for_key(&view.key())
             };
             let result = reads::slice(&reader()?, *slice, target.as_deref(), &options)?;
             let text = sliced(&result);
@@ -776,10 +770,7 @@ fn recalled(result: &Value) -> String {
 
 /// The records of a slice, then what it worked out about them as `#` comment lines.
 fn sliced(result: &Value) -> String {
-    let mut lines: Vec<String> = strings(&json!([result["dsl"]]))
-        .iter()
-        .map(|dsl| dsl.to_string())
-        .collect();
+    let mut lines = vec![result["dsl"].as_str().unwrap_or_default().to_string()];
     let shown = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
     let object = |v: &Value| v.as_object().cloned().unwrap_or_default();
     for (id, note) in object(&result["notes"]) {

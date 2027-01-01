@@ -511,19 +511,13 @@ fn read(kb: &Kb, tool: &str, key: &ProjectionKey, args: Args, locked: bool) -> R
         "ikb_slice" => {
             let slice = args.slice_name.expect("it is required");
             let options = SliceOptions {
-                mode: key.mode,
-                pov_char_id: key.pov_char_id.clone(),
-                as_of_story: key.as_of_story,
-                as_of_page: key.as_of_page,
-                include_tentative: key.include_tentative,
-                include_undated_reveals: key.include_undated_reveals,
-                max_content_rating: key.max_content_rating,
                 max_hops: args.max_hops,
                 kind: args.kind,
                 commitment: args.commitment,
                 before_page: args.before_page,
                 detail,
                 limit: Some(limit),
+                ..SliceOptions::for_key(key)
             };
             reads::slice(kb, slice, args.target_id.as_deref(), &options)
         }
@@ -574,25 +568,17 @@ fn help(topic: &str) -> Result<Value> {
     match skill_help(topic) {
         Ok(content) => Ok(json!({"ok": true, "topic": topic, "content": content})),
         Err(problem) => {
-            let trimmed = topic.trim();
             let err = Error::new(
                 problem,
                 "Use \"schema\", \"schema:<kind>\", \"errors\", or \"errors:<rule_or_code>\"",
             );
-            let err = if trimmed
-                .split_once(':')
-                .is_some_and(|(p, _)| p.eq_ignore_ascii_case("schema"))
-            {
-                err.options(SCHEMA_TOPICS.iter().copied())
-            } else if trimmed
-                .split_once(':')
-                .is_some_and(|(p, _)| p.eq_ignore_ascii_case("errors"))
-            {
-                err.options(error_rules())
-            } else {
-                err.options(["schema", "schema:<kind>", "errors", "errors:<rule_or_code>"])
-            };
-            Err(err)
+            Err(match topic.trim().split_once(':') {
+                Some((p, _)) if p.eq_ignore_ascii_case("schema") => {
+                    err.options(SCHEMA_TOPICS.iter().copied())
+                }
+                Some((p, _)) if p.eq_ignore_ascii_case("errors") => err.options(error_rules()),
+                _ => err.options(["schema", "schema:<kind>", "errors", "errors:<rule_or_code>"]),
+            })
         }
     }
 }

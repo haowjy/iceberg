@@ -49,6 +49,7 @@ fn bullet(r: &Record, labels: &HashMap<&str, String>, names_only: bool) -> Strin
         Some(label) => label.clone(),
         None => format!("`{id}`"),
     };
+    let label_only = [r.label_field()];
     let (said, claim): (&[&str], String) = match &r.body {
         Body::Edge(e) => (
             &["src", "rel", "dst"],
@@ -91,14 +92,7 @@ fn bullet(r: &Record, labels: &HashMap<&str, String>, names_only: bool) -> Strin
                 None => format!("{} {}", s.concept, Value::from(s.value)),
             },
         ),
-        _ => (
-            match r.label_field() {
-                "text" => &["text"],
-                "summary" => &["summary"],
-                _ => &["name"],
-            },
-            format!("**{}**", name(&r.id)),
-        ),
+        _ => (&label_only[..], format!("**{}**", name(&r.id))),
     };
     let mut marks = vec![format!("`{}`", r.id)];
     if r.is_node() && r.label_field() == "name" {
@@ -123,6 +117,13 @@ fn bullet(r: &Record, labels: &HashMap<&str, String>, names_only: bool) -> Strin
         }
     }
     one_line(&line)
+}
+
+fn push_section(lines: &mut Vec<String>, heading: &str, rows: Vec<String>) {
+    if !rows.is_empty() {
+        lines.extend([String::new(), format!("## {heading}"), String::new()]);
+        lines.extend(rows);
+    }
 }
 
 /// What the character of a pov `key` may know, by kind, each kind in the order given.
@@ -153,21 +154,16 @@ pub fn render_pov_markdown<'a>(
         title += &format!(", as of {}", cuts.join(", "));
     }
     let mut lines = vec![title];
-    let mut section = |heading: &str, rows: Vec<String>| {
-        if !rows.is_empty() {
-            lines.extend([String::new(), format!("## {heading}"), String::new()]);
-            lines.extend(rows);
-        }
-    };
     for (heading, kinds) in BRIEF_SECTIONS {
-        let rows = records.iter().filter(|r| kinds.contains(&r.kind()));
-        section(
-            heading,
-            rows.map(|r| bullet(r, &labels, names_only)).collect(),
-        );
+        let rows = records
+            .iter()
+            .filter(|r| kinds.contains(&r.kind()))
+            .map(|r| bullet(r, &labels, names_only))
+            .collect();
+        push_section(&mut lines, heading, rows);
     }
     let signs = traces.iter().map(|t| format!("- {}", one_line(&t.text)));
-    section("In plain sight", signs.collect());
+    push_section(&mut lines, "In plain sight", signs.collect());
     lines.join("\n")
 }
 
@@ -382,12 +378,6 @@ pub fn render_check_markdown(report: &CheckReport) -> String {
         String::new(),
         report.base_line(),
     ];
-    let mut section = |heading: &str, rows: Vec<String>| {
-        if !rows.is_empty() {
-            lines.extend([String::new(), format!("## {heading}"), String::new()]);
-            lines.extend(rows);
-        }
-    };
     for (heading, rows) in [
         ("Errors", errors),
         ("Ripple: reread these", ripple),
@@ -401,10 +391,10 @@ pub fn render_check_markdown(report: &CheckReport) -> String {
             };
             format!("- `{}` **{}** {message}{to_do}", r.place(), r.code)
         });
-        section(heading, rows.collect());
+        push_section(&mut lines, heading, rows.collect());
     }
     let suppressed = report.suppressed.iter().map(|s| format!("- {}", s.line()));
-    section("Suppressed warnings", suppressed.collect());
+    push_section(&mut lines, "Suppressed warnings", suppressed.collect());
     if let Some(chapter) = &report.chapter {
         let mut rows: Vec<_> = chapter.lines().iter().map(|l| format!("- {l}")).collect();
         if chapter.status == "current" && chapter.unanchored.is_empty() {
@@ -456,7 +446,6 @@ struct Page<'a> {
 
 impl Page<'_> {
     fn render(&self) -> String {
-        use ThreadStatus::*;
         let nodes = |kinds: &[&str]| -> Vec<&Record> {
             let mut found: Vec<_> = self
                 .snap
@@ -471,10 +460,7 @@ impl Page<'_> {
             let (story, page) = (e.t_story, e.t_page);
             (story.is_none(), story, page.is_none(), page, &r.id)
         });
-        let (open, closed): (Vec<_>, Vec<_>) = self
-            .snap
-            .threads()
-            .partition(|(_, t)| matches!(t.status, Planted | Open | Advanced | Blocked));
+        let (open, closed): (Vec<_>, Vec<_>) = self.snap.threads().partition(|(_, t)| t.is_open());
         let only = |found: Vec<(&Record, &Thread)>| -> String {
             found.into_iter().map(|(r, _)| self.node(r)).collect()
         };
@@ -661,19 +647,9 @@ impl Page<'_> {
         }
         out += "\n";
         let rows = self.rows(r, &[r.label_field(), "description"]);
-        let description = match &r.body {
-            Body::Char(x) => &x.description,
-            Body::Place(x) => &x.description,
-            Body::Object(x) => &x.description,
-            Body::Event(x) => &x.description,
-            Body::Thread(x) => &x.description,
-            Body::Fact(x) => &x.description,
-            Body::Group(x) => &x.description,
-            Body::Constraint(x) => &x.description,
-            _ => "",
-        };
-        if !description.trim().is_empty() {
-            out += &format!("\n{}\n", description.trim());
+        let description = r.description().trim();
+        if !description.is_empty() {
+            out += &format!("\n{description}\n");
         }
         out += &self.sources(r, "");
         if !rows.is_empty() {
@@ -927,20 +903,8 @@ impl SourceSpan {
     }
 
     fn byte_range(&self, text: &str) -> Option<Range<usize>> {
-        let byte = |at: i64| {
-            let mut seen = 0;
-            for (i, c) in text.char_indices() {
-                if seen >= at {
-                    return (seen == at).then_some(i);
-                }
-                seen += if self.block_id.is_some() {
-                    c.len_utf16() as i64
-                } else {
-                    1
-                };
-            }
-            (seen == at).then_some(text.len())
-        };
-        Some(byte(self.start?)?..byte(self.end?)?).filter(|at| at.start < at.end)
+        let a = self.byte_at(text, self.start?).ok()?;
+        let b = self.byte_at(text, self.end?).ok()?;
+        (a < b).then_some(a..b)
     }
 }

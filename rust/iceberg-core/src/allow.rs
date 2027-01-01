@@ -18,10 +18,7 @@ pub struct AllowResult {
 }
 
 fn short_sha256(text: &str) -> String {
-    Sha256::digest(text.as_bytes())[..4]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    format!("{:x}", Sha256::digest(text.as_bytes()))[..8].into()
 }
 
 /// The hash an `@allow` of these records must carry: their content as written, whatever the order of

@@ -272,6 +272,7 @@ pub fn render_record(rec: &Record, detail: Detail, stance: bool) -> String {
         return render_fields(map, rec.said(&always).into_iter().collect());
     }
     let marks = rec.marks();
+    let label_only = [rec.label_field()];
     let (said, claim): (&[&str], String) = match &rec.body {
         Body::Edge(e) => (
             &["src", "rel", "dst"],
@@ -308,14 +309,7 @@ pub fn render_record(rec: &Record, detail: Detail, stance: bool) -> String {
                 Value::from(s.value)
             ),
         ),
-        _ => (
-            match rec.label_field() {
-                "text" => &["text"],
-                "summary" => &["summary"],
-                _ => &["name"],
-            },
-            one_line(rec.label().unwrap_or_default()),
-        ),
+        _ => (&label_only[..], one_line(rec.label().unwrap_or_default())),
     };
     let bracket: Vec<_> = rec
         .is_node()

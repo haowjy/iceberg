@@ -16,7 +16,6 @@ name = "iceberg_core"
 crate-type = ["rlib"]
 
 [dependencies]
-ascent = { version = "0.8", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = { version = "0.10", default-features = false }

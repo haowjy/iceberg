@@ -89,50 +89,23 @@ pub fn plan_merge(
     source_texts: Option<&Strings>,
 ) -> MergePlanResult {
     let mut conflicts = vec![];
-    let merged_maps = RawKbMaps {
-        nodes: merge_map(
-            "nodes",
-            &base.nodes,
-            &target.nodes,
-            &branch.nodes,
+    let mut merged_maps = RawKbMaps::default();
+    for name in [
+        "nodes",
+        "edges",
+        "beliefs",
+        "deliveries",
+        "reader",
+        "signals",
+    ] {
+        *merged_maps.map_mut(name) = merge_map(
+            name,
+            base.map(name),
+            target.map(name),
+            branch.map(name),
             &mut conflicts,
-        ),
-        edges: merge_map(
-            "edges",
-            &base.edges,
-            &target.edges,
-            &branch.edges,
-            &mut conflicts,
-        ),
-        beliefs: merge_map(
-            "beliefs",
-            &base.beliefs,
-            &target.beliefs,
-            &branch.beliefs,
-            &mut conflicts,
-        ),
-        deliveries: merge_map(
-            "deliveries",
-            &base.deliveries,
-            &target.deliveries,
-            &branch.deliveries,
-            &mut conflicts,
-        ),
-        reader: merge_map(
-            "reader",
-            &base.reader,
-            &target.reader,
-            &branch.reader,
-            &mut conflicts,
-        ),
-        signals: merge_map(
-            "signals",
-            &base.signals,
-            &target.signals,
-            &branch.signals,
-            &mut conflicts,
-        ),
-    };
+        );
+    }
     let base_links = links(base);
     let merged_links = links(&merged_maps);
     let target_links = links(target);

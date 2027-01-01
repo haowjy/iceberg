@@ -81,7 +81,7 @@ impl ProjectionKey {
         Err(ProjectionError::Invalid(problem.into()))
     }
 
-    fn query(&self) -> QueryContext {
+    pub(crate) fn query(&self) -> QueryContext {
         QueryContext {
             as_of_story: self.as_of_story,
             as_of_page: self.as_of_page,
@@ -219,20 +219,6 @@ pub(crate) fn undated_ids<'a>(snap: &'a Snapshot, dates: &Dates, q: &QueryContex
         .collect()
 }
 
-/// Everyone present. `mentions` are only talked about, so they witness nothing.
-fn event_chars(e: &Event) -> impl Iterator<Item = &str> {
-    [
-        &e.actors,
-        &e.participants,
-        &e.observers,
-        &e.kills,
-        &e.posthumous_actors,
-    ]
-    .into_iter()
-    .flatten()
-    .map(String::as_str)
-}
-
 fn is_covert(e: &Edge) -> bool {
     e.rel == Rel::MemberOf && e.flag("covert")
 }
@@ -323,7 +309,8 @@ pub(crate) fn project_pov(
     let attended = |r: &Record| match &r.body {
         Body::Event(e) => {
             // Turning up in someone's dream is not being there.
-            let present = e.staging_mode != StagingMode::Dream && event_chars(e).any(|c| c == pov);
+            let present =
+                e.staging_mode != StagingMode::Dream && e.present_chars().any(|c| c == pov);
             witnessed.contains(r.id.as_str()) || (present && dated(r))
         }
         _ => false,
@@ -400,7 +387,7 @@ pub(crate) fn project_pov(
                 links
                     .entry(id)
                     .or_default()
-                    .extend(event_chars(e).chain(e.location_id.as_deref()));
+                    .extend(e.present_chars().chain(e.location_id.as_deref()));
             }
             Body::Fact(_) | Body::Thread(_) => {
                 roots.insert(id);
@@ -457,7 +444,7 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
     let on_page = |id: &str| snap.event(id).is_some_and(|e| shown(e.t_page));
     let mut named = revealed.clone();
     for (_, e) in snap.events().filter(|(_, e)| shown(e.t_page)) {
-        named.extend(event_chars(e).chain(e.location_id.as_deref()));
+        named.extend(e.present_chars().chain(e.location_id.as_deref()));
     }
     for (r, e) in &edges {
         if revealed.contains(r.id.as_str()) {
@@ -725,11 +712,7 @@ impl<'a> View<'a> {
             }),
             Body::Thread(x) => {
                 // A thread still looks open to anyone who has not seen what ended it.
-                let unseen = x
-                    .payoff_event_id
-                    .iter()
-                    .chain(&x.closed_by)
-                    .any(|id| !self.ids.contains(id.as_str()));
+                let unseen = x.closers().any(|id| !self.ids.contains(id.as_str()));
                 Body::Thread(Thread {
                     summary: x.summary,
                     status: if unseen { ThreadStatus::Open } else { x.status },
@@ -853,7 +836,7 @@ pub(crate) fn node_links(snap: &Snapshot) -> Links<'_> {
     for n in snap.nodes() {
         let named: Vec<&Option<String>> = match &n.body {
             Body::Event(e) => {
-                for c in event_chars(e) {
+                for c in e.present_chars() {
                     link(&mut links, &n.id, c);
                 }
                 vec![&e.location_id]
@@ -1110,27 +1093,20 @@ pub fn find_records(
 }
 
 fn searchable(r: &Record) -> String {
-    let none: &[String] = &[];
-    let (more, aliases, tags, description): (&str, &[String], &[String], &str) = match &r.body {
-        Body::Char(x) => (&x.public_name, &x.aliases, &x.tags, &x.description),
-        Body::Place(x) => ("", &x.aliases, &x.tags, &x.description),
-        Body::Object(x) => ("", &x.aliases, &x.tags, &x.description),
-        Body::Group(x) => ("", &x.aliases, &x.tags, &x.description),
-        Body::Constraint(x) => (&x.statement, none, &x.tags, &x.description),
-        Body::Event(x) => ("", none, &x.tags, &x.description),
-        Body::Thread(x) => ("", none, &x.tags, &x.description),
-        Body::Part(x) => (&x.change, none, &x.tags, &x.description),
-        Body::Fact(x) => ("", none, &x.tags, &x.description),
-        _ => ("", none, none, ""),
+    let more = match &r.body {
+        Body::Char(x) => x.public_name.as_str(),
+        Body::Constraint(x) => &x.statement,
+        Body::Part(x) => &x.change,
+        _ => "",
     };
     let parts: Vec<_> = [
         r.id.as_str(),
         r.label().unwrap_or_default(),
-        description,
+        r.description(),
         more,
     ]
     .into_iter()
-    .chain(aliases.iter().chain(tags).map(String::as_str))
+    .chain(r.aliases().iter().chain(r.tags()).map(String::as_str))
     .collect();
     folded(&parts.join("\n"))
 }

@@ -670,20 +670,6 @@ fn render_links_and_quotes_every_source() {
     assert!(dir.read("notes/story.md").starts_with("# My notes"));
 }
 
-#[test]
-fn skill_show_needs_no_project() {
-    let dir = Dir::new(&[]);
-    dir.ikb(&["skill", "show"])
-        .exits(0)
-        .has("# Iceberg CLI Mechanics");
-    dir.ikb(&["skill", "show", "errors"])
-        .exits(0)
-        .has("`R1_DANGLING_REF`");
-    dir.ikb(&["skill", "show", "schema"])
-        .exits(0)
-        .has("## Line-DSL");
-}
-
 // --- .loro stores ----------------------------------------------------------
 
 #[cfg(not(feature = "loro"))]

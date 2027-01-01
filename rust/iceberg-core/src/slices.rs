@@ -109,6 +109,18 @@ pub struct SliceOptions {
 }
 
 impl SliceOptions {
+    pub fn for_key(key: &ProjectionKey) -> Self {
+        Self {
+            mode: key.mode,
+            pov_char_id: key.pov_char_id.clone(),
+            as_of_story: key.as_of_story,
+            as_of_page: key.as_of_page,
+            include_tentative: key.include_tentative,
+            include_undated_reveals: key.include_undated_reveals,
+            max_content_rating: key.max_content_rating,
+            ..Default::default()
+        }
+    }
     fn key(&self) -> ProjectionKey {
         ProjectionKey {
             pov_char_id: self.pov_char_id.clone(),
@@ -118,16 +130,6 @@ impl SliceOptions {
             include_undated_reveals: self.include_undated_reveals,
             max_content_rating: self.max_content_rating,
             ..ProjectionKey::new(self.mode)
-        }
-    }
-    fn query(&self) -> QueryContext {
-        QueryContext {
-            as_of_story: self.as_of_story,
-            as_of_page: self.as_of_page,
-            include_tentative: self.include_tentative,
-            include_undated_reveals: self.include_undated_reveals,
-            max_content_rating: self.max_content_rating,
-            ..Default::default()
         }
     }
 }
@@ -283,7 +285,7 @@ pub fn slice_records(
     if slice == Slice::WhatKnows {
         keep_story(&mut records);
     }
-    let mut q = options.query();
+    let mut q = key.query();
     if slice == Slice::Readiness {
         // The page says what counts as planned.
         q.as_of_page = None;
@@ -300,7 +302,7 @@ pub fn slice_records(
         Slice::Sightlines => sightlines(&snap, &target, options.max_hops.unwrap_or(2), limit),
         Slice::OpenSetups => {
             let tier = options.commitment.unwrap_or(Tier::Promised);
-            open_setups(&snap, options.as_of_page, tier, limit)
+            open_setups(&snap, options.as_of_page, tier, true, limit)
         }
         Slice::NeedsPlant => needs_plant(&snap, options.before_page, limit),
         Slice::Readiness => {
@@ -352,15 +354,8 @@ fn slice_view(
     Ok(match slice {
         Slice::WhatKnows => what_knows(&view, target, limit),
         Slice::Sightlines => sightlines(&view, target, hops.unwrap_or(2), limit),
-        Slice::OpenSetups => {
-            let mut res = open_setups(&view, options.as_of_page, Tier::All, limit);
-            // It would always say no: a view leaves the target page out.
-            for note in res.notes.values_mut() {
-                note.remove("overdue");
-            }
-            res.notes.retain(|_, note| !note.is_empty());
-            res
-        }
+        // A restricted view leaves target_payoff_page out, so overdue is omitted rather than always false.
+        Slice::OpenSetups => open_setups(&view, options.as_of_page, Tier::All, false, limit),
         Slice::ReaderKnows => reader_knows(&view, limit),
         Slice::TraceBack | Slice::TraceForward => {
             let links = dependency_links(&view, slice == Slice::TraceForward);
@@ -511,16 +506,17 @@ fn last_touched_pages(snap: &Snapshot, page: Option<i64>) -> HashMap<&str, i64> 
         .collect()
 }
 
-fn is_open(t: &Thread) -> bool {
-    use ThreadStatus::*;
-    matches!(t.status, Planted | Open | Advanced | Blocked)
-}
-
 /// Unresolved Threads of the given tier, and setups nothing has paid off, most pressing first.
 ///
 /// A `foreshadows` edge belongs to the Thread at either end, or else to the Threads its source sets up, and is
 /// listed only with them. One that belongs to no Thread counts as promised.
-fn open_setups(snap: &Snapshot, page: Option<i64>, tier: Tier, limit: usize) -> SliceResult {
+fn open_setups(
+    snap: &Snapshot,
+    page: Option<i64>,
+    tier: Tier,
+    include_overdue: bool,
+    limit: usize,
+) -> SliceResult {
     let mut set_up_by: HashMap<&str, Vec<&str>> = HashMap::new();
     for (r, t) in snap.threads().filter(|(r, _)| r.view() == "D") {
         if let Some(setup) = &t.setup_event_id {
@@ -532,7 +528,7 @@ fn open_setups(snap: &Snapshot, page: Option<i64>, tier: Tier, limit: usize) -> 
     let mut wanted = Vec::new();
     for (r, t) in snap
         .threads()
-        .filter(|(r, t)| r.view() == "D" && tier.covers(t.commitment) && is_open(t))
+        .filter(|(r, t)| r.view() == "D" && tier.covers(t.commitment) && t.is_open())
     {
         let note = notes.entry(r.id.clone()).or_default();
         let last = touched.get(r.id.as_str());
@@ -545,9 +541,11 @@ fn open_setups(snap: &Snapshot, page: Option<i64>, tier: Tier, limit: usize) -> 
                 stale = page - last;
                 note.insert("stale_pages".into(), json!(stale));
             }
-            let paid = t.payoff_event_id.as_deref().and_then(|id| snap.node(id));
-            overdue = t.target_payoff_page.is_some_and(|at| page > at) && paid.is_none();
-            note.insert("overdue".into(), json!(overdue));
+            if include_overdue {
+                let paid = t.payoff_event_id.as_deref().and_then(|id| snap.node(id));
+                overdue = t.target_payoff_page.is_some_and(|at| page > at) && paid.is_none();
+                note.insert("overdue".into(), json!(overdue));
+            }
         }
         wanted.push((!overdue, Reverse(stale), r));
     }
@@ -644,14 +642,13 @@ fn told(snap: &Snapshot, char_id: &str, fact_id: &str, by_story: Option<i64>) ->
 /// delivery has told them. `what_if` also holds the hypothetical records.
 fn readiness(snap: &Snapshot, what_if: &Snapshot, page: Option<i64>, limit: usize) -> SliceResult {
     let ahead = |at: Option<i64>| matches!((at, page), (Some(at), Some(page)) if at > page);
-    let t_page = |r: &Record| snap.event(&r.id).and_then(|e| e.t_page);
     let tentative = |r: &Record| r.canon_status == Status::Tentative;
     let planned = |r: &Record| match &r.body {
         Body::Event(e) => tentative(r) || ahead(e.t_page),
         Body::Thread(t) => {
             let payoff = t.payoff_event_id.as_deref().and_then(|id| snap.event(id));
             t.commitment != Commitment::Dropped
-                && is_open(t)
+                && t.is_open()
                 && (tentative(r)
                     || ahead(t.target_payoff_page)
                     || ahead(payoff.and_then(|e| e.t_page)))
@@ -668,7 +665,7 @@ fn readiness(snap: &Snapshot, what_if: &Snapshot, page: Option<i64>, limit: usiz
     }
 
     let mut beats: Vec<_> = snap.nodes().filter(|r| planned(r)).collect();
-    beats.sort_by_key(|r| (t_page(r).is_none(), t_page(r), &r.id));
+    beats.sort_by_key(|r| (r.event_page().is_none(), r.event_page(), &r.id));
     let mut notes = Notes::new();
     let (mut not_ready, mut causes) = (Vec::new(), Vec::new());
     for beat in beats {

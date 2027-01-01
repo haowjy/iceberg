@@ -59,10 +59,7 @@ fn mermaid_id(raw: &str, prefix: &str) -> String {
         .collect();
     let slug: String = slug.trim_matches('_').chars().take(24).collect();
     let slug = if slug.is_empty() { "id" } else { &slug };
-    let hash: String = Sha256::digest(raw.as_bytes())[..3]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let hash = &format!("{:x}", Sha256::digest(raw.as_bytes()))[..6];
     format!("{prefix}_{slug}_{hash}")
 }
 

@@ -49,19 +49,21 @@ impl<'a> Layout<'a> {
             at += 1;
         }
         let mut starts: HashMap<&str, i64> = HashMap::new();
-        for id in order.iter().rev() {
-            let own = layout.parts.get(id).and_then(|p| p.from_page);
-            let inside = || layout.children(id).iter().filter_map(|c| starts.get(c));
-            if let Some(from) = own.or_else(|| inside().min().copied()) {
+        for &id in order.iter().rev() {
+            let own = layout.parts.get(id);
+            let inside = layout.children(id);
+            let child_start = || inside.iter().filter_map(|c| starts.get(c)).min().copied();
+            if let Some(from) = own.and_then(|p| p.from_page).or_else(child_start) {
                 starts.insert(id, from);
             }
-            let inside = layout.children(id);
-            let sum = || {
-                let mut words = inside.iter().map(|c| layout.words.get(c));
-                words.try_fold(0u64, |sum, n| sum.checked_add(*n?))
+            let child_words = || {
+                (!inside.is_empty()).then(|| {
+                    inside
+                        .iter()
+                        .try_fold(0u64, |sum, c| sum.checked_add(*layout.words.get(c)?))
+                })?
             };
-            let own = layout.parts.get(id).and_then(|p| p.words);
-            if let Some(words) = own.or_else(|| sum().filter(|_| !inside.is_empty())) {
+            if let Some(words) = own.and_then(|p| p.words).or_else(child_words) {
                 layout.words.insert(id, words);
             }
         }
@@ -84,13 +86,12 @@ impl<'a> Layout<'a> {
             let mut until = around.1;
             for together in placed.chunk_by(|a, b| a.0 == b.0).rev() {
                 let (from, first) = together[0];
-                if let [_, rest @ ..] = together {
+                if together.len() == 1 {
+                    layout.stretches.insert(first, (from, until));
+                } else {
                     layout
                         .clashes
-                        .extend(rest.iter().map(|(_, id)| (*id, first)));
-                    if rest.is_empty() {
-                        layout.stretches.insert(first, (from, until));
-                    }
+                        .extend(together[1..].iter().map(|(_, id)| (*id, first)));
                 }
                 until = Some(from);
             }
@@ -132,11 +133,12 @@ impl<'a> Layout<'a> {
 pub(crate) struct Telling<'a> {
     snap: &'a Snapshot,
     pub layout: Layout<'a>,
-    functions: HashMap<&'a str, String>,
+    /// Placed Parts grouped by normalized `function`, each with its start page.
+    by_function: HashMap<String, Vec<(&'a str, i64)>>,
     /// The first page to tell the reader each fact, link or hidden object.
-    news: HashMap<&'a str, i64>,
-    /// The pages on which the reader, or a character, first gets a record.
-    given: HashMap<&'a str, BTreeSet<i64>>,
+    news: Vec<i64>,
+    /// Unpaged records and the pages on which the reader, or a character, first gets each.
+    given: Vec<(&'a str, i64)>,
     told_late: HashSet<&'a str>,
     questions: Vec<Question<'a>>,
     links: slices::Dependencies<'a>,
@@ -164,17 +166,18 @@ pub(crate) struct Lifted<'a> {
     pub inside: &'a str,
 }
 
-fn closers(t: &Thread) -> impl Iterator<Item = &String> {
-    t.payoff_event_id.iter().chain(&t.closed_by)
-}
-
 impl<'a> Telling<'a> {
     pub fn new(snap: &'a Snapshot) -> Self {
         let layout = Layout::new(snap.parts().map(|(r, p)| (r.id.as_str(), p)));
-        let functions = snap
-            .parts()
-            .map(|(r, p)| (r.id.as_str(), p.function.trim().to_lowercase()))
-            .collect();
+        let mut by_function: HashMap<String, Vec<(&str, i64)>> = HashMap::new();
+        for (&id, &part) in &layout.parts {
+            let function = part.function.trim().to_lowercase();
+            if !function.is_empty() {
+                if let Some(&(start, _)) = layout.stretches.get(id) {
+                    by_function.entry(function).or_default().push((id, start));
+                }
+            }
+        }
 
         // The same exclusions and dates as a reader's view, or the outline would place a reveal where no reader sees it.
         let author = author_ids(&snap.records);
@@ -194,11 +197,13 @@ impl<'a> Telling<'a> {
         // Events and Threads are counted as what they are.
         let is_news = |id: &str| match snap.get(id).map(|r| &r.body) {
             Some(Body::Object(o)) => o.concealed,
-            Some(body) => matches!(body, Body::Fact(_) | Body::Edge(_)),
-            None => false,
+            Some(Body::Fact(_) | Body::Edge(_)) => true,
+            _ => false,
         };
-        let news = shown.iter().filter(|(id, _)| is_news(id));
-        let news = news.map(|(id, page)| (*id, *page)).collect();
+        let news = shown
+            .iter()
+            .filter_map(|(&id, &page)| is_news(id).then_some(page))
+            .collect();
 
         let mut told: HashMap<(&str, &str), Option<i64>> = HashMap::new();
         for (r, d) in snap.deliveries() {
@@ -209,13 +214,14 @@ impl<'a> Telling<'a> {
                 *first = page.min(*first);
             }
         }
-        let mut given: HashMap<_, BTreeSet<_>> = HashMap::new();
-        let told = told
-            .into_iter()
-            .filter_map(|((_, fact), page)| Some((fact, page?)));
-        for (id, page) in shown.iter().map(|(id, page)| (*id, *page)).chain(told) {
-            given.entry(id).or_default().insert(page);
-        }
+        let unpaged = |id: &str| snap.event(id).is_none_or(|e| e.t_page.is_none());
+        let told = told.into_iter().filter_map(|((_, f), p)| Some((f, p?)));
+        let given = shown
+            .iter()
+            .map(|(&id, &p)| (id, p))
+            .chain(told)
+            .filter(|&(id, _)| unpaged(id))
+            .collect();
 
         let mut clocks: Vec<_> = snap
             .events()
@@ -240,7 +246,8 @@ impl<'a> Telling<'a> {
         let questions = snap
             .threads()
             .map(|(record, thread)| {
-                let ended = closers(thread)
+                let ended = thread
+                    .closers()
                     .filter_map(|id| {
                         on_page(id).or_else(|| Some((id.as_str(), *shown.get(id.as_str())?)))
                     })
@@ -250,11 +257,11 @@ impl<'a> Telling<'a> {
                     _ if thread.commitment == Commitment::Dropped => Ending::SetAside,
                     (_, ThreadStatus::Parked | ThreadStatus::Refuted) => Ending::SetAside,
                     (_, ThreadStatus::Resolved) => Ending::Unplaced,
-                    _ if closers(thread).next().is_some() => Ending::Unplaced,
+                    _ if thread.closers().next().is_some() => Ending::Unplaced,
                     _ => Ending::Open,
                 };
                 let is_end = |id: &str| {
-                    let mut ends = thread.setup_event_id.iter().chain(closers(thread));
+                    let mut ends = thread.setup_event_id.iter().chain(thread.closers());
                     ends.any(|end| end == id)
                 };
                 let moves: BTreeSet<_> = tied
@@ -276,7 +283,7 @@ impl<'a> Telling<'a> {
         Self {
             snap,
             layout,
-            functions,
+            by_function,
             news,
             given,
             told_late,
@@ -296,19 +303,14 @@ impl<'a> Telling<'a> {
 
     /// How many Parts that start earlier, at any level but those around it, make the same kind of move.
     fn same_function_before(&self, id: &'a str, from: i64) -> usize {
-        let function = &self.functions[id];
-        if function.is_empty() {
+        let function = self.layout.parts[id].function.trim().to_lowercase();
+        let Some(peers) = self.by_function.get(&function) else {
             return 0;
-        }
-        let around = self.layout.around(id);
-        let earlier = |other: &&str| {
-            let stretch = self.layout.stretches.get(other);
-            stretch.is_some_and(|(start, _)| *start < from)
         };
-        self.functions
+        let around = self.layout.around(id);
+        peers
             .iter()
-            .filter(|(_, other)| *other == function)
-            .filter(|(other, _)| earlier(other) && !around.contains(*other))
+            .filter(|&&(other, start)| start < from && !around.contains(other))
             .count()
     }
 
@@ -352,29 +354,26 @@ impl<'a> Telling<'a> {
                 last = last.max(Some(at));
             }
         }
-        let news = self.news.values().filter(|page| here(**page)).count();
-        let count = |at: &dyn Fn(&Question) -> usize| self.questions.iter().map(at).sum::<usize>();
-        let opens = count(&|t| usize::from(t.opened.is_some_and(|(_, page)| here(page))));
-        let moves = count(&|t| t.moves.iter().filter(|page| here(**page)).count());
-        let closes = count(&|t| match t.ending {
-            Ending::At(_, page) => usize::from(here(page)),
-            _ => 0,
-        });
+        let news = self.news.iter().filter(|&&page| here(page)).count();
         let by_end = |page: i64| stretch.1.is_none_or(|until| page < until);
-        let opened = || {
-            let opened = |t: &&Question| t.opened.is_some_and(|(_, page)| by_end(page));
-            self.questions.iter().filter(opened)
-        };
-        let open_at_end = opened()
-            .filter(|t| match t.ending {
-                Ending::Open => true,
-                Ending::At(_, page) => !by_end(page),
-                Ending::Unplaced | Ending::SetAside => false,
-            })
-            .count();
-        let unplaced = opened()
-            .filter(|t| matches!(t.ending, Ending::Unplaced))
-            .count();
+        let (mut opens, mut moves, mut closes, mut open_at_end, mut unplaced) = (0, 0, 0, 0, 0);
+        for t in &self.questions {
+            if let Some((_, page)) = t.opened {
+                opens += usize::from(here(page));
+                if by_end(page) {
+                    match t.ending {
+                        Ending::Open => open_at_end += 1,
+                        Ending::At(_, end) if !by_end(end) => open_at_end += 1,
+                        Ending::Unplaced => unplaced += 1,
+                        _ => {}
+                    }
+                }
+            }
+            moves += t.moves.iter().filter(|&&page| here(page)).count();
+            if let Ending::At(_, end) = t.ending {
+                closes += usize::from(here(end));
+            }
+        }
         // An outline that stops here is not an empty stretch of story.
         let used = self.lift(id).len();
         if turns + texture + news + opens + moves + closes == 0 {
@@ -425,9 +424,13 @@ impl<'a> Telling<'a> {
         };
         let here = |page: i64| within(stretch, page);
         let mut found = Vec::new();
+        let mut opened = HashSet::new();
         for t in &self.questions {
-            let opened = t.opened.filter(|(_, page)| here(*page));
-            let (why, inside) = match (opened, &t.ending) {
+            let open = t.opened.filter(|(_, page)| here(*page));
+            if open.is_some() {
+                opened.insert(t.record.id.as_str());
+            }
+            let (why, inside) = match (open, &t.ending) {
                 (Some(_), Ending::At(_, page)) if here(*page) => continue,
                 (Some((id, _)), Ending::At(..)) => ("opened here, closed elsewhere", id),
                 (Some((id, _)), Ending::Open) => ("opened here, still open", id),
@@ -442,24 +445,23 @@ impl<'a> Telling<'a> {
                 inside,
             });
         }
-        let opened: HashSet<&str> = self
-            .questions
+        let events = self
+            .snap
+            .events()
+            .filter(|(_, e)| e.t_page.is_some_and(here))
+            .map(|(r, _)| r.id.as_str());
+        let given = self
+            .given
             .iter()
-            .filter(|t| t.opened.is_some_and(|(_, page)| here(page)))
-            .map(|t| t.record.id.as_str())
-            .collect();
-        let events = self.snap.events();
-        let events = events.filter(|(_, e)| e.t_page.is_some_and(here));
-        let unpaged = |id: &str| self.snap.event(id).is_none_or(|e| e.t_page.is_none());
-        let given = self.given.iter();
-        let given = given.filter(|(id, pages)| unpaged(id) && pages.iter().any(|p| here(*p)));
+            .filter(|&&(_, p)| here(p))
+            .map(|&(id, _)| id);
         let mut queue: Vec<_> = events
-            .map(|(r, _)| r.id.as_str())
-            .chain(given.map(|(id, _)| *id))
+            .chain(given)
             .chain(self.layout.family(id))
             .map(|id| (id, id))
             .collect();
         queue.sort_unstable();
+        queue.dedup();
         let mut seen: HashSet<_> = queue.iter().map(|(id, _)| *id).collect();
         while let Some((at, root)) = queue.pop() {
             for &(to, _) in self.links.get(at).into_iter().flatten() {
@@ -484,8 +486,10 @@ impl<'a> Telling<'a> {
                 }
             }
         }
-        let page = |r: &Record| self.snap.event(&r.id).and_then(|e| e.t_page);
-        found.sort_by_key(|l| (page(l.record).is_none(), page(l.record), &l.record.id));
+        found.sort_by_key(|l| {
+            let p = l.record.event_page();
+            (p.is_none(), p, &l.record.id)
+        });
         found
     }
 }

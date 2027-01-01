@@ -91,6 +91,17 @@ pub struct RawKbMaps {
 }
 
 impl RawKbMaps {
+    pub fn map(&self, name: &str) -> &Strings {
+        match name {
+            "nodes" => &self.nodes,
+            "edges" => &self.edges,
+            "deliveries" => &self.deliveries,
+            "beliefs" => &self.beliefs,
+            "reader" => &self.reader,
+            "signals" => &self.signals,
+            _ => unreachable!(),
+        }
+    }
     pub fn map_mut(&mut self, name: &str) -> &mut Strings {
         match name {
             "nodes" => &mut self.nodes,
@@ -148,6 +159,33 @@ impl SourceSpan {
                     .or_else(|| texts.get(&format!("{}:{block}", self.doc_id)))
             })
             .or_else(|| texts.get(&self.doc_id))
+    }
+
+    /// The byte an offset is at, or else the last one before it that starts a character, and why.
+    pub fn byte_at(&self, text: &str, offset: i64) -> Result<usize, (usize, &'static str)> {
+        let mut seen = 0;
+        for (i, c) in text.char_indices() {
+            if seen >= offset {
+                return if seen == offset {
+                    Ok(i)
+                } else {
+                    Err((i, "out_of_range"))
+                };
+            }
+            seen += if self.block_id.is_some() {
+                c.len_utf16() as i64
+            } else {
+                1
+            };
+            if seen > offset {
+                return Err((i, "split_surrogate"));
+            }
+        }
+        if seen == offset {
+            Ok(text.len())
+        } else {
+            Err((text.len(), "out_of_range"))
+        }
     }
 }
 
@@ -701,6 +739,22 @@ pub struct Event {
     pub external_id: Option<String>,
 }
 
+impl Event {
+    /// Everyone present. `mentions` are only talked about, so they witness nothing.
+    pub fn present_chars(&self) -> impl Iterator<Item = &str> {
+        [
+            &self.actors,
+            &self.participants,
+            &self.observers,
+            &self.kills,
+            &self.posthumous_actors,
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Thread {
@@ -737,6 +791,16 @@ pub struct Thread {
     pub target_payoff_page: Option<i64>,
     pub last_touched_page: Option<i64>,
     pub needs_plant_before_page: Option<i64>,
+}
+
+impl Thread {
+    pub fn is_open(&self) -> bool {
+        use ThreadStatus::*;
+        matches!(self.status, Planted | Open | Advanced | Blocked)
+    }
+    pub fn closers(&self) -> impl Iterator<Item = &String> {
+        self.payoff_event_id.iter().chain(&self.closed_by)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
@@ -988,6 +1052,49 @@ impl Record {
             Body::Fact(x) => &x.text,
             _ => return None,
         })
+    }
+    pub fn description(&self) -> &str {
+        match &self.body {
+            Body::Char(x) => &x.description,
+            Body::Place(x) => &x.description,
+            Body::Object(x) => &x.description,
+            Body::Event(x) => &x.description,
+            Body::Thread(x) => &x.description,
+            Body::Fact(x) => &x.description,
+            Body::Group(x) => &x.description,
+            Body::Constraint(x) => &x.description,
+            Body::Part(x) => &x.description,
+            _ => "",
+        }
+    }
+    pub fn tags(&self) -> &[String] {
+        match &self.body {
+            Body::Char(x) => &x.tags,
+            Body::Place(x) => &x.tags,
+            Body::Object(x) => &x.tags,
+            Body::Event(x) => &x.tags,
+            Body::Thread(x) => &x.tags,
+            Body::Fact(x) => &x.tags,
+            Body::Group(x) => &x.tags,
+            Body::Constraint(x) => &x.tags,
+            Body::Part(x) => &x.tags,
+            _ => &[],
+        }
+    }
+    pub fn aliases(&self) -> &[String] {
+        match &self.body {
+            Body::Char(x) => &x.aliases,
+            Body::Place(x) => &x.aliases,
+            Body::Object(x) => &x.aliases,
+            Body::Group(x) => &x.aliases,
+            _ => &[],
+        }
+    }
+    pub fn event_page(&self) -> Option<i64> {
+        match &self.body {
+            Body::Event(e) => e.t_page,
+            _ => None,
+        }
     }
     pub fn view(&self) -> &'static str {
         if self.canon_status == Status::Hypothetical {
