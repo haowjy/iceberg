@@ -191,8 +191,7 @@ fn page_of(r: &Record, snap: &Snapshot) -> Option<i64> {
 pub(crate) struct Telling<'a> {
     pub(crate) snap: &'a Snapshot,
     pub layout: Layout<'a>,
-    /// Placed Parts grouped by normalized `function`, each with its start page.
-    by_function: HashMap<String, Vec<(&'a str, i64)>>,
+    steps: std::cell::OnceCell<HashMap<&'a str, Vec<Value>>>,
     /// The first page to tell the reader each fact, link or hidden object.
     news: Vec<i64>,
     /// Unpaged records and the pages on which the reader, or a character, first gets each.
@@ -220,15 +219,6 @@ enum Ending {
 impl<'a> Telling<'a> {
     pub fn new(snap: &'a Snapshot) -> Self {
         let layout = Layout::new(snap.parts().map(|(r, p)| (r.id.as_str(), p)));
-        let mut by_function: HashMap<String, Vec<(&str, i64)>> = HashMap::new();
-        for (&id, &part) in &layout.parts {
-            let function = part.function.trim().to_lowercase();
-            if !function.is_empty() {
-                if let Some(&(start, _)) = layout.stretches.get(id) {
-                    by_function.entry(function).or_default().push((id, start));
-                }
-            }
-        }
 
         // The same exclusions and dates as a reader's view, or the outline would place a reveal where no reader sees it.
         let author = author_ids(&snap.records);
@@ -363,7 +353,7 @@ impl<'a> Telling<'a> {
         Self {
             snap,
             layout,
-            by_function,
+            steps: Default::default(),
             news,
             given,
             told_late,
@@ -423,19 +413,6 @@ impl<'a> Telling<'a> {
         ids
     }
 
-    /// How many Parts that start earlier, at any level but those around it, make the same kind of move.
-    fn same_function_before(&self, id: &'a str, from: i64) -> usize {
-        let function = self.layout.parts[id].function.trim().to_lowercase();
-        let Some(peers) = self.by_function.get(&function) else {
-            return 0;
-        };
-        let around: HashSet<_> = self.layout.ancestors(id).collect();
-        peers
-            .iter()
-            .filter(|&&(other, start)| start < from && !around.contains(other))
-            .count()
-    }
-
     /// What can be counted of one Part. What its records do not say is left out, never guessed.
     pub fn counts(&self, id: &str) -> Map<String, Value> {
         let mut note = Map::new();
@@ -466,9 +443,12 @@ impl<'a> Telling<'a> {
             note.insert("unplaced".into(), json!(true));
             return note;
         };
-        let same = self.same_function_before(id, stretch.0);
-        if same > 0 {
-            note.insert("same_function_before".into(), json!(same));
+        if let Some(steps) = self
+            .steps
+            .get_or_init(|| crate::schemes::earlier_steps(self.snap, &self.layout))
+            .get(id)
+        {
+            note.insert("steps".into(), json!(steps));
         }
         let here = |page: i64| within(stretch, page);
         let (mut turns, mut texture, mut late) = (0, 0, 0);

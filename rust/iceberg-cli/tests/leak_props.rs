@@ -117,9 +117,14 @@ proptest! {
             ("world.ikb", &world),
             ("story/ch01.md", &wrap_chapter(&bare_para)),
         ]);
+        let hidden_world = format!(r#"{world}
+:: zz [Scheme committed] {{"name":"ZZSECRET","steps":[{{"name":"cup"}}],"roles":["spy"]}}
+plays(e:beat, zz, cup) ^zz_step [committed] {{"implied":true}}
+plays(c:ann, zz, spy) ^zz_role [committed] {{"valid_from_page":2}}
+"#);
         let hidden = Dir::new(&[
             ("iceberg.toml", ""),
-            ("world.ikb", &world),
+            ("world.ikb", &hidden_world),
             ("story/ch01.md", &wrap_chapter(&secret_para)),
         ]);
 

@@ -20,6 +20,25 @@ pub enum ProjectionMode {
     Reader,
 }
 
+impl ProjectionMode {
+    /// Node kinds to offer a searcher in this view.
+    pub fn node_kinds(self) -> &'static [&'static str] {
+        match self {
+            Self::Author => NODE_KINDS,
+            Self::Pov | Self::Reader => &[
+                "Char",
+                "Place",
+                "Object",
+                "Event",
+                "Thread",
+                "Fact",
+                "Group",
+                "Constraint",
+            ],
+        }
+    }
+}
+
 /// Who is looking, and from where in the story.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -157,6 +176,8 @@ fn editorial(rec: &Record) -> bool {
     matches!(
         rec.body,
         Body::Problem(_)
+            | Body::Scheme(_)
+            | Body::Play(_)
             | Body::Edge(Edge {
                 rel: Rel::Rationalizes,
                 ..
@@ -192,7 +213,12 @@ pub(crate) fn author_ids(records: &Records) -> HashSet<String> {
 
 fn exclude_claims(records: &Records, hidden: &mut HashSet<String>) {
     let mut claims: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut editorial_claims: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut ed: HashSet<&str> = HashSet::new();
     for r in records.values() {
+        if editorial(r) {
+            ed.insert(&r.id);
+        }
         if author_only(r) {
             hidden.insert(r.id.clone());
         }
@@ -202,18 +228,34 @@ fn exclude_claims(records: &Records, hidden: &mut HashSet<String>) {
             Body::Belief(b) => [Some(&b.target), b.delivery_id.as_ref()],
             Body::Delivery(d) => [d.fact_id.as_ref(), None],
             Body::Signal(s) => [s.target.as_ref(), None],
-            // A line about a complaint is private too, even its words. A line
-            // about an Image can be heard without the Image's name.
-            Body::Saying(s) => [&s.target, &s.liken_as].map(|id| {
-                id.as_ref()
-                    .filter(|id| records.get(*id).is_some_and(editorial))
-            }),
+            // A line about an editorial note (or a claim about one) is private too,
+            // even its words. A line about an Image can be heard without the Image's name.
+            Body::Saying(s) => {
+                for id in [&s.target, &s.liken_as].into_iter().flatten() {
+                    editorial_claims.entry(id.as_str()).or_default().push(&r.id);
+                }
+                [None; 2]
+            }
             _ => [None; 2],
         };
         for id in about.into_iter().flatten() {
             claims.entry(id).or_default().push(&r.id);
         }
     }
+    let mut pending: Vec<&str> = ed.iter().copied().collect();
+    while let Some(id) = pending.pop() {
+        for &claim in claims
+            .get(id)
+            .into_iter()
+            .flatten()
+            .chain(editorial_claims.get(id).into_iter().flatten())
+        {
+            if ed.insert(claim) {
+                pending.push(claim);
+            }
+        }
+    }
+    hidden.extend(ed.into_iter().map(str::to_owned));
     let mut pending: Vec<_> = hidden.iter().cloned().collect();
     while let Some(id) = pending.pop() {
         for &claim in claims.get(id.as_str()).into_iter().flatten() {
@@ -900,8 +942,13 @@ impl<'a> View<'a> {
                 exception_or_dissent: x.exception_or_dissent,
                 ..Default::default()
             }),
-            Body::Part(_) | Body::Voice(_) | Body::Image(_) | Body::Problem(_) => {
-                unreachable!("only the author sees a Part, Voice, Image or Problem")
+            Body::Part(_)
+            | Body::Voice(_)
+            | Body::Image(_)
+            | Body::Problem(_)
+            | Body::Scheme(_)
+            | Body::Play(_) => {
+                unreachable!("author-only record")
             }
             Body::Edge(x) => {
                 let waiver_shown = x
@@ -1179,6 +1226,7 @@ pub fn build_world_packet(
             Body::Reader(x) if x.exposure == Exposure::Withheld => continue,
             Body::Reader(x) => (5, hop(&x.target)),
             Body::Signal(s) => (6, s.target.as_deref().map_or(far, hop)),
+            Body::Play(p) => (6, hop(&p.what)),
             _ => (0, hop(id)),
         };
         ranked.push((at, order, id, Entry::Item(r)));
@@ -1250,11 +1298,11 @@ pub fn find_records(
     if let Some(unknown) = kinds
         .into_iter()
         .flatten()
-        .find(|k| !NODE_KINDS.contains(&k.as_str()))
+        .find(|k| !key.mode.node_kinds().contains(&k.as_str()))
     {
         return Err(ProjectionError::Invalid(format!(
             "Unknown node kind: {unknown}. Use {}",
-            NODE_KINDS.join(", ")
+            key.mode.node_kinds().join(", ")
         )));
     }
     let query = folded(query);

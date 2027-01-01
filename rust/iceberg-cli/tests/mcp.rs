@@ -24,6 +24,10 @@ const HIDDEN: &str = r#"
 :: p:unseen_lair [Place committed] {"name":"UNSEEN lair"}
 :: g:unseen_cult [Group committed] {"name":"UNSEEN cult"}
 :: f:unseen_secret [Fact committed] {"text":"UNSEEN: Bo is the killer","visibility":"secret"}
+:: s:unseen [Scheme committed] {"name":"UNSEEN plot","steps":[{"name":"UNSEEN"}],"roles":["spy"]}
+plays(e:meet, s:unseen, UNSEEN) ^unseen_meet [committed] {"in":"t:cold","reversed":true}
+plays(c:bo, s:unseen, spy) ^unseen_spy [committed] {"valid_from_page":1}
+reader_knows(^unseen_meet, 2, reliable) ^unseen_step [committed] {}
 :: prob:unseen [Problem committed] {"text":"UNSEEN note for tomorrow","on":["e:meet"],"tried":["UNSEEN fix"]}
 f:open -rationalizes-> e:meet ^unseen_rat [committed] {"valid_from_page":2}
 :: f:unseen_draft [Fact tentative] {"text":"UNSEEN draft"}
@@ -288,7 +292,7 @@ fn a_locked_server_answers_as_if_the_hidden_records_did_not_exist() {
             // A refusal may repeat what was sent.
             let refused = answer.contains("\"ok\":false") || answer.contains("\"code\":");
             assert!(refused || !answer.contains("unseen"), "{call}: {answer}");
-            for word in ["lock", "profile", "hidden", ".ikb"] {
+            for word in ["lock", "profile", "hidden", ".ikb", "scheme", "\"plays\""] {
                 let told = answer.replace("not_found_or_hidden", "");
                 assert!(
                     !told.contains(word),

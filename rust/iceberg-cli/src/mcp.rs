@@ -6,7 +6,6 @@ use crate::check::{check, Options};
 use crate::error::{Error, Result};
 use crate::project::Project;
 use crate::reads;
-use iceberg_core::schema::NODE_KINDS;
 use iceberg_core::*;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -142,11 +141,11 @@ fn with(mut takes: Value, more: Value) -> Value {
 }
 
 /// The arguments that may be chosen within any view.
-fn shared() -> [Value; 5] {
+fn shared(mode: ProjectionMode) -> [Value; 5] {
     let text = json!({"type": "string"});
     let list = json!({"type": "array", "items": {"type": "string"}});
     let few = json!({"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": MAX_LIMIT});
-    let kinds = json!({"type": "array", "items": {"type": "string", "enum": NODE_KINDS}});
+    let kinds = json!({"type": "array", "items": {"type": "string", "enum": mode.node_kinds()}});
     let from_zero = json!({"type": "integer", "minimum": 0});
     [
         json!({"query": text, "kinds": kinds, "limit": few, "offset": from_zero}),
@@ -172,7 +171,7 @@ const MERMAID: &str =
     "Draw the story as a Mermaid diagram, or with center_id what is within hops of that node.";
 
 fn author_tools() -> Vec<Tool> {
-    let [find, pov, recall, slice, mermaid] = shared();
+    let [find, pov, recall, slice, mermaid] = shared(ProjectionMode::Author);
     let text = json!({"type": "string"});
     let number = json!({"type": "integer"});
     let flag = json!({"type": "boolean", "default": false});
@@ -231,7 +230,7 @@ fn author_tools() -> Vec<Tool> {
              ready; page is where the draft stands), reader_knows, problems (open Problems and workarounds in a Part \
              or the whole book, what they lead back to, enclosing premises, and counts from without). About target_id: \
              what_knows (a character), sightlines (a place), trace_back and trace_forward (what it rests on, what \
-             rests on it), relations (kind), shape (an outline Part and those in it: how much each holds; no target \
+             rests on it), relations (kind), scheme (steps and roles by storyline), shape (an outline Part and those in it: how much each holds; no target \
              for the top), without (what falls, is shaken, is left hanging, and which keeps are among them without a \
              record or Part), voice (a Voice or Char: lies, mistakes, withholdings, names and likenings), image (an \
              Image: appearances in page order, real things, unlinked pairs), told (everything said about a record, \
@@ -260,7 +259,7 @@ fn author_tools() -> Vec<Tool> {
 
 /// The tools over one view. Their arguments choose only within it.
 fn view_tools(mode: ProjectionMode) -> Vec<Tool> {
-    let [find, pov, recall, slice, mermaid] = shared();
+    let [find, pov, recall, slice, mermaid] = shared(mode);
     // `full` would add source spans, which name the files a record comes up in later.
     let levels = detail(&["compact", "names_only"]);
     let slices = |names: &[&str]| json!({"slice_name": {"type": "string", "enum": names}});

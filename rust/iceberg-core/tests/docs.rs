@@ -62,8 +62,10 @@ fn lookup_schema_covers_all_nodes_assertions_and_sections() {
     assert!(lookup_schema("Thread").unwrap().contains("`track`:"));
     assert!(!lookup_schema("Place").unwrap().contains("`track`:"));
 
-    // All 6 assertion kinds
-    for kind in ["Edge", "Delivery", "Belief", "Reader", "Signal", "Saying"] {
+    // All 7 assertion kinds
+    for kind in [
+        "Edge", "Delivery", "Belief", "Reader", "Signal", "Saying", "Play",
+    ] {
         let section = lookup_schema(kind)
             .unwrap_or_else(|| panic!("missing schema lookup for assertion {kind}"));
         assert!(

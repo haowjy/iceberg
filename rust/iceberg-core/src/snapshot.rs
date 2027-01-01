@@ -53,7 +53,7 @@ pub struct Snapshot {
 
 impl Serialize for Snapshot {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut out = s.serialize_map(Some(7))?;
+        let mut out = s.serialize_map(None)?;
         for (name, map) in [
             ("nodes", "nodes"),
             ("edges", "edges"),
@@ -62,13 +62,16 @@ impl Serialize for Snapshot {
             ("reader_assertions", "reader"),
             ("signals", "signals"),
             ("sayings", "sayings"),
+            ("plays", "plays"),
         ] {
             let group: BTreeMap<_, _> = self
                 .records
                 .iter()
                 .filter(|(_, r)| r.map() == map)
                 .collect();
-            out.serialize_entry(name, &group)?;
+            if map != "plays" || !group.is_empty() {
+                out.serialize_entry(name, &group)?;
+            }
         }
         out.end()
     }
@@ -89,7 +92,7 @@ macro_rules! bodies {
 impl Snapshot {
     bodies!(edges: Edge, deliveries: Delivery, beliefs: Belief, reader_assertions: Reader, signals: Signal,
         sayings: Saying, events: Event, threads: Thread, parts: Part, voices: Voice, images: Image,
-        problems: Problem);
+        problems: Problem, plays: Play, schemes: Scheme);
 
     pub fn nodes(&self) -> impl Iterator<Item = &Record> {
         self.records.values().filter(|r| r.is_node())
@@ -121,6 +124,11 @@ impl Record {
             Body::Thread(t) => [t.setup_event_id.as_deref(), None, None],
             Body::Delivery(d) => [d.event_id.as_deref(), None, None],
             Body::Saying(s) => [s.event_id.as_deref(), None, None],
+            Body::Play(p) => [
+                Some(p.what.as_str()),
+                Some(p.scheme.as_str()),
+                p.storyline.as_deref(),
+            ],
             Body::Edge(e) if e.rel == Rel::Evokes => [Some(e.src.as_str()), None, None],
             Body::Belief(b) => [
                 b.source_event.as_deref(),
