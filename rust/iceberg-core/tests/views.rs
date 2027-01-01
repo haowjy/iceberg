@@ -139,12 +139,11 @@ believes(c:ann, t:a_local, misremembers) ^b_local_t [committed] {"acquisition":"
 "#,
     ),
     (
-        "hot_note",
+        "problems_and_rationalizes",
         r#"
-:: f:a_note [Fact committed] {"observable_sign":"UNSEEN sign","role":"hot_note","text":"UNSEEN note","visibility":"common"}
-f:a_note -about-> o:lamp ^note [committed] {"valid_from_page":1}
-believes(c:ann, f:a_note, knows_true) ^b_note [committed] {"acquisition":"assumed","valid_from_page":1}
-reader_knows(f:a_note, 2, reliable) ^r_note [committed] {}
+:: prob:a_note [Problem committed] {"because_of":["f:oil"],"on":["e:meet"],"text":"UNSEEN problem","tried":["UNSEEN fix"]}
+f:oil -rationalizes-> e:meet ^rat_note [committed] {"valid_from_page":1}
+:: f:a_kept [Fact committed] {"keep":true,"text":"UNSEEN kept secret","visibility":"secret"}
 "#,
     ),
     (
@@ -929,22 +928,29 @@ fn a_part_holds_what_its_pages_hold() {
     assert_eq!(notes["part:b"]["same_function_before"], 1);
     assert_eq!(notes["part:b"]["news"], 0, "only the first reveal is news");
 
-    let lifted = run(Slice::LiftOut, Some("part:a"));
+    let without_a = run(Slice::Without, Some("part:a"));
     assert_eq!(
-        json!(lifted.notes),
+        json!(without_a.notes),
         json!({
-            "e:use": {"why": "rests on it", "inside": "f:key"},
-            "e:planned": {"why": "rests on it", "inside": "e:plant"},
-            "t:closed": {"why": "opened here, closed elsewhere", "inside": "e:plant"},
+            "e:use": {"status": "falls", "why": "every recorded reason is gone", "lost": ["f:key"], "inside": "f:key"},
+            "e:planned": {"status": "falls", "why": "every recorded reason is gone", "lost": ["e:plant"], "inside": "e:plant"},
+            "t:closed": {"status": "left_hanging", "why": "opened here, closed elsewhere", "lost": ["e:plant", "e:use"], "inside": "e:plant"},
         })
     );
-    assert_eq!(json!(run(Slice::LiftOut, Some("part:b")).notes), json!({}));
-    let closed = json!(run(Slice::LiftOut, Some("part:two")).notes);
+    assert_eq!(
+        json!(run(Slice::Without, Some("part:b")).notes),
+        json!({
+            "t:closed": {"status": "falls", "why": "every recorded reason is gone", "lost": ["e:idle"], "inside": "e:idle"},
+        })
+    );
+    let closed = json!(run(Slice::Without, Some("part:two")).notes);
     assert_eq!(closed["t:closed"]["why"], "closed here");
+    assert_eq!(closed["t:closed"]["status"], "left_hanging");
 
     for (slice, target, options) in [
-        (Slice::LiftOut, None, SliceOptions::default()),
+        (Slice::Without, None, SliceOptions::default()),
         (Slice::Shape, Some("e:use"), SliceOptions::default()),
+        (Slice::Problems, Some("e:use"), SliceOptions::default()),
         (
             Slice::Shape,
             None,
@@ -955,6 +961,24 @@ fn a_part_holds_what_its_pages_hold() {
         ),
         (
             Slice::Shape,
+            None,
+            SliceOptions {
+                mode: ProjectionMode::Reader,
+                as_of_page: Some(3),
+                ..Default::default()
+            },
+        ),
+        (
+            Slice::Without,
+            Some("part:a"),
+            SliceOptions {
+                mode: ProjectionMode::Reader,
+                as_of_page: Some(3),
+                ..Default::default()
+            },
+        ),
+        (
+            Slice::Problems,
             None,
             SliceOptions {
                 mode: ProjectionMode::Reader,
@@ -1014,16 +1038,19 @@ fn parts_that_disagree_about_a_page_are_not_counted() {
     assert_eq!(turns(Some("part:a"))["part:outside"], None);
     assert_eq!(turns(Some("part:b"))["part:b1"], Some(2));
     assert_eq!(turns(Some("part:y"))["part:in_y"], None);
-    let lifted = run_slice(
+    let without_x = run_slice(
         &maps,
-        Slice::LiftOut,
+        Slice::Without,
         Some("part:x"),
         &SliceOptions::default(),
     )
     .unwrap();
-    assert_eq!(json!(lifted.notes), json!({"part:x": {"unplaced": true}}));
+    assert_eq!(
+        json!(without_x.notes),
+        json!({"part:x": {"unplaced": true}})
+    );
     assert!(
-        lifted.totals.is_empty(),
+        without_x.totals.is_empty(),
         "zero would say that nothing rests on it"
     );
 
@@ -1074,20 +1101,21 @@ reader_knows(f:answer, 2, reliable) ^x10 [committed] {}
 reader_knows(part:a, 1, reliable) ^x11 [committed] {}
 "#);
     let options = SliceOptions::default();
-    let lifted = run_slice(&maps, Slice::LiftOut, Some("part:a"), &options).unwrap();
-    let why: BTreeMap<_, _> = lifted
+    let without = run_slice(&maps, Slice::Without, Some("part:a"), &options).unwrap();
+    let why: BTreeMap<_, _> = without
         .notes
         .iter()
         .map(|(id, n)| (id.as_str(), n["why"].as_str().unwrap()))
         .collect();
-    let rests = "rests on it";
+    let falls = "every recorded reason is gone";
     assert_eq!(
         why,
         [
-            ("e:by_part", rests),
-            ("e:by_thread", rests),
-            ("e:by_told", rests),
-            ("part:sequel", rests),
+            ("e:by_part", falls),
+            ("e:by_thread", falls),
+            ("e:by_told", falls),
+            ("e:second_hand", falls),
+            ("part:sequel", falls),
             ("t:dropped", "opened here, set aside"),
             ("t:undated", "opened here, no page for its closing"),
         ]
@@ -1146,8 +1174,8 @@ reader_knows(f:later, 1, reliable) ^r_later [committed] {}
         notes["part:c"],
         json!({"nothing_recorded": true, "used_elsewhere": 1})
     );
-    let lifted = run_slice(&maps, Slice::LiftOut, Some("part:a"), &options).unwrap();
-    let inside: BTreeMap<_, _> = lifted
+    let without = run_slice(&maps, Slice::Without, Some("part:a"), &options).unwrap();
+    let inside: BTreeMap<_, _> = without
         .notes
         .iter()
         .map(|(id, n)| (id.as_str(), &n["inside"]))
@@ -1161,6 +1189,11 @@ reader_knows(f:later, 1, reliable) ^r_later [committed] {}
         ]
         .into(),
         "an Event that closes a question may also rest on it"
+    );
+    assert_eq!(without.notes["e:3"]["status"], "shaken");
+    assert_eq!(
+        without.notes["e:3"]["remaining"],
+        json!(["f:late", "part:c"])
     );
 }
 
@@ -1583,4 +1616,189 @@ says(c:b, i:a, names) ^c [committed] {"words":"the Flood","t_page":4}
     let told = run_slice(&maps, Slice::Told, Some("c:a"), &options).unwrap();
     assert_eq!(told.notes["c:a"]["pages_until_named"], 2);
     assert_eq!(told.totals["likens"], 1);
+}
+
+#[test]
+fn keep_flag_is_stripped_from_every_restricted_view() {
+    let bare = kb(r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: f:sky [Fact committed] {"text":"The sky is gray","visibility":"common"}
+reader_knows(f:sky, 1, reliable) ^r [committed] {}
+"#);
+    let kept = kb(r#"
+:: c:ann [Char committed] {"name":"Ann","keep":true}
+:: f:sky [Fact committed] {"text":"The sky is gray","visibility":"common","keep":true}
+reader_knows(f:sky, 1, reliable) ^r [committed] {"keep":true}
+"#);
+    for key in [ProjectionKey::pov("c:ann"), ProjectionKey::reader(2)] {
+        let a = project_snapshot(&bare, &key).unwrap();
+        let b = project_snapshot(&kept, &key).unwrap();
+        assert_eq!(a, b, "keep leaked into {key:?}");
+        assert!(!serde_json::to_string(&b).unwrap().contains("\"keep\":true"));
+    }
+}
+
+#[test]
+fn without_slice_separates_falls_shaken_hanging_and_keeps_under_limit() {
+    let maps = kb(r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: c:bo [Char committed] {"name":"Bo"}
+:: part:act [Part committed] {"summary":"Act 1","from_page":1}
+:: f:premise [Fact committed] {"text":"The bridge collapsed"}
+:: f:other [Fact committed] {"text":"Bo owes Ann a debt"}
+part:act -depends_on-> f:premise ^act_on [committed] {}
+:: e:kept_scene [Event committed] {"summary":"Ann crosses the gorge","t_page":2,"actors":["c:ann"],"keep":true}
+e:kept_scene -depends_on-> f:premise ^kept_on [committed] {}
+:: e:shaken [Event committed] {"summary":"Bo meets Ann","t_page":4,"actors":["c:ann","c:bo"]}
+e:shaken -depends_on-> f:premise ^shaken_1 [committed] {}
+e:shaken -depends_on-> f:other ^shaken_2 [committed] {}
+:: e:plant [Event committed] {"summary":"Loose rope","t_page":3}
+e:plant -foreshadows-> e:kept_scene ^fs [committed] {}
+:: t:q [Thread committed] {"summary":"Will the rope hold?","setup_event_id":"e:kept_scene"}
+delivery(c:ann, visual_action) ^d [committed] {"event_id":"e:kept_scene","summary":"Saw the drop"}
+believes(c:ann, f:premise, knows_true) ^b [committed] {"acquisition":"observed","delivery_id":"^d"}
+reader_knows(f:premise, 1, reliable) ^r [committed] {}
+c:ann -relates_to-> c:bo ^bond [committed] {"keep":true}
+"#);
+
+    let full = run_slice(
+        &maps,
+        Slice::Without,
+        Some("f:premise"),
+        &SliceOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(full.totals["falls"], 2); // part:act, e:kept_scene
+    assert_eq!(full.totals["shaken"], 1); // e:shaken
+    assert_eq!(full.totals["left_hanging"], 5); // e:plant, t:q, ^d, ^b, ^r
+    assert_eq!(full.totals["keeps"], 1); // e:kept_scene
+    assert_eq!(full.notes["f:premise"]["keeps"], json!(["e:kept_scene"]));
+    assert_eq!(full.notes["e:kept_scene"]["status"], "falls");
+    assert_eq!(full.notes["e:kept_scene"]["keep"], true);
+    assert_eq!(full.notes["e:shaken"]["status"], "shaken");
+    assert_eq!(full.notes["e:shaken"]["remaining"], json!(["f:other"]));
+    assert_eq!(full.notes["e:plant"]["why"], "plant loses its payoff");
+    assert_eq!(full.notes["t:q"]["why"], "question loses its setup");
+    assert_eq!(full.notes["^r"]["why"], "reveal loses its target");
+
+    // Keeps are prioritized so a tight limit still includes them while preserving truthful totals.
+    let tight = run_slice(
+        &maps,
+        Slice::Without,
+        Some("f:premise"),
+        &SliceOptions {
+            limit: Some(2),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(tight.truncated);
+    assert_eq!(tight.totals["falls"], 2);
+    assert_eq!(tight.totals["keeps"], 1);
+    assert!(tight.notes.contains_key("e:kept_scene"));
+
+    // Removing a Part also reports keeps inside the removed Part itself.
+    let part_out = run_slice(
+        &maps,
+        Slice::Without,
+        Some("part:act"),
+        &SliceOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(part_out.totals["keeps"], 1);
+    assert_eq!(part_out.notes["e:kept_scene"]["status"], "removed");
+    assert_eq!(
+        part_out.notes["e:kept_scene"]["why"],
+        "inside the removed Part"
+    );
+
+    // Removing a Char flags kept edges touching it as left_hanging + keeps.
+    let char_out = run_slice(
+        &maps,
+        Slice::Without,
+        Some("c:ann"),
+        &SliceOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(char_out.totals["keeps"], 1);
+    assert_eq!(char_out.notes["^bond"]["status"], "left_hanging");
+    assert_eq!(char_out.notes["^bond"]["why"], "link loses an endpoint");
+}
+
+#[test]
+fn problems_slice_dedups_nearer_preserves_parallel_and_sorts_most_then_lowest() {
+    let maps = kb(r#"
+:: part:book [Part committed] {"summary":"Book","from_page":1}
+:: part:arc [Part committed] {"summary":"Arc","parent_id":"part:book","from_page":10}
+:: part:ch1 [Part committed] {"summary":"Ch 1","parent_id":"part:arc","from_page":10}
+:: part:ch2 [Part committed] {"summary":"Ch 2","parent_id":"part:arc","from_page":20}
+:: f:book_p [Fact committed] {"text":"Book premise"}
+:: f:arc_p [Fact committed] {"text":"Arc premise"}
+:: f:above_arc [Fact committed] {"text":"Even older premise"}
+:: f:branch_a [Fact committed] {"text":"Branch A"}
+:: f:branch_b [Fact committed] {"text":"Branch B"}
+part:book -depends_on-> f:book_p ^bp [committed] {}
+part:arc -depends_on-> f:arc_p ^ap [committed] {}
+f:arc_p -depends_on-> f:above_arc ^up [committed] {}
+:: e:1 [Event committed] {"summary":"Scene 1","t_page":11}
+:: e:2 [Event committed] {"summary":"Scene 2","t_page":21}
+:: e:3 [Event committed] {"summary":"Scene 3","t_page":12}
+:: e:4 [Event committed] {"summary":"Scene 4","t_page":13}
+e:1 -depends_on-> f:arc_p ^d1 [committed] {}
+e:2 -depends_on-> f:arc_p ^d2 [committed] {}
+e:3 -depends_on-> f:branch_a ^d3a [committed] {}
+e:3 -depends_on-> f:branch_b ^d3b [committed] {}
+e:4 -depends_on-> f:branch_a ^d4a [committed] {}
+e:4 -depends_on-> f:branch_b ^d4b [committed] {}
+:: prob:1 [Problem committed] {"text":"P1","on":["e:1"]}
+:: prob:2 [Problem committed] {"text":"P2","on":["e:2"]}
+:: prob:3 [Problem committed] {"text":"P3","on":["e:3"],"tried":["a","b"]}
+:: prob:4 [Problem committed] {"text":"P4","on":["e:4"]}
+:: prob:done [Problem committed] {"text":"Fixed","on":["e:1"],"status":"fixed"}
+:: prob:ok [Problem committed] {"text":"Accepted","on":["e:2"],"status":"accepted"}
+"#);
+
+    let report = run_slice(
+        &maps,
+        Slice::Problems,
+        Some("part:arc"),
+        &SliceOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(report.totals["open_problems"], 4);
+    assert_eq!(report.totals["repeated_fixes"], 1);
+    assert_eq!(report.totals["untouched_premises"], 1);
+
+    // f:above_arc explains the same pair [prob:1, prob:2] as nearer f:arc_p, so f:above_arc is deduplicated.
+    assert!(report.notes.contains_key("f:arc_p"));
+    assert!(!report.notes.contains_key("f:above_arc"));
+
+    // Parallel branches f:branch_a and f:branch_b explain [prob:3, prob:4] in part:ch1 (depth 3, lower than part:arc depth 2).
+    assert!(report.notes.contains_key("f:branch_a"));
+    assert!(report.notes.contains_key("f:branch_b"));
+    assert_eq!(report.notes["f:branch_a"]["lowest_part"], "part:ch1");
+    assert_eq!(report.notes["f:arc_p"]["lowest_part"], "part:arc");
+
+    // Enclosing book premise is listed as untouched.
+    assert_eq!(report.notes["f:book_p"]["no_problem_leads_to"], true);
+    assert_eq!(report.notes["f:book_p"]["premise_of"], json!(["part:book"]));
+
+    // Fixed and accepted problems are excluded.
+    assert!(!report.notes.contains_key("prob:done"));
+    assert!(!report.notes.contains_key("prob:ok"));
+
+    // Tight limit keeps the lowest shared causes first (part:ch1 beats part:arc when both explain 2).
+    let top2 = run_slice(
+        &maps,
+        Slice::Problems,
+        Some("part:arc"),
+        &SliceOptions {
+            limit: Some(3),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(top2.truncated);
+    assert!(top2.notes.contains_key("f:branch_a"));
+    assert!(top2.notes.contains_key("f:branch_b"));
 }

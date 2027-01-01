@@ -7,9 +7,10 @@ use crate::schema::*;
 use serde_json::{json, Map, Value};
 
 /// The pages a Part covers: from its first page up to, and not including, its last.
-type Stretch = (i64, Option<i64>);
+pub(crate) type Stretch = (i64, Option<i64>);
+type PlacedChild<'a> = (i64, Option<i64>, &'a str);
 
-fn within((from, until): Stretch, page: i64) -> bool {
+pub(crate) fn within((from, until): Stretch, page: i64) -> bool {
     from <= page && until.is_none_or(|until| page < until)
 }
 
@@ -18,10 +19,12 @@ fn within((from, until): Stretch, page: i64) -> bool {
 /// A Part runs until the next one beside it starts, or until the Part around it ends. Where two claims on a page
 /// disagree, none of the Parts involved is given any pages.
 pub(crate) struct Layout<'a> {
-    parts: BTreeMap<&'a str, &'a Part>,
+    pub(crate) parts: BTreeMap<&'a str, &'a Part>,
     /// In reading order, those without a page last. A Part that no other holds is under "".
     children: HashMap<&'a str, Vec<&'a str>>,
-    stretches: HashMap<&'a str, Stretch>,
+    /// Placed children of each parent, sorted by ascending start page with disjoint stretches.
+    placed_children: HashMap<&'a str, Vec<PlacedChild<'a>>>,
+    pub(crate) stretches: HashMap<&'a str, Stretch>,
     /// Its own count, or else the sum of its Parts' when all of them have one.
     words: HashMap<&'a str, u64>,
     /// A Part whose start fits none of the pages left to it, and the Part it disagrees with.
@@ -33,6 +36,7 @@ impl<'a> Layout<'a> {
         let mut layout = Self {
             parts: parts.collect(),
             children: HashMap::new(),
+            placed_children: HashMap::new(),
             stretches: HashMap::new(),
             words: HashMap::new(),
             clashes: Vec::new(),
@@ -84,10 +88,12 @@ impl<'a> Layout<'a> {
                 }
             }
             let mut until = around.1;
+            let mut placed_kids = Vec::new();
             for together in placed.chunk_by(|a, b| a.0 == b.0).rev() {
                 let (from, first) = together[0];
                 if together.len() == 1 {
                     layout.stretches.insert(first, (from, until));
+                    placed_kids.push((from, until, first));
                 } else {
                     layout
                         .clashes
@@ -95,11 +101,15 @@ impl<'a> Layout<'a> {
                 }
                 until = Some(from);
             }
+            if !placed_kids.is_empty() {
+                placed_kids.reverse();
+                layout.placed_children.insert(parent, placed_kids);
+            }
         }
         layout
     }
 
-    fn parent(&self, id: &str) -> Option<&'a str> {
+    pub(crate) fn parent(&self, id: &str) -> Option<&'a str> {
         let parent = self.parts.get(id)?.parent_id.as_deref()?;
         self.parts.get_key_value(parent).map(|(id, _)| *id)
     }
@@ -110,7 +120,7 @@ impl<'a> Layout<'a> {
     }
 
     /// The Part and everything nested in it.
-    fn family(&self, id: &'a str) -> HashSet<&'a str> {
+    pub(crate) fn family(&self, id: &'a str) -> HashSet<&'a str> {
         let mut family = HashSet::from([id]);
         let mut queue = vec![id];
         while let Some(id) = queue.pop() {
@@ -119,13 +129,34 @@ impl<'a> Layout<'a> {
         family
     }
 
-    /// The Part and every one around it.
-    fn around(&self, mut id: &'a str) -> HashSet<&'a str> {
-        let mut around = HashSet::from([id]);
-        while let Some(up) = self.parent(id).filter(|up| around.insert(up)) {
+    /// The Part and every one around it, from innermost to outermost.
+    pub(crate) fn ancestors(&self, mut id: &'a str) -> Vec<&'a str> {
+        let mut out = vec![id];
+        let mut seen = HashSet::from([id]);
+        while let Some(up) = self.parent(id).filter(|up| seen.insert(up)) {
+            out.push(up);
             id = up;
         }
-        around
+        out
+    }
+
+    /// The Part and every one around it.
+    pub(crate) fn around(&self, id: &'a str) -> HashSet<&'a str> {
+        self.ancestors(id).into_iter().collect()
+    }
+
+    /// Depth in the Part tree (1 for a top-level Part, 2 for its child, ...).
+    pub(crate) fn depth(&self, id: &'a str) -> usize {
+        self.ancestors(id).len()
+    }
+
+    /// Lowest common ancestor of two Parts in the Part tree, or `None` if they share none.
+    pub(crate) fn lca(&self, a: &'a str, b: &'a str) -> Option<&'a str> {
+        if a == b {
+            return Some(a);
+        }
+        let above_a = self.around(a);
+        self.ancestors(b).into_iter().find(|p| above_a.contains(p))
     }
 
     /// Walk `id` then its enclosing Parts until `pick` returns `Some`.
@@ -158,53 +189,55 @@ impl<'a> Layout<'a> {
 
     /// Placed Parts covering `page` that have no placed child Part also covering `page`, in ID order.
     pub fn innermost_at(&self, page: i64) -> Vec<&'a str> {
-        let covers = |id: &str| self.stretches.get(id).is_some_and(|&s| within(s, page));
-        let mut out: Vec<&'a str> = self
-            .parts
-            .keys()
-            .copied()
-            .filter(|&id| covers(id) && !self.children(id).iter().any(|&c| covers(c)))
-            .collect();
-        out.sort_unstable();
-        out
+        let mut cur = "";
+        while let Some(kids) = self.placed_children.get(cur) {
+            let idx = kids.partition_point(|&(from, _, _)| from <= page);
+            if idx == 0 {
+                break;
+            }
+            let (from, until, child) = kids[idx - 1];
+            if within((from, until), page) {
+                cur = child;
+            } else {
+                break;
+            }
+        }
+        if cur.is_empty() {
+            Vec::new()
+        } else {
+            vec![cur]
+        }
     }
 }
 
 /// The Parts of a snapshot, with what its other records put on their pages.
 pub(crate) struct Telling<'a> {
-    snap: &'a Snapshot,
+    pub(crate) snap: &'a Snapshot,
     pub layout: Layout<'a>,
     /// Placed Parts grouped by normalized `function`, each with its start page.
     by_function: HashMap<String, Vec<(&'a str, i64)>>,
     /// The first page to tell the reader each fact, link or hidden object.
     news: Vec<i64>,
     /// Unpaged records and the pages on which the reader, or a character, first gets each.
-    given: Vec<(&'a str, i64)>,
+    pub(crate) given: Vec<(&'a str, i64)>,
     told_late: HashSet<&'a str>,
-    questions: Vec<Question<'a>>,
-    links: slices::Dependencies<'a>,
+    pub(crate) questions: Vec<Question<'a>>,
+    pub(crate) deps: crate::refactor::DepIndex<'a>,
 }
 
-struct Question<'a> {
-    record: &'a Record,
-    opened: Option<(&'a str, i64)>,
+pub(crate) struct Question<'a> {
+    pub(crate) record: &'a Record,
+    pub(crate) opened: Option<(&'a str, i64)>,
     moves: Vec<i64>,
-    ending: Ending<'a>,
+    pub(crate) ending: Ending<'a>,
 }
 
-enum Ending<'a> {
+pub(crate) enum Ending<'a> {
     Open,
     At(&'a str, i64),
     /// It ends, or is meant to, on a page that nobody has written down.
     Unplaced,
     SetAside,
-}
-
-/// What a later record loses if a Part is lifted out.
-pub(crate) struct Lifted<'a> {
-    pub record: &'a Record,
-    pub why: &'static str,
-    pub inside: &'a str,
 }
 
 impl<'a> Telling<'a> {
@@ -350,7 +383,7 @@ impl<'a> Telling<'a> {
             given,
             told_late,
             questions,
-            links: slices::dependency_links(snap, true),
+            deps: crate::refactor::DepIndex::new(snap),
         }
     }
 
@@ -449,7 +482,7 @@ impl<'a> Telling<'a> {
             }
         }
         // An outline that stops here is not an empty stretch of story.
-        let used = self.lift(id).len();
+        let used = crate::refactor::used_elsewhere(self, id);
         if turns + texture + news + opens + moves + closes == 0 {
             if used > 0 {
                 note.insert("used_elsewhere".into(), json!(used));
@@ -488,82 +521,5 @@ impl<'a> Telling<'a> {
         }
         note.insert("used_elsewhere".into(), json!(used));
         note
-    }
-
-    /// What rests directly on something inside the Part: Events and Parts outside it, and the questions that cross
-    /// its edge. What rests on those in turn is left out.
-    pub fn lift(&self, id: &str) -> Vec<Lifted<'a>> {
-        let Some((&id, &stretch)) = self.layout.stretches.get_key_value(id) else {
-            return Vec::new();
-        };
-        let here = |page: i64| within(stretch, page);
-        let mut found = Vec::new();
-        let mut opened = HashSet::new();
-        for t in &self.questions {
-            let open = t.opened.filter(|(_, page)| here(*page));
-            if open.is_some() {
-                opened.insert(t.record.id.as_str());
-            }
-            let (why, inside) = match (open, &t.ending) {
-                (Some(_), Ending::At(_, page)) if here(*page) => continue,
-                (Some((id, _)), Ending::At(..)) => ("opened here, closed elsewhere", id),
-                (Some((id, _)), Ending::Open) => ("opened here, still open", id),
-                (Some((id, _)), Ending::Unplaced) => ("opened here, no page for its closing", id),
-                (Some((id, _)), Ending::SetAside) => ("opened here, set aside", id),
-                (None, Ending::At(id, page)) if here(*page) => ("closed here", *id),
-                _ => continue,
-            };
-            found.push(Lifted {
-                record: t.record,
-                why,
-                inside,
-            });
-        }
-        let events = self
-            .snap
-            .events()
-            .filter(|(_, e)| e.t_page.is_some_and(here))
-            .map(|(r, _)| r.id.as_str());
-        let given = self
-            .given
-            .iter()
-            .filter(|&&(_, p)| here(p))
-            .map(|&(id, _)| id);
-        let mut queue: Vec<_> = events
-            .chain(given)
-            .chain(self.layout.family(id))
-            .map(|id| (id, id))
-            .collect();
-        queue.sort_unstable();
-        queue.dedup();
-        let mut seen: HashSet<_> = queue.iter().map(|(id, _)| *id).collect();
-        while let Some((at, root)) = queue.pop() {
-            for &(to, _) in self.links.get(at).into_iter().flatten() {
-                let Some(record) = self.snap.get(to) else {
-                    continue;
-                };
-                // What rests on a question that opened elsewhere rests on that opening.
-                if matches!(record.body, Body::Thread(_)) && !opened.contains(to) {
-                    continue;
-                }
-                if !seen.insert(&record.id) {
-                    continue;
-                }
-                if matches!(record.body, Body::Event(_) | Body::Part(_)) {
-                    found.push(Lifted {
-                        record,
-                        why: "rests on it",
-                        inside: root,
-                    });
-                } else {
-                    queue.push((&record.id, root));
-                }
-            }
-        }
-        found.sort_by_key(|l| {
-            let p = l.record.event_page();
-            (p.is_none(), p, &l.record.id)
-        });
-        found
     }
 }

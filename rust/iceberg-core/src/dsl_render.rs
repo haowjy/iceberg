@@ -130,6 +130,7 @@ impl Record {
             canon_status: Default::default(),
             disposition_reason: String::new(),
             scaffolding: false,
+            keep: false,
             content_rating: Default::default(),
             provenance: Default::default(),
             variance: Default::default(),
@@ -153,6 +154,7 @@ impl Record {
                 Body::Part(_) => Body::Part(Default::default()),
                 Body::Voice(_) => Body::Voice(Default::default()),
                 Body::Image(_) => Body::Image(Default::default()),
+                Body::Problem(_) => Body::Problem(Default::default()),
                 Body::Reader(_) => Body::Reader(Default::default()),
                 Body::Signal(_) => Body::Signal(Default::default()),
                 Body::Edge(e) => Body::Edge(Edge {
@@ -224,6 +226,7 @@ impl Record {
                     name.as_str(),
                     "id" | "kind"
                         | "canon_status"
+                        | "keep"
                         | "visibility"
                         | "secret"
                         | "concealed"
@@ -246,6 +249,9 @@ impl Record {
         if self.canon_status != Status::Committed {
             marks.push(word(&self.canon_status));
         }
+        if self.keep {
+            marks.push("keep".into());
+        }
         if let Some(v) = self.visibility().filter(|v| *v != Visibility::Local) {
             marks.push(v.name().into());
         }
@@ -261,7 +267,7 @@ impl Record {
     /// The field that `label` reads.
     pub(crate) fn label_field(&self) -> &'static str {
         match self.body {
-            Body::Fact(_) => "text",
+            Body::Fact(_) | Body::Problem(_) => "text",
             Body::Event(_) | Body::Thread(_) | Body::Part(_) => "summary",
             _ => "name",
         }

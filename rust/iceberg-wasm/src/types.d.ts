@@ -250,7 +250,8 @@ export type NodeKind =
   | "Constraint"
   | "Part"
   | "Voice"
-  | "Image";
+  | "Image"
+  | "Problem";
 
 /** Records by ID. */
 export interface Snapshot {
@@ -287,7 +288,8 @@ export type SliceName =
   | "trace_forward"
   | "relations"
   | "shape"
-  | "lift_out"
+  | "without"
+  | "problems"
   | "voice"
   | "image"
   | "told";
@@ -296,7 +298,7 @@ export type SliceName =
 export type Detail = "full" | "compact" | "names_only";
 
 export interface SliceOptions extends PovOptions {
-  /** Whose view to read: the author's by default. `needs_plant`, `readiness`, `shape`, `lift_out`, `voice`, `image` and `told` are for the author only. */
+  /** Whose view to read: the author's by default. `needs_plant`, `readiness`, `shape`, `without`, `problems`, `voice`, `image` and `told` are for the author only. */
   mode?: "author" | "pov" | "reader";
   /** The character, in `pov` mode. */
   pov_char_id?: string;

@@ -153,23 +153,20 @@ fn project(
 type Ids<'a> = HashSet<&'a str>;
 pub(crate) type Links<'a> = HashMap<&'a str, BTreeSet<&'a str>>;
 
-/// The author's reminder about the next session, or how the telling is built. Neither is part of the story.
+/// Author-only notes, problems, workarounds, and how the telling is built. None is part of a restricted view.
 pub(crate) fn author_only(rec: &Record) -> bool {
     matches!(
         rec.body,
         Body::Part(_)
             | Body::Voice(_)
             | Body::Image(_)
+            | Body::Problem(_)
             | Body::Saying(Saying {
                 how: Some(SayingHow::Hides),
                 ..
             })
             | Body::Edge(Edge {
-                rel: Rel::Evokes,
-                ..
-            })
-            | Body::Fact(Fact {
-                role: Some(FactRole::HotNote),
+                rel: Rel::Evokes | Rel::Rationalizes,
                 ..
             })
     )
@@ -535,9 +532,7 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
     for (r, e) in &edges {
         if revealed.contains(r.id.as_str()) {
             named.extend([e.src.as_str(), e.dst.as_str()]);
-        } else if matches!(e.rel, Rel::Violates | Rel::BoundBy | Rel::Rationalizes)
-            && on_page(&e.src)
-        {
+        } else if matches!(e.rel, Rel::Violates | Rel::BoundBy) && on_page(&e.src) {
             named.insert(&e.dst);
         }
     }
@@ -762,6 +757,7 @@ impl<'a> View<'a> {
             spans: spans.into_iter().collect(),
             disposition_reason: String::new(),
             scaffolding: false,
+            keep: false,
             supersedes: None,
             meta: Default::default(),
             body: self.public(&r.id, r.body.clone()),
@@ -887,8 +883,8 @@ impl<'a> View<'a> {
                 exception_or_dissent: x.exception_or_dissent,
                 ..Default::default()
             }),
-            Body::Part(_) | Body::Voice(_) | Body::Image(_) => {
-                unreachable!("only the author sees a Part, Voice or Image")
+            Body::Part(_) | Body::Voice(_) | Body::Image(_) | Body::Problem(_) => {
+                unreachable!("only the author sees a Part, Voice, Image or Problem")
             }
             Body::Edge(x) => {
                 let waiver_shown = x
@@ -1005,6 +1001,12 @@ pub(crate) fn node_links(snap: &Snapshot) -> Links<'_> {
             Body::Part(p) => vec![&p.parent_id],
             Body::Voice(v) => vec![&v.char_id, &v.to],
             Body::Image(i) => vec![&i.parent_id],
+            Body::Problem(p) => {
+                for id in p.on.iter().chain(&p.because_of) {
+                    link(&mut links, &n.id, id);
+                }
+                vec![]
+            }
             Body::Place(p) => vec![&p.parent_place_id],
             _ => vec![],
         };
@@ -1268,14 +1270,18 @@ pub fn find_records(
 }
 
 fn searchable(r: &Record) -> String {
-    let traits_joined;
+    let extra_joined;
     let more = match &r.body {
         Body::Char(x) => x.public_name.as_str(),
         Body::Constraint(x) => &x.statement,
         Body::Part(x) => &x.change,
         Body::Voice(x) => {
-            traits_joined = x.traits.join("\n");
-            traits_joined.as_str()
+            extra_joined = x.traits.join("\n");
+            extra_joined.as_str()
+        }
+        Body::Problem(x) => {
+            extra_joined = x.tried.join("\n");
+            extra_joined.as_str()
         }
         _ => "",
     };

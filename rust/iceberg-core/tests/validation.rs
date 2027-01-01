@@ -548,14 +548,7 @@ f:1 -refutes-> f:2 ^ref [committed] {}
         update(&mut m.nodes, "f:1", json!({"frame_id":"frame:a"}));
         update(&mut m.nodes, "f:2", json!({"frame_id":"frame:b"}));
     });
-    for role in [
-        "claim",
-        "alibi",
-        "red_herring",
-        "evidence",
-        "hot_note",
-        "tombstone",
-    ] {
+    for role in ["claim", "alibi", "red_herring", "evidence", "tombstone"] {
         cleared(true, &|m| {
             update(&mut m.nodes, "f:2", json!({"role": role}))
         });
@@ -845,4 +838,93 @@ believes(c:ann, f:secret, knows_true) ^b_ann [committed] {"acquisition":"told_by
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(diags[0].rule_id, "R13_PART_PERSPECTIVE");
     assert_eq!(diags[0].subject_id, "e:missing");
+}
+
+#[test]
+fn problem_rationalizes_and_keep_guards() {
+    // Open rationalizes accepts any record on either side; Problem validates `on` and `because_of`.
+    let clean = dsl(r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: f:premise [Fact committed] {"text":"The bridge is out"}
+:: t:crossing [Thread committed] {"summary":"How to cross"}
+:: e:detour [Event committed] {"summary":"Ann takes the gorge"}
+c:ann -rationalizes-> t:crossing ^rat1 [committed] {}
+^rat1 -rationalizes-> f:premise ^rat2 [committed] {}
+:: prob:1 [Problem committed] {"text":"Feels forced","on":["e:detour"],"because_of":["f:premise"],"tried":["cut a line","moved it earlier"]}
+"#);
+    assert!(check(&clean).is_empty(), "{:?}", check(&clean));
+
+    // Dangling reference on Problem emits ref-missing; fixed Problem allows superseded target.
+    let bad = dsl(r#"
+:: f:old [Fact committed] {"text":"Old"}
+:: f:new [Fact committed] {"text":"New","supersedes":"f:old"}
+:: prob:open_old [Problem committed] {"text":"Still open","because_of":["f:old"]}
+:: prob:fixed_old [Problem committed] {"text":"Done","because_of":["f:old"],"status":"fixed"}
+:: prob:missing [Problem committed] {"text":"Missing","on":["e:nope"]}
+"#);
+    let mut got: Vec<_> = check(&bad)
+        .into_iter()
+        .map(|d| (d.subject_id, d.code, d.field.unwrap_or_default()))
+        .collect();
+    got.sort();
+    assert_eq!(
+        got,
+        vec![
+            ("prob:missing".into(), "ref-missing".into(), "on".into()),
+            (
+                "prob:open_old".into(),
+                "ref-inactive".into(),
+                "because_of".into()
+            ),
+        ]
+    );
+
+    // Author can mark keep on a Delivery or invariant Fact without triggering immutability/retcon errors;
+    // a model cannot set, clear, remove, retire, or supersede a kept record.
+    let before = dsl(r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: f:inv [Fact committed] {"text":"Iron burns","mutability":"invariant","provenance":"author_stated"}
+delivery(c:ann, initial_fact) ^d [committed] {"fact_id":"f:inv","summary":"Ann always knew"}
+"#);
+    let mut after_author_keep = before.clone();
+    update(&mut after_author_keep.nodes, "f:inv", json!({"keep": true}));
+    update(
+        &mut after_author_keep.deliveries,
+        "^d",
+        json!({"keep": true}),
+    );
+    let author_ctx = CommitContext {
+        max_provenance: Provenance::AuthorStated,
+        allow_trust_override: true,
+        ..CommitContext::default()
+    };
+    let ok = validate_transaction(
+        &before,
+        &after_author_keep,
+        &author_ctx,
+        Pack::Fiction,
+        None,
+        None,
+        None,
+    );
+    assert!(ok.ok, "{:?}", ok.all_diagnostics);
+
+    let model_ctx = CommitContext::default();
+    let set_by_model = validate_transaction(
+        &before,
+        &after_author_keep,
+        &model_ctx,
+        Pack::Fiction,
+        None,
+        None,
+        None,
+    );
+    assert!(!set_by_model.ok);
+    let codes: Vec<_> = set_by_model
+        .new_errors
+        .iter()
+        .map(|d| (d.subject_id.as_str(), d.code.as_str()))
+        .collect();
+    assert!(codes.contains(&("f:inv", "keep-unauthored")), "{codes:?}");
+    assert!(codes.contains(&("^d", "keep-unauthored")), "{codes:?}");
 }

@@ -88,7 +88,8 @@ macro_rules! bodies {
 /// Each iterator is in ID order.
 impl Snapshot {
     bodies!(edges: Edge, deliveries: Delivery, beliefs: Belief, reader_assertions: Reader, signals: Signal,
-        sayings: Saying, events: Event, threads: Thread, parts: Part, voices: Voice, images: Image);
+        sayings: Saying, events: Event, threads: Thread, parts: Part, voices: Voice, images: Image,
+        problems: Problem);
 
     pub fn nodes(&self) -> impl Iterator<Item = &Record> {
         self.records.values().filter(|r| r.is_node())

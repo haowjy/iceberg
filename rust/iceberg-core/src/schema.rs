@@ -14,6 +14,7 @@ pub const NODE_KINDS: &[&str] = &[
     "Part",
     "Voice",
     "Image",
+    "Problem",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize, Serialize)]
@@ -176,6 +177,8 @@ pub struct Record {
     #[serde(default)]
     pub scaffolding: bool,
     #[serde(default)]
+    pub keep: bool,
+    #[serde(default)]
     pub content_rating: ContentRating,
     #[serde(default)]
     pub provenance: Provenance,
@@ -284,7 +287,6 @@ pub enum FactRole {
     Anomaly,
     Claim,
     Evidence,
-    HotNote,
     Tombstone,
 }
 
@@ -957,12 +959,40 @@ pub struct Image {
     pub parent_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProblemStatus {
+    #[default]
+    Open,
+    Fixed,
+    Accepted,
+}
+
+/// A story problem noticed by the author or a reader. Author only.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Problem {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub text: String,
+    #[serde(default)]
+    pub on: Vec<String>,
+    #[serde(default)]
+    pub because_of: Vec<String>,
+    #[serde(default)]
+    pub tried: Vec<String>,
+    #[serde(default)]
+    pub status: ProblemStatus,
+}
+
 impl Fact {
     pub(crate) fn is_canon(&self) -> bool {
         use FactRole::*;
         !matches!(
             self.role,
-            Some(Claim | Alibi | RedHerring | Evidence | HotNote | Tombstone)
+            Some(Claim | Alibi | RedHerring | Evidence | Tombstone)
         )
     }
 }
@@ -1090,6 +1120,7 @@ pub enum Body {
     Part(Part),
     Voice(Voice),
     Image(Image),
+    Problem(Problem),
     Edge(Edge),
     Delivery(Delivery),
     Belief(Belief),
@@ -1126,6 +1157,7 @@ impl Serialize for Body {
             Body::Part(x) => node("Part", x, s),
             Body::Voice(x) => node("Voice", x, s),
             Body::Image(x) => node("Image", x, s),
+            Body::Problem(x) => node("Problem", x, s),
             Body::Edge(x) => x.serialize(s),
             Body::Delivery(x) => x.serialize(s),
             Body::Belief(x) => x.serialize(s),
@@ -1170,6 +1202,7 @@ impl Record {
             Body::Part(_) => "Part",
             Body::Voice(_) => "Voice",
             Body::Image(_) => "Image",
+            Body::Problem(_) => "Problem",
             Body::Edge(_) => "Edge",
             Body::Delivery(_) => "Delivery",
             Body::Belief(_) => "Belief",
@@ -1207,6 +1240,7 @@ impl Record {
             Body::Thread(x) => &x.summary,
             Body::Part(x) => &x.summary,
             Body::Fact(x) => &x.text,
+            Body::Problem(x) => &x.text,
             _ => return None,
         })
     }
@@ -1223,6 +1257,7 @@ impl Record {
             Body::Part(x) => &x.description,
             Body::Voice(x) => &x.description,
             Body::Image(x) => &x.description,
+            Body::Problem(x) => &x.description,
             _ => "",
         }
     }
@@ -1239,6 +1274,7 @@ impl Record {
             Body::Part(x) => &x.tags,
             Body::Voice(x) => &x.tags,
             Body::Image(x) => &x.tags,
+            Body::Problem(x) => &x.tags,
             _ => &[],
         }
     }
@@ -1269,6 +1305,7 @@ impl Record {
             | Body::Part(_)
             | Body::Voice(_)
             | Body::Image(_)
+            | Body::Problem(_)
             | Body::Saying(_) => "D",
             _ => "W",
         }

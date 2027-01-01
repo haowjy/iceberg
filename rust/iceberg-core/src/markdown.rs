@@ -26,7 +26,7 @@ fn capitalized(text: &str) -> String {
     }
 }
 
-const BRIEF_SECTIONS: [(&str, &[&str]); 12] = [
+const BRIEF_SECTIONS: [(&str, &[&str]); 13] = [
     ("Outline", &["Part"]),
     (
         "People, places and things",
@@ -36,6 +36,7 @@ const BRIEF_SECTIONS: [(&str, &[&str]); 12] = [
     ("Facts", &["Fact"]),
     ("Threads", &["Thread"]),
     ("Rules", &["Constraint"]),
+    ("Problems", &["Problem"]),
     ("How they relate", &["Edge"]),
     ("What was said", &["Saying"]),
     ("What was told", &["Delivery"]),
@@ -478,6 +479,7 @@ impl Page<'_> {
             ("Who Knows What", self.knowledge()),
             ("Open Threads", only(open)),
             ("Closed Threads", only(closed)),
+            ("Problems", all(nodes(&["Problem"]))),
             ("Signals", self.signals()),
             ("Other Links", self.loose_edges()),
         ] {

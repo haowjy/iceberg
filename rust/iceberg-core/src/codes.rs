@@ -22,6 +22,7 @@ codes! {
     MEMORY_COMMITTED = "E1_TRUST_VIOLATION" "memory-committed" "error";
     ANACHRONY_UNCONFIRMED = "E1_TRUST_VIOLATION" "anachrony-unconfirmed" "error";
     PROTECTED_REMOVED = "E1_TRUST_VIOLATION" "protected-record-removed" "error";
+    KEEP_UNAUTHORED = "E1_TRUST_VIOLATION" "keep-unauthored" "error";
     CANNOT_SUPPRESS_ERROR = "E1_TRUST_VIOLATION" "cannot-suppress-error" "error";
     SPAN_INVALID = "E2_INVALID_SPAN" "span-invalid" "error";
     SPAN_QUOTE_MISSING = "R11_SPAN_QUOTE" "span-quote-missing" "warning";

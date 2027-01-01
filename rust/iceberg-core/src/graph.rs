@@ -277,11 +277,9 @@ fn endpoints(rel: Rel) -> (&'static [&'static str], &'static [&'static str]) {
         MemberOf => (&["Char"], &["Group"]),
         Controls => (ENTITY, &["Place", "Object"]),
         ShapedBy => (ENTITY, &["Event"]),
-        Rationalizes => (&["Event", "Fact"], &["Event", "Object", "Place"]),
         Evokes => (&[], &["Image"]),
-        Contains | CausedBy | Foreshadows | PayoffFor | DependsOn | SimultaneousWith | Enables => {
-            (&[], &[])
-        }
+        Contains | CausedBy | Foreshadows | PayoffFor | DependsOn | SimultaneousWith | Enables
+        | Rationalizes => (&[], &[]),
     }
 }
 
@@ -610,6 +608,22 @@ pub(super) fn validate(
             }) => {
                 check("parent_id", p, &["Image"]);
                 images.add(p, id);
+            }
+            Body::Problem(Problem {
+                on,
+                because_of,
+                status,
+                ..
+            }) => {
+                for (field, ids) in [("on", on), ("because_of", because_of)] {
+                    for t in ids {
+                        if *status == ProblemStatus::Fixed && graph.history.contains_key(t.as_str())
+                        {
+                            continue;
+                        }
+                        check(field, t, &[]);
+                    }
+                }
             }
             Body::Group(Group {
                 leader_id,
@@ -1177,7 +1191,8 @@ impl<'a> Canon<'a> {
                 | Body::Constraint(_)
                 | Body::Part(_)
                 | Body::Voice(_)
-                | Body::Image(_) => continue,
+                | Body::Image(_)
+                | Body::Problem(_) => continue,
                 _ => r.tags(),
             };
             for tag in tags {

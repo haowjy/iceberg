@@ -20,6 +20,7 @@ pub const SCHEMA_TOPICS: &[&str] = &[
     "Part",
     "Voice",
     "Image",
+    "Problem",
     "Edge",
     "Delivery",
     "Belief",

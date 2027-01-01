@@ -14,6 +14,7 @@ mod passage;
 mod projections;
 mod prose;
 mod redaction;
+mod refactor;
 pub mod schema;
 mod slices;
 mod snapshot;

@@ -10,7 +10,7 @@ description: |
 
 Iceberg keeps a story's continuity facts as linked records, one per line, in `.ikb` files and hidden `<!-- ikb ... -->` comments inside `.md` chapters. `ikb check` finds what contradicts what.
 
-- **Nodes**: `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Group`, `Constraint`, `Part`, `Voice`, `Image` (IDs like `c:ann`, `v:nar`, `i:fire`, `f:poison`).
+- **Nodes**: `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Group`, `Constraint`, `Part`, `Voice`, `Image`, `Problem` (IDs like `c:ann`, `v:nar`, `i:fire`, `f:poison`, `prob:motive`).
 - **Assertions**: edges, deliveries, beliefs, reader knowledge, signals, sayings (`says(...)`); IDs start with `^`.
 - **Two clocks**: integer `t_story` (in-world, fabula) and `t_page` (reader order, syuzhet). Leave either out until known (`caused_by` checks order once numbered); use one `t_page` unit for the whole project (e.g. chapter number or `chapter * 100 + scene`).
 - **Status**: `committed` is canon; `tentative` and `hypothetical` are ideas (omitted from most views without `--include-tentative`).
@@ -231,13 +231,13 @@ cat > outline.ikb <<'IKB'
 IKB
 ikb slice shape                              # the top of the outline
 ikb slice shape part:feast                   # it and the Parts right inside it
-ikb slice lift_out part:warning              # what would be lost without it
+ikb slice without part:warning               # what falls, is shaken, or is left hanging without it
 ```
 
 `shape` counts turning points, `news` (facts, links and hidden objects the reader is first told of there), and questions opened, moved and closed, each also per 1,000 words where `words` is known. Compare Parts of one level in one book.
 
 - **A low count is a question for the author, never a fault.** A quiet stretch may be the point, and voice, comedy and dread are not counted.
-- **`used_elsewhere` counts what rests on it directly:** events and Parts outside it, and questions that cross its edge. Follow one further with `trace_forward`. 0 means nothing recorded does. Check for a link nobody wrote down before you call a scene loose. Even then the events can go, not always the scene: mood, character and rest are not links.
+- **`used_elsewhere` counts what outside a Part depends on it** (`falls + shaken + left_hanging` from `without`). Link counts only know what was written down: check for an unrecorded link before you call a scene loose, and remember that mood, character and rest are not links.
 - **`nothing_recorded` means the outline stops there,** not that the stretch is empty. `unplaced` means its pages are missing or clash with another Part's, so nothing was counted. `same_function_before` counts earlier Parts, at any level, whose `function` is the same word.
 - **Read two levels together.** A chapter can be full of turning points and still come out where it went in: compare its own `before` and `after`.
 - Splitting one turn into three events makes a Part look denser. One event is one change that something later could rest on; mark the rest `"role":"texture"`.
@@ -254,6 +254,30 @@ ikb check --format md                        # a Markdown brief of what to rerea
 ```
 
 To keep the old version on record, add a new line with a new ID and `"supersedes":"OLD_ID"`, and point dependents at the new ID.
+
+## When to stop patching
+
+When fixes do not hold, stop patching locally and check how far up the problem goes. A premise is a `Fact` that a `Part` `depends_on`. Mark what the author will not give up with `"keep":true` (author only: a model may not set it, clear it, or remove or retire a `keep` record). Link counts only know what was written down, and neither `problems` nor `without` scores prose or tells the author to delete.
+
+1. **Notice the loop:** two fixes have failed on the same trouble (`tried` has two or more entries), or excuses (`rationalizes`) are piling up to defend a weak beat.
+2. **Write the `Problem`s down** (`text`, `on`, `tried`, and `because_of` once you have an idea) and link any excuse with `rationalizes`.
+3. **Ask `ikb slice problems [PART]`** to see what the complaints lead back to, which enclosing Parts' premises they reach (and which they do not), and what `without` counts for each.
+4. **Name the premise** as one sentence (a `Fact` that the `Part` `depends_on`) if nobody has written it down yet.
+5. **Ask whether it is worth keeping at all.** Run `ikb slice without ID` on the premise or Part to see what falls, what is shaken, what is left hanging, and which `keep` records are touched.
+6. **Bring the author two or three different premises**, each with what `without` says falls and what happens to the `keep` records. The author picks.
+7. **Write the new version from the new premise and the `keep`s**, on a git branch, and bring old pieces back only if they fit.
+8. **Ask `ikb slice problems` again**, since a problem can move instead of going away.
+
+```bash
+cat >> outline.ikb <<'IKB'
+:: f:feast_premise [Fact committed] {"text":"Bo expects the custom to shield him at the toast"}
+part:feast -depends_on-> f:feast_premise ^feast_on [committed] {}
+e:toast -depends_on-> f:feast_premise ^toast_on [committed] {}
+:: prob:toast_risk [Problem committed] {"text":"Bo takes an unnecessary risk in public","on":["e:toast"],"tried":["added a distraction","made the hall dimmer"]}
+IKB
+ikb slice problems part:feast                # where open problems meet and which premises they reach
+ikb slice without f:feast_premise            # what falls, is shaken, is left hanging, and which keeps are touched
+```
 
 ## Common mistakes
 

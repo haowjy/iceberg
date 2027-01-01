@@ -101,6 +101,7 @@ const LABELS: &[&str] = &[
     "provenance",
     "disposition_reason",
     "scaffolding",
+    "keep",
     "content_rating",
 ];
 
@@ -183,6 +184,16 @@ fn envelope(
                         &[],
                         "Cannot remove protected record",
                         format!("Keep {id}, or have the author reject it"),
+                    );
+                }
+                if old.keep && !allowed {
+                    report.emit(
+                        KEEP_UNAUTHORED,
+                        id,
+                        "keep",
+                        &[],
+                        "Cannot remove a keep record without author permission",
+                        format!("Keep {id}, or have the author remove it"),
                     );
                 }
                 if old.invariant() {
@@ -274,6 +285,38 @@ fn envelope(
                     format!("Remove props.anachrony from {id}, or have the author commit it"),
                 );
             }
+            if !allowed {
+                let was_keep = prior.as_ref().is_some_and(|p| p.keep);
+                if r.keep && !was_keep {
+                    report.emit(
+                        KEEP_UNAUTHORED,
+                        id,
+                        "keep",
+                        &[],
+                        "Only the author may set keep",
+                        format!("Remove keep from {id}, or have the author set it"),
+                    );
+                } else if was_keep && !r.keep {
+                    report.emit(
+                        KEEP_UNAUTHORED,
+                        id,
+                        "keep",
+                        &[],
+                        "Only the author may clear keep",
+                        format!("Leave keep=true on {id}, or have the author clear it"),
+                    );
+                }
+                if was_keep && r.canon_status.retired().is_some() {
+                    report.emit(
+                        KEEP_UNAUTHORED,
+                        id,
+                        "canon_status",
+                        &[],
+                        "Cannot retire a keep record without author permission",
+                        format!("Keep {id} live, or have the author retire it"),
+                    );
+                }
+            }
             if let Some(old) = prior.as_ref() {
                 if old.kind() != r.kind() {
                     report
@@ -337,18 +380,32 @@ fn envelope(
                 .as_ref()
                 .filter(|p| p.supersedes == r.supersedes)
                 .map_or(0, displaces);
-            if displaces(r) > held
-                && previous
+            if displaces(r) > held {
+                if let Some(old_target) = previous
                     .get(target)
                     .and_then(|raw| Record::parse(map, target, raw).ok())
-                    .is_some_and(|old| old.invariant())
-            {
-                Retcon { allowed, report }.emit(
-                    target,
-                    id,
-                    "supersedes",
-                    "Invariant fact is superseded",
-                );
+                {
+                    if old_target.invariant() {
+                        Retcon { allowed, report }.emit(
+                            target,
+                            id,
+                            "supersedes",
+                            "Invariant fact is superseded",
+                        );
+                    }
+                    if old_target.keep && !allowed {
+                        report.emit(
+                            KEEP_UNAUTHORED,
+                            id,
+                            "supersedes",
+                            &[target],
+                            "Cannot supersede a keep record without author permission",
+                            format!(
+                                "Clear supersedes on {id}, or have the author replace {target}"
+                            ),
+                        );
+                    }
+                }
             }
         }
     }

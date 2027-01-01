@@ -13,6 +13,7 @@ One record per line; `#` starts a comment line. The JSON at the end holds every 
 :: part:feast [Part committed] {"summary":"The feast","level":"chapter","from_page":3,"voice":"v:nar","seen_by":"c:ann","distance":3,"change":"Ann stops trusting her host"}
 :: e:toast [Event committed] {"summary":"A toast","t_page":3,"t_story":3,"location_id":"p:hall","actors":["c:ann","c:cook"]}
 :: f:poison [Fact committed] {"text":"The wine is poisoned","visibility":"secret","spans":[{"doc_id":"ch01.md","quote":"It smelled of almonds."}]}
+:: prob:motive [Problem committed] {"text":"Bo has no reason to risk the toast","on":["e:toast"],"tried":["added a grudge line"]}
 c:ann -located_at-> p:hall ^at1 [committed] {"valid_from_story":1}
 p:hall -connected_to-> p:hall ^door [tentative] {"props":{"door":"locked"}}
 e:toast -evokes-> i:fire ^ev1 [committed] {}
@@ -42,6 +43,7 @@ With `refs`, `@allow` covers only a warning about those records; without, every 
 | `disposition_reason` | Why it was set aside |
 | `provenance` | `author_stated`, `text_explicit`, `model_inferred` (yours), `reader_assumed`, `from_memory` (never committed) |
 | `scaffolding` | `true` for a placeholder to take down later; `ikb slice readiness` counts them |
+| `keep` | `true` when the author won't give this up. Only the author may set it, clear it, or remove, retire or supersede a record that has it. Author only |
 | `content_rating` | `general`, `teen`, `mature`, `explicit`. `--max-content-rating` blanks the prose of anything above it |
 | `valid_from_story`, `valid_until_story`, `valid_from_page`, `valid_until_page` | When it holds, in story time (fabula) or page order (syuzhet). The end is not included. A view cut at a page or story time leaves out undated edges, beliefs, threads and facts that are not `common` |
 | `supersedes` | The record this one replaces |
@@ -59,13 +61,14 @@ All also take `description` and `tags`. **Bold** is required.
 | `Place` | **`name`**, `aliases`, `lang`, `parent_place_id`, `external_id` |
 | `Object` | **`name`**, `aliases`, `lang`, `unique` (one holder at a time), `concealed`, `condition` (`intact`, `damaged`, `consumed`, `lost`), `quantity`, `external_id` |
 | `Event` | **`summary`**, `t_story`, `t_page`, `location_id`, `actors` (they act), `participants`, `observers`, `kills`, `posthumous_actors`, `mentions` (talked about, not there), `role` (`turning_point`, `texture`), `turn_type` (`conflict`, `juxtaposition`, `revelation`, `decision`), `track`, `staging_mode` (`diegetic`, `flashback`, `dream`, `montage`, `frame`), `staging_pos`, `temporal_rel`, `duration_mode`, `external_id` |
-| `Fact` | **`text`**, `visibility` (`local` shown only to a character with a reason to know, `common` everyone, `secret` only on `knows_true`), `role` (`background`, `clue`, `red_herring`, `secret`, `alibi`, `anomaly`, `claim`, `evidence`, `hot_note` a note to yourself, `tombstone` something that is not so), `truth_mode`, `observable_sign`, `mutability` (`invariant`, `evolving`, `conditional`), `decay_after_story` (how long after `valid_from_story` an `evolving` fact stays good) |
+| `Fact` | **`text`**, `visibility` (`local` shown only to a character with a reason to know, `common` everyone, `secret` only on `knows_true`), `role` (`background`, `clue`, `red_herring`, `secret`, `alibi`, `anomaly`, `claim`, `evidence`, `tombstone` something that is not so), `truth_mode`, `observable_sign`, `mutability` (`invariant`, `evolving`, `conditional`), `decay_after_story` (how long after `valid_from_story` an `evolving` fact stays good) |
 | `Thread` | **`summary`**, `commitment` (`promised` nags until paid, `ambient`, `dropped`), `status` (`planted`, `open`, `advanced`, `resolved`, `blocked`, `refuted`, `parked`), `setup_event_id`, `payoff_event_id`, `target_payoff_page`, `needs_plant_before_page`, `last_touched_page`, `closed_by`, `closure_note`, `parent_id`, `visibility` (as on `Fact`), `stakes` (`at_risk`, `for_char`, `cost_if_fail`, `gain_if_succeed`), `deadline`, `projected_outcome`, `visible_sign`, `truth_mode`, `track`, `affect_type` (`suspense`, `curiosity`, `surprise`, `promise`, `yearning`, `anticipation`, `comfort`), `mode` (`linear`, `recurring`, `ritual`) |
 | `Group` | **`name`**, `aliases`, `lang`, `group_kind`, `public_face`, `impulse`, `leader_id`, `home_place_id`, `dissolved` |
 | `Constraint` | **`name`**, **`statement`**, `layer` (`diegetic` a law of the world, `norm` a custom, `contract` a promise about the book), `rigor` (`hard`, `soft`, `opaque`), `cost_or_consequence`, `enforced_by`, `forbids_tags`, `observable_sign`, `exception_or_dissent` |
 | `Part` | **`summary`**, `level` (your word: volume, chapter, beat, section), `parent_id` (the Part it sits in), `from_page` (it runs until the next Part starts, so everything dated in between is in it), `words`, `before`, `change`, `after` (the situation going in, what turns, the situation coming out), `function` (what it does for the story, in your own word, whoever does it: `chase`, `refusal`; the same word marks a repeat), `voice` (who tells it: `Voice` or `Char`), `seen_by` (`Char` whose eyes it follows), `distance` (`1` far off to `5` inside the thoughts), `dominant` (the record the rest of it serves). Nested Parts inherit `voice`, `seen_by` and `distance`. Author only: no `pov` or `reader` view shows one |
 | `Voice` | **`name`**, `char_id` (when it is a character's own), `person` (`first`, `second`, `third`), `tense` (`past`, `present`), `knows` (`everything`, or `own`: what its character believes; default `own` with `char_id`, `everything` without), `to` (`Char` or `Group` whom the telling addresses), `traits` (how it talks, in words). Author only |
 | `Image` | **`name`**, `parent_id` (a larger `Image` it sits inside, e.g. ember inside fire). Author only |
+| `Problem` | **`text`**, `on` (records or Parts where it shows), `because_of` (what it comes from, once you have an idea), `tried` (each fix that did not hold, in words), `status` (`open` default, `fixed`, `accepted` the author likes it that way). Author only |
 
 `track`: `external`, `internal`, `relational`, `thematic`, `ritual`. `truth_mode`: `settled`, `open_slot`, `unknowable_by_design`, `superposed`.
 
@@ -109,7 +112,7 @@ All also take `description` and `tags`. **Bold** is required.
 | `member_of` | Char | Group | `role`, `covert` |
 | `controls` | Char, Group | Place, Object | `exclusive` |
 | `shaped_by` | Char, Group | Event | |
-| `rationalizes` | Event, Fact | Event, Object, Place | |
+| `rationalizes` | any | any | author only; `src` is only there to make `dst` okay |
 | `evokes` | any | Image | `real` (true when the thing itself is real in the story; omit for mood), `ground` |
 
 `anachrony` on any causal or setup edge exempts it from time order. Only the author sets it.

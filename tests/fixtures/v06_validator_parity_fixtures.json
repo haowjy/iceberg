@@ -4479,6 +4479,197 @@
           "visibility"
         ]
       ]
+    },
+    {
+      "name": "keep_set_unauthored",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": [
+        [
+          "E1_TRUST_VIOLATION",
+          "keep-unauthored",
+          "error",
+          "f:1",
+          "keep"
+        ]
+      ]
+    },
+    {
+      "name": "keep_cleared_unauthored",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": [
+        [
+          "E1_TRUST_VIOLATION",
+          "keep-unauthored",
+          "error",
+          "f:1",
+          "keep"
+        ]
+      ]
+    },
+    {
+      "name": "keep_removed_unauthored",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {},
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": [
+        [
+          "E1_TRUST_VIOLATION",
+          "keep-unauthored",
+          "error",
+          "f:1",
+          "keep"
+        ]
+      ]
+    },
+    {
+      "name": "keep_retired_unauthored",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true, \"canon_status\": \"shelved\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": [
+        [
+          "E1_TRUST_VIOLATION",
+          "keep-unauthored",
+          "error",
+          "f:1",
+          "canon_status"
+        ]
+      ]
+    },
+    {
+      "name": "keep_superseded_unauthored",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}",
+          "f:2": "{\"id\": \"f:2\", \"kind\": \"Fact\", \"text\": \"Other\", \"supersedes\": \"f:1\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": [
+        [
+          "E1_TRUST_VIOLATION",
+          "keep-unauthored",
+          "error",
+          "f:2",
+          "supersedes"
+        ]
+      ]
+    },
+    {
+      "name": "keep_author_allowed",
+      "ctx": {
+        "allow_trust_override": true
+      },
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": []
     }
   ],
   "wire": [
@@ -4559,7 +4750,12 @@
     },
     {
       "map": "nodes",
-      "record": "{\"id\": \"x\", \"kind\": \"Fact\", \"text\": \"Fact\", \"role\": \"hot_note\"}",
+      "record": "{\"id\": \"x\", \"kind\": \"Problem\", \"text\": \"The motive is thin\", \"on\": [\"e:1\"], \"because_of\": [\"f:1\"], \"tried\": [\"added a line\"], \"status\": \"open\"}",
+      "valid": true
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}",
       "valid": true
     },
     {
