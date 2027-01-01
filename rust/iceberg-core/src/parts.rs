@@ -133,6 +133,8 @@ impl<'a> Layout<'a> {
 pub(crate) struct Telling<'a> {
     snap: &'a Snapshot,
     pub layout: Layout<'a>,
+    /// Placed Parts grouped by normalized `function`, each with its start page.
+    by_function: HashMap<String, Vec<(&'a str, i64)>>,
     /// The first page to tell the reader each fact, link or hidden object.
     news: Vec<i64>,
     /// Unpaged records and the pages on which the reader, or a character, first gets each.
@@ -167,6 +169,15 @@ pub(crate) struct Lifted<'a> {
 impl<'a> Telling<'a> {
     pub fn new(snap: &'a Snapshot) -> Self {
         let layout = Layout::new(snap.parts().map(|(r, p)| (r.id.as_str(), p)));
+        let mut by_function: HashMap<String, Vec<(&str, i64)>> = HashMap::new();
+        for (&id, &part) in &layout.parts {
+            let function = part.function.trim().to_lowercase();
+            if !function.is_empty() {
+                if let Some(&(start, _)) = layout.stretches.get(id) {
+                    by_function.entry(function).or_default().push((id, start));
+                }
+            }
+        }
 
         // The same exclusions and dates as a reader's view, or the outline would place a reveal where no reader sees it.
         let author = author_ids(&snap.records);
@@ -272,6 +283,7 @@ impl<'a> Telling<'a> {
         Self {
             snap,
             layout,
+            by_function,
             news,
             given,
             told_late,
@@ -292,22 +304,13 @@ impl<'a> Telling<'a> {
     /// How many Parts that start earlier, at any level but those around it, make the same kind of move.
     fn same_function_before(&self, id: &'a str, from: i64) -> usize {
         let function = self.layout.parts[id].function.trim().to_lowercase();
-        if function.is_empty() {
+        let Some(peers) = self.by_function.get(&function) else {
             return 0;
-        }
+        };
         let around = self.layout.around(id);
-        self.layout
-            .parts
+        peers
             .iter()
-            .filter(|(&other, p)| {
-                !around.contains(other)
-                    && self
-                        .layout
-                        .stretches
-                        .get(other)
-                        .is_some_and(|&(start, _)| start < from)
-                    && p.function.trim().to_lowercase() == function
-            })
+            .filter(|&&(other, start)| start < from && !around.contains(other))
             .count()
     }
 

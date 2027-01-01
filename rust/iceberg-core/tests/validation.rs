@@ -593,3 +593,74 @@ fn quote_span_literal_verification() {
         .collect();
     assert_eq!(bad, ["spans[1]", "spans[3]", "spans[5]", "spans[6]"]);
 }
+
+#[test]
+fn required_node_fields_error_at_deserialization() {
+    assert!(serde_json::from_str::<schema::Char>("{}").is_err());
+    assert!(serde_json::from_str::<schema::Place>("{}").is_err());
+    assert!(serde_json::from_str::<schema::Object>("{}").is_err());
+    assert!(serde_json::from_str::<schema::Event>("{}").is_err());
+    assert!(serde_json::from_str::<schema::Thread>("{}").is_err());
+    assert!(serde_json::from_str::<schema::Fact>("{}").is_err());
+    assert!(serde_json::from_str::<schema::Group>("{}").is_err());
+    assert!(serde_json::from_str::<schema::Constraint>("{}").is_err());
+    assert!(serde_json::from_str::<schema::Part>("{}").is_err());
+
+    for (line, expected) in [
+        (":: c [Char committed] {}", "missing field `name`"),
+        (":: p [Place committed] {}", "missing field `name`"),
+        (":: o [Object committed] {}", "missing field `name`"),
+        (":: g [Group committed] {}", "missing field `name`"),
+        (":: e [Event committed] {}", "missing field `summary`"),
+        (":: t [Thread committed] {}", "missing field `summary`"),
+        (":: part [Part committed] {}", "missing field `summary`"),
+        (":: f [Fact committed] {}", "missing field `text`"),
+        (
+            r#":: k [Constraint committed] {"name":"K"}"#,
+            "missing field `statement`",
+        ),
+    ] {
+        let diags = check(&dsl(line));
+        assert_eq!(diags.len(), 1, "{line}");
+        assert!(
+            diags[0].message.contains(expected),
+            "{line}: got {:?}",
+            diags[0].message
+        );
+    }
+}
+
+#[test]
+fn overlapping_claims_order_advice_by_id() {
+    let m = dsl(r#"
+:: c [Char committed] {"name":"C"}
+:: d [Char committed] {"name":"D"}
+:: p [Place committed] {"name":"P"}
+:: q [Place committed] {"name":"Q"}
+:: o [Object committed] {"name":"O","unique":true}
+c -located_at-> p ^loc_b [committed] {"valid_from_story":5}
+c -located_at-> q ^loc_a [committed] {"valid_from_story":5}
+c -holds-> o ^hold_b [committed] {"valid_from_story":5}
+d -holds-> o ^hold_a [committed] {"valid_from_story":5}
+"#);
+    // Repeated runs construct fresh HashMaps with new random seeds; tie-breaking must never flip.
+    for _ in 0..100 {
+        let diags = check(&m);
+        let loc = diags
+            .iter()
+            .find(|d| d.rule_id == "R4_SPATIAL_CYCLE_AND_MULTI_LOC")
+            .unwrap();
+        assert_eq!(
+            loc.advice.as_deref(),
+            Some("Set valid_until_story on ^loc_a no later than ^loc_b begins, or reject one of them")
+        );
+        let hold = diags
+            .iter()
+            .find(|d| d.rule_id == "R8_DUPLICATE_UNIQUE_CUSTODY")
+            .unwrap();
+        assert_eq!(
+            hold.advice.as_deref(),
+            Some("Set valid_until_story on ^hold_a no later than ^hold_b begins, or reject one of them")
+        );
+    }
+}

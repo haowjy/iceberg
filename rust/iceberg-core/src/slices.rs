@@ -277,62 +277,35 @@ pub fn slice_records(
 
     let key = options.key();
     key.check()?;
-    let author = options.mode == ProjectionMode::Author;
-    let (snap, author_ctx) = if author {
-        let mut records = load(maps)?;
-        if slice == Slice::WhatKnows {
-            keep_story(&mut records);
-        }
-        let mut q = key.query();
-        if slice == Slice::Readiness {
-            // The page says what counts as planned.
-            q.as_of_page = None;
-            q.include_tentative = true;
-        }
-        let (snap, dates) = cut(&records, &q);
-        (snap, Some((records, dates, q)))
-    } else {
-        if options.commitment.is_some() {
-            return invalid("commitment is for author mode only: no other view shows it");
-        }
-        if slice == Slice::WhatKnows
-            && key.pov_char_id.as_deref().map(nfc).as_deref() != Some(target.as_str())
-        {
-            return invalid("what_knows answers only for the character who is asking");
-        }
-        // A restricted view reads its projected records and nothing else.
-        (project_snapshot(maps, &key)?, None)
-    };
+    if options.mode != ProjectionMode::Author {
+        return slice_view(maps, slice, &target, options, &key);
+    }
+
+    let mut records = load(maps)?;
+    if slice == Slice::WhatKnows {
+        keep_story(&mut records);
+    }
+    let mut q = key.query();
+    if slice == Slice::Readiness {
+        // The page says what counts as planned.
+        q.as_of_page = None;
+        q.include_tentative = true;
+    }
+    let (snap, dates) = cut(&records, &q);
     Ok(match slice {
-        Slice::WhatKnows => match author_ctx {
-            Some((_, dates, q)) => {
-                match project_pov(&snap, &target, &[], &undated_ids(&snap, &dates, &q)) {
-                    Ok(view) => what_knows(&view, &target, limit),
-                    Err(_) => SliceResult::default(),
-                }
+        Slice::WhatKnows => {
+            match project_pov(&snap, &target, &[], &undated_ids(&snap, &dates, &q)) {
+                Ok(view) => what_knows(&view, &target, limit),
+                Err(_) => SliceResult::default(),
             }
-            None => what_knows(&snap, &target, limit),
-        },
+        }
         Slice::Sightlines => sightlines(&snap, &target, options.max_hops.unwrap_or(2), limit),
         Slice::OpenSetups => {
-            let tier = if author {
-                options.commitment.unwrap_or(Tier::Promised)
-            } else {
-                Tier::All
-            };
-            let mut res = open_setups(&snap, options.as_of_page, tier, limit);
-            if !author {
-                // It would always say no: a view leaves the target page out.
-                for note in res.notes.values_mut() {
-                    note.remove("overdue");
-                }
-                res.notes.retain(|_, note| !note.is_empty());
-            }
-            res
+            let tier = options.commitment.unwrap_or(Tier::Promised);
+            open_setups(&snap, options.as_of_page, tier, true, limit)
         }
         Slice::NeedsPlant => needs_plant(&snap, options.before_page, limit),
         Slice::Readiness => {
-            let (records, _, mut q) = author_ctx.expect("author mode");
             // Read apart: a hypothetical replacement must not hide the record it might replace.
             q.include_hypothetical = true;
             readiness(&snap, &cut(&records, &q).0, options.as_of_page, limit)
@@ -356,6 +329,41 @@ pub fn slice_records(
             } else {
                 lift_out(&snap, &telling, &target, limit)
             }
+        }
+    })
+}
+
+/// A slice of a restricted view. It reads the projected records and nothing else.
+fn slice_view(
+    maps: &RawKbMaps,
+    slice: Slice,
+    target: &str,
+    options: &SliceOptions,
+    key: &ProjectionKey,
+) -> Result<SliceResult, ProjectionError> {
+    if options.commitment.is_some() {
+        return invalid("commitment is for author mode only: no other view shows it");
+    }
+    let own = key.pov_char_id.as_deref().map(nfc);
+    if slice == Slice::WhatKnows && own.as_deref() != Some(target) {
+        return invalid("what_knows answers only for the character who is asking");
+    }
+    let view = project_snapshot(maps, key)?;
+    let limit = options.limit.unwrap_or(MAX_LIMIT);
+    let hops = options.max_hops;
+    Ok(match slice {
+        Slice::WhatKnows => what_knows(&view, target, limit),
+        Slice::Sightlines => sightlines(&view, target, hops.unwrap_or(2), limit),
+        // A restricted view leaves target_payoff_page out, so overdue is omitted rather than always false.
+        Slice::OpenSetups => open_setups(&view, options.as_of_page, Tier::All, false, limit),
+        Slice::ReaderKnows => reader_knows(&view, limit),
+        Slice::TraceBack | Slice::TraceForward => {
+            let links = dependency_links(&view, slice == Slice::TraceForward);
+            trace(&view, target, &links, hops.unwrap_or(MAX_HOPS), limit)
+        }
+        Slice::Relations => relations(&view, target, options.kind.as_deref(), limit),
+        Slice::NeedsPlant | Slice::Readiness | Slice::Shape | Slice::LiftOut => {
+            unreachable!("refused above")
         }
     })
 }
@@ -502,7 +510,13 @@ fn last_touched_pages(snap: &Snapshot, page: Option<i64>) -> HashMap<&str, i64> 
 ///
 /// A `foreshadows` edge belongs to the Thread at either end, or else to the Threads its source sets up, and is
 /// listed only with them. One that belongs to no Thread counts as promised.
-fn open_setups(snap: &Snapshot, page: Option<i64>, tier: Tier, limit: usize) -> SliceResult {
+fn open_setups(
+    snap: &Snapshot,
+    page: Option<i64>,
+    tier: Tier,
+    include_overdue: bool,
+    limit: usize,
+) -> SliceResult {
     let mut set_up_by: HashMap<&str, Vec<&str>> = HashMap::new();
     for (r, t) in snap.threads().filter(|(r, _)| r.view() == "D") {
         if let Some(setup) = &t.setup_event_id {
@@ -527,9 +541,11 @@ fn open_setups(snap: &Snapshot, page: Option<i64>, tier: Tier, limit: usize) -> 
                 stale = page - last;
                 note.insert("stale_pages".into(), json!(stale));
             }
-            let paid = t.payoff_event_id.as_deref().and_then(|id| snap.node(id));
-            overdue = t.target_payoff_page.is_some_and(|at| page > at) && paid.is_none();
-            note.insert("overdue".into(), json!(overdue));
+            if include_overdue {
+                let paid = t.payoff_event_id.as_deref().and_then(|id| snap.node(id));
+                overdue = t.target_payoff_page.is_some_and(|at| page > at) && paid.is_none();
+                note.insert("overdue".into(), json!(overdue));
+            }
         }
         wanted.push((!overdue, Reverse(stale), r));
     }

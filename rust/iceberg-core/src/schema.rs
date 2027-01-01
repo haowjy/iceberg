@@ -629,73 +629,109 @@ pub struct Belief {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct Char {
+    #[serde(default)]
     pub description: String,
+    #[serde(default)]
     pub tags: Vec<String>,
     pub name: String,
+    #[serde(default)]
     pub public_name: String,
+    #[serde(default)]
     pub aliases: Vec<String>,
+    #[serde(default)]
     pub lang: Lang,
+    #[serde(default)]
     pub lifecycle: Lifecycle,
+    #[serde(default)]
     pub skills_and_limits: Vec<String>,
+    #[serde(default)]
     pub wants: Vec<String>,
+    #[serde(default)]
     pub boundaries: Vec<String>,
+    #[serde(default)]
     pub voice_notes: Vec<String>,
+    #[serde(default)]
     pub motive: String,
+    #[serde(default)]
     pub wound: String,
+    #[serde(default)]
     pub social_role: String,
+    #[serde(default)]
     pub public_role: String,
+    #[serde(default)]
     pub blind_spots: Vec<String>,
     pub external_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct Place {
+    #[serde(default)]
     pub description: String,
+    #[serde(default)]
     pub tags: Vec<String>,
     pub name: String,
+    #[serde(default)]
     pub aliases: Vec<String>,
+    #[serde(default)]
     pub lang: Lang,
     pub parent_place_id: Option<String>,
     pub external_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct Object {
+    #[serde(default)]
     pub description: String,
+    #[serde(default)]
     pub tags: Vec<String>,
     pub name: String,
+    #[serde(default)]
     pub aliases: Vec<String>,
+    #[serde(default)]
     pub lang: Lang,
+    #[serde(default)]
     pub unique: bool,
+    #[serde(default)]
     pub concealed: bool,
+    #[serde(default)]
     pub condition: Condition,
     pub quantity: Option<i64>,
     pub external_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct Event {
+    #[serde(default)]
     pub description: String,
+    #[serde(default)]
     pub tags: Vec<String>,
     pub summary: String,
     pub t_story: Option<i64>,
     pub t_page: Option<i64>,
     pub location_id: Option<String>,
+    #[serde(default)]
     pub role: EventRole,
     pub track: Option<Track>,
     pub turn_type: Option<Turn>,
+    #[serde(default)]
     pub actors: Vec<String>,
+    #[serde(default)]
     pub participants: Vec<String>,
+    #[serde(default)]
     pub observers: Vec<String>,
+    #[serde(default)]
     pub kills: Vec<String>,
+    #[serde(default)]
     pub posthumous_actors: Vec<String>,
+    #[serde(default)]
     pub mentions: Vec<String>,
     pub staging_pos: Option<i64>,
+    #[serde(default)]
     pub staging_mode: StagingMode,
     pub referenced_event_id: Option<String>,
     pub temporal_rel: Option<String>,
@@ -720,26 +756,37 @@ impl Event {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct Thread {
+    #[serde(default)]
     pub description: String,
+    #[serde(default)]
     pub tags: Vec<String>,
     pub summary: String,
+    #[serde(default)]
     pub status: ThreadStatus,
     pub affect_type: Option<Affect>,
+    #[serde(default)]
     pub mode: Mode,
+    #[serde(default)]
     pub truth_mode: Truth,
     pub track: Option<Track>,
     pub parent_id: Option<String>,
     pub setup_event_id: Option<String>,
     pub payoff_event_id: Option<String>,
     pub deadline: Option<i64>,
+    #[serde(default)]
     pub projected_outcome: String,
+    #[serde(default)]
     pub visible_sign: String,
+    #[serde(default)]
     pub visibility: Visibility,
+    #[serde(default)]
     pub closed_by: Vec<String>,
+    #[serde(default)]
     pub closure_note: String,
     pub stakes: Option<Stakes>,
+    #[serde(default)]
     pub commitment: Commitment,
     pub target_payoff_page: Option<i64>,
     pub last_touched_page: Option<i64>,
@@ -757,48 +804,70 @@ impl Thread {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct Fact {
+    #[serde(default)]
     pub description: String,
+    #[serde(default)]
     pub tags: Vec<String>,
     pub text: String,
+    #[serde(default)]
     pub visibility: Visibility,
+    #[serde(default)]
     pub truth_mode: Truth,
+    #[serde(default)]
     pub observable_sign: String,
     pub role: Option<FactRole>,
+    #[serde(default)]
     pub mutability: Mutability,
     pub decay_after_story: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct Group {
+    #[serde(default)]
     pub description: String,
+    #[serde(default)]
     pub tags: Vec<String>,
     pub name: String,
+    #[serde(default)]
     pub aliases: Vec<String>,
+    #[serde(default)]
     pub lang: Lang,
+    #[serde(default)]
     pub group_kind: String,
+    #[serde(default)]
     pub public_face: String,
+    #[serde(default)]
     pub impulse: String,
     pub leader_id: Option<String>,
     pub home_place_id: Option<String>,
+    #[serde(default)]
     pub dissolved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct Constraint {
+    #[serde(default)]
     pub description: String,
+    #[serde(default)]
     pub tags: Vec<String>,
     pub name: String,
+    #[serde(default)]
     pub layer: Layer,
+    #[serde(default)]
     pub rigor: Rigor,
     pub statement: String,
+    #[serde(default)]
     pub cost_or_consequence: String,
     pub enforced_by: Option<String>,
+    #[serde(default)]
     pub observable_sign: String,
+    #[serde(default)]
     pub exception_or_dissent: String,
+    #[serde(default)]
     pub forbids_tags: Vec<String>,
 }
 
@@ -806,18 +875,25 @@ pub struct Constraint {
 ///
 /// It starts at `from_page` and runs until the next one starts, so what it holds is never written down twice.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct Part {
+    #[serde(default)]
     pub description: String,
+    #[serde(default)]
     pub tags: Vec<String>,
     pub summary: String,
+    #[serde(default)]
     pub level: String,
     pub parent_id: Option<String>,
     pub from_page: Option<i64>,
     pub words: Option<u64>,
+    #[serde(default)]
     pub before: String,
+    #[serde(default)]
     pub change: String,
+    #[serde(default)]
     pub after: String,
+    #[serde(default)]
     pub function: String,
 }
 

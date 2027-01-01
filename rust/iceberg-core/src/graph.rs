@@ -1,7 +1,7 @@
 use super::*;
 use crate::parts::Layout;
 use schema::*;
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::BinaryHeap};
 type Interval = (Option<i64>, Option<i64>);
 const WAIVERS: &[&str] = &["Fact", "Constraint"];
 
@@ -9,34 +9,51 @@ type Scope<'a> = (&'a str, Option<&'a str>);
 type Claim<'a> = (&'a str, bool, Scope<'a>, &'a str, &'a str, Interval);
 
 fn conflicts(mut claims: Vec<Claim<'_>>, report: &mut Report) {
-    claims
-        .sort_unstable_by_key(|&(x, custody, scope, _, _, (start, _))| (x, custody, scope, start));
+    claims.sort_unstable_by_key(|&(x, custody, scope, id, _, (start, _))| {
+        (x, custody, scope, start, id)
+    });
     for group in claims.chunk_by(|a, b| (a.0, a.1, a.2) == (b.0, b.1, b.2)) {
-        let mut open: Vec<(Interval, &str, &str)> = Vec::new();
-        for &(x, custody, _, id, owner, span) in group {
-            if !overlaps(span, span) {
+        let mut ends = BinaryHeap::new();
+        let mut open: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for &(x, custody, _, id, owner, (start, end)) in group {
+            if !overlaps((start, end), (start, end)) {
                 continue;
             }
-            open.retain(|&(prior, _, _)| overlaps(prior, span));
-            for &(_, other, prior) in &open {
+            while let Some(&Reverse((until, other, old))) = ends.peek() {
+                if start.is_none_or(|t| t < until) {
+                    break;
+                }
+                ends.pop();
+                let ids = open.get_mut(other).unwrap();
+                ids.remove(old);
+                if ids.is_empty() {
+                    open.remove(other);
+                }
+            }
+            for (&other, ids) in &open {
                 if owner == other {
                     continue;
                 }
-                let (code, field, message) = if custody {
-                    (TWO_HOLDERS, "holds", "Overlapping custody")
-                } else {
-                    (TWO_LOCATIONS, "located_at", "Overlapping locations")
-                };
-                report.emit(
-                    code,
-                    x,
-                    field,
-                    &[prior, id],
-                    message,
-                    format!("Set valid_until_story on {prior} no later than {id} begins, or reject one of them"),
-                );
+                for &prior in ids {
+                    let (code, field, message) = if custody {
+                        (TWO_HOLDERS, "holds", "Overlapping custody")
+                    } else {
+                        (TWO_LOCATIONS, "located_at", "Overlapping locations")
+                    };
+                    report.emit(
+                        code,
+                        x,
+                        field,
+                        &[prior, id],
+                        message,
+                        format!("Set valid_until_story on {prior} no later than {id} begins, or reject one of them"),
+                    );
+                }
             }
-            open.push((span, owner, id));
+            open.entry(owner).or_default().insert(id);
+            if let Some(t) = end {
+                ends.push(Reverse((t, owner, id)));
+            }
         }
     }
 }
@@ -178,21 +195,28 @@ impl<'a> Perception<'a> {
         else {
             return false;
         };
+        let mut seen = HashSet::new();
         for &(h, p) in self.at.get(b.holder.as_str()).into_iter().flatten() {
-            if !current(p, ev.t_story) {
+            if !current(p, ev.t_story) || !seen.insert(h) {
                 continue;
             }
             if h == loc {
                 return true;
             }
+            let mut checked = [false, false];
             for &(audio, pp) in self.paths.get(&(h, loc)).into_iter().flatten() {
+                let channel = usize::from(audio);
+                if checked[channel] || !current(pp, ev.t_story) {
+                    continue;
+                }
+                checked[channel] = true;
                 let blocked = self
                     .doors
                     .get(&(h, loc, audio))
                     .into_iter()
                     .flatten()
                     .any(|&dp| current(dp, ev.t_story));
-                if current(pp, ev.t_story) && !blocked {
+                if !blocked {
                     return true;
                 }
             }
