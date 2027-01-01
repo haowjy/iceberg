@@ -1,6 +1,7 @@
 //! Markdown for reading or for pasting into a prompt.
 use super::*;
 use crate::dsl::is_id_field;
+use crate::parts::Telling;
 use crate::schema::*;
 use serde_json::Value;
 use std::ops::Range;
@@ -26,7 +27,8 @@ fn capitalized(text: &str) -> String {
     }
 }
 
-const BRIEF_SECTIONS: [(&str, &[&str]); 10] = [
+const BRIEF_SECTIONS: [(&str, &[&str]); 11] = [
+    ("Outline", &["Part"]),
     (
         "People, places and things",
         &["Char", "Group", "Place", "Object"],
@@ -480,6 +482,7 @@ impl Page<'_> {
             |found: Vec<&Record>| -> String { found.into_iter().map(|r| self.node(r)).collect() };
         let mut out = String::from("# Story notes\n");
         for (heading, body) in [
+            ("Outline", self.outline()),
             ("Characters", all(nodes(&["Char"]))),
             ("Places & Objects", all(nodes(&["Place", "Object"]))),
             ("Groups & Rules", all(nodes(&["Group", "Constraint"]))),
@@ -497,6 +500,73 @@ impl Page<'_> {
             if !body.is_empty() {
                 out += &format!("\n## {heading}\n{body}");
             }
+        }
+        out
+    }
+
+    /// The Parts as a nested list, with what can be counted of each.
+    fn outline(&self) -> String {
+        let telling = Telling::new(self.snap);
+        let mut out = String::from("\n");
+        let tops = telling.tops().into_iter().rev();
+        let mut queue: Vec<_> = tops.map(|id| (id, 0)).collect();
+        if queue.is_empty() {
+            return String::new();
+        }
+        while let Some((id, depth)) = queue.pop() {
+            let indent = "  ".repeat(depth);
+            let Some(r) = self.snap.get(id) else { continue };
+            let Body::Part(p) = &r.body else { continue };
+            out += &format!("{indent}- **{}** `{id}`", one_line(&p.summary));
+            let marks: Vec<_> = (!p.level.is_empty())
+                .then(|| one_line(&p.level))
+                .into_iter()
+                .chain(r.marks())
+                .collect();
+            if !marks.is_empty() {
+                out += &format!(" · {}", marks.join(" · "));
+            }
+            out += "\n";
+            for (name, text) in [
+                ("Before", &p.before),
+                ("Change", &p.change),
+                ("After", &p.after),
+                ("Notes", &p.description),
+            ] {
+                if !text.trim().is_empty() {
+                    out += &format!("{indent}  - **{name}:** {}\n", one_line(text));
+                }
+            }
+            let counts = telling.counts(id);
+            let n = |name: &str| counts.get(name).and_then(Value::as_u64);
+            let mut said: Vec<_> = n("words")
+                .map(|n| format!("{n} words"))
+                .into_iter()
+                .collect();
+            if let (Some(turns), Some(news), Some(used)) =
+                (n("turns"), n("news"), n("used_elsewhere"))
+            {
+                let moved: u64 = ["opens", "moves", "closes"].into_iter().filter_map(n).sum();
+                said.extend([
+                    format!("turning points: {turns}"),
+                    format!("new to the reader: {news}"),
+                    format!("questions moved: {moved}"),
+                    match used {
+                        0 => "nothing recorded elsewhere rests on it".into(),
+                        used => format!("used elsewhere: {used}"),
+                    },
+                ]);
+            }
+            if counts.contains_key("nothing_recorded") {
+                said.push("nothing recorded in it yet".into());
+            }
+            if let Some(same) = n("same_function_before") {
+                said.push(format!("same kind of move as {same} before it"));
+            }
+            if !said.is_empty() {
+                out += &format!("{indent}  - *{}*\n", said.join(" · "));
+            }
+            queue.extend(telling.children(id).iter().rev().map(|c| (*c, depth + 1)));
         }
         out
     }
@@ -583,6 +653,7 @@ impl Page<'_> {
             Body::Fact(x) => &x.description,
             Body::Group(x) => &x.description,
             Body::Constraint(x) => &x.description,
+            Body::Part(x) => &x.description,
             _ => "",
         };
         if !description.trim().is_empty() {

@@ -147,6 +147,15 @@ fn body(body: Body) -> Body {
             forbids_tags: x.forbids_tags,
             ..Default::default()
         }),
+        Body::Part(x) => Body::Part(Part {
+            tags: x.tags,
+            summary: stub(&x.summary),
+            level: x.level,
+            parent_id: x.parent_id,
+            from_page: x.from_page,
+            words: x.words,
+            ..Default::default()
+        }),
         Body::Edge(x) => Body::Edge(Edge {
             props: x
                 .props

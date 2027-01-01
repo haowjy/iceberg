@@ -35,6 +35,7 @@ codes! {
     PREDECESSOR_UNUSABLE = "R1_DANGLING_REF" "predecessor-unusable" "error";
     CAUSAL_CYCLE = "R2_CAUSAL_CYCLE" "causal-cycle" "error";
     THREAD_CYCLE = "R2_CAUSAL_CYCLE" "thread-parent-cycle" "error";
+    PART_CYCLE = "R2_CAUSAL_CYCLE" "part-parent-cycle" "error";
     WARRANT_CYCLE = "R2_CAUSAL_CYCLE" "warrant-cycle" "error";
     CAUSE_AFTER_EFFECT = "R3_TEMPORAL_PARADOX" "cause-after-effect" "error";
     SETUP_AFTER_PAYOFF = "R3_TEMPORAL_PARADOX" "setup-after-payoff" "error";

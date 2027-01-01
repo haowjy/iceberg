@@ -465,6 +465,7 @@ pub(super) fn validate(
     let mut causal = Dag::default();
     let mut warrants = Dag::default();
     let mut parents = Dag::default();
+    let mut parts = Dag::default();
     let mut places: HashMap<_, Dag> = HashMap::new();
 
     let mut canon_deaths = HashMap::new();
@@ -575,6 +576,12 @@ pub(super) fn validate(
                         ),
                     );
                 }
+            }
+            Body::Part(Part {
+                parent_id: Some(p), ..
+            }) => {
+                check("parent_id", p, &["Part"]);
+                parts.add(p, id);
             }
             Body::Group(Group {
                 leader_id,
@@ -832,6 +839,7 @@ pub(super) fn validate(
     }
     causal.check(CAUSAL_CYCLE, "rel", live, report);
     parents.check(THREAD_CYCLE, "parent_id", live, report);
+    parts.check(PART_CYCLE, "parent_id", live, report);
     warrants.check(WARRANT_CYCLE, "dst", live, report);
     if pack == Pack::Fiction {
         for dag in places.into_values() {

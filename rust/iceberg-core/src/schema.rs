@@ -11,6 +11,7 @@ pub const NODE_KINDS: &[&str] = &[
     "Fact",
     "Group",
     "Constraint",
+    "Part",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize, Serialize)]
@@ -806,6 +807,32 @@ pub struct Constraint {
     pub forbids_tags: Vec<String>,
 }
 
+/// A stretch of the telling: a volume, a chapter, a beat, a section of a paper. Parts nest to any depth.
+///
+/// It starts at `from_page` and runs until the next one starts, so what it holds is never written down twice.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Part {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub summary: String,
+    #[serde(default)]
+    pub level: String,
+    pub parent_id: Option<String>,
+    pub from_page: Option<i64>,
+    pub words: Option<u64>,
+    #[serde(default)]
+    pub before: String,
+    #[serde(default)]
+    pub change: String,
+    #[serde(default)]
+    pub after: String,
+    #[serde(default)]
+    pub function: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reader {
@@ -851,6 +878,7 @@ pub enum Body {
     Fact(Fact),
     Group(Group),
     Constraint(Constraint),
+    Part(Part),
     Edge(Edge),
     Delivery(Delivery),
     Belief(Belief),
@@ -883,6 +911,7 @@ impl Serialize for Body {
             Body::Fact(x) => node("Fact", x, s),
             Body::Group(x) => node("Group", x, s),
             Body::Constraint(x) => node("Constraint", x, s),
+            Body::Part(x) => node("Part", x, s),
             Body::Edge(x) => x.serialize(s),
             Body::Delivery(x) => x.serialize(s),
             Body::Belief(x) => x.serialize(s),
@@ -923,6 +952,7 @@ impl Record {
             Body::Thread(_) => "Thread",
             Body::Fact(_) => "Fact",
             Body::Constraint(_) => "Constraint",
+            Body::Part(_) => "Part",
             Body::Edge(_) => "Edge",
             Body::Delivery(_) => "Delivery",
             Body::Belief(_) => "Belief",
@@ -944,7 +974,7 @@ impl Record {
             _ => "nodes",
         }
     }
-    /// What a node is called: its name, a Fact's text, or the summary of an Event or Thread.
+    /// What a node is called: its name, a Fact's text, or the summary of an Event, Thread or Part.
     pub fn label(&self) -> Option<&str> {
         Some(match &self.body {
             Body::Char(x) => &x.name,
@@ -954,6 +984,7 @@ impl Record {
             Body::Constraint(x) => &x.name,
             Body::Event(x) => &x.summary,
             Body::Thread(x) => &x.summary,
+            Body::Part(x) => &x.summary,
             Body::Fact(x) => &x.text,
             _ => return None,
         })
@@ -965,7 +996,7 @@ impl Record {
         match self.body {
             Body::Delivery(_) | Body::Belief(_) => "B",
             Body::Reader(_) => "R",
-            Body::Thread(_) | Body::Signal(_) => "D",
+            Body::Thread(_) | Body::Signal(_) | Body::Part(_) => "D",
             _ => "W",
         }
     }
@@ -1001,19 +1032,9 @@ impl Record {
             return "rel";
         }
         if map == "nodes"
-            && !matches!(
-                raw["kind"].as_str(),
-                Some(
-                    "Char"
-                        | "Object"
-                        | "Place"
-                        | "Fact"
-                        | "Event"
-                        | "Constraint"
-                        | "Thread"
-                        | "Group"
-                )
-            )
+            && !raw["kind"]
+                .as_str()
+                .is_some_and(|kind| NODE_KINDS.contains(&kind))
         {
             return "kind";
         }

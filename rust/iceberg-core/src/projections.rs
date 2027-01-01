@@ -140,14 +140,15 @@ fn project(
 type Ids<'a> = HashSet<&'a str>;
 pub(crate) type Links<'a> = HashMap<&'a str, BTreeSet<&'a str>>;
 
-/// The author's reminder about the next session. It is not part of the story.
-pub(crate) fn is_hot_note(rec: &Record) -> bool {
+/// The author's reminder about the next session, or how the telling is built. Neither is part of the story.
+pub(crate) fn author_only(rec: &Record) -> bool {
     matches!(
         rec.body,
-        Body::Fact(Fact {
-            role: Some(FactRole::HotNote),
-            ..
-        })
+        Body::Part(_)
+            | Body::Fact(Fact {
+                role: Some(FactRole::HotNote),
+                ..
+            })
     )
 }
 
@@ -293,7 +294,7 @@ pub(crate) fn project_pov(
         _ => false,
     };
     let permitted = |r: &Record| match &r.body {
-        _ if is_hot_note(r) => false,
+        _ if author_only(r) => false,
         Body::Fact(f) => f.visibility == Visibility::Common || grasped(r, f.visibility),
         Body::Thread(t) => {
             let open_to_them = match t.visibility {
@@ -436,7 +437,7 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
     let permitted = |r: &Record| {
         let told = revealed.contains(r.id.as_str());
         match &r.body {
-            _ if is_hot_note(r) => false,
+            _ if author_only(r) => false,
             Body::Event(e) => shown(e.t_page),
             Body::Thread(t) => {
                 told || (t.visibility != Visibility::Secret
@@ -738,6 +739,7 @@ impl<'a> View<'a> {
                 exception_or_dissent: x.exception_or_dissent,
                 ..Default::default()
             }),
+            Body::Part(_) => unreachable!("only the author sees a Part"),
             Body::Edge(x) => {
                 let waiver_shown = x
                     .props
@@ -826,6 +828,7 @@ pub(crate) fn node_links(snap: &Snapshot) -> Links<'_> {
             Body::Thread(t) => vec![&t.setup_event_id, &t.payoff_event_id, &t.parent_id],
             Body::Group(g) => vec![&g.leader_id, &g.home_place_id],
             Body::Constraint(c) => vec![&c.enforced_by],
+            Body::Part(p) => vec![&p.parent_id],
             Body::Place(p) => vec![&p.parent_place_id],
             _ => vec![],
         };
@@ -1083,6 +1086,7 @@ fn searchable(r: &Record) -> String {
         Body::Constraint(x) => (&x.statement, none, &x.tags, &x.description),
         Body::Event(x) => ("", none, &x.tags, &x.description),
         Body::Thread(x) => ("", none, &x.tags, &x.description),
+        Body::Part(x) => (&x.change, none, &x.tags, &x.description),
         Body::Fact(x) => ("", none, &x.tags, &x.description),
         _ => ("", none, none, ""),
     };
