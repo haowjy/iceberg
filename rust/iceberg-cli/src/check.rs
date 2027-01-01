@@ -118,7 +118,6 @@ pub fn check(project: &Project, options: &Options) -> Result<Checked> {
                 },
                 allow_trust_override: options.author,
                 allow_anachrony_exemption: options.author,
-                ..Default::default()
             };
             validate_transaction(
                 &before.maps,
