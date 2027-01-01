@@ -53,16 +53,27 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
             Body::Edge(e) => {
                 let (a, b) = (&e.src, &e.dst);
                 needs(Some(a), Must, "source");
-                needs(Some(b), Must, "destination");
+                for dst in e.destinations() {
+                    add(dst, id, Must, "destination", None);
+                }
                 let mut link = |from, to, strength, word| add(from, to, strength, word, Some(r));
                 match e.rel {
                     Rel::DependsOn
-                        if snap.get(a).is_some_and(|r| matches!(r.body, Body::Part(_)))
+                        if !e.props.contains_key("and")
+                            && snap.get(a).is_some_and(|r| matches!(r.body, Body::Part(_)))
                             && snap.get(b).is_some_and(|r| matches!(r.body, Body::Fact(_))) =>
                     {
                         link(b, a, End, "premise");
                     }
-                    Rel::DependsOn => link(b, a, Reason, "depends_on"),
+                    Rel::DependsOn => {
+                        // Trace every premise. The sweep takes them out together at
+                        // the edge, which itself falls on the first missing endpoint.
+                        if e.destinations().all(|d| snap.get(d).is_some()) {
+                            for dst in e.destinations() {
+                                link(dst, a, Reason, "depends_on");
+                            }
+                        }
+                    }
                     Rel::CausedBy => link(b, a, Reason, "cause"),
                     Rel::Rationalizes => link(b, a, Reason, "rationalizes"),
                     Rel::Enables => link(a, b, Reason, "enabler"),
@@ -417,11 +428,19 @@ pub(crate) fn without_slice<'a>(
                     .and_then(|l| l.fell_at)
                     .is_some_and(|wave| loss.fell_at.is_none_or(|here| wave < here))
         };
-        for link in telling.deps.incoming(id) {
+        let inputs = telling.deps.incoming(id);
+        let broken: HashSet<_> = inputs
+            .iter()
+            .filter(|l| gone(l.from))
+            .filter_map(|l| l.edge.map(|r| &r.id))
+            .collect();
+        for link in inputs {
             if gone(link.from) {
                 lost.entry(link.word).or_default().insert(link.from);
             } else if let Some(edge) = link.edge.filter(|e| gone(&e.id)) {
-                lost.entry(link.word).or_default().insert(&edge.id);
+                if !broken.contains(&edge.id) {
+                    lost.entry(link.word).or_default().insert(&edge.id);
+                }
             } else if link.strength == Strength::Reason {
                 remaining.insert(link.from);
             }
@@ -433,7 +452,64 @@ pub(crate) fn without_slice<'a>(
         }
     }
     result.notes.retain(|_, note| !note.is_empty());
-    Ok(result)
+    Ok(with_reasons(snap, result, limit, removed.iter().copied()))
+}
+
+/// Show the author's actual lines beside the answer. A reservation or an
+/// opinion about a step must never become an input to the dependency walk.
+pub(crate) fn with_reasons<'a>(
+    snap: &'a Snapshot,
+    mut result: SliceResult,
+    limit: usize,
+    roots: impl IntoIterator<Item = &'a str>,
+) -> SliceResult {
+    if result.truncated {
+        return result;
+    }
+    let mut subjects: HashSet<_> = roots.into_iter().collect();
+    subjects.extend(result.order.iter().map(String::as_str));
+    // Even when only the objection was cut, show which step it questioned.
+    let mut claims = HashSet::new();
+    let mut comments = Vec::new();
+    for r in snap.records.values() {
+        let (target, source) = match &r.body {
+            Body::Edge(e) if e.rel == Rel::CountsAgainst => (e.dst.as_str(), Some(e.src.as_str())),
+            Body::Saying(s) => match s.target.as_deref() {
+                Some(t) if t.starts_with('^') => (t, None),
+                _ => continue,
+            },
+            Body::Edge(e) if e.rel == Rel::DependsOn && e.annotated() => {
+                if subjects.contains(e.src.as_str()) || subjects.contains(r.id.as_str()) {
+                    claims.insert(e.src.as_str());
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        let claim = snap.edge(target).map_or(target, |e| e.src.as_str());
+        if [target, claim, &r.id]
+            .into_iter()
+            .chain(source)
+            .any(|id| subjects.contains(id))
+        {
+            claims.insert(claim);
+        }
+        comments.push((claim, r, source));
+    }
+    if claims.is_empty() {
+        return result;
+    }
+    let steps = snap.edges().filter_map(|(r, e)| {
+        (e.rel == Rel::DependsOn && claims.contains(e.src.as_str())).then_some(r)
+    });
+    let extra = steps.chain(
+        comments
+            .into_iter()
+            .filter(|(claim, ..)| claims.contains(claim))
+            .flat_map(|(_, r, source)| std::iter::once(r).chain(source.and_then(|s| snap.get(s)))),
+    );
+    result.extend(limit, extra);
+    result
 }
 
 type Starts<'a> = BTreeMap<&'a str, Vec<&'a str>>;
@@ -704,5 +780,5 @@ pub(crate) fn problems_slice<'a>(
         }
     }
     result.notes.retain(|_, note| !note.is_empty());
-    result
+    with_reasons(snap, result, limit, found.summary.keys().copied())
 }

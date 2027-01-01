@@ -340,7 +340,7 @@ pub(crate) fn told_slice(
                     || ev.present_chars().any(|c| c == target)
                     || ev.mentions.iter().any(|m| m == target)
             }
-            Body::Edge(e) => e.src == target || e.dst == target,
+            Body::Edge(e) => e.src == target || e.destinations().any(|d| d == target),
             Body::Reader(x) => x.target == target && x.exposure != Exposure::Withheld,
             Body::Saying(s) => about(s) && s.how != Some(SayingHow::Hides),
             _ => false,

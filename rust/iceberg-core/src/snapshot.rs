@@ -123,7 +123,11 @@ impl Record {
         let refs = match &self.body {
             Body::Thread(t) => [t.setup_event_id.as_deref(), None, None],
             Body::Delivery(d) => [d.event_id.as_deref(), None, None],
-            Body::Saying(s) => [s.event_id.as_deref(), None, None],
+            Body::Saying(s) => [
+                s.event_id.as_deref(),
+                s.target.as_deref().filter(|t| t.starts_with('^')),
+                None,
+            ],
             Body::Play(p) => [
                 Some(p.what.as_str()),
                 Some(p.scheme.as_str()),
@@ -137,8 +141,16 @@ impl Record {
             ],
             _ => [None; 3],
         };
-        refs.into_iter().flatten()
+        let step = match &self.body {
+            Body::Edge(e) if e.annotated() => Some(e),
+            _ => None,
+        };
+        refs.into_iter().flatten().chain(
+            step.into_iter()
+                .flat_map(|e| std::iter::once(e.src.as_str()).chain(e.destinations())),
+        )
     }
+
     pub(crate) fn own_dates(&self) -> Floors {
         let (page, story) = match &self.body {
             Body::Event(e) => (e.t_page, e.t_story),

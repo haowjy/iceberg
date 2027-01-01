@@ -173,16 +173,13 @@ type Ids<'a> = HashSet<&'a str>;
 pub(crate) type Links<'a> = HashMap<&'a str, BTreeSet<&'a str>>;
 
 fn editorial(rec: &Record) -> bool {
-    matches!(
-        rec.body,
-        Body::Problem(_)
-            | Body::Scheme(_)
-            | Body::Play(_)
-            | Body::Edge(Edge {
-                rel: Rel::Rationalizes,
-                ..
-            })
-    )
+    match &rec.body {
+        Body::Problem(_) | Body::Scheme(_) | Body::Play(_) => true,
+        Body::Edge(e) => e.rel == Rel::Rationalizes || e.annotated(),
+        Body::Constraint(c) => c.layer == Layer::Style,
+        Body::Saying(s) => s.target.as_deref().is_some_and(|id| id.starts_with('^')),
+        _ => false,
+    }
 }
 
 /// Author-only notes and how the telling is built.
@@ -1049,7 +1046,9 @@ pub(crate) fn link<'a>(links: &mut Links<'a>, a: &'a str, b: &'a str) {
 pub(crate) fn node_links(snap: &Snapshot) -> Links<'_> {
     let mut links = Links::new();
     for (_, e) in snap.edges() {
-        link(&mut links, &e.src, &e.dst);
+        for dst in e.destinations() {
+            link(&mut links, &e.src, dst);
+        }
     }
     for n in snap.nodes() {
         let named: Vec<&Option<String>> = match &n.body {

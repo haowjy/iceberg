@@ -25,6 +25,16 @@ says(c:cook, f:poison, asserts) ^s_warn [committed] {"event_id":"e:toast","to":[
 believes(c:ann, f:poison, knows_true) ^b1 [committed] {"acquisition":"told_by","delivery_id":"^s_warn"}
 reader_knows(f:poison, 12, reliable) ^r1 [committed] {"exposure":"prominent"}
 signal(tension, c:ann, 0.8) ^s1 [committed] {"t_page":3}
+:: escape [Fact committed] {"text":"The cook could slip out."}
+:: key [Fact committed] {"text":"The cook had a key."}
+:: hour [Fact committed] {"text":"The door was unguarded for an hour."}
+:: clock [Fact committed] {"text":"The clock sometimes stops."}
+:: confession [Fact committed] {"text":"The cook admitted leaving."}
+escape -depends_on-> key ^way [committed] {"props":{"and":["hour"],"ground":"Only through the yard."}}
+escape -depends_on-> confession ^admission [committed] {}
+clock -counts_against-> ^way ^doubt [committed] {}
+says(c:ann, ^way, asserts) ^accept [committed] {}
+says(c:cook, ^way, denies) ^reject [committed] {}
 ```
 
 A `*.ikb` file holds these lines as they are. A `.md` file holds them in hidden `<!-- ikb ... -->` comments (in any letter case) above the paragraph they describe — each record attaches to the next paragraph below its comment (blank lines or not, unattached only if no paragraph follows) — or in visible fenced `ikb` blocks in story notes. Any other HTML comment is ignored, and literal code (fenced or indented code blocks, inline code spans) is never treated as a record or stripped. Write `--\u003e` inside JSON strings instead of `-->` so a record never closes its HTML comment early.
@@ -67,7 +77,7 @@ All also take `description` and `tags`. **Bold** is required.
 | `Fact` | **`text`**, `visibility` (`local` shown only to a character with a reason to know, `common` everyone, `secret` only on `knows_true`), `role` (`background`, `clue`, `red_herring`, `secret`, `alibi`, `anomaly`, `claim`, `evidence`, `tombstone` something that is not so), `truth_mode`, `observable_sign`, `mutability` (`invariant`, `evolving`, `conditional`), `decay_after_story` (how long after `valid_from_story` an `evolving` fact stays good) |
 | `Thread` | **`summary`**, `commitment` (`promised` nags until paid, `ambient`, `dropped`), `status` (`planted`, `open`, `advanced`, `resolved`, `blocked`, `refuted`, `parked`), `setup_event_id`, `payoff_event_id`, `target_payoff_page`, `needs_plant_before_page`, `last_touched_page`, `closed_by`, `closure_note`, `parent_id`, `visibility` (as on `Fact`), `stakes` (`at_risk`, `for_char`, `cost_if_fail`, `gain_if_succeed`), `deadline`, `projected_outcome`, `visible_sign`, `truth_mode`, `track`, `affect_type` (`suspense`, `curiosity`, `surprise`, `promise`, `yearning`, `anticipation`, `comfort`), `mode` (`linear`, `recurring`, `ritual`) |
 | `Group` | **`name`**, `aliases`, `lang`, `group_kind`, `public_face`, `impulse`, `leader_id`, `home_place_id`, `dissolved` |
-| `Constraint` | **`name`**, **`statement`**, `layer` (`diegetic` a law of the world, `norm` a custom, `contract` a promise about the book), `rigor` (`hard`, `soft`, `opaque`), `cost_or_consequence`, `enforced_by`, `forbids_tags`, `observable_sign`, `exception_or_dissent` |
+| `Constraint` | **`name`**, **`statement`**, `layer` (`diegetic` a law of the world, `norm` a custom, `contract` a promise about the book, `style` an author-only rule for the telling), `rigor` (`hard`, `soft`, `opaque`), `cost_or_consequence`, `enforced_by`, `forbids_tags`, `observable_sign`, `exception_or_dissent` |
 | `Part` | **`summary`**, `level` (your word: volume, chapter, beat, section), `parent_id` (the Part it sits in), `from_page` (it runs until the next Part starts, so everything dated in between is in it), `words`, `before`, `change`, `after` (the situation going in, what turns, the situation coming out), `voice` (who tells it: `Voice` or `Char`), `seen_by` (`Char` whose eyes it follows), `distance` (`1` far off to `5` inside the thoughts), `dominant` (the record the rest of it serves). Nested Parts inherit `voice`, `seen_by` and `distance`. Author only: no `pov` or `reader` view shows one |
 | `Scheme` | **`name`**, **`steps`** in order (each has a unique `name`, optionally `means` in one line, `by` naming a role and `optional` default false), `roles` (distinct names), `clock` (`page` default, `story`, `none` for repeats without order). Author only |
 | `Voice` | **`name`**, `char_id` (when it is a character's own), `person` (`first`, `second`, `third`), `tense` (`past`, `present`), `knows` (`everything`, or `own`: what its character believes; default `own` with `char_id`, `everything` without), `to` (`Char` or `Group` whom the telling addresses), `traits` (how it talks, in words). Author only |
@@ -86,7 +96,7 @@ All also take `description` and `tags`. **Bold** is required.
 | Reader | **`target`**, `revealed_at_page`, `exposure` (`withheld`, `buried`, `prominent`, `flagged`), `reliability` (`reliable`, `misreport`, `underreport`, `ambiguous`) |
 | Signal | **`concept`**, **`value`**, `target`, `t_page`, `t_story`, `phase`, `phase_label`, `cycle`, `note`, `secret` |
 | Play | `plays(WHAT, SCHEME, NAME)` gives **`what`**, **`scheme`**, **`name`**. An Event or Part plays a step, a Char, Group, Object or Fact a role. Quote names with spaces as JSON strings. `in` (Thread or Part for separate storylines), `implied` (left unsaid), `reversed` (opposite act, steps only). Role assignments take ordinary validity dates. Author only |
-| Saying | **`speaker`** (`Char` is speech, heard in-world; `Voice` is narration, never heard in-world), **`target`** (any node; omitted with `how` in restricted views when hidden), **`how`** (`names`, `asserts`, `denies`, `asks`, `promises`, `hides`, `likens`), `words` (as they stand on the page; a secret needs them, and `hides` without them is a silence), `to` (`Char`s it is said to), `private` (only `to` hears it; otherwise anyone witnessing `event_id` does, and nobody hears speech in a dream), `event_id` (gives its page, story time and place), `t_page`, `t_story`, `as` (for `likens`: an `Image` or any node), `form` (`simile`, `metaphor`), `ground` (what the two share), `colored_by` (`Voice` or `Char`, free indirect style), `angle` (`unknowing`, `refusing`, `sense`, `place`, `parts`), `recognized_at` (page where it becomes plain what it is) |
+| Saying | **`speaker`** (`Char` is speech, heard in-world; `Voice` is narration, never heard in-world), **`target`** (any node, or an edge ID such as `^step` to accept or dispute an inference. Restricted views omit sayings about edges and hide `target` and `how` for unseen nodes), **`how`** (`names`, `asserts`, `denies`, `asks`, `promises`, `hides`, `likens`), `words` (as they stand on the page; a secret needs them, and `hides` without them is a silence), `to` (`Char`s it is said to), `private` (only `to` hears it; otherwise anyone witnessing `event_id` does, and nobody hears speech in a dream), `event_id` (gives its page, story time and place), `t_page`, `t_story`, `as` (for `likens`: an `Image` or any node), `form` (`simile`, `metaphor`), `ground` (what the two share), `colored_by` (`Voice` or `Char`, free indirect style), `angle` (`unknowing`, `refusing`, `sense`, `place`, `parts`), `recognized_at` (page where it becomes plain what it is) |
 
 ## Relations
 
@@ -105,15 +115,16 @@ All also take `description` and `tags`. **Bold** is required.
 | `hinders` | Event, Fact, Constraint, Char, Group, Object | Event, Thread | `severity` (`partial`, `full`) |
 | `foreshadows` | any | any | the setup is `src` |
 | `payoff_for` | any | any | the payoff is `src` |
-| `depends_on` | any | any | what depends is `src` |
+| `depends_on` | any | any | `src` depends on `dst` and every ID in `and` (a nonempty list when present). Separate edges are independent. `ground` says how far the inference reaches. With either prop the edge is author only |
+| `counts_against` | any | any | `src` casts doubt on `dst` (a claim or even a particular edge). `ground` can qualify the objection. Author only |
 | `simultaneous_with` | any | any | |
 | `relates_to` | Char, Group | Char, Group | `trust`, `power`, `warmth`, `intimacy`, `friction` (each -2 to 2), `public`, `status_label`, `frame` |
 | `about` | Fact | Char, Group, Constraint, Place, Object, Event | |
 | `disposed_by` | Thread | Event, Thread | `decision` (`adopt`, `reject`), `reason` |
 | `implies` | Constraint, Fact | Fact, Constraint, Group, Event, or an `implies` or `refutes` edge | |
 | `refutes` | Fact, Event, Object | Fact | |
-| `bound_by` | Char, Group, Place, Object, Event | Constraint | `exempt` |
-| `violates` | Event, Char, Group | Constraint | `cost_paid`, `cost_note`, `waiver_ref`, `waiver_scope`, `detected`, `public` |
+| `bound_by` | Char, Group, Place, Object, Event, Voice, Part | Constraint | `exempt`, `ground` (why the rule applies) |
+| `violates` | Event, Char, Group, Voice, Part | Constraint | `ground` (why break it here), `cost_paid`, `cost_note`, `waiver_ref`, `waiver_scope`, `detected`, `public` |
 | `member_of` | Char | Group | `role`, `covert` |
 | `controls` | Char, Group | Place, Object | `exclusive` |
 | `shaped_by` | Char, Group | Event | |
@@ -121,3 +132,7 @@ All also take `description` and `tags`. **Bold** is required.
 | `evokes` | any | Image | `real` (true when the thing itself is real in the story; omit for mood), `ground` |
 
 `anachrony` on any causal or setup edge exempts it from time order. Only the author sets it.
+
+One line makes one reason. In the Line-DSL example the key and the hour work together. The confession stands alone. The clock challenges the inference `^way`. Point it at `escape` to challenge the claim itself. Neither objection refutes anything. A saying about an edge is private even when it includes spoken words.
+
+For a rule of narration give a Constraint `"layer":"style"`. Bind a Voice or Part to it with `bound_by`. Attach a `violates` edge to the exceptional passage. On either relation `ground` makes the edge author only. Iceberg never tests prose against a style rule.

@@ -270,16 +270,19 @@ fn endpoints(rel: Rel) -> (&'static [&'static str], &'static [&'static str]) {
         ),
         Refutes => (&["Fact", "Event", "Object"], &["Fact"]),
         BoundBy => (
-            &["Char", "Group", "Place", "Object", "Event"],
+            &["Char", "Group", "Place", "Object", "Event", "Voice", "Part"],
             &["Constraint"],
         ),
-        Violates => (&["Event", "Char", "Group"], &["Constraint"]),
+        Violates => (
+            &["Event", "Char", "Group", "Voice", "Part"],
+            &["Constraint"],
+        ),
         MemberOf => (&["Char"], &["Group"]),
         Controls => (ENTITY, &["Place", "Object"]),
         ShapedBy => (ENTITY, &["Event"]),
         Evokes => (&[], &["Image"]),
         Contains | CausedBy | Foreshadows | PayoffFor | DependsOn | SimultaneousWith | Enables
-        | Rationalizes => (&[], &[]),
+        | Rationalizes | CountsAgainst => (&[], &[]),
     }
 }
 
@@ -788,7 +791,12 @@ pub(super) fn validate(
                     check("colored_by", cb, &["Voice", "Char"]);
                 }
                 if let Some(t) = &s.target {
-                    graph.reference(report, id, "target", t, NODE_KINDS, true);
+                    let kinds = if t.starts_with('^') {
+                        &["Edge"][..]
+                    } else {
+                        NODE_KINDS
+                    };
+                    graph.reference(report, id, "target", t, kinds, true);
                 }
                 if let Some(ev) = &s.event_id {
                     graph.reference(report, id, "event_id", ev, &["Event"], true);
@@ -852,6 +860,10 @@ pub(super) fn validate(
                 graph.reference(report, id, "dst", b, to, e.rel == DependsOn);
                 if e.rel == DependsOn {
                     dependents.entry(b).or_default().push(a);
+                    for other in e.destinations().skip(1) {
+                        graph.reference(report, id, "props.and", other, to, true);
+                        dependents.entry(other).or_default().push(a);
+                    }
                     continue;
                 }
                 perception.spatial(live, &mut claims, r, e);
@@ -1320,7 +1332,7 @@ fn fiction(
                 forbids_tags,
                 layer,
                 ..
-            }) => {
+            }) if *layer != Layer::Style => {
                 let contract = *layer == Layer::Contract;
                 for &carrier in forbids_tags
                     .iter()
@@ -1457,7 +1469,7 @@ fn breach(
     let contract = match layer {
         Layer::Contract => true,
         Layer::Diegetic => false,
-        Layer::Norm => return,
+        Layer::Norm | Layer::Style => return,
     };
     let (rule, id) = (dst.id.as_str(), edge.id.as_str());
     if index.exempts(&src.id, rule, contract) {

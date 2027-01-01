@@ -293,16 +293,18 @@ pub fn query_passage(
     };
 
     for (r, e) in snap.edges() {
-        let edge_label = format!("{} -{}-> {}", e.src, word(&e.rel), e.dst);
-        if on_passage_ids.contains(&r.id) {
+        let edge_label = format!(
+            "{} -{}-> {}",
+            e.src,
+            word(&e.rel),
+            e.destinations().collect::<Vec<_>>().join(" and ")
+        );
+        if on_passage_ids.contains(&r.id) || e.destinations().any(|d| on_passage_ids.contains(d)) {
             link(&e.src, edge_label.clone());
-            link(&e.dst, edge_label.clone());
-        } else {
-            if on_passage_ids.contains(&e.src) {
-                link(&e.dst, edge_label.clone());
-            }
-            if on_passage_ids.contains(&e.dst) {
-                link(&e.src, edge_label.clone());
+        }
+        if on_passage_ids.contains(&r.id) || on_passage_ids.contains(&e.src) {
+            for dst in e.destinations() {
+                link(dst, edge_label.clone());
             }
         }
     }

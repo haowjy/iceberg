@@ -172,6 +172,24 @@ pub struct SliceResult {
 }
 
 impl SliceResult {
+    pub(crate) fn extend<'a>(
+        &mut self,
+        limit: usize,
+        records: impl IntoIterator<Item = &'a Record>,
+    ) {
+        for r in records {
+            if self.snapshot.records.contains_key(&r.id) {
+                continue;
+            }
+            if self.order.len() == limit {
+                self.truncated = true;
+                break;
+            }
+            self.order.push(r.id.clone());
+            self.snapshot.records.insert(r.id.clone(), r.clone());
+        }
+    }
+
     pub(crate) fn with_notes(mut self, notes: Notes) -> Self {
         self.notes = notes
             .into_iter()
@@ -348,7 +366,12 @@ pub fn slice_records(
         Slice::TraceBack | Slice::TraceForward => {
             let links = dependency_links(&snap, slice == Slice::TraceForward);
             let hops = options.max_hops.unwrap_or(MAX_HOPS);
-            trace(&snap, &target, &links, hops, limit)
+            let result = trace(&snap, &target, &links, hops, limit);
+            if hops == 0 {
+                result
+            } else {
+                crate::refactor::with_reasons(&snap, result, limit, [])
+            }
         }
         Slice::Relations => relations(&snap, &target, options.kind.as_deref(), limit),
         Slice::Scheme => crate::schemes::scheme_slice(&snap, &target, limit)?,
@@ -465,18 +488,7 @@ pub(crate) fn bounded<'a>(
     records: impl IntoIterator<Item = &'a Record>,
 ) -> SliceResult {
     let mut result = SliceResult::default();
-    let kept = &mut result.snapshot.records;
-    for r in records {
-        if kept.contains_key(&r.id) {
-            continue;
-        }
-        if kept.len() == limit {
-            result.truncated = true;
-            break;
-        }
-        result.order.push(r.id.clone());
-        kept.insert(r.id.clone(), r.clone());
-    }
+    result.extend(limit, records);
     result
 }
 
@@ -762,8 +774,10 @@ fn readiness(snap: &Snapshot, what_if: &Snapshot, page: Option<i64>, limit: usiz
     let mut needs: HashMap<&str, BTreeSet<&str>> = HashMap::new();
     for (_, e) in snap.edges() {
         match e.rel {
-            Rel::DependsOn | Rel::CausedBy => needs.entry(&e.src).or_default().insert(&e.dst),
-            Rel::Enables => needs.entry(&e.dst).or_default().insert(&e.src),
+            Rel::DependsOn | Rel::CausedBy => {
+                needs.entry(&e.src).or_default().extend(e.destinations())
+            }
+            Rel::Enables => needs.entry(&e.dst).or_default().extend([e.src.as_str()]),
             _ => continue,
         };
     }
@@ -916,7 +930,7 @@ fn relations(snap: &Snapshot, entity_id: &str, kind: Option<&str>, limit: usize)
     };
     let mut found = vec![root];
     for (r, e) in snap.edges() {
-        if e.src != root.id && e.dst != root.id {
+        if e.src != root.id && !e.destinations().any(|d| d == root.id) {
             continue;
         }
         if let Some(kind) = kind {
@@ -924,9 +938,11 @@ fn relations(snap: &Snapshot, entity_id: &str, kind: Option<&str>, limit: usize)
                 continue;
             }
         }
-        let other = if e.src == root.id { &e.dst } else { &e.src };
-        if let Some(other) = snap.get(other) {
-            found.extend([r, other]);
+        if let Some(src) = snap.get(&e.src) {
+            if e.destinations().all(|d| snap.get(d).is_some()) {
+                found.extend([r, src]);
+                found.extend(e.destinations().filter_map(|d| snap.get(d)));
+            }
         }
     }
     bounded(limit, found)

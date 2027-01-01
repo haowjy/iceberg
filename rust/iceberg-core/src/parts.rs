@@ -306,8 +306,10 @@ impl<'a> Telling<'a> {
         let on_page = |id: &'a str| Some((id, snap.event(id)?.t_page?));
         let mut tied: HashMap<&str, Vec<&str>> = HashMap::new();
         for (_, e) in snap.edges() {
-            tied.entry(&e.src).or_default().push(&e.dst);
-            tied.entry(&e.dst).or_default().push(&e.src);
+            for dst in e.destinations() {
+                tied.entry(&e.src).or_default().push(dst);
+                tied.entry(dst).or_default().push(&e.src);
+            }
         }
         let questions = snap
             .threads()

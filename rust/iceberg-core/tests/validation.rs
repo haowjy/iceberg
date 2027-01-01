@@ -940,6 +940,22 @@ delivery(c:ann, initial_fact) ^d [committed] {"fact_id":"f:inv","summary":"Ann a
 }
 
 #[test]
+fn a_model_cannot_trim_a_joint_reason_for_a_keep() {
+    let before = dsl(r#"
+:: a [Fact committed] {"text":"A"}
+:: b [Fact committed] {"text":"B"}
+:: c [Fact committed] {"text":"C","keep":true}
+c -depends_on-> a ^both [committed] {"props":{"and":["b"]}}
+"#);
+    let mut after = before.clone();
+    update(&mut after.edges, "^both", json!({"props":{}}));
+    assert!(tx(&before, &after)
+        .new_errors
+        .iter()
+        .any(|d| d.code == "keep-unauthored"));
+}
+
+#[test]
 fn kept_content_and_support_survive_model_transactions() {
     let base = dsl(r#"
 :: f:p [Fact committed] {"text":"The only key"}

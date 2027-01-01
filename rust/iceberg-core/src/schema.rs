@@ -374,6 +374,7 @@ pub enum Layer {
     Diegetic,
     Norm,
     Contract,
+    Style,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
@@ -526,6 +527,7 @@ pub enum Rel {
     Hinders,
     Violates,
     Refutes,
+    CountsAgainst,
     Implies,
     Evokes,
 }
@@ -536,6 +538,7 @@ pub(crate) enum Prop {
     Flag,
     Text,
     NodeId,
+    RecordIds,
     Count,
     Scale,
     OneOf(&'static [&'static str]),
@@ -564,7 +567,8 @@ impl Prop {
             | (MemberOf, "role")
             | (DisposedBy, "reason")
             | (Violates, "waiver_scope" | "cost_note")
-            | (Evokes, "ground") => Prop::Text,
+            | (Evokes | DependsOn | CountsAgainst | BoundBy | Violates, "ground") => Prop::Text,
+            (DependsOn, "and") => Prop::RecordIds,
             (Violates, "waiver_ref") => Prop::NodeId,
             (DisposedBy, "decision") => Prop::OneOf(&["adopt", "reject"]),
             _ => return None,
@@ -575,6 +579,12 @@ impl Prop {
             Prop::Flag => v.is_boolean(),
             Prop::Text => v.is_string(),
             Prop::NodeId => v.as_str().is_some_and(|s| valid_id(s, false)),
+            Prop::RecordIds => v.as_array().is_some_and(|ids| {
+                !ids.is_empty()
+                    && ids
+                        .iter()
+                        .all(|id| id.as_str().is_some_and(|s| valid_id(s, s.starts_with('^'))))
+            }),
             Prop::Count => v.is_u64(),
             Prop::Scale => matches!(v.as_i64(), Some(-2..=2)),
             Prop::OneOf(words) => v.as_str().is_some_and(|s| words.contains(&s)),
@@ -593,6 +603,22 @@ pub struct Edge {
 }
 
 impl Edge {
+    /// All the destinations of one edge are needed together.
+    pub(crate) fn destinations(&self) -> impl Iterator<Item = &str> {
+        let more = (self.rel == Rel::DependsOn)
+            .then(|| self.props.get("and")?.as_array())
+            .flatten();
+        std::iter::once(self.dst.as_str())
+            .chain(more.into_iter().flatten().filter_map(Value::as_str))
+    }
+
+    pub(crate) fn annotated(&self) -> bool {
+        self.rel == Rel::CountsAgainst
+            || (self.rel == Rel::DependsOn && self.props.contains_key("and"))
+            || (matches!(self.rel, Rel::DependsOn | Rel::BoundBy | Rel::Violates)
+                && self.props.contains_key("ground"))
+    }
+
     pub fn waiver(&self) -> Option<&str> {
         (self.rel == Rel::Violates)
             .then(|| self.props.get("waiver_ref")?.as_str())

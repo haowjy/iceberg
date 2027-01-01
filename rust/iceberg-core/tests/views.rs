@@ -66,6 +66,22 @@ signal(fortune, c:ann, 0.7) ^sig_fortune [committed] {"note":"Ann gains footing"
 /// Each hidden record is tied to one that both views can see, so a filter that runs too late shows.
 const HIDDEN: &[(&str, &str)] = &[
     (
+        "reasons",
+        r#"
+f:oil -depends_on-> e:meet ^pair [committed] {"props":{"and":["o:lamp"]},"valid_from_page":1}
+f:oil -depends_on-> e:trip ^scope [committed] {"props":{"ground":"UNSEEN exception"},"valid_from_page":1}
+f:tide -counts_against-> f:oil ^against [committed] {"valid_from_page":1}
+o:lamp -counts_against-> ^road ^objection [committed] {"valid_from_page":1}
+says(c:bob,^road,denies) ^view [committed] {"event_id":"e:meet","words":"UNSEEN denial","supersedes":"^r_oil"}
+reader_knows(^pair,3,reliable) ^pair_read [committed] {}
+:: k:style [Constraint committed] {"name":"UNSEEN rule","statement":"UNSEEN style","layer":"style"}
+:: v:clerk [Voice committed] {"name":"UNSEEN clerk"}
+v:clerk -bound_by-> k:style ^rule [committed] {"props":{"ground":"UNSEEN reason"}}
+v:clerk -violates-> k:style ^once [committed] {}
+reader_knows(k:style,3,reliable) ^read_rule [committed] {}
+"#,
+    ),
+    (
         "secret_fact",
         r#"
 :: f:killer [Fact committed] {"observable_sign":"UNSEEN smell","text":"UNSEEN killer","visibility":"secret"}
@@ -221,6 +237,10 @@ believes(c:bob, f:oil, misremembers) ^b_bob [committed] {"acquisition":"assumed"
 believes(c:cat, f:tide, suspects) ^b_cat [committed] {"acquisition":"assumed"}
 "#;
 const HIDDEN_IDS: &[&str] = &[
+    "^pair",
+    "^view",
+    "k:style",
+    "^objection",
     "f:killer",
     "t:a_plot",
     "g:cult",
@@ -1692,6 +1712,45 @@ reader_knows(f:sky, 1, reliable) ^r [committed] {"keep":true}
         let b = project_snapshot(&kept, &key).unwrap();
         assert_eq!(a, b, "keep leaked into {key:?}");
         assert!(!serde_json::to_string(&b).unwrap().contains("\"keep\""));
+    }
+}
+
+#[test]
+fn a_joint_reason_waits_for_its_last_clue_and_keeps_objections_separate() {
+    let maps = kb(r#"
+:: key [Fact committed] {"text":"The key"}
+:: café [Fact committed] {"text":"An empty hour","valid_from_page":7}
+:: left [Fact committed] {"text":"He got out"}
+:: doubt [Fact committed] {"text":"It was dark"}
+:: reader [Voice committed] {"name":"R"}
+left -depends_on-> key ^pair [committed] {"props":{"and":["cafe\u0301"]}}
+doubt -counts_against-> left ^dark [committed] {"props":{"ground":"Only the witness saw him."}}
+says(reader,^pair,denies) ^no [committed] {"t_page":1}
+"#);
+    let page = |page| SliceOptions {
+        as_of_page: Some(page),
+        ..Default::default()
+    };
+    let early = run_slice(&maps, Slice::TraceBack, Some("left"), &page(6)).unwrap();
+    assert!(!early.dsl.contains("^pair"));
+    assert!(!early.dsl.contains("^no"));
+    let late = run_slice(&maps, Slice::TraceBack, Some("left"), &page(7)).unwrap();
+    assert!(late.order.contains(&"café".into()));
+    assert!(late.order.contains(&"^no".into()));
+    assert!(late.order.contains(&"^dark".into()));
+    let cut = |id| run_slice(&maps, Slice::Without, Some(id), &Default::default()).unwrap();
+    for id in ["key", "café", "^pair"] {
+        let report = cut(id);
+        assert_eq!(report.notes["left"]["status"], "falls");
+        assert_eq!(report.notes["left"]["lost"]["depends_on"], json!([id]));
+        assert_eq!(
+            report.totals["assertions"],
+            if id == "^pair" { 2 } else { 3 }
+        );
+    }
+    for id in ["^dark", "doubt", "^no", "reader"] {
+        let report = cut(id);
+        assert_eq!(report.totals["falls"] + report.totals["shaken"], 0);
     }
 }
 

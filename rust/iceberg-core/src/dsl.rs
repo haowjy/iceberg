@@ -70,6 +70,7 @@ pub struct ParseResult {
 const ID_FIELDS: &[&str] = &[
     "id",
     "actors",
+    "and",
     "as",
     "at_risk",
     "because_of",

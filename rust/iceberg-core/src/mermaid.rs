@@ -164,7 +164,9 @@ fn draw_node(r: &Record) -> String {
 
 fn shown_edges<'a>(snap: &'a Snapshot, shown: &HashSet<&str>) -> Vec<(&'a Record, &'a Edge)> {
     snap.edges()
-        .filter(|(_, e)| shown.contains(e.src.as_str()) && shown.contains(e.dst.as_str()))
+        .filter(|(_, e)| {
+            shown.contains(e.src.as_str()) && e.destinations().all(|d| shown.contains(d))
+        })
         .collect()
 }
 
@@ -173,7 +175,10 @@ fn arrow(e: &Edge) -> String {
         "  {} -->|{}| {}",
         node_id(&e.src),
         label(&word(&e.rel), 32),
-        node_id(&e.dst)
+        e.destinations()
+            .map(node_id)
+            .collect::<Vec<_>>()
+            .join(" & ")
     )
 }
 
@@ -248,7 +253,10 @@ fn by_place(snap: &Snapshot, kept: &[&Record], pack: Pack) -> Vec<String> {
     let edges = shown_edges(snap, &shown);
     lines.extend(edges.iter().map(|(_, e)| arrow(e)));
     // Mermaid styles a link by its position among the links.
-    let mut position = edges.len();
+    let mut position = edges
+        .iter()
+        .map(|(_, e)| e.destinations().count())
+        .sum::<usize>();
     let mut styles = Vec::new();
     for d in graph_errors(&snap.records, pack) {
         let subject = d.subject_id.as_str();
