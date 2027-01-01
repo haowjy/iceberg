@@ -1,8 +1,7 @@
 use super::*;
 use crate::parts::Layout;
-use ascent::ascent;
 use schema::*;
-use std::{cmp::Reverse, collections::BinaryHeap};
+use std::cmp::Reverse;
 type Interval = (Option<i64>, Option<i64>);
 const WAIVERS: &[&str] = &["Fact", "Constraint"];
 
@@ -13,47 +12,31 @@ fn conflicts(mut claims: Vec<Claim<'_>>, report: &mut Report) {
     claims
         .sort_unstable_by_key(|&(x, custody, scope, _, _, (start, _))| (x, custody, scope, start));
     for group in claims.chunk_by(|a, b| (a.0, a.1, a.2) == (b.0, b.1, b.2)) {
-        let mut ends = BinaryHeap::new();
-        let mut open: BTreeMap<&str, HashSet<&str>> = BTreeMap::new();
+        let mut open: Vec<(Option<i64>, &str, &str)> = Vec::new();
         for &(x, custody, _, id, owner, (start, end)) in group {
-            if matches!((start,end),(Some(a),Some(b)) if a>=b) {
+            if matches!((start, end), (Some(a), Some(b)) if a >= b) {
                 continue;
             }
-            while let Some(&Reverse((until, other, old))) = ends.peek() {
-                if start.is_none_or(|t| t < until) {
-                    break;
-                }
-                ends.pop();
-                let ids = open.get_mut(other).unwrap();
-                ids.remove(old);
-                if ids.is_empty() {
-                    open.remove(other);
-                }
-            }
-            for (&other, ids) in &open {
+            open.retain(|&(until, _, _)| start.is_none_or(|t| until.is_none_or(|u| t < u)));
+            for &(_, other, prior) in &open {
                 if owner == other {
                     continue;
                 }
-                for prior in ids {
-                    let (code, field, message) = if custody {
-                        (TWO_HOLDERS, "holds", "Overlapping custody")
-                    } else {
-                        (TWO_LOCATIONS, "located_at", "Overlapping locations")
-                    };
-                    report.emit(
-                        code,
-                        x,
-                        field,
-                        &[prior, id],
-                        message,
-                        format!("Set valid_until_story on {prior} no later than {id} begins, or reject one of them"),
-                    );
-                }
+                let (code, field, message) = if custody {
+                    (TWO_HOLDERS, "holds", "Overlapping custody")
+                } else {
+                    (TWO_LOCATIONS, "located_at", "Overlapping locations")
+                };
+                report.emit(
+                    code,
+                    x,
+                    field,
+                    &[prior, id],
+                    message,
+                    format!("Set valid_until_story on {prior} no later than {id} begins, or reject one of them"),
+                );
             }
-            open.entry(owner).or_default().insert(id);
-            if let Some(t) = end {
-                ends.push(Reverse((t, owner, id)));
-            }
+            open.push((end, owner, id));
         }
     }
 }
@@ -138,51 +121,84 @@ impl<'a> Dag<'a> {
     }
 }
 
-ascent! {
-    struct Rules<'a>;
-    relation live(&'a str);
-    relation exclusive(&'a str,bool);
-    relation claim(&'a str,bool,Scope<'a>,&'a str,&'a str,Interval);
-    relation constrained(&'a str,bool,Scope<'a>,&'a str,&'a str,Interval);
-    constrained(x,c,v,i,a,p) <-- exclusive(x,c), claim(x,c,v,i,a,p);
+#[derive(Default)]
+struct Perception<'a> {
+    about_event: HashSet<(&'a str, &'a str)>,
+    at: HashMap<&'a str, Vec<(&'a str, Interval)>>,
+    paths: HashMap<(&'a str, &'a str), Vec<(bool, Interval)>>,
+    doors: HashMap<(&'a str, &'a str, bool), Vec<Interval>>,
+}
 
-    relation death(&'a str,Option<&'a str>,i64);
-    relation acting(&'a str,&'a str,Option<&'a str>,i64);
-    relation posthumous(&'a str,&'a str);
-    relation dead_actor(&'a str,&'a str);
-    dead_actor(e,c) <-- acting(e,c,f,t), death(c,f,d), if t>d, !posthumous(e,c);
+fn event_present(e: &Event, holder: &str) -> bool {
+    e.staging_mode != StagingMode::Dream
+        && e.actors
+            .iter()
+            .chain(&e.participants)
+            .chain(&e.observers)
+            .any(|c| c == holder)
+}
 
-    relation observation(&'a str,&'a str,&'a str);
-    relation present(&'a str,&'a str);
-    relation secret_obs(&'a str,&'a str,&'a str,&'a str);
-    relation about_event(&'a str,&'a str);
-    relation scene(&'a str,&'a str,Option<i64>);
-    relation at(&'a str,&'a str,Interval);
-    relation path(&'a str,&'a str,bool,Interval);
-    relation door(&'a str,&'a str,bool,Interval);
-    relation blocked(&'a str,&'a str,bool,Option<i64>);
-    relation authorized(&'a str);
-    relation observed(&'a str);
-    relation leak(&'a str);
-    relation candidate(&'a str,&'a str,&'a str,Option<i64>);
-    candidate(b,h,l,t) <-- observation(b,c,e), scene(e,l,t), at(c,h,p), if current(*p,*t);
-    authorized(b) <-- observation(b,c,e), present(e,c);
-    authorized(b) <-- secret_obs(b,c,f,e), present(e,c), about_event(f,e);
-    authorized(b) <-- candidate(b,h,l,_), if h==l;
-    blocked(h,l,a,t) <-- candidate(_,h,l,t), door(h,l,a,p), if current(*p,*t);
-    authorized(b) <-- candidate(b,h,l,t), path(h,l,a,p), if current(*p,*t), !blocked(h,l,a,t);
-    leak(b) <-- observed(b), !authorized(b);
-
-    // The flag marks a change that started in scaffolding.
-    relation changed(&'a str,bool);
-    relation built(&'a str);
-    relation dependent(&'a str,&'a str);
-    relation reached(&'a str,bool);
-    relation stale(&'a str);
-    reached(y,s) <-- changed(x,s), dependent(x,y);
-    reached(y,s) <-- reached(x,s), dependent(x,y);
-    stale(y) <-- reached(y,false), live(y);
-    stale(y) <-- reached(y,true), built(y);
+impl<'a> Perception<'a> {
+    fn authorized(
+        &self,
+        live: &HashMap<&str, &Record>,
+        r: &Record,
+        b: &Belief,
+        secret: bool,
+        event: bool,
+    ) -> bool {
+        if let Some(did) = &b.delivery_id {
+            return live
+                .get(did.as_str())
+                .is_some_and(|d| matches!(&d.body, Body::Delivery(d) if d.authorizes(b, secret, event, r.valid_from_story)));
+        }
+        let Some((source, Body::Event(ev))) = b
+            .source_event
+            .as_deref()
+            .and_then(|s| Some((s, &live.get(s)?.body)))
+        else {
+            return false;
+        };
+        if secret && b.epistemic_state == Epistemic::KnowsTrue {
+            return b.acquisition == Acquisition::Observed
+                && !matches!((ev.t_story, r.valid_from_story), (Some(et), Some(bt)) if et > bt)
+                && self.about_event.contains(&(b.target.as_str(), source))
+                && event_present(ev, &b.holder);
+        }
+        if secret || (event && source != b.target) {
+            return false;
+        }
+        if event_present(ev, &b.holder) {
+            return true;
+        }
+        let Some(loc) = ev
+            .location_id
+            .as_deref()
+            .filter(|_| ev.staging_mode != StagingMode::Dream)
+        else {
+            return false;
+        };
+        for &(h, p) in self.at.get(b.holder.as_str()).into_iter().flatten() {
+            if !current(p, ev.t_story) {
+                continue;
+            }
+            if h == loc {
+                return true;
+            }
+            for &(audio, pp) in self.paths.get(&(h, loc)).into_iter().flatten() {
+                let blocked = self
+                    .doors
+                    .get(&(h, loc, audio))
+                    .into_iter()
+                    .flatten()
+                    .any(|&dp| current(dp, ev.t_story));
+                if current(pp, ev.t_story) && !blocked {
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }
 
 fn overlaps(a: Interval, b: Interval) -> bool {
@@ -381,73 +397,50 @@ impl Delivery {
     }
 }
 
-impl<'a> Rules<'a> {
-    fn spatial(&mut self, r: &'a Record, e: &'a Edge) {
+impl<'a> Perception<'a> {
+    fn spatial(
+        &mut self,
+        live: &HashMap<&str, &Record>,
+        claims: &mut Vec<Claim<'a>>,
+        r: &'a Record,
+        e: &'a Edge,
+    ) {
         use Rel::*;
         let (src, dst) = (e.src.as_str(), e.dst.as_str());
         let scope = (r.view(), r.frame_id.as_deref());
         let span = r.span();
+        let exclusive = |x: &str, custody: bool| match live.get(x).map(|r| &r.body) {
+            Some(Body::Char(_)) => !custody,
+            Some(Body::Object(Object { unique: true, .. })) => true,
+            _ => false,
+        };
         match e.rel {
             LocatedAt => {
-                self.claim.push((src, false, scope, &r.id, dst, span));
-                self.at.push((src, dst, span));
+                if exclusive(src, false) {
+                    claims.push((src, false, scope, &r.id, dst, span));
+                }
+                self.at.entry(src).or_default().push((dst, span));
             }
-            Holds => self.claim.push((dst, true, scope, &r.id, src, span)),
-            SightlineTo => self.path.push((src, dst, false, span)),
-            SoundBleedsTo => self.path.push((dst, src, true, span)),
+            Holds if exclusive(dst, true) => claims.push((dst, true, scope, &r.id, src, span)),
+            SightlineTo => self
+                .paths
+                .entry((src, dst))
+                .or_default()
+                .push((false, span)),
+            SoundBleedsTo => self.paths.entry((dst, src)).or_default().push((true, span)),
             ConnectedTo => {
                 if let Some(door @ ("closed" | "locked")) =
                     e.props.get("door").and_then(|v| v.as_str())
                 {
                     for (a, b) in [(src, dst), (dst, src)] {
-                        self.door.push((a, b, false, span));
+                        self.doors.entry((a, b, false)).or_default().push(span);
                         if door == "locked" {
-                            self.door.push((a, b, true, span));
+                            self.doors.entry((a, b, true)).or_default().push(span);
                         }
                     }
                 }
             }
             _ => {}
-        }
-    }
-
-    fn belief(&mut self, g: &Graph<'a>, r: &'a Record, b: &'a Belief) {
-        let id = r.id.as_str();
-        self.dependent.push((&b.target, id));
-        if let Some(source) = &b.source_event {
-            self.dependent.push((source, id));
-        }
-        let target = g.records.get(&b.target);
-        let secret = target.is_some_and(Record::secret_fact);
-        let event = target.is_some_and(|t| matches!(t.body, Body::Event(Event { .. })));
-        if b.modality == Modality::Lens
-            || !(b.acquisition == Acquisition::Observed
-                || (secret && b.epistemic_state == Epistemic::KnowsTrue))
-        {
-            return;
-        }
-        self.observed.push((id,));
-        if let Some(did) = &b.delivery_id {
-            if let Some(Body::Delivery(d)) = g.live.get(did.as_str()).map(|r| &r.body) {
-                if d.authorizes(b, secret, event, r.valid_from_story) {
-                    self.authorized.push((id,));
-                }
-            }
-        } else if secret && b.epistemic_state == Epistemic::KnowsTrue {
-            if b.acquisition == Acquisition::Observed {
-                if let Some(source) = &b.source_event {
-                    if let Some(ev) = g.live.get(source.as_str()) {
-                        if !matches!((ev.event_time(), r.valid_from_story), (Some(et), Some(bt)) if et > bt)
-                        {
-                            self.secret_obs.push((id, &b.holder, &b.target, source));
-                        }
-                    }
-                }
-            }
-        } else if !secret && (!event || b.source_event.as_ref() == Some(&b.target)) {
-            if let Some(source) = &b.source_event {
-                self.observation.push((id, &b.holder, source));
-            }
         }
     }
 }
@@ -462,37 +455,30 @@ pub(super) fn validate(
     use Rel::*;
     let graph = Graph::new(records, history, report.pass);
     let live = &graph.live;
-    let mut rules = Rules::default();
+    let mut perception = Perception::default();
+    let mut claims = Vec::new();
+    let mut acting = Vec::new();
+    let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut causal = Dag::default();
     let mut warrants = Dag::default();
     let mut parents = Dag::default();
     let mut parts = Dag::default();
     let mut places: HashMap<_, Dag> = HashMap::new();
 
-    let mut canon_deaths = HashMap::new();
-    let mut deaths = Vec::new();
+    let mut canon_deaths: HashMap<(&str, Option<&str>), i64> = HashMap::new();
+    let mut all_deaths: HashMap<(&str, Option<&str>), i64> = HashMap::new();
     let mut death = |id, frame, t: i64, status: Status| {
-        if status == Status::Committed {
-            canon_deaths
-                .entry((id, frame))
-                .and_modify(|d: &mut i64| *d = (*d).min(t))
+        let min_in = |map: &mut HashMap<_, i64>| {
+            map.entry((id, frame))
+                .and_modify(|d| *d = (*d).min(t))
                 .or_insert(t);
+        };
+        if status == Status::Committed {
+            min_in(&mut canon_deaths);
         }
-        deaths.push((id, frame, t));
+        min_in(&mut all_deaths);
     };
-    for id in seeds
-        .iter()
-        .map(String::as_str)
-        .chain(graph.history.keys().copied())
-    {
-        let scaffolding = records.get(id).is_some_and(|r| r.scaffolding);
-        rules.changed.push((id, scaffolding));
-    }
     for (&id, &r) in live {
-        rules.live.push((id,));
-        if r.canon_status == Status::Committed && !r.scaffolding {
-            rules.built.push((id,));
-        }
         let frame = r.frame_id.as_deref();
         let mut check = |field: &str, target: &str, expected: &[&str]| {
             graph.reference(report, id, field, target, expected, false)
@@ -523,25 +509,6 @@ pub(super) fn validate(
                         check(field, t, &["Event"]);
                     }
                 }
-                let setup = setup_event_id.as_deref().and_then(|t| live.get(t));
-                if let (Some(target), Some((setup, page))) = (
-                    *target_payoff_page,
-                    setup.and_then(|s| Some((s.id.as_str(), s.page()?))),
-                ) {
-                    if page >= target {
-                        report.emit(
-                            PAYOFF_TARGET_EARLY,
-                            id,
-                            "target_payoff_page",
-                            &[setup],
-                            "Setup must precede the planned payoff",
-                            format!("Set target_payoff_page on {id} later than page {page}, where {setup} plants it"),
-                        );
-                    }
-                }
-                let mut check = |field: &str, target: &str, expected: &[&str]| {
-                    graph.reference(report, id, field, target, expected, false)
-                };
                 if let Some(p) = parent_id {
                     check("parent_id", p, &["Thread"]);
                     parents.add(p, id);
@@ -560,6 +527,22 @@ pub(super) fn validate(
                         gone.push(t.as_str())
                     } else {
                         check("closed_by", t, &[]);
+                    }
+                }
+                let setup = setup_event_id.as_deref().and_then(|t| live.get(t));
+                if let (Some(target), Some((setup, page))) = (
+                    *target_payoff_page,
+                    setup.and_then(|s| Some((s.id.as_str(), s.page()?))),
+                ) {
+                    if page >= target {
+                        report.emit(
+                            PAYOFF_TARGET_EARLY,
+                            id,
+                            "target_payoff_page",
+                            &[setup],
+                            "Setup must precede the planned payoff",
+                            format!("Set target_payoff_page on {id} later than page {page}, where {setup} plants it"),
+                        );
                     }
                 }
                 if !gone.is_empty()
@@ -600,14 +583,13 @@ pub(super) fn validate(
                 enforced_by: Some(t),
                 ..
             }) => check("enforced_by", t, &["Char", "Group"]),
-            Body::Char(Char { lifecycle, .. }) => {
-                rules.exclusive.push((id, false));
-                if let (Lifecycle::Dead, Some(t)) = (lifecycle, r.valid_from_story) {
+            Body::Char(Char {
+                lifecycle: Lifecycle::Dead,
+                ..
+            }) => {
+                if let Some(t) = r.valid_from_story {
                     death(id, frame, t, r.canon_status);
                 }
-            }
-            Body::Object(Object { unique: true, .. }) => {
-                rules.exclusive.extend([(id, false), (id, true)])
             }
             Body::Event(Event {
                 actors,
@@ -635,17 +617,8 @@ pub(super) fn validate(
                 for m in mentions {
                     check("mentions", m, NODE_KINDS);
                 }
-                if *staging_mode != StagingMode::Dream {
-                    for c in actors.iter().chain(participants).chain(observers) {
-                        rules.present.push((id, c));
-                    }
-                }
                 if let Some(loc) = location_id {
                     check("location_id", loc, &["Place"]);
-                    // Nobody is really there to see a dream.
-                    if *staging_mode != StagingMode::Dream {
-                        rules.scene.push((id, loc, *t_story));
-                    }
                 }
                 let staged = matches!(staging_mode, StagingMode::Dream | StagingMode::Frame);
                 if let (Some(t), false) = (*t_story, staged) {
@@ -653,10 +626,9 @@ pub(super) fn validate(
                         death(c, frame, t, r.canon_status);
                     }
                     for c in actors {
-                        rules.acting.push((id, c, frame, t));
-                    }
-                    for c in posthumous_actors {
-                        rules.posthumous.push((id, c));
+                        if !posthumous_actors.contains(c) {
+                            acting.push((id, c.as_str(), frame, t));
+                        }
                     }
                 }
             }
@@ -683,7 +655,10 @@ pub(super) fn validate(
                         graph.reference(report, id, field, t, &[kind], remembered);
                     }
                 }
-                rules.belief(&graph, r, b);
+                dependents.entry(&b.target).or_default().push(id);
+                if let Some(source) = &b.source_event {
+                    dependents.entry(source).or_default().push(id);
+                }
             }
             Body::Reader(Reader {
                 target,
@@ -694,13 +669,13 @@ pub(super) fn validate(
                     check("narrator_id", n, &["Char"]);
                 }
                 graph.reference(report, id, "target", target, &[], true);
-                rules.dependent.push((target, id));
+                dependents.entry(target).or_default().push(id);
             }
             Body::Signal(Signal {
                 target: Some(t), ..
             }) => {
                 check("target", t, &[]);
-                rules.dependent.push((t, id));
+                dependents.entry(t).or_default().push(id);
             }
             Body::Edge(e) => {
                 let (a, b) = (e.src.as_str(), e.dst.as_str());
@@ -753,10 +728,10 @@ pub(super) fn validate(
                 }
                 graph.reference(report, id, "dst", b, to, e.rel == DependsOn);
                 if e.rel == DependsOn {
-                    rules.dependent.push((b, a));
+                    dependents.entry(b).or_default().push(a);
                     continue;
                 }
-                rules.spatial(r, e);
+                perception.spatial(live, &mut claims, r, e);
                 let (Some(src), Some(dst)) = (live.get(a), live.get(b)) else {
                     continue;
                 };
@@ -787,10 +762,10 @@ pub(super) fn validate(
                         }
                     }
                     About
-                        if matches!(src.body, Body::Fact(Fact { .. }))
-                            && matches!(dst.body, Body::Event(Event { .. })) =>
+                        if matches!(src.body, Body::Fact(_))
+                            && matches!(dst.body, Body::Event(_)) =>
                     {
-                        rules.about_event.push((a, b));
+                        perception.about_event.insert((a, b));
                     }
                     Refutes => {
                         if let (
@@ -863,60 +838,87 @@ pub(super) fn validate(
             dag.check(PLACE_CYCLE, "parent_place_id", live, report);
         }
         fiction(live, &canon_deaths, report);
-    }
-    rules.death = deaths;
-    rules.run();
-    if pack == Pack::Fiction {
-        conflicts(rules.constrained, report);
-        for (e, c) in rules.dead_actor {
-            report.emit(
-                DEAD_ACTOR,
-                e,
-                "actors",
-                &[c],
-                "Actor acts after death",
-                format!("Move {c} from actors to mentions on {e}, or add {c} to posthumous_actors"),
-            );
-        }
-        for (id,) in rules.leak {
-            if let Body::Belief(b) = &live[id].body {
-                let (holder, target) = (&b.holder, &b.target);
-                let (code, message, advice) = if b.epistemic_state == Epistemic::KnowsTrue
-                    && live.get(b.target.as_str()).is_some_and(|r| r.secret_fact())
-                {
-                    (
-                        LEAK_SECRET,
-                        "Secret fact requires a DeliveryRecord (fact_id) via channel 'initial_fact' or 'private_speech'/'audible_speech' with non-empty speech, or direct observation of an event the secret fact is about",
-                        format!("Record a delivery to {holder} with fact_id {target} via 'initial_fact', or 'private_speech' with its speech, and set delivery_id on {id}; or set acquisition='observed' with a source_event where {holder} is present and {target} is about it"),
-                    )
-                } else {
-                    (
-                        LEAK_UNOBSERVED,
-                        "Observation lacks authorized delivery or perception",
-                        format!("Set delivery_id on {id} to a delivery that tells {holder} about {target}, or place {holder} where source_event can be seen"),
-                    )
-                };
-                report.emit(code, id, "delivery_id", &[holder, target], message, advice);
+        conflicts(claims, report);
+        for (e, c, frame, t) in acting {
+            if all_deaths.get(&(c, frame)).is_some_and(|&d| t > d) {
+                report.emit(
+                    DEAD_ACTOR,
+                    e,
+                    "actors",
+                    &[c],
+                    "Actor acts after death",
+                    format!(
+                        "Move {c} from actors to mentions on {e}, or add {c} to posthumous_actors"
+                    ),
+                );
             }
+        }
+        for (&id, &r) in live {
+            let Body::Belief(b) = &r.body else { continue };
+            let target = records.get(&b.target);
+            let secret = target.is_some_and(Record::secret_fact);
+            let event = target.is_some_and(|t| matches!(t.body, Body::Event(_)));
+            if b.modality == Modality::Lens
+                || !(b.acquisition == Acquisition::Observed
+                    || (secret && b.epistemic_state == Epistemic::KnowsTrue))
+                || perception.authorized(live, r, b, secret, event)
+            {
+                continue;
+            }
+            let (holder, target_id) = (&b.holder, &b.target);
+            let (code, message, advice) = if b.epistemic_state == Epistemic::KnowsTrue
+                && live
+                    .get(target_id.as_str())
+                    .is_some_and(|r| r.secret_fact())
+            {
+                (
+                    LEAK_SECRET,
+                    "Secret fact requires a DeliveryRecord (fact_id) via channel 'initial_fact' or 'private_speech'/'audible_speech' with non-empty speech, or direct observation of an event the secret fact is about",
+                    format!("Record a delivery to {holder} with fact_id {target_id} via 'initial_fact', or 'private_speech' with its speech, and set delivery_id on {id}; or set acquisition='observed' with a source_event where {holder} is present and {target_id} is about it"),
+                )
+            } else {
+                (
+                    LEAK_UNOBSERVED,
+                    "Observation lacks authorized delivery or perception",
+                    format!("Set delivery_id on {id} to a delivery that tells {holder} about {target_id}, or place {holder} where source_event can be seen"),
+                )
+            };
+            report.emit(
+                code,
+                id,
+                "delivery_id",
+                &[holder, target_id],
+                message,
+                advice,
+            );
         }
         hidden_secrets(live, report);
     }
+    // The bool marks a change that started in scaffolding, which only warns built (committed, non-scaffolding) records.
+    let mut reached: HashSet<(&str, bool)> = HashSet::new();
     let mut causes: HashMap<&str, BTreeSet<&str>> = HashMap::new();
-    if !rules.stale.is_empty() {
-        let moved: HashSet<&str> = rules
-            .changed
-            .iter()
-            .chain(&rules.reached)
-            .map(|&(id, _)| id)
-            .collect();
-        for &(x, y) in rules.dependent.iter().filter(|(x, _)| moved.contains(x)) {
+    let mut queue: Vec<(&str, bool)> = seeds
+        .iter()
+        .map(String::as_str)
+        .chain(graph.history.keys().copied())
+        .map(|id| (id, records.get(id).is_some_and(|r| r.scaffolding)))
+        .collect();
+    while let Some((x, scaffolding)) = queue.pop() {
+        for &y in dependents.get(x).into_iter().flatten() {
             causes.entry(y).or_default().insert(x);
+            if reached.insert((y, scaffolding)) {
+                queue.push((y, scaffolding));
+            }
         }
     }
-    for (id,) in rules.stale {
+    for (&id, &r) in live {
+        let built = r.canon_status == Status::Committed && !r.scaffolding;
+        if !(reached.contains(&(id, false)) || (built && reached.contains(&(id, true)))) {
+            continue;
+        }
         let witnesses: Vec<_> = causes[id].iter().copied().collect();
         let cause = witnesses.join(", ");
-        let (code, message, advice) = if let Body::Belief(b) = &live[id].body {
+        let (code, message, advice) = if let Body::Belief(b) = &r.body {
             (
                 STALE_BELIEF,
                 "REMEMBERED_SUPERSEDED_FACT: check belief",
