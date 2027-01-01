@@ -15,6 +15,7 @@ pub const NODE_KINDS: &[&str] = &[
     "Voice",
     "Image",
     "Problem",
+    "Scheme",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize, Serialize)]
@@ -92,6 +93,7 @@ pub struct RawKbMaps {
     pub reader: Strings,
     pub signals: Strings,
     pub sayings: Strings,
+    pub plays: Strings,
 }
 
 impl RawKbMaps {
@@ -104,6 +106,7 @@ impl RawKbMaps {
             "reader" => &self.reader,
             "signals" => &self.signals,
             "sayings" => &self.sayings,
+            "plays" => &self.plays,
             _ => unreachable!(),
         }
     }
@@ -116,10 +119,11 @@ impl RawKbMaps {
             "reader" => &mut self.reader,
             "signals" => &mut self.signals,
             "sayings" => &mut self.sayings,
+            "plays" => &mut self.plays,
             _ => unreachable!(),
         }
     }
-    pub fn maps(&self) -> [(&'static str, &Strings); 7] {
+    pub fn maps(&self) -> [(&'static str, &Strings); 8] {
         [
             ("nodes", &self.nodes),
             ("edges", &self.edges),
@@ -128,6 +132,7 @@ impl RawKbMaps {
             ("reader", &self.reader),
             ("signals", &self.signals),
             ("sayings", &self.sayings),
+            ("plays", &self.plays),
         ]
     }
 }
@@ -910,12 +915,90 @@ pub struct Part {
     pub change: String,
     #[serde(default)]
     pub after: String,
-    #[serde(default)]
-    pub function: String,
     pub voice: Option<String>,
     pub seen_by: Option<String>,
     pub distance: Option<u8>,
     pub dominant: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Clock {
+    #[default]
+    Page,
+    Story,
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub means: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scheme {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub name: String,
+    pub steps: Vec<Step>,
+    #[serde(default)]
+    pub roles: Vec<String>,
+    #[serde(default)]
+    pub clock: Clock,
+}
+
+impl Scheme {
+    fn check(&self) -> Result<(), String> {
+        let mut roles = HashSet::new();
+        let mut steps = HashSet::new();
+        let blank = |s: &str| s.trim().is_empty() || s.contains(['\r', '\n']);
+        for role in &self.roles {
+            if blank(role) || !roles.insert(role) {
+                return Err(format!("Empty or repeated role {role:?}"));
+            }
+        }
+        for step in &self.steps {
+            if blank(&step.name) || !steps.insert(&step.name) {
+                return Err(format!("Empty or repeated step {:?}", step.name));
+            }
+            if let Some(role) = &step.by {
+                if !roles.contains(role) {
+                    return Err(format!(
+                        "Add {role:?} to roles or change by on {}",
+                        step.name
+                    ));
+                }
+            }
+            if step.means.as_deref().is_some_and(blank) {
+                return Err("Give means in one line".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Play {
+    pub what: String,
+    pub scheme: String,
+    pub name: String,
+    #[serde(rename = "in")]
+    pub storyline: Option<String>,
+    #[serde(default)]
+    pub implied: bool,
+    #[serde(default)]
+    pub reversed: bool,
 }
 
 /// Who is speaking or narrating, and how they talk. Author only.
@@ -1127,6 +1210,8 @@ pub enum Body {
     Voice(Voice),
     Image(Image),
     Problem(Problem),
+    Scheme(Scheme),
+    Play(Play),
     Edge(Edge),
     Delivery(Delivery),
     Belief(Belief),
@@ -1164,6 +1249,8 @@ impl Serialize for Body {
             Body::Voice(x) => node("Voice", x, s),
             Body::Image(x) => node("Image", x, s),
             Body::Problem(x) => node("Problem", x, s),
+            Body::Scheme(x) => node("Scheme", x, s),
+            Body::Play(x) => x.serialize(s),
             Body::Edge(x) => x.serialize(s),
             Body::Delivery(x) => x.serialize(s),
             Body::Belief(x) => x.serialize(s),
@@ -1209,6 +1296,8 @@ impl Record {
             Body::Voice(_) => "Voice",
             Body::Image(_) => "Image",
             Body::Problem(_) => "Problem",
+            Body::Scheme(_) => "Scheme",
+            Body::Play(_) => "Play",
             Body::Edge(_) => "Edge",
             Body::Delivery(_) => "Delivery",
             Body::Belief(_) => "Belief",
@@ -1229,6 +1318,7 @@ impl Record {
             Body::Reader(_) => "reader",
             Body::Signal(_) => "signals",
             Body::Saying(_) => "sayings",
+            Body::Play(_) => "plays",
             _ => "nodes",
         }
     }
@@ -1247,6 +1337,7 @@ impl Record {
             Body::Part(x) => &x.summary,
             Body::Fact(x) => &x.text,
             Body::Problem(x) => &x.text,
+            Body::Scheme(x) => &x.name,
             _ => return None,
         })
     }
@@ -1264,6 +1355,7 @@ impl Record {
             Body::Voice(x) => &x.description,
             Body::Image(x) => &x.description,
             Body::Problem(x) => &x.description,
+            Body::Scheme(x) => &x.description,
             _ => "",
         }
     }
@@ -1281,6 +1373,7 @@ impl Record {
             Body::Voice(x) => &x.tags,
             Body::Image(x) => &x.tags,
             Body::Problem(x) => &x.tags,
+            Body::Scheme(x) => &x.tags,
             _ => &[],
         }
     }
@@ -1312,6 +1405,8 @@ impl Record {
             | Body::Voice(_)
             | Body::Image(_)
             | Body::Problem(_)
+            | Body::Scheme(_)
+            | Body::Play(_)
             | Body::Saying(_) => "D",
             _ => "W",
         }
@@ -1370,6 +1465,7 @@ impl Record {
             "reader" => Some("Reader"),
             "signals" => Some("Signal"),
             "sayings" => Some("Saying"),
+            "plays" => Some("Play"),
             _ => unreachable!(),
         };
         if let Some(k) = kind {
@@ -1402,6 +1498,11 @@ impl Record {
                 }
                 &s.concept
             }
+            Body::Scheme(s) => {
+                s.check()?;
+                &s.name
+            }
+            Body::Play(p) => &p.name,
             Body::Part(p) => {
                 if p.distance.is_some_and(|d| !(1..=5).contains(&d)) {
                     return Err("Invalid part distance (must be 1..=5)".into());

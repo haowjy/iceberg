@@ -45,7 +45,7 @@ A `key` says who is looking: `{ mode: "author" }`, `{ mode: "pov", pov_char_id }
 view leaves out what it hides without a trace: asking for a hidden record fails exactly like asking for one that does
 not exist. `runSlice` and `renderProjectMarkdown` are for the author only.
 
-A knowledge base is up to seven maps (`nodes`, `edges`, `deliveries`, `sayings`, `beliefs`, `reader`, `signals`) from record ID to the
+A knowledge base is up to eight maps (`nodes`, `edges`, `deliveries`, `sayings`, `plays`, `beliefs`, `reader`, `signals`) from record ID to the
 record as a JSON string. Field and option names are the same as in the Rust crate and CLI. TypeScript types are
 included.
 

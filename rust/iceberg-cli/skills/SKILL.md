@@ -10,8 +10,8 @@ description: |
 
 Iceberg keeps a story's continuity facts as linked records, one per line, in `.ikb` files and hidden `<!-- ikb ... -->` comments inside `.md` chapters. `ikb check` finds what contradicts what.
 
-- **Nodes**: `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Group`, `Constraint`, `Part`, `Voice`, `Image`, `Problem` (IDs like `c:ann`, `v:nar`, `i:fire`, `f:poison`, `prob:motive`).
-- **Assertions**: edges, deliveries, beliefs, reader knowledge, signals, sayings (`says(...)`); IDs start with `^`.
+- **Nodes**: `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Group`, `Constraint`, `Part`, `Voice`, `Image`, `Scheme`, `Problem` (IDs like `c:ann`, `v:nar`, `i:fire`, `f:poison`, `prob:motive`).
+- **Assertions**: edges, deliveries, beliefs, reader knowledge, signals, sayings (`says(...)`), steps and roles (`plays(...)`). Assertion IDs start with `^`.
 - **Two clocks**: integer `t_story` (in-world, fabula) and `t_page` (reader order, syuzhet). Leave either out until known (`caused_by` checks order once numbered); use one `t_page` unit for the whole project (e.g. chapter number or `chapter * 100 + scene`).
 - **Status**: `committed` is canon; `tentative` and `hypothetical` are ideas (omitted from most views without `--include-tentative`).
 - **Record only what connects**: do not annotate every paragraph or line of dialogue. Put records only on beats that something else in the book rests on, contradicts, conceals, promises, or connects to — key events, secrets, disclosures, unique items, hard rules, setups/payoffs, and sayings that matter (see below).
@@ -238,9 +238,30 @@ ikb slice without part:warning               # what falls, is shaken, or is left
 
 - **A low count is a question for the author, never a fault.** A quiet stretch may be the point, and voice, comedy and dread are not counted.
 - **`used_elsewhere` counts what outside a Part depends on it** (`falls + shaken + left_hanging` from `without`). Link counts only know what was written down: check for an unrecorded link before you call a scene loose, and remember that mood, character and rest are not links.
-- **`nothing_recorded` means the outline stops there,** not that the stretch is empty. `unplaced` means its pages are missing or clash with another Part's, so nothing was counted. `same_function_before` counts earlier Parts, at any level, whose `function` is the same word.
+- **`nothing_recorded` means the outline stops there,** not that the stretch is empty. `unplaced` means its pages are missing or clash with another Part's, so nothing was counted.
 - **Read two levels together.** A chapter can be full of turning points and still come out where it went in: compare its own `before` and `after`.
 - Splitting one turn into three events makes a Part look denser. One event is one change that something later could rest on; mark the rest `"role":"texture"`.
+
+## Schemes
+
+Use a Scheme when a question depends on the work an act does in the plot, whoever does it. Does the second courtship skip the part where they make up? Does every victory come from the same trick? You can also lay out the sections you expect in an article. These labels are a reading. Two careful readers may disagree about whether a gift is really a test.
+
+```bash
+cat > hospitality.ikb <<'IKB'
+:: welcome [Scheme committed] {"name":"Hospitality","steps":[{"name":"arrival"},{"name":"toast","by":"host"},{"name":"farewell","optional":true}],"roles":["host"]}
+plays(part:arrival, welcome, arrival) ^arrives [committed] {}
+plays(e:toast, welcome, toast) ^drink [committed] {}
+plays(c:ann, welcome, host) ^hosts [committed] {}
+IKB
+ikb slice scheme welcome
+```
+
+- Give each step a name and, if useful, a line of `means`. Use another `plays` line for a second role or a step the same event also plays. Mark an unspoken act `"implied":true`. Mark an opposite act such as refusing a gift `"reversed":true`. An omitted gift has no playing at all.
+- When the same Scheme runs twice, put `"in":"t:courtship"` or another Thread or Part ID on **each** assignment. Storylines may overlap. Omitted `in` makes a storyline of its own.
+- The slice returns the Scheme with notes for each storyline. It uses Event pages and Part starts, or set `"clock":"story"` for Event story times. Equal dates fit either order. Undated steps still count. Set `"clock":"none"` to skip order entirely. `shape` lists the steps of each Part and its directly contained Events, with `before` counting earlier pages' playings in that storyline.
+- Iceberg chooses one occurrence per dated step to keep as many steps in order as possible. It flags a tie only if another set of steps fits equally well. For `by` it checks whether any Event actor has the role at the time, using `valid_from_page` or `valid_from_story` inclusively and `valid_until_page` or `valid_until_story` exclusively. A Part has no cast of its own. A missing assignment or a date too vague to establish who holds the role leaves the comparison open.
+- `slice without` lists `lost_steps` when a cut leaves a step with no player. This observation adds nothing to the counts of records lost.
+- A gap, a repeat or a surprise in the casting can be deliberate. None changes `check`. Only the author sees Schemes and their playings.
 
 ## Changing the past
 

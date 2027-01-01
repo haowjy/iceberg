@@ -176,6 +176,31 @@ fn body(body: Body) -> Body {
             parent_id: x.parent_id,
             ..Default::default()
         }),
+        Body::Scheme(x) => Body::Scheme(Scheme {
+            name: x.name,
+            tags: x.tags,
+            clock: x.clock,
+            roles: x.roles,
+            steps: x
+                .steps
+                .into_iter()
+                .map(|s| Step {
+                    name: s.name,
+                    by: s.by,
+                    optional: s.optional,
+                    means: None,
+                })
+                .collect(),
+            ..Default::default()
+        }),
+        Body::Play(p) => Body::Play(Play {
+            what: p.what,
+            scheme: p.scheme,
+            name: p.name,
+            storyline: p.storyline,
+            implied: p.implied,
+            reversed: p.reversed,
+        }),
         Body::Problem(x) => Body::Problem(Problem {
             tags: x.tags,
             text: stub(&x.text),

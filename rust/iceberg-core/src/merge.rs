@@ -90,15 +90,7 @@ pub fn plan_merge(
 ) -> MergePlanResult {
     let mut conflicts = vec![];
     let mut merged_maps = RawKbMaps::default();
-    for name in [
-        "nodes",
-        "edges",
-        "beliefs",
-        "deliveries",
-        "reader",
-        "signals",
-        "sayings",
-    ] {
+    for (name, _) in base.maps() {
         *merged_maps.map_mut(name) = merge_map(
             name,
             base.map(name),

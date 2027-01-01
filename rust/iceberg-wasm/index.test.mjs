@@ -271,6 +271,23 @@ reader_knows(o:lamp, 1, reliable) ^r_lamp [committed] {}
   assert.ok(!("i:fire" in reader.nodes));
 });
 
+test("the author's scheme keeps reversed acts out of restricted views", () => {
+  const story = `:: c [Char committed] {"name":"Lise"}
+:: e [Event committed] {"summary":"Lise refuses","actors":["c"],"t_page":1}
+`;
+  const more = `:: s [Scheme committed] {"name":"Bargain","steps":[{"name":"answer","by":"hero"}],"roles":["hero"]}
+plays(c, s, hero) ^hero [committed] {}
+plays(e, s, answer) ^no [committed] {"reversed":true}
+`;
+  const read = (text) => iceberg.parseDslFiles([["story.ikb", text]]).maps;
+  const bare = read(story);
+  const maps = read(story + more);
+  const { notes } = iceberg.runSlice(maps, "scheme", "s");
+  assert.equal(notes.s.storylines[0].steps[0].plays[0].reversed, true);
+  assert.deepEqual(iceberg.projectReader(maps, 1), iceberg.projectReader(bare, 1));
+  assert.deepEqual(iceberg.projectPov(maps, "c"), iceberg.projectPov(bare, "c"));
+});
+
 test("Problem, rationalizes, keep, problems and without work through wasm without leaking", () => {
   const maps = iceberg.parseDslFiles([["story.ikb", `
 :: c:ann [Char committed] {"name":"Ann"}

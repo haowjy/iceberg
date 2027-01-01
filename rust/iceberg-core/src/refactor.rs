@@ -96,6 +96,11 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
                 needs(d.fact_id.as_ref(), Must, "fact");
                 needs(Some(&d.recipient_id), Must, "recipient");
             }
+            Body::Play(p) => {
+                needs(Some(&p.what), Must, "player");
+                needs(Some(&p.scheme), Must, "scheme");
+                needs(p.storyline.as_ref(), Must, "storyline");
+            }
             Body::Saying(s) => {
                 needs(Some(&s.speaker), Must, "speaker");
                 needs(s.event_id.as_ref(), Must, "event");
@@ -356,6 +361,36 @@ pub(crate) fn without_slice<'a>(
         )
     });
     let mut result = bounded(limit, std::iter::once(root).chain(items));
+    // A step has no record that can fall. Describe the gap on the cut itself,
+    // without changing the totals or making the Scheme depend on its examples.
+    let gone =
+        |id: &str| removed.contains(id) || losses.get(id).is_some_and(|l| l.fell_at.is_some());
+    let mut empty = BTreeMap::new();
+    for (r, p) in snap.plays() {
+        if !gone(&p.scheme)
+            && !p.storyline.as_deref().is_some_and(gone)
+            && matches!(
+                snap.get(&p.what).map(|r| &r.body),
+                Some(Body::Part(_) | Body::Event(_))
+            )
+        {
+            *empty
+                .entry((&p.scheme, &p.storyline, &p.name))
+                .or_insert(true) &= gone(&r.id);
+        }
+    }
+    let lost: Vec<_> = empty
+        .into_iter()
+        .filter(|(_, lost)| *lost)
+        .map(|((scheme, line, name), _)| json!({"scheme":scheme,"in":line,"name":name}))
+        .collect();
+    if !lost.is_empty() {
+        result
+            .notes
+            .entry(target.into())
+            .or_default()
+            .insert("lost_steps".into(), json!(lost));
+    }
     result.totals = impact.counts;
     for id in &result.order {
         let r = &snap.records[id];

@@ -475,6 +475,13 @@ pub(super) fn validate(
     let mut warrants = Dag::default();
     let mut parents = Dag::default();
     let mut parts = Dag::default();
+    let mut names = HashSet::new();
+    for (&id, r) in live {
+        if let Body::Scheme(s) = &r.body {
+            names.extend(s.steps.iter().map(|step| (id, step.name.as_str(), true)));
+            names.extend(s.roles.iter().map(|role| (id, role.as_str(), false)));
+        }
+    }
     let mut images = Dag::default();
     let mut places: HashMap<_, Dag> = HashMap::new();
 
@@ -572,6 +579,45 @@ pub(super) fn validate(
                             gone.join(", ")
                         ),
                     );
+                }
+            }
+            Body::Play(p) => {
+                check("scheme", &p.scheme, &["Scheme"]);
+                check(
+                    "what",
+                    &p.what,
+                    &["Part", "Event", "Char", "Group", "Fact", "Object"],
+                );
+                if let Some(storyline) = &p.storyline {
+                    check("in", storyline, &["Thread", "Part"]);
+                }
+                if let Some(player) = live.get(p.what.as_str()) {
+                    let step = matches!(player.body, Body::Part(_) | Body::Event(_));
+                    if matches!(
+                        live.get(p.scheme.as_str()).map(|r| &r.body),
+                        Some(Body::Scheme(_))
+                    ) && !names.contains(&(p.scheme.as_str(), p.name.as_str(), step))
+                    {
+                        let kind = if step { "step" } else { "role" };
+                        report.emit(
+                            REF_MISSING,
+                            id,
+                            "name",
+                            &[&p.scheme, &p.what],
+                            format!("{} has no {kind} named {}", p.scheme, p.name),
+                            format!("Choose a {kind} from {} for {id}", p.scheme),
+                        );
+                    }
+                    if !step && p.reversed {
+                        report.emit(
+                            RECORD_INVALID,
+                            id,
+                            "reversed",
+                            &[&p.what],
+                            "Only a step can be reversed",
+                            format!("Remove reversed from {id} or name a Part or Event"),
+                        );
+                    }
                 }
             }
             Body::Part(Part {
@@ -1192,7 +1238,8 @@ impl<'a> Canon<'a> {
                 | Body::Part(_)
                 | Body::Voice(_)
                 | Body::Image(_)
-                | Body::Problem(_) => continue,
+                | Body::Problem(_)
+                | Body::Scheme(_) => continue,
                 _ => r.tags(),
             };
             for tag in tags {

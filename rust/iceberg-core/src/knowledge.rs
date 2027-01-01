@@ -40,7 +40,7 @@ pub(crate) struct TellingIndex<'a> {
 }
 
 // A missing clock cannot place a line inside a bounded interval.
-fn applies(start: Option<i64>, end: Option<i64>, at: Option<i64>) -> bool {
+pub(crate) fn applies(start: Option<i64>, end: Option<i64>, at: Option<i64>) -> bool {
     match at {
         Some(t) => start.is_none_or(|a| a <= t) && end.is_none_or(|b| t < b),
         None => start.is_none() && end.is_none(),

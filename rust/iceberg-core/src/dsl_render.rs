@@ -16,7 +16,7 @@ pub enum Detail {
     NamesOnly,
 }
 
-const HEADERS: [(&str, &[&str]); 7] = [
+const HEADERS: [(&str, &[&str]); 8] = [
     ("nodes", &["id", "kind", "canon_status"]),
     ("edges", &["src", "rel", "dst", "id", "canon_status"]),
     (
@@ -45,6 +45,7 @@ const HEADERS: [(&str, &[&str]); 7] = [
         "sayings",
         &["speaker", "target", "how", "id", "canon_status"],
     ),
+    ("plays", &["what", "scheme", "name", "id", "canon_status"]),
 ];
 
 fn header(map: &str) -> &'static [&'static str] {
@@ -58,8 +59,9 @@ pub fn render_fields(map: &str, mut fields: Map<String, Value>) -> String {
     let args: Vec<_> = header(map)
         .iter()
         .map(|&name| match (name, fields.remove(name)) {
-            ("concept", Some(Value::String(s)))
-                if s.is_empty() || s.contains(|c: char| c.is_whitespace() || "\",".contains(c)) =>
+            ("concept" | "name", Some(Value::String(s)))
+                if s.is_empty()
+                    || s.contains(|c: char| c.is_whitespace() || "\",)".contains(c)) =>
             {
                 Value::String(s).to_string()
             }
@@ -80,6 +82,7 @@ pub fn render_fields(map: &str, mut fields: Map<String, Value>) -> String {
                 "beliefs" => "believes",
                 "reader" => "reader_knows",
                 "sayings" => "says",
+                "plays" => "plays",
                 _ => "signal",
             };
             format!("{call}({}) {id} [{status}]", args.join(", "))
@@ -155,6 +158,8 @@ impl Record {
                 Body::Voice(_) => Body::Voice(Default::default()),
                 Body::Image(_) => Body::Image(Default::default()),
                 Body::Problem(_) => Body::Problem(Default::default()),
+                Body::Scheme(_) => Body::Scheme(Default::default()),
+                Body::Play(_) => Body::Play(Default::default()),
                 Body::Reader(_) => Body::Reader(Default::default()),
                 Body::Signal(_) => Body::Signal(Default::default()),
                 Body::Edge(e) => Body::Edge(Edge {
@@ -211,7 +216,7 @@ impl Record {
             .into_iter()
             .filter(|(name, value)| {
                 defaults.get(name) != Some(value)
-                    || name == "acquisition"
+                    || matches!(name.as_str(), "acquisition" | "steps")
                     || always.contains(&name.as_str())
             })
             .collect()
@@ -327,6 +332,10 @@ pub fn render_record(rec: &Record, detail: Detail) -> String {
                 s.target.as_deref().unwrap_or("-"),
                 Value::from(s.value)
             ),
+        ),
+        Body::Play(p) => (
+            &["what", "scheme", "name"],
+            format!("plays({}, {}, {})", p.what, p.scheme, p.name),
         ),
         Body::Saying(s) => (
             &["speaker", "target", "how"],

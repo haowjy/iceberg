@@ -16,6 +16,7 @@ mod prose;
 mod redaction;
 mod refactor;
 pub mod schema;
+mod schemes;
 mod slices;
 mod snapshot;
 mod telling;

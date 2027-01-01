@@ -86,6 +86,7 @@ const ID_FIELDS: &[&str] = &[
     "frame_id",
     "holder",
     "home_place_id",
+    "in",
     "kills",
     "leader_id",
     "location_id",
@@ -99,6 +100,7 @@ const ID_FIELDS: &[&str] = &[
     "payoff_event_id",
     "posthumous_actors",
     "recipient_id",
+    "scheme",
     "seen_by",
     "setup_event_id",
     "source_event",
@@ -108,6 +110,7 @@ const ID_FIELDS: &[&str] = &[
     "target",
     "to",
     "voice",
+    "what",
     "waiver_ref",
 ];
 
@@ -177,6 +180,15 @@ impl<'a> Cursor<'a> {
         self.close(end)?;
         Some(word)
     }
+    fn label(&mut self, end: char) -> Option<String> {
+        self.skip();
+        if !self.0.starts_with('"') {
+            return Some(self.argument(end)?.into());
+        }
+        let s = self.quoted()?;
+        self.close(end)?;
+        Some(s)
+    }
     fn close(&mut self, end: char) -> Option<()> {
         self.skip();
         self.eat(end.encode_utf8(&mut [0; 4]))
@@ -232,14 +244,7 @@ fn record_line(line: &str) -> Option<RecordLine<'_>> {
                 ],
             )
         } else if c.eat("signal(").is_some() {
-            c.skip();
-            let concept = if c.0.starts_with('"') {
-                let concept = c.quoted()?;
-                c.close(',')?;
-                concept
-            } else {
-                c.argument(',')?.into()
-            };
+            let concept = c.label(',')?;
             let target = match c.argument(',')? {
                 "-" => Value::Null,
                 target => target.into(),
@@ -251,6 +256,15 @@ fn record_line(line: &str) -> Option<RecordLine<'_>> {
                     ("concept", concept.into()),
                     ("target", target),
                     ("value", value),
+                ],
+            )
+        } else if c.eat("plays(").is_some() {
+            (
+                "plays",
+                vec![
+                    ("what", c.argument(',')?.into()),
+                    ("scheme", c.argument(',')?.into()),
+                    ("name", c.label(')')?.into()),
                 ],
             )
         } else if c.eat("says(").is_some() {

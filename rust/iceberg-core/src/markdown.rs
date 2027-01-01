@@ -26,8 +26,9 @@ fn capitalized(text: &str) -> String {
     }
 }
 
-const BRIEF_SECTIONS: [(&str, &[&str]); 13] = [
+const BRIEF_SECTIONS: [(&str, &[&str]); 14] = [
     ("Outline", &["Part"]),
+    ("Schemes", &["Scheme", "Play"]),
     (
         "People, places and things",
         &["Char", "Group", "Place", "Object", "Voice", "Image"],
@@ -92,6 +93,15 @@ fn bullet(r: &Record, labels: &HashMap<&str, String>, names_only: bool) -> Strin
                 Some(t) => format!("{} {} for {}", s.concept, Value::from(s.value), name(t)),
                 None => format!("{} {}", s.concept, Value::from(s.value)),
             },
+        ),
+        Body::Play(p) => (
+            &["what", "scheme", "name"],
+            format!(
+                "“{}” plays {} in {}",
+                name(&p.what),
+                p.name,
+                name(&p.scheme)
+            ),
         ),
         Body::Saying(s) => (
             &["speaker", "target", "how", "words"],
@@ -466,6 +476,25 @@ impl Page<'_> {
         let mut out = String::from("# Story notes\n");
         for (heading, body) in [
             ("Outline", self.outline()),
+            ("Schemes", all(nodes(&["Scheme"]))),
+            (
+                "Steps and roles",
+                self.snap
+                    .plays()
+                    .map(|(r, p)| {
+                        self.item(
+                            r,
+                            &format!(
+                                "“{}” plays {} in {}",
+                                self.name(&p.what),
+                                p.name,
+                                self.name(&p.scheme)
+                            ),
+                            &["what", "name", "scheme"],
+                        )
+                    })
+                    .collect(),
+            ),
             ("Characters", all(nodes(&["Char"]))),
             ("Voices & Images", all(nodes(&["Voice", "Image"]))),
             ("Places & Objects", all(nodes(&["Place", "Object"]))),
@@ -566,8 +595,14 @@ impl Page<'_> {
                     used => format!("used elsewhere: {used}"),
                 });
             }
-            if let Some(same) = n("same_function_before") {
-                said.push(format!("same kind of move as {same} before it"));
+            if let Some(Value::Array(steps)) = counts.get("steps") {
+                for step in steps {
+                    said.push(format!(
+                        "{} ({} earlier)",
+                        step["name"].as_str().unwrap(),
+                        step["before"]
+                    ));
+                }
             }
             if !said.is_empty() {
                 out += &format!("{indent}  - *{}*\n", said.join(" · "));

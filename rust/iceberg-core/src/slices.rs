@@ -28,6 +28,7 @@ pub enum Slice {
     TraceForward,
     Relations,
     Shape,
+    Scheme,
     Without,
     Problems,
     Voice,
@@ -36,7 +37,7 @@ pub enum Slice {
 }
 
 impl Slice {
-    pub const ALL: [Slice; 15] = [
+    pub const ALL: [Slice; 16] = [
         Slice::WhatKnows,
         Slice::Sightlines,
         Slice::OpenSetups,
@@ -47,6 +48,7 @@ impl Slice {
         Slice::TraceForward,
         Slice::Relations,
         Slice::Shape,
+        Slice::Scheme,
         Slice::Without,
         Slice::Problems,
         Slice::Voice,
@@ -59,7 +61,10 @@ impl Slice {
     /// It reads how the telling is planned, so it is the author's and takes no cutoff in story time.
     fn whole_plan(self) -> bool {
         use Slice::*;
-        matches!(self, NeedsPlant | Readiness | Shape | Without | Problems)
+        matches!(
+            self,
+            NeedsPlant | Readiness | Shape | Scheme | Without | Problems
+        )
     }
     fn author_only(self) -> bool {
         use Slice::*;
@@ -73,6 +78,7 @@ impl Slice {
             Slice::TraceBack | Slice::TraceForward => Some("target_id"),
             Slice::Relations => Some("entity_id"),
             Slice::Without => Some("target_id"),
+            Slice::Scheme => Some("scheme_id"),
             Slice::Voice => Some("voice_id"),
             Slice::Image => Some("image_id"),
             Slice::Told => Some("target_id"),
@@ -213,7 +219,7 @@ pub fn run_slice(
             "reader" => "reader_assertions",
             map => map,
         };
-        *counts.get_mut(map).unwrap() += 1;
+        *counts.entry(map).or_default() += 1;
     }
     let dsl = if matches!(slice, Slice::Problems | Slice::Without) {
         res.order
@@ -345,6 +351,7 @@ pub fn slice_records(
             trace(&snap, &target, &links, hops, limit)
         }
         Slice::Relations => relations(&snap, &target, options.kind.as_deref(), limit),
+        Slice::Scheme => crate::schemes::scheme_slice(&snap, &target, limit)?,
         Slice::Shape | Slice::Problems => {
             let telling = Telling::new(&snap);
             if !target.is_empty() && !telling.has(&target) {
@@ -400,6 +407,7 @@ fn slice_view(
         Slice::NeedsPlant
         | Slice::Readiness
         | Slice::Shape
+        | Slice::Scheme
         | Slice::Without
         | Slice::Problems
         | Slice::Voice

@@ -139,6 +139,16 @@ believes(c:ann, t:a_local, misremembers) ^b_local_t [committed] {"acquisition":"
 "#,
     ),
     (
+        "schemes",
+        r#"
+:: s:unseen [Scheme committed] {"name":"UNSEEN pattern","steps":[{"name":"ambush"}],"roles":["spy"],"supersedes":"e:meet"}
+plays(c:ann, s:unseen, spy) ^secret_role [committed] {"in":"t:who","valid_from_page":1,"supersedes":"^road"}
+plays(e:meet, s:unseen, ambush) ^secret_act [committed] {"reversed":true}
+reader_knows(^secret_act, 2, reliable) ^r_act [committed] {}
+says(c:ann, s:unseen, asserts) ^s_plot [committed] {"event_id":"e:meet","words":"UNSEEN reading"}
+"#,
+    ),
+    (
         "problems_and_rationalizes",
         r#"
 :: prob:a_note [Problem committed] {"because_of":["f:oil"],"on":["e:meet"],"text":"UNSEEN problem","tried":["UNSEEN fix"],"supersedes":"e:meet","keep":true}
@@ -206,6 +216,9 @@ const HIDDEN_IDS: &[&str] = &[
     "f:a_local",
     "t:a_local",
     "prob:a_note",
+    "s:unseen",
+    "^secret_act",
+    "^secret_role",
     "^rat_note",
     "v:nar",
     "i:fire",
@@ -270,6 +283,7 @@ fn transcript(maps: &RawKbMaps, key: &ProjectionKey) -> Vec<String> {
     for slice in Slice::ALL {
         let target = slice.target().map(|_| match slice {
             Slice::WhatKnows => "c:ann",
+            Slice::Scheme => "s:unseen",
             Slice::Sightlines => "p:hall",
             _ => "o:lamp",
         });
@@ -881,12 +895,16 @@ e:two -depends_on-> f:key ^needs [committed] {}
 
 /// Two chapters: the first has two scenes and plants what the second needs.
 const OUTLINE: &str = r#"
+:: plot [Scheme committed] {"name":"Action","steps":[{"name":"chase"}]}
+plays(part:a, plot, chase) ^pa [committed] {}
+plays(part:b, plot, chase) ^pb [committed] {}
+plays(part:three, plot, chase) ^pc [committed] {}
 :: part:one [Part committed] {"summary":"One","from_page":1}
-:: part:a [Part committed] {"summary":"A","parent_id":"part:one","from_page":1,"words":500,"function":"Chase"}
-:: part:b [Part committed] {"summary":"B","parent_id":"part:one","from_page":3,"words":1500,"function":"chase"}
+:: part:a [Part committed] {"summary":"A","parent_id":"part:one","from_page":1,"words":500}
+:: part:b [Part committed] {"summary":"B","parent_id":"part:one","from_page":3,"words":1500}
 :: part:two [Part committed] {"summary":"Two","from_page":5}
 :: part:later [Part committed] {"summary":"Unplaced"}
-:: part:three [Part committed] {"summary":"Three","from_page":9,"function":"chase"}
+:: part:three [Part committed] {"summary":"Three","from_page":9}
 :: e:plant [Event committed] {"summary":"x","t_page":1,"t_story":5}
 :: e:back [Event committed] {"summary":"x","t_page":2,"t_story":2,"role":"texture"}
 :: e:idle [Event committed] {"summary":"x","t_page":4,"t_story":6}
@@ -919,7 +937,7 @@ fn a_part_holds_what_its_pages_hold() {
     assert_eq!(json!(top["part:later"]), json!({"unplaced": true}));
     assert_eq!(
         json!(top["part:three"]),
-        json!({"nothing_recorded": true, "same_function_before": 2})
+        json!({"nothing_recorded": true, "steps":[{"scheme":"plot","name":"chase","before":2}]})
     );
     let notes = json!(run(Slice::Shape, Some("part:one")).notes);
     assert_eq!(
@@ -930,7 +948,7 @@ fn a_part_holds_what_its_pages_hold() {
             "news_per_1000_words": 0.5, "questions_per_1000_words": 2.0, "used_elsewhere": 3,
         })
     );
-    assert_eq!(notes["part:b"]["same_function_before"], 1);
+    assert_eq!(notes["part:b"]["steps"][0]["before"], 1);
     assert_eq!(notes["part:b"]["news"], 0, "only the first reveal is news");
 
     let without_a = run(Slice::Without, Some("part:a"));

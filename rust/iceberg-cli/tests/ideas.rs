@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 #[derive(Deserialize)]
 struct Spec {
+    include: Option<String>,
     #[serde(default)]
     expected_warnings: usize,
     checks: Vec<Check>,
@@ -72,7 +73,16 @@ fn every_idea_in_tests_ideas_checks_and_answers() {
         let content = std::fs::read_to_string(&path).unwrap();
         let spec = extract_spec(&content, &name);
 
-        let dir = Dir::new(&[("iceberg.toml", "pack = \"fiction\"\n"), (&name, &content)]);
+        let mut project = vec![
+            ("iceberg.toml", "pack = \"fiction\"\n"),
+            (name.as_str(), content.as_str()),
+        ];
+        let example;
+        if let Some(file) = &spec.include {
+            example = std::fs::read_to_string(ideas_dir.join("../../examples").join(file)).unwrap();
+            project.push((file, &example));
+        }
+        let dir = Dir::new(&project);
 
         // 1. Clean check (no errors, expected warning count).
         let check = dir.ikb(&["check", "--json"]).exits(0).json();

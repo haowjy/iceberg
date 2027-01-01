@@ -20,6 +20,25 @@ pub enum ProjectionMode {
     Reader,
 }
 
+impl ProjectionMode {
+    /// Node kinds to offer a searcher in this view.
+    pub fn node_kinds(self) -> &'static [&'static str] {
+        match self {
+            Self::Author => NODE_KINDS,
+            Self::Pov | Self::Reader => &[
+                "Char",
+                "Place",
+                "Object",
+                "Event",
+                "Thread",
+                "Fact",
+                "Group",
+                "Constraint",
+            ],
+        }
+    }
+}
+
 /// Who is looking, and from where in the story.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -157,6 +176,8 @@ fn editorial(rec: &Record) -> bool {
     matches!(
         rec.body,
         Body::Problem(_)
+            | Body::Scheme(_)
+            | Body::Play(_)
             | Body::Edge(Edge {
                 rel: Rel::Rationalizes,
                 ..
@@ -900,8 +921,13 @@ impl<'a> View<'a> {
                 exception_or_dissent: x.exception_or_dissent,
                 ..Default::default()
             }),
-            Body::Part(_) | Body::Voice(_) | Body::Image(_) | Body::Problem(_) => {
-                unreachable!("only the author sees a Part, Voice, Image or Problem")
+            Body::Part(_)
+            | Body::Voice(_)
+            | Body::Image(_)
+            | Body::Problem(_)
+            | Body::Scheme(_)
+            | Body::Play(_) => {
+                unreachable!("author-only record")
             }
             Body::Edge(x) => {
                 let waiver_shown = x
@@ -1254,7 +1280,7 @@ pub fn find_records(
     {
         return Err(ProjectionError::Invalid(format!(
             "Unknown node kind: {unknown}. Use {}",
-            NODE_KINDS.join(", ")
+            key.mode.node_kinds().join(", ")
         )));
     }
     let query = folded(query);

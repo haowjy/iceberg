@@ -7,6 +7,7 @@ export interface KbMaps {
   reader?: Record<string, string>;
   signals?: Record<string, string>;
   sayings?: Record<string, string>;
+  plays?: Record<string, string>;
 }
 
 /** `fiction` (the default) adds the story rules to `core`. */
@@ -249,6 +250,7 @@ export type NodeKind =
   | "Group"
   | "Constraint"
   | "Part"
+  | "Scheme"
   | "Voice"
   | "Image"
   | "Problem";
@@ -262,6 +264,8 @@ export interface Snapshot {
   reader_assertions: Record<string, KbRecord>;
   signals: Record<string, KbRecord>;
   sayings: Record<string, KbRecord>;
+  /** Only present for an author with at least one playing in the snapshot. */
+  plays?: Record<string, KbRecord>;
 }
 
 export interface FindOptions {
@@ -288,6 +292,7 @@ export type SliceName =
   | "trace_forward"
   | "relations"
   | "shape"
+  | "scheme"
   | "without"
   | "problems"
   | "voice"
@@ -298,7 +303,7 @@ export type SliceName =
 export type Detail = "full" | "compact" | "names_only";
 
 export interface SliceOptions extends PovOptions {
-  /** Whose view to read: the author's by default. `needs_plant`, `readiness`, `shape`, `without`, `problems`, `voice`, `image` and `told` are for the author only. */
+  /** Whose view to read: the author's by default. `needs_plant`, `readiness`, `shape`, `scheme`, `without`, `problems`, `voice`, `image` and `told` are for the author only. */
   mode?: "author" | "pov" | "reader";
   /** The character, in `pov` mode. */
   pov_char_id?: string;
@@ -320,7 +325,7 @@ export interface SliceReport {
   /** Record IDs in selection order, after applying the limit. */
   order: string[];
   truncated: boolean;
-  counts: Record<keyof Snapshot, number>;
+  counts: { [K in keyof Snapshot]: number };
   totals: Record<string, number>;
   /** What the slice worked out about the records it returns, by record ID. */
   notes: Record<string, Record<string, unknown>>;

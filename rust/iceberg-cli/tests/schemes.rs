@@ -1,0 +1,122 @@
+mod common;
+use common::Dir;
+use serde_json::json;
+use std::fmt::Write;
+use std::time::Instant;
+
+const STORY: &str = r#"
+:: s [Scheme committed] {"name":"The bell","clock":"story","roles":["keeper"],"steps":[{"name":"cast"},{"name":"ring twice","by":"keeper"},{"name":"bury","optional":true}]}
+:: a [Char committed] {"name":"The apprentice"}
+:: b [Char committed] {"name":"The widow"}
+:: t [Part committed] {"summary":"Market day","from_page":1}
+:: first [Event committed] {"summary":"Making the bell","t_page":3,"t_story":1}
+:: second [Event committed] {"summary":"The first peal","actors":["a"],"t_page":1,"t_story":2}
+:: third [Event committed] {"summary":"The second peal","actors":["a"],"t_page":2,"t_story":3}
+plays(a,s,keeper) ^old [committed] {"valid_until_story":3}
+plays(b,s,keeper) ^new [committed] {"valid_from_story":3}
+plays(first,s,cast) ^cast [committed] {}
+plays(second,s,"ring twice") ^peal [committed] {}
+plays(third,s,"ring twice") ^again [committed] {}
+"#;
+
+#[test]
+fn a_role_changes_hands_in_the_middle_of_the_story() {
+    let dir = Dir::new(&[("iceberg.toml", ""), ("bell.ikb", STORY)]);
+    dir.ikb(&["fmt"]).exits(0);
+    dir.ikb(&["check"]).exits(0);
+    let result = dir
+        .ikb(&["slice", "scheme", "s", "--json", "--limit", "1"])
+        .exits(0)
+        .json();
+    assert_eq!(result["order"], json!(["s"]));
+    let line = &result["notes"]["s"]["storylines"][0];
+    assert_eq!(line["out_of_place"], json!([]));
+    assert_eq!(line["optional_missing"], json!(["bury"]));
+    let plays = &line["steps"][1]["plays"];
+    assert!(plays[0].get("instead").is_none());
+    assert_eq!(plays[1]["instead"], json!(["a"]));
+    dir.ikb(&["slice", "scheme", "s"])
+        .exits(0)
+        .has("a instead of keeper")
+        .has("missing (optional)");
+    dir.ikb(&["slice", "scheme", "s", "--page", "1"]).exits(1);
+    dir.ikb(&["slice", "scheme", "s", "--story", "1"]).exits(1);
+    let shape = dir.ikb(&["slice", "shape", "--json"]).exits(0).json();
+    assert_eq!(shape["notes"]["t"]["steps"][2]["before"], 1);
+    let without = |id| dir.ikb(&["slice", "without", id, "--json"]).exits(0).json();
+    assert_eq!(without("s")["totals"]["assertions"], 5);
+    assert_eq!(without("a")["totals"]["assertions"], 1);
+    assert_eq!(
+        without("first")["notes"]["first"]["lost_steps"][0]["name"],
+        "cast"
+    );
+    assert!(without("third")["notes"]["third"].is_null());
+    assert_eq!(
+        without("t")["notes"]["t"]["lost_steps"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn only_declared_steps_and_roles_can_be_played() {
+    let dir = Dir::new(&[("iceberg.toml", "")]);
+    for line in [
+        r#"plays(a,s,cast) ^oops [committed] {}"#,
+        r#"plays(a,s,keeper) ^oops [committed] {"in":"b"}"#,
+        r#"plays(a,s,keeper) ^oops [committed] {"reversed":true}"#,
+        r#"plays(s,s,cast) ^oops [committed] {}"#,
+        r#"plays(first,t,cast) ^oops [committed] {}"#,
+        r#":: bad [Scheme committed] {"name":"Sale","steps":[{"name":"buy","by":"seller"}]}"#,
+        r#":: bad [Scheme committed] {"name":"Sale","steps":[{"name":"buy"},{"name":"buy"}]}"#,
+        r#":: bad [Part committed] {"summary":"Old","function":"chase"}"#,
+    ] {
+        dir.write("bad.ikb", &format!("{STORY}{line}\n"));
+        dir.ikb(&["check"]).exits(2);
+    }
+}
+
+#[test]
+#[ignore = "time the release binary with --ignored --nocapture"]
+fn fifty_thousand_records() {
+    let mut story = String::from(
+        r#":: s [Scheme committed] {"name":"Watch","roles":["guard"],"steps":[{"name":"arrive"},{"name":"leave","by":"guard"}]}
+:: c [Char committed] {"name":"Kim"}
+plays(c,s,guard) ^guard [committed] {}
+:: p [Part committed] {"summary":"The watch","from_page":0}
+"#,
+    );
+    for i in 0..24998 {
+        let act = if i % 2 == 0 { "arrive" } else { "leave" };
+        writeln!(
+            story,
+            r#":: e{i} [Event committed] {{"summary":"{act}","actors":["c"],"t_page":{i}}}
+plays(e{i},s,{act}) ^p{i} [committed] {{}}"#
+        )
+        .unwrap();
+    }
+    assert_eq!(story.lines().count(), 50000);
+    let dir = Dir::new(&[("iceberg.toml", ""), ("watch.ikb", &story)]);
+    for args in [
+        &["check"][..],
+        &["slice", "scheme", "s", "--json"],
+        &["slice", "shape", "--json"],
+        &["slice", "without", "e1", "--json"],
+    ] {
+        let start = Instant::now();
+        let answer = dir.ikb(args).exits(0);
+        eprintln!(
+            "{args:?} {:?} ({} bytes)",
+            start.elapsed(),
+            answer.stdout.len()
+        );
+        if args.contains(&"scheme") {
+            let result = answer.json();
+            let line = &result["notes"]["s"]["storylines"][0];
+            assert_eq!(line["ambiguous"], false);
+            assert_eq!(line["steps"][1]["plays"].as_array().unwrap().len(), 12499);
+        }
+    }
+}

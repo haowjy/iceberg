@@ -2,6 +2,43 @@
   "version": "0.7.0",
   "cases": [
     {
+      "name": "scheme_and_assignments",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "s": "{\"canon_status\":\"committed\",\"id\":\"s\",\"kind\":\"Scheme\",\"name\":\"The deal\",\"roles\":[\"buyer\"],\"steps\":[{\"by\":\"buyer\",\"name\":\"pay up\"}]}",
+          "c": "{\"canon_status\":\"committed\",\"id\":\"c\",\"kind\":\"Char\",\"name\":\"B\"}",
+          "p": "{\"canon_status\":\"committed\",\"id\":\"p\",\"kind\":\"Part\",\"summary\":\"Sale\"}"
+        },
+        "plays": {
+          "^buy": "{\"canon_status\":\"committed\",\"id\":\"^buy\",\"in\":\"p\",\"name\":\"buyer\",\"scheme\":\"s\",\"what\":\"c\"}",
+          "^pay": "{\"canon_status\":\"committed\",\"id\":\"^pay\",\"implied\":true,\"in\":\"p\",\"name\":\"pay up\",\"reversed\":true,\"scheme\":\"s\",\"what\":\"p\"}"
+        }
+      },
+      "expected_rule_ids": []
+    },
+    {
+      "name": "role_on_a_step_player",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "s": "{\"canon_status\":\"committed\",\"id\":\"s\",\"kind\":\"Scheme\",\"name\":\"The deal\",\"roles\":[\"buyer\"],\"steps\":[{\"by\":\"buyer\",\"name\":\"pay up\"}]}",
+          "c": "{\"canon_status\":\"committed\",\"id\":\"c\",\"kind\":\"Char\",\"name\":\"B\"}",
+          "p": "{\"canon_status\":\"committed\",\"id\":\"p\",\"kind\":\"Part\",\"summary\":\"Sale\"}"
+        },
+        "plays": {
+          "^bad": "{\"id\":\"^bad\",\"scheme\":\"s\",\"what\":\"p\",\"name\":\"buyer\"}"
+        }
+      },
+      "expected_rule_ids": [
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "^bad"
+        ]
+      ]
+    },
+    {
       "name": "clean_valid_fiction_unicode_and_large_ints",
       "pack": "fiction",
       "maps": {
@@ -5049,6 +5086,50 @@
     }
   ],
   "dsl": [
+    {
+      "name": "plays_and_quoted_step_name",
+      "files": [
+        [
+          "plan.ikb",
+          ":: s [Scheme committed] {\"name\":\"The deal\",\"roles\":[\"buyer\"],\"steps\":[{\"by\":\"buyer\",\"name\":\"pay up\"}]}\n:: c [Char committed] {\"name\":\"B\"}\n:: p [Part committed] {\"summary\":\"Sale\"}\nplays(c, s, buyer) ^buy [committed] {\"in\":\"p\"}\nplays(p, s, \"pay up\") ^pay [committed] {\"in\":\"p\",\"implied\":true,\"reversed\":true}\n"
+        ]
+      ],
+      "maps": {
+        "nodes": {
+          "s": "{\"canon_status\":\"committed\",\"id\":\"s\",\"kind\":\"Scheme\",\"name\":\"The deal\",\"roles\":[\"buyer\"],\"steps\":[{\"by\":\"buyer\",\"name\":\"pay up\"}]}",
+          "c": "{\"canon_status\":\"committed\",\"id\":\"c\",\"kind\":\"Char\",\"name\":\"B\"}",
+          "p": "{\"canon_status\":\"committed\",\"id\":\"p\",\"kind\":\"Part\",\"summary\":\"Sale\"}"
+        },
+        "plays": {
+          "^buy": "{\"canon_status\":\"committed\",\"id\":\"^buy\",\"in\":\"p\",\"name\":\"buyer\",\"scheme\":\"s\",\"what\":\"c\"}",
+          "^pay": "{\"canon_status\":\"committed\",\"id\":\"^pay\",\"implied\":true,\"in\":\"p\",\"name\":\"pay up\",\"reversed\":true,\"scheme\":\"s\",\"what\":\"p\"}"
+        }
+      },
+      "locations": {
+        "s": [
+          "plan.ikb",
+          1
+        ],
+        "c": [
+          "plan.ikb",
+          2
+        ],
+        "p": [
+          "plan.ikb",
+          3
+        ],
+        "^buy": [
+          "plan.ikb",
+          4
+        ],
+        "^pay": [
+          "plan.ikb",
+          5
+        ]
+      },
+      "allows": [],
+      "errors": []
+    },
     {
       "name": "every_record_form",
       "files": [

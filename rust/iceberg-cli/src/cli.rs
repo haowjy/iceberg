@@ -266,9 +266,9 @@ enum Cmd {
         /// needs_plant: only what must be planted by this page
         #[arg(long, value_name = "N", allow_negative_numbers = true)]
         before_page: Option<i64>,
-        /// compact drops spans and bookkeeping; names_only keeps one short line per record
-        #[arg(long, default_value = "full", value_parser = one_of::<Detail>(DETAILS))]
-        detail: Detail,
+        /// full includes the record, compact drops spans, names_only keeps one short line
+        #[arg(long, value_parser = one_of::<Detail>(DETAILS))]
+        detail: Option<Detail>,
     },
     /// Draw the story as a Mermaid diagram
     Mermaid {
@@ -580,12 +580,16 @@ fn run_command(cli: &Cli) -> Result<Answer> {
                 kind: kind.clone(),
                 commitment: *commitment,
                 before_page: *before_page,
-                detail: *detail,
+                detail: detail.unwrap_or_default(),
                 limit: Some(*limit),
                 ..SliceOptions::for_key(&view.key())
             };
             let result = reads::slice(&for_view(view.mode)?, *slice, target.as_deref(), &options)?;
-            let text = sliced(&result);
+            let text = if *slice == Slice::Scheme {
+                scheme_text(&result, *detail == Some(Detail::Full))
+            } else {
+                sliced(&result)
+            };
             answer(result, text)
         }
         Cmd::Mermaid {
@@ -746,6 +750,92 @@ fn passaged(result: &Value) -> String {
     if result["truncated"] == true {
         let omitted = result["omitted"].as_u64().unwrap_or_default();
         lines.push(format!("# more than --limit; {omitted} record(s) omitted"));
+    }
+    lines.join("\n")
+}
+
+/// A Scheme has one record and a whole reading in its notes.
+fn scheme_text(result: &Value, full: bool) -> String {
+    let id = result["order"][0].as_str().unwrap();
+    let note = &result["notes"][id];
+    let dsl = result["dsl"].as_str().unwrap();
+    let mut lines = vec![if full {
+        dsl.into()
+    } else {
+        format!(
+            "{id} [Scheme] {} (clock {})",
+            note["name"].as_str().unwrap(),
+            note["clock"].as_str().unwrap()
+        )
+    }];
+    let describe = |p: &Value| {
+        let mut name = p["what"].as_str().unwrap().to_string();
+        for key in [
+            "page",
+            "story",
+            "from_page",
+            "until_page",
+            "from_story",
+            "until_story",
+        ] {
+            if let Some(t) = p[key].as_i64() {
+                name += &format!(" {} {t}", key.replace('_', " "));
+            }
+        }
+        for key in ["implied", "reversed"] {
+            if p[key] == true {
+                name += &format!(" ({key})");
+            }
+        }
+        name
+    };
+    for line in note["storylines"].as_array().unwrap() {
+        if let Some(name) = line["in"].as_str() {
+            lines.push(format!("# In {name}"));
+        }
+        let optional = strings(&line["optional_missing"]);
+        for step in line["steps"].as_array().unwrap() {
+            let name = step["name"].as_str().unwrap();
+            let mut sites = Vec::new();
+            for play in step["plays"].as_array().unwrap() {
+                let mut site = describe(play);
+                if play["instead"].is_array() {
+                    site += &format!(
+                        " ({} instead of {})",
+                        strings(&play["instead"]).join(", "),
+                        step["by"].as_str().unwrap()
+                    );
+                }
+                sites.push(site);
+            }
+            let detail = match sites.len() {
+                0 if optional.contains(&name) => "missing (optional)".into(),
+                0 => "missing".into(),
+                1 => sites.pop().unwrap(),
+                n => format!("{n} times — {}", sites.join(", ")),
+            };
+            lines.push(format!("# {name} — {detail}"));
+        }
+        let out = strings(&line["out_of_place"]);
+        if !out.is_empty() {
+            let tie = if line["ambiguous"] == true {
+                " (another reading fits equally well)"
+            } else {
+                ""
+            };
+            lines.push(format!("# Out of place — {}{tie}", out.join(", ")));
+        }
+        for (role, players) in line["roles"].as_object().unwrap() {
+            let names: Vec<_> = players.as_array().unwrap().iter().map(describe).collect();
+            lines.push(format!("# {role} — {}", names.join(", ")));
+        }
+        let vacant = strings(&line["vacant"]);
+        if !vacant.is_empty() {
+            lines.push(format!("# Unfilled — {}", vacant.join(", ")));
+        }
+        for (who, roles) in line["multiple_roles"].as_object().unwrap() {
+            lines.push(format!("# {who} plays {}", strings(roles).join(", ")));
+        }
     }
     lines.join("\n")
 }
