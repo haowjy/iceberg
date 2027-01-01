@@ -51,7 +51,7 @@
      100-chapter (~1,050 records) fixture.
      Include every user-facing path whose speed this PR could change: `ikb check`
      (`--no-base` and `--base HEAD`), `ikb pov`, `ikb find`, `ikb slice`,
-     `ikb mermaid`, `ikb verify-spans`, `ikb render`, or WASM bundle size/speed.
+     `ikb mermaid`, `ikb passage`, `ikb prose`, `ikb render`, or WASM bundle size/speed.
      State the machine, workload, commits and method (runs, warm or cold,
      statistic) once above the table, and give a range when runs vary. A path
      that got slower doesn't block the merge, but say below the table why the

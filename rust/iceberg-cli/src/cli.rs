@@ -1,8 +1,7 @@
-//! The command line: 14 commands that print text, or with `--json` what they found as data.
+//! The command line: 13 commands that print text, or with `--json` what they found as data.
 use crate::check::{check, warnings, Base, Options};
 use crate::error::{Error, Result};
 use crate::project::{find_root, Project};
-use crate::spans::{verify, ProseSource};
 use crate::{mcp, reads, text};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::error::{ContextKind, ErrorKind};
@@ -271,15 +270,6 @@ enum Cmd {
         #[arg(long, default_value = "full", value_parser = one_of::<Detail>(DETAILS))]
         detail: Detail,
     },
-    /// Check that every recorded quote is still in the prose
-    VerifySpans {
-        /// Check only this document (repeatable)
-        #[arg(long, value_name = "DOC_ID")]
-        doc: Vec<String>,
-        /// Also list the paragraphs that no record quotes
-        #[arg(long)]
-        report_untracked: bool,
-    },
     /// Draw the story as a Mermaid diagram
     Mermaid {
         /// Draw only what is near this node
@@ -547,12 +537,11 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             detail,
         } => {
             let project = reader()?;
-            let prose = ProseSource::folder_with_cache(&project.root, &project.file_bytes)?;
             let key = ProjectionKey {
                 include_quotes: *include_quotes,
                 ..view.key()
             };
-            let result = reads::recall(&project, &key, record_id, Some(&prose), *detail)?;
+            let result = reads::recall(&project, &key, record_id, *detail)?;
             let text = recalled(&result);
             answer(result, text)
         }
@@ -578,17 +567,6 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             };
             let result = reads::slice(&reader()?, *slice, target.as_deref(), &options)?;
             let text = sliced(&result);
-            answer(result, text)
-        }
-        Cmd::VerifySpans {
-            doc,
-            report_untracked,
-        } => {
-            let project = reader()?;
-            let prose = ProseSource::folder_with_cache(&project.root, &project.file_bytes)?;
-            let docs = (!doc.is_empty()).then_some(&doc[..]);
-            let result = json!(verify(&project, &prose, docs, *report_untracked)?);
-            let text = verified(&result);
             answer(result, text)
         }
         Cmd::Mermaid {
@@ -665,17 +643,8 @@ fn recalled(result: &Value) -> String {
     let quotes = |spans: &Value, indent: &str| -> Vec<String> {
         let line = |s: &Value| {
             let mut line = format!("{indent}{}", text(&s["doc_id"]));
-            if let Some(block) = s["block_id"].as_str() {
-                line += &format!(":{block}");
-            }
-            let at = s["live"]["found_at"].get(0).unwrap_or(s);
-            if let (Some(start), Some(end)) = (at["start"].as_i64(), at["end"].as_i64()) {
-                line += &format!(":{start}-{end}");
-            } else if let Some(ln) = s["line"].as_u64() {
+            if let Some(ln) = s["line"].as_u64() {
                 line += &format!(":{ln}");
-            }
-            if let Some(status) = s["live"]["status"].as_str() {
-                line += &format!(" [{status}]");
             }
             if let Some(quote) = s["quote"].as_str() {
                 line += &format!(" “{quote}”");
@@ -780,36 +749,6 @@ fn sliced(result: &Value) -> String {
         lines.push("# more than --limit; this list is cut short".into());
     }
     lines.retain(|line| !line.is_empty());
-    lines.join("\n")
-}
-
-fn verified(result: &Value) -> String {
-    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
-    let counts = result["counts"].as_object().into_iter().flatten();
-    let counts: Vec<_> = counts.map(|(status, n)| format!("{n} {status}")).collect();
-    let mut lines = vec![counts.join(", ")];
-    for f in result["findings"].as_array().into_iter().flatten() {
-        let [status, reason, id, doc] =
-            ["status", "reason", "record_id", "doc_id"].map(|k| text(&f[k]));
-        lines.push(format!("{status} ({reason}): {id} in {doc}"));
-        lines.extend(f["diff"].as_str().map(str::to_string));
-        let rests = strings(&f["affected_dependents"]);
-        if !rests.is_empty() {
-            let more = if f["dependents_truncated"] == true {
-                ", …"
-            } else {
-                ""
-            };
-            lines.push(format!("  dependents: {}{more}", rests.join(", ")));
-        }
-    }
-    for u in result["untracked"].as_array().into_iter().flatten() {
-        let [doc, preview] = ["doc_id", "preview"].map(|k| text(&u[k]));
-        lines.push(format!(
-            "untracked: {doc}:{}:{}\t{preview}",
-            u["start"], u["end"]
-        ));
-    }
     lines.join("\n")
 }
 

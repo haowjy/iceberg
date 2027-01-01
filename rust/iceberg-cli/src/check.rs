@@ -1,7 +1,6 @@
 //! Everything wrong with a project, edit notes for changed paragraphs, and warnings an `@allow` can suppress.
 use crate::error::{Error, Result};
-use crate::project::{parse_files, read_revision, Project};
-use crate::spans::{is_markdown, preview};
+use crate::project::{is_markdown, load_source_texts, parse_files, read_revision, Project};
 use iceberg_core::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,6 +77,17 @@ struct ResolvedPara {
     line: usize,
     hash: String,
     preview: String,
+}
+
+fn preview(text: &str) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = flat.chars();
+    let head: String = chars.by_ref().take(80).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
 }
 
 fn ensure_parsed<'a>(
@@ -262,8 +272,9 @@ pub fn check(project: &Project, options: &Options) -> Result<Checked> {
         Base::Named(reference) => read_revision(project, Some(reference))?,
         Base::None => None,
     };
+    let source_texts = load_source_texts(project, false);
     let found = match revision {
-        None => validate_raw_maps(&project.maps, pack, None, None, None).diagnostics,
+        None => validate_raw_maps(&project.maps, pack, Some(&source_texts), None, None).diagnostics,
         Some(revision) => {
             let (before, unread) = parse_files(&revision.files);
             report.base = Some(CheckBase {
@@ -286,7 +297,7 @@ pub fn check(project: &Project, options: &Options) -> Result<Checked> {
                 &project.maps,
                 &context,
                 pack,
-                None,
+                Some(&source_texts),
                 None,
                 None,
             )

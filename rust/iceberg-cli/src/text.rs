@@ -3,10 +3,9 @@
 use crate::error::{at, Error, Result};
 use crate::files::{lock, write_all, Edit};
 use crate::project::{
-    canonical, entries, extension, find_markdown, find_root, is_symlink, parse_files, Project,
+    canonical, entries, extension, find_markdown, find_root, is_symlink, load_source_texts,
+    parse_files, Project,
 };
-use crate::spans::ProseSource;
-use iceberg_core::schema::Record;
 use iceberg_core::*;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -203,25 +202,7 @@ fn generated_page(bytes: &[u8]) -> bool {
 
 /// The whole project as a page, which `out` names the file of.
 pub fn render(project: &Project, out: Option<&Path>) -> Result<Value> {
-    let mut texts = Strings::new();
-    let prose = ProseSource::folder_with_cache(&project.root, &project.file_bytes)?;
-    for (map, records) in project.maps.maps() {
-        let records = records
-            .iter()
-            .filter_map(|(id, json)| Record::parse(map, id, json).ok());
-        for span in records.flat_map(|r| r.spans) {
-            if let Ok(text) = prose.load(&span.doc_id) {
-                texts.insert(span.doc_id, text.to_string());
-            }
-        }
-    }
-    for p in project.passages.values() {
-        if !texts.contains_key(&p.file) {
-            if let Ok(text) = prose.load(&p.file) {
-                texts.insert(p.file.clone(), text.to_string());
-            }
-        }
-    }
+    let texts = load_source_texts(project, true);
     let Some(out) = out else {
         return Ok(json!({
             "ok": true,

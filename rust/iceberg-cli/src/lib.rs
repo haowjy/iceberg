@@ -6,7 +6,6 @@ mod files;
 mod mcp;
 mod project;
 mod reads;
-mod spans;
 mod text;
 
 /// Run the `ikb` command line.

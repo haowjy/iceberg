@@ -3,7 +3,7 @@ use crate::error::{at, Error, Result};
 use iceberg_core::schema::Record;
 use iceberg_core::{
     parse_dsl_files, AllowDirective, Pack, ParseDiagnostic, ParseResult, Passage, RawKbMaps,
-    SourceLocation,
+    SourceLocation, Strings,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -44,6 +44,72 @@ pub fn extension(doc: &str) -> String {
         Some((stem, extension)) if !stem.is_empty() => extension.to_lowercase(),
         _ => String::new(),
     }
+}
+
+pub fn is_markdown(doc: &str) -> bool {
+    matches!(extension(doc).as_str(), "md" | "markdown")
+}
+
+/// Resolve a root-relative `doc_id` safely inside `root` (rejecting absolute, `..`, hidden, or symlink-escaping paths).
+fn resolve_doc(root: &Path, doc: &str) -> Option<PathBuf> {
+    if doc.is_empty() || doc.contains('\\') {
+        return None;
+    }
+    let mut path = root.to_path_buf();
+    for part in doc.split('/') {
+        if part.is_empty() || part == "." || part == ".." || part.starts_with('.') {
+            return None;
+        }
+        path.push(part);
+        if is_symlink(&path) {
+            return None;
+        }
+    }
+    let root_canon = canonical(root).ok()?;
+    let target_canon = canonical(&path).ok()?;
+    if !target_canon.starts_with(&root_canon) || !target_canon.is_file() {
+        return None;
+    }
+    Some(target_canon)
+}
+
+/// Load readable UTF-8 text for documents referenced by explicit spans (and optionally implicit passages).
+pub fn load_source_texts(project: &Project, include_passages: bool) -> Strings {
+    let mut needed = std::collections::BTreeSet::new();
+    for (map, records) in project.maps.maps() {
+        for (id, json) in records {
+            if !json.contains("\"spans\"") {
+                continue;
+            }
+            if let Ok(rec) = Record::parse(map, id, json) {
+                for span in rec.spans {
+                    if !span.doc_id.is_empty() {
+                        needed.insert(span.doc_id);
+                    }
+                }
+            }
+        }
+    }
+    if include_passages {
+        for p in project.passages.values() {
+            needed.insert(p.file.clone());
+        }
+    }
+    let mut texts = Strings::new();
+    for doc_id in needed {
+        if let Some(raw) = project.file_bytes.get(&doc_id) {
+            if let Ok(text) = std::str::from_utf8(raw) {
+                texts.insert(doc_id, text.to_string());
+            }
+            continue;
+        }
+        if let Some(path) = resolve_doc(&project.root, &doc_id) {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                texts.insert(doc_id, text);
+            }
+        }
+    }
+    texts
 }
 
 pub fn is_symlink(path: &Path) -> bool {

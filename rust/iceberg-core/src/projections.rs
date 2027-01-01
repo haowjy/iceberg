@@ -609,7 +609,7 @@ impl<'a> View<'a> {
     fn keep(&mut self, r: &Record) {
         let group = matches!(r.body, Body::Group(_));
         // A document's name can give away as much as its text, so a span stays only with a quote to show.
-        // Strip comments from the quote and drop raw file offsets/hashes so hidden comments never change a reader view.
+        // Strip comments from the quote so hidden comments never leak into a reader view.
         let spans = r
             .spans
             .first()
@@ -622,13 +622,7 @@ impl<'a> View<'a> {
                 });
                 SourceSpan {
                     doc_id: s.doc_id.clone(),
-                    block_id: s.block_id.clone(),
-                    start: None,
-                    end: None,
-                    cursor_start: None,
-                    cursor_end: None,
                     quote: clean_quote,
-                    sha256: None,
                     uri: s.uri.clone(),
                 }
             });

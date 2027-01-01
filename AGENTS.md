@@ -17,8 +17,8 @@ The author and the agent edit the text; Iceberg checks it. The CLI and the MCP s
     the `read` MCP `ikb_help` tool, and WASM `skillHelp`.
   - `prose.rs` — single CommonMark-backed (`pulldown-cmark`) reading of a Markdown file (`parse_markdown`, `strip_comments`,
     `paragraphs`, `resolve_span`): HTML comments, case-insensitive hidden `<!-- ikb` blocks, visible fenced `ikb` blocks,
-    reader-visible text with exact byte/line maps, paragraphs, and unified span resolution. Literal code is never a record and
-    is never stripped; an unclosed comment hides the rest.
+    reader-visible text with exact byte/line maps, paragraphs, and whitespace-normalized quote resolution. Literal code is
+    never a record and is never stripped; an unclosed comment hides the rest.
   - `dsl.rs` — the only Line-DSL parser, for `*.ikb` text, hidden `<!-- ikb ... -->` comments, and visible fenced `ikb` blocks of `.md` files.
     Reads `prose::parse_markdown`, attaches hidden records without explicit `spans` to the next paragraph below their comment
     (blank lines or not; unattached only with no paragraph after), and checks syntax, header/body conflicts, intervals and duplicate IDs.
@@ -45,10 +45,10 @@ The author and the agent edit the text; Iceberg checks it. The CLI and the MCP s
     each request. Call `Project::readable` before a read: a line that cannot be read may be the one that hides a record.
     `Config::is_kb_file` decides which files hold records, on disk and in git alike: a rule kept in only one of them
     shows up as records added or removed.
-  - `reads.rs`, `check.rs` — what the CLI and the MCP server share. `find` searches the projected nodes only.
-  - `spans.rs` — `verify-spans`: whether each quote is still in the prose. Doc IDs are root-relative; absolute, `..`,
-    hidden, and symlink-escaping paths are refused. Anything that cannot be checked fails rather than passing. A quote is
-    found wherever it moved to.
+  - `reads.rs`, `check.rs` — what the CLI and the MCP server share. `find` searches the projected nodes only. Restricted
+    views (`pov` and `reader`) return only the quote on a span, never anything read from the live file. `check` validates
+    explicit span quotes against reader-visible text (`span-quote-missing`, `span-quote-ambiguous`, warnings suppressible
+    via `@allow`), refusing absolute, `..`, hidden, and symlink-escaping `doc_id` paths.
   - `files.rs`, `text.rs` — all-or-none `.ikb` file writes for `fmt` (under the project lock), plus `prose`
     (reader-clean Markdown via `iceberg_core::strip_comments`) and `render`. `fmt` touches `.ikb` files only and keeps each
     record exactly as written, because an `@allow` hash covers that.

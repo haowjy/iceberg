@@ -149,6 +149,7 @@ ikb check                                    # edit note clears once the record 
 `ikb check` prints `file:line: severity [code]: problem — what to do`. Look a code up with `ikb skill show errors <code|rule>` (or `ikb skill show errors` for all rules).
 
 In a git repo it also compares your edit with the last commit (`--base REF` for another, `--no-base` to skip), which adds:
+- **Span quote checks**: an explicit `spans` quote that is gone (`span-quote-missing`) or matches more than once (`span-quote-ambiguous`) warns at the record's line and can be suppressed with `@allow`. Quotes match reader-visible text by words (any run of whitespace equals any other).
 - **Edit notes**: when a paragraph changed and the records on it did not, `ikb check` notes those records and the passages elsewhere whose records rest on them. These are notes, not errors.
 - **Ripple**: `stale-belief` and `stale-dependent` name records that rest on a record you changed. They go quiet once you commit, so settle them first.
 - **Trust**: an agent may not open a `secret`, remove or downgrade what the author or the text stated, or claim `author_stated`. The author checks their own edits with `--as author`; never use it for yours.

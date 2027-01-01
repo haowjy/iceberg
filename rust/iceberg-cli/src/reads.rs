@@ -1,7 +1,6 @@
 //! The reads that the command line and the MCP server share. Each answers with the JSON both print.
 use crate::error::{Error, Result};
-use crate::project::{find_markdown, Project};
-use crate::spans::{is_markdown, locate, ProseSource};
+use crate::project::{find_markdown, is_markdown, load_source_texts, Project};
 use iceberg_core::schema::{Body, Record, Rel, SourceSpan, Status};
 use iceberg_core::*;
 use serde_json::{json, Value};
@@ -176,16 +175,11 @@ fn page(r: &Record) -> Option<i64> {
     }
 }
 
-/// One record with its source quotes, and the quotes that planted it. `prose` also looks each quote up as it is now.
+/// One record with its source quotes, and the quotes that planted it.
 ///
 /// The author's view finds records of every status, the cutting-room floor included.
-pub fn recall(
-    project: &Project,
-    key: &ProjectionKey,
-    id: &str,
-    prose: Option<&ProseSource>,
-    detail: Detail,
-) -> Result<Value> {
+/// Restricted views (`pov` and `reader`) return only the quote and nothing from the live file.
+pub fn recall(project: &Project, key: &ProjectionKey, id: &str, detail: Detail) -> Result<Value> {
     key.check()?;
     let author = key.mode == ProjectionMode::Author;
     let snap = if author {
@@ -207,6 +201,14 @@ pub fn recall(
     let rec = snap
         .get(&nfc(id))
         .ok_or(ProjectionError::NotFoundOrHidden)?;
+    let author_docs: BTreeMap<String, ParsedMarkdown> = if author {
+        load_source_texts(project, false)
+            .into_iter()
+            .map(|(k, v)| (k, parse_markdown(&v)))
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
     let label = |r: &Record| match r.label() {
         Some(label) => label.to_string(),
         None => render_record(r, Detail::NamesOnly, !author),
@@ -227,13 +229,7 @@ pub fn recall(
         if let Some(p) = implicit {
             let span = SourceSpan {
                 doc_id: p.file.clone(),
-                block_id: None,
-                start: None,
-                end: None,
-                cursor_start: None,
-                cursor_end: None,
                 quote: Some(p.quote.clone()),
-                sha256: None,
                 uri: None,
             };
             let mut out = json!(span);
@@ -241,19 +237,24 @@ pub fn recall(
                 out["line"] = json!(p.line);
                 out["end_line"] = json!(p.end_line);
             }
-            if let Some(prose) = prose {
-                out["live"] = locate(prose, &span);
-            }
             return vec![out];
         }
-        let shown = r.spans.iter().map(|span| {
-            let mut out = json!(span);
-            if let Some(prose) = prose {
-                out["live"] = locate(prose, span);
-            }
-            out
-        });
-        shown.collect()
+        r.spans
+            .iter()
+            .map(|span| {
+                let mut out = json!(span);
+                if author {
+                    if let Some(res) = author_docs
+                        .get(&span.doc_id)
+                        .and_then(|doc| resolve_span_location(doc, span))
+                    {
+                        out["line"] = json!(res.line);
+                        out["end_line"] = json!(res.end_line);
+                    }
+                }
+                out
+            })
+            .collect()
     };
     let plants = plants(&snap, rec).into_iter().map(|(plant, via)| {
         let mut spans = quotes(plant);

@@ -137,7 +137,15 @@ delivery(c:ann, private_speech) ^told_2 [committed] {"supersedes":"^told","fact_
 
 ## `E2_INVALID_SPAN`
 
-`span-invalid`: a span has nothing to find the text by. Give the exact `quote`, or `start` and `end` within the document.
+`span-invalid`: a span needs `doc_id` and a non-empty `quote` (and optional `uri`).
+
+```ikb
+:: e:toast [Event committed] {"summary":"Bo proposes a toast","t_page":3,"t_story":3,"location_id":"p:hall","actors":["c:bo"],"observers":["c:ann"],"spans":[{"doc_id":"ch01.md","quote":"Bo raised the cup."}]}
+```
+
+## `R11_SPAN_QUOTE`
+
+A warning: an explicit span's quote does not name one place in the prose. `span-quote-missing`: the document or quote is no longer in the reader-visible text. `span-quote-ambiguous`: the quote appears more than once, so it names no one passage. Update the quote to match uniquely (use a longer quote when it appears twice), move the record into a hidden `<!-- ikb -->` block right above its paragraph, or suppress the warning with `@allow`.
 
 ```ikb
 :: e:toast [Event committed] {"summary":"Bo proposes a toast","t_page":3,"t_story":3,"location_id":"p:hall","actors":["c:bo"],"observers":["c:ann"],"spans":[{"doc_id":"ch01.md","quote":"Bo raised the cup."}]}

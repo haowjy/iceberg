@@ -154,7 +154,7 @@ Ann set down the cup.
 :: f:secret [Fact committed] {"text":"UNSEEN POISON IN CUP","visibility":"secret"}
 -->
 <!-- ikb
-:: e:cup [Event committed] {"summary":"Ann sets down the cup","t_page":1,"t_story":1,"actors":["c:ann"],"spans":[{"doc_id":"story/ch01.md","quote":"Ann <!-- UNSEEN INLINE --\\u003e set down the cup.","start":99,"end":140}]}
+:: e:cup [Event committed] {"summary":"Ann sets down the cup","t_page":1,"t_story":1,"actors":["c:ann"],"spans":[{"doc_id":"story/ch01.md","quote":"Ann <!-- UNSEEN INLINE --\\u003e set down the cup."}]}
 -->
 <!-- UNSEEN AUTHOR NOTE -->
 Ann <!-- UNSEEN INLINE --> set down the cup.

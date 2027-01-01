@@ -173,7 +173,6 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("ikb_mermaid", json!({"center_id": "p:unseen_lair"})),
         ("ikb_mermaid", json!({"view": "causal"})),
         ("ikb_check", json!({})),
-        ("ikb_verify_spans", json!({})),
         ("ikb_passage", json!({"target": "ch1.md"})),
         ("ikb_help", json!({"topic": "schema:Event"})),
         (
@@ -326,7 +325,7 @@ fn a_locked_server_offers_no_choice_of_view() {
                 );
             }
         }
-        for name in ["ikb_check", "ikb_verify_spans", "ikb_passage", "ikb_help"] {
+        for name in ["ikb_check", "ikb_passage", "ikb_help"] {
             assert_eq!(server.call(name, json!({}))["code"], -32602);
         }
     }
@@ -441,10 +440,6 @@ fn the_read_profile_answers_every_tool_and_changes_nothing() {
             "ikb_slice",
             json!({"slice_name": "what_knows", "target_id": "c:ann", "page": null}),
         ),
-        (
-            "ikb_verify_spans",
-            json!({"texts": {"ch1.md": "Ann met Bo.", "UNSEEN-ch40.md": "UNSEEN death"}}),
-        ),
     ];
     names.sort();
     assert_eq!(names, calls.each_ref().map(|(name, _)| *name));
@@ -455,11 +450,12 @@ fn the_read_profile_answers_every_tool_and_changes_nothing() {
             "{name}: {answer}"
         );
     }
-    let found = server.call("ikb_verify_spans", json!({}));
-    assert_eq!(
-        (&found["counts"]["clean"], &found["counts"]["orphaned"]),
-        (&json!(1), &json!(1))
-    );
+    let checked_quotes = server.call("ikb_check", json!({}));
+    assert!(checked_quotes["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["code"] == "span-quote-missing"));
     let refused = server.call("ikb_slice", json!({"slice_name": "pie"}));
     assert!(
         refused["valid_options"]

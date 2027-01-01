@@ -6,7 +6,6 @@ use crate::check::{check, Options};
 use crate::error::{Error, Result};
 use crate::project::Project;
 use crate::reads;
-use crate::spans::{verify, ProseSource};
 use iceberg_core::schema::NODE_KINDS;
 use iceberg_core::*;
 use serde::Deserialize;
@@ -48,9 +47,6 @@ struct Args {
     diagram: MermaidView,
     center_id: Option<String>,
     hops: Option<usize>,
-    texts: Option<Strings>,
-    doc_ids: Option<Vec<String>>,
-    report_untracked: bool,
     target: Option<String>,
     topic: String,
 }
@@ -245,16 +241,6 @@ fn author_tools() -> Vec<Tool> {
              linking them and the file:line of its own passage.",
             &["target"],
             with(json!({"target": text, "limit": few}), levels),
-        ),
-        Tool::new(
-            "ikb_verify_spans",
-            "Check that every recorded quote still matches the prose, and list what depends on those that do not. Pass \
-             texts as {doc_id: text} to check those instead of the manuscript folder.",
-            &[],
-            json!({
-                "texts": {"type": "object", "additionalProperties": text},
-                "doc_ids": {"type": "array", "items": text}, "report_untracked": flag,
-            }),
         ),
         Tool::new("ikb_mermaid", MERMAID, &[], with(mermaid, view)),
         Tool::new(
@@ -463,7 +449,6 @@ impl Server {
             let project = Project::open(&self.root)?;
             return match tool.name {
                 "ikb_check" => check_all(&project, args.pack),
-                "ikb_verify_spans" => verify_all(&project.readable()?, args),
                 "ikb_passage" => {
                     let target = args.target.as_deref().unwrap_or_default();
                     let limit = args.limit.unwrap_or(MAX_LIMIT);
@@ -520,12 +505,7 @@ fn read(
             limit,
             args.offset,
         ),
-        "ikb_recall" => {
-            let prose = (!locked)
-                .then(|| ProseSource::folder(&project.root))
-                .transpose()?;
-            reads::recall(project, key, &args.record_id, prose.as_ref(), Detail::Full)
-        }
+        "ikb_recall" => reads::recall(project, key, &args.record_id, Detail::Full),
         "ikb_slice" => {
             let slice = args.slice_name.expect("it is required");
             let options = SliceOptions {
@@ -561,19 +541,6 @@ fn check_all(project: &Project, pack: Option<Pack>) -> Result<Value> {
         ..Default::default()
     };
     Ok(check(project, &options)?.json(project, false))
-}
-
-fn verify_all(project: &Project, args: Args) -> Result<Value> {
-    let prose = match args.texts {
-        Some(texts) => ProseSource::texts(texts),
-        None => ProseSource::folder(&project.root)?,
-    };
-    Ok(json!(verify(
-        project,
-        &prose,
-        args.doc_ids.as_deref(),
-        args.report_untracked
-    )?))
 }
 
 fn help(topic: &str) -> Result<Value> {

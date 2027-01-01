@@ -776,13 +776,7 @@ impl Page<'_> {
         let implicit = r.spans.is_empty().then(|| {
             self.passages.get(&r.id).map(|p| SourceSpan {
                 doc_id: p.file.clone(),
-                block_id: None,
-                start: None,
-                end: None,
-                cursor_start: None,
-                cursor_end: None,
                 quote: Some(p.quote.clone()),
-                sha256: None,
                 uri: None,
             })
         });
@@ -799,7 +793,7 @@ impl Page<'_> {
                 None => {
                     if let Some(quote) = span.quote.as_deref().filter(|q| !q.trim().is_empty()) {
                         lines.extend(quote.trim().lines().map(str::to_string));
-                        if span.text(self.texts).is_some() {
+                        if self.texts.contains_key(&span.doc_id) {
                             lines.extend([
                                 String::new(),
                                 "*(not in the document as it stands)*".into(),
@@ -823,24 +817,9 @@ impl Page<'_> {
 
     /// The passage with the nearest line of text on each side of it, resolved via the single span resolver.
     fn passage(&self, span: &SourceSpan) -> Option<Vec<String>> {
-        let (text, at) = if span.block_id.is_some() {
-            let block = span.text(self.texts)?;
-            match crate::prose::resolve_span_in_block(block, span) {
-                SpanResolution::Resolved { resolved, .. } => {
-                    (block.as_str(), resolved.visible_range)
-                }
-                SpanResolution::Unmatched {
-                    reason: "no_quote_or_hash",
-                    at_offsets: Some(r),
-                    ..
-                } => (block.as_str(), r),
-                _ => return None,
-            }
-        } else {
-            let doc = self.parsed.get(&span.doc_id)?;
-            let resolved = crate::prose::resolve_span_location(doc, span)?;
-            (doc.visible.as_str(), resolved.visible_range)
-        };
+        let doc = self.parsed.get(&span.doc_id)?;
+        let resolved = crate::prose::resolve_span_location(doc, span)?;
+        let (text, at) = (doc.visible.as_str(), resolved.visible_range);
         let start = text[..at.start].rfind('\n').map_or(0, |i| i + 1);
         let end = text[at.end..].find('\n').map_or(text.len(), |i| at.end + i);
         let shown = |line: &&str| !line.trim().is_empty();

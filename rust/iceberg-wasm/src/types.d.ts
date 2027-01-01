@@ -220,13 +220,7 @@ export type ProjectionKey =
 
 export interface SourceSpan {
   doc_id: string;
-  block_id?: string;
-  start?: number;
-  end?: number;
-  cursor_start?: string;
-  cursor_end?: string;
   quote?: string;
-  sha256?: string;
   uri?: string;
 }
 

@@ -24,6 +24,8 @@ codes! {
     PROTECTED_REMOVED = "E1_TRUST_VIOLATION" "protected-record-removed" "error";
     CANNOT_SUPPRESS_ERROR = "E1_TRUST_VIOLATION" "cannot-suppress-error" "error";
     SPAN_INVALID = "E2_INVALID_SPAN" "span-invalid" "error";
+    SPAN_QUOTE_MISSING = "R11_SPAN_QUOTE" "span-quote-missing" "warning";
+    SPAN_QUOTE_AMBIGUOUS = "R11_SPAN_QUOTE" "span-quote-ambiguous" "warning";
     INTERVAL_INVERTED = "E3_INVALID_INTERVAL" "interval-inverted" "error";
     ID_DUPLICATED = "E4_KIND_IMMUTABILITY" "id-in-two-maps" "error";
     KIND_CHANGED = "E4_KIND_IMMUTABILITY" "kind-changed" "error";

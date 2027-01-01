@@ -37,7 +37,7 @@ const BASE: &str = r#"
 :: p:port [Place committed] {"name":"Port"}
 :: g:watch [Group committed] {"name":"Watch"}
 :: o:lamp [Object committed] {"name":"Lamp"}
-:: f:oil [Fact committed] {"spans":[{"doc_id":"ch1","end":4,"quote":"lamp","start":0}],"text":"The lamp burns oil"}
+:: f:oil [Fact committed] {"spans":[{"doc_id":"ch1","quote":"lamp"}],"text":"The lamp burns oil"}
 :: f:tide [Fact committed] {"text":"The tide is out","visibility":"common"}
 :: t:who [Thread committed] {"setup_event_id":"e:meet","summary":"Who did it?"}
 :: e:meet [Event committed] {"actors":["c:ann","c:bob"],"location_id":"p:hall","summary":"They meet","t_page":2,"t_story":6}
@@ -1130,7 +1130,7 @@ fn a_project_page_links_and_quotes_every_source() {
     let maps = kb(r#"
 :: c:bo [Char committed] {"name":"Bo","spans":[{"doc_id":"story/ch03.md","quote":"waited by the door"}]}
 :: p:hall [Place committed] {"name":"Hall"}
-:: e:meet [Event committed] {"summary":"They meet","t_story":2,"location_id":"p:hall","actors":["c:bo"],"spans":[{"doc_id":"story/ch03.md","start":0,"end":8}]}
+:: e:meet [Event committed] {"summary":"They meet","t_story":2,"location_id":"p:hall","actors":["c:bo"],"spans":[{"doc_id":"story/ch03.md","quote":"The bell"}]}
 :: e:before [Event tentative] {"summary":"Years before","t_story":1,"spans":[{"doc_id":"story/ch 04.md","quote":"Not in hand"}]}
 :: f:late [Fact committed] {"text":"She is late","visibility":"secret","spans":[{"doc_id":"story/ch03.md","quote":"since rewritten"}]}
 :: t:who [Thread committed] {"summary":"Who is she?","setup_event_id":"e:meet"}

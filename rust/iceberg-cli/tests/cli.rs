@@ -17,7 +17,7 @@ const HALL: &str = "# The hall\n\n```ikb\n:: p:hall [Place committed] {\"name\":
 const CHAPTER: &str = "# One\n\nBo raised the cup.\n\nAnn saw the cook flinch.\n";
 const TOAST: &str = concat!(
     r#":: e:toast [Event committed] {"summary":"A toast","t_page":1,"actors":["c:bo"],"#,
-    r#""spans":[{"doc_id":"story/ch01.md","quote":"Bo raised the cup.","start":7,"end":25}]}"#,
+    r#""spans":[{"doc_id":"story/ch01.md","quote":"Bo raised the cup."}]}"#,
     "\n"
 );
 
@@ -354,7 +354,6 @@ fn no_command_ever_modifies_a_markdown_chapter() {
         &["recall", "e:cup"],
         &["slice", "relations", "e:cup"],
         &["mermaid"],
-        &["verify-spans"],
         &["render"],
     ];
     for args in ok_cmds {
@@ -509,7 +508,27 @@ fn recall_and_slice_and_mermaid() {
     dir.ikb(&["recall", "t:cup"])
         .exits(0)
         .has("planted by e:toast (page 1, via setup_event_id): A toast")
-        .has("story/ch01.md:7-25 [clean] “Bo raised the cup.”");
+        .has("story/ch01.md:3 “Bo raised the cup.”");
+    let reader_recall = dir
+        .ikb(&[
+            "recall",
+            "e:toast",
+            "--mode",
+            "reader",
+            "--page",
+            "9",
+            "--include-quotes",
+            "--json",
+        ])
+        .exits(0)
+        .json();
+    let span = &reader_recall["spans"][0];
+    assert_eq!(span["doc_id"], "story/ch01.md");
+    assert_eq!(span["quote"], "Bo raised the cup.");
+    assert!(span.get("live").is_none());
+    assert!(span.get("line").is_none());
+    assert!(span.get("start").is_none());
+    assert!(span.get("end").is_none());
     dir.ikb(&["recall", "f:old"]).exits(0).has("An old idea");
     dir.ikb(&["recall", "f:old", "--mode", "reader", "--page", "9"])
         .exits(1);
@@ -537,25 +556,52 @@ fn recall_and_slice_and_mermaid() {
 }
 
 #[test]
-fn a_quote_may_move_but_not_change() {
+fn span_quotes_checked_in_check_and_suppressible_with_allow() {
     let dir = project();
-    dir.ikb(&["verify-spans"]).exits(0).has("1 clean");
-    dir.write("story/ch01.md", &format!("Ünder a red sky.\n\n{CHAPTER}"));
-    let moved = dir.ikb(&["verify-spans", "--json"]).exits(0).json();
-    assert_eq!(
-        moved["anchor_suggestions"][0]["suggested_anchor"]["start"],
-        25
+    // Moving the quote or changing line wrapping / whitespace stays clean.
+    dir.write(
+        "story/ch01.md",
+        "Ünder a red sky.\r\n\r\nBo   raised\r\nthe cup.\r\n",
     );
-    dir.edit("story/ch01.md", "raised the cup", "raised the glass");
-    dir.ikb(&["verify-spans"])
-        .exits(2)
-        .has("drifted (text_changed): e:toast in story/ch01.md")
-        .has("-Bo raised the cup.")
-        .has("+Bo raised the glass.");
+    let ok = dir.ikb(&["check", "--json"]).exits(0).json();
+    assert_eq!(ok["warning_count"], 0);
+
+    // Duplicate quote warns `span-quote-ambiguous` at the record's line and asks for a longer quote.
+    dir.write(
+        "story/ch01.md",
+        "Bo raised the cup.\n\nBo raised the cup.\n",
+    );
+    let ambig = dir.ikb(&["check", "--json"]).exits(0).json();
+    let d = &ambig["diagnostics"][0];
+    assert_eq!(d["severity"], "warning");
+    assert_eq!(d["rule_id"], "R11_SPAN_QUOTE");
+    assert_eq!(d["code"], "span-quote-ambiguous");
+    assert_eq!(d["file"], "kb/events.ikb");
+    assert_eq!(d["line"], 1);
+    assert!(d["advice"].as_str().unwrap().contains("longer quote"));
+
+    // Missing quote warns `span-quote-missing` and `ikb warnings` produces a working `@allow`.
+    dir.write("story/ch01.md", "Bo raised the glass.\n");
+    let missing = dir.ikb(&["check", "--json"]).exits(0).json();
+    assert_eq!(missing["diagnostics"][0]["code"], "span-quote-missing");
+    assert_eq!(missing["diagnostics"][0]["file"], "kb/events.ikb");
+    assert_eq!(missing["diagnostics"][0]["line"], 1);
+
+    let warn = dir.ikb(&["warnings", "--json"]).exits(0).json();
+    let allow = warn["warnings"][0]["allow"]
+        .as_str()
+        .unwrap()
+        .replace("…", "Intentionally revised");
+    dir.append("kb/events.ikb", &format!("{allow}\n"));
+    let quiet = dir.ikb(&["check", "--json"]).exits(0).json();
+    assert_eq!(quiet["warning_count"], 0);
+    assert_eq!(quiet["suppressed_count"], 1);
+
+    // Missing file warns `span-quote-missing` too (after removing the allow).
+    dir.write("kb/events.ikb", TOAST);
     std::fs::remove_file(dir.path("story/ch01.md")).unwrap();
-    dir.ikb(&["verify-spans"])
-        .exits(2)
-        .has("orphaned (doc_missing)");
+    let gone = dir.ikb(&["check", "--json"]).exits(0).json();
+    assert_eq!(gone["diagnostics"][0]["code"], "span-quote-missing");
 }
 
 #[test]
@@ -583,18 +629,10 @@ fn quotes_are_looked_up_only_inside_the_project() {
     for doc in escapes {
         let span = json!({"text": "x", "spans": [{"doc_id": doc, "quote": "secret pl4ns"}]});
         dir.write("book/a.ikb", &format!(":: f:x [Fact committed] {span}\n"));
-        let found = dir
-            .ikb(&[
-                "verify-spans",
-                "--root",
-                "book",
-                "--report-untracked",
-                "--json",
-            ])
-            .exits(2);
+        let found = dir.ikb(&["check", "--root", "book", "--json"]).exits(0);
         assert_eq!(
-            found.json()["findings"][0]["reason"],
-            "outside_root",
+            found.json()["diagnostics"][0]["code"],
+            "span-quote-missing",
             "{doc}"
         );
         found.lacks("secret plans");
@@ -765,7 +803,7 @@ fn hidden_records_attachment_case_code_containers_and_comments() {
 }
 
 #[test]
-fn passage_and_explicit_spans_use_visible_prose_and_offsets() {
+fn passage_and_explicit_spans_use_visible_prose() {
     // Repro 5a: explicit span in the same file matches reader-visible prose (line 4), never its own JSON (line 2).
     let dir = Dir::new(&[
         ("iceberg.toml", ""),
@@ -775,8 +813,8 @@ fn passage_and_explicit_spans_use_visible_prose_and_offsets() {
         ),
     ]);
     assert_eq!(
-        dir.ikb(&["verify-spans", "--json"]).exits(0).json()["counts"]["clean"],
-        1
+        dir.ikb(&["check", "--json"]).exits(0).json()["warning_count"],
+        0
     );
     let p = dir.ikb(&["passage", "a.md:4", "--json"]).exits(0).json();
     assert_eq!(p["line"], 4);
@@ -788,22 +826,26 @@ fn passage_and_explicit_spans_use_visible_prose_and_offsets() {
         json!({"file": "a.md", "line": 2})
     );
 
-    // Repro 5b: duplicate paragraphs with explicit offsets match ONLY line 1, not line 3.
+    // Duplicate quote names no one place: passage at either line drops it and `check` warns `span-quote-ambiguous`.
     let dup = Dir::new(&[
         ("iceberg.toml", ""),
         ("a.md", "Cup fell.\n\nCup fell.\n"),
         (
             "b.ikb",
-            ":: c:a [Char committed] {\"name\":\"Ann\",\"spans\":[{\"doc_id\":\"a.md\",\"quote\":\"Cup fell.\",\"start\":0,\"end\":9}]}\n",
+            ":: c:a [Char committed] {\"name\":\"Ann\",\"spans\":[{\"doc_id\":\"a.md\",\"quote\":\"Cup fell.\"}]}\n",
         ),
     ]);
     assert_eq!(
-        dup.ikb(&["passage", "a.md:1", "--json"]).exits(0).json()["records"][0]["id"],
-        "c:a"
+        dup.ikb(&["passage", "a.md:1", "--json"]).exits(0).json()["records"],
+        json!([])
     );
     assert_eq!(
         dup.ikb(&["passage", "a.md:3", "--json"]).exits(0).json()["records"],
         json!([])
+    );
+    assert_eq!(
+        dup.ikb(&["check", "--json"]).exits(0).json()["diagnostics"][0]["code"],
+        "span-quote-ambiguous"
     );
 
     // Connections one step away + comment-line lookup + limit truncation + text smoke check.

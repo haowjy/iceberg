@@ -1082,12 +1082,13 @@
       "notes": "member_of edge overlapping a dissolved group fires F3."
     },
     {
-      "name": "e2_invalid_span_bad_range_and_missing_anchor",
+      "name": "e2_invalid_span_missing_doc_or_quote",
       "pack": "core",
       "maps": {
         "nodes": {
-          "f:bad_range": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:bad_range\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"end\":3,\"start\":5}],\"tags\":[],\"text\":\"Reversed\"}",
-          "f:empty": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:empty\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\"}],\"tags\":[],\"text\":\"No anchor\"}"
+          "f:empty_doc": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:empty_doc\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"\",\"quote\":\"hi\"}],\"tags\":[],\"text\":\"No doc\"}",
+          "f:empty": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:empty\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\"}],\"tags\":[],\"text\":\"No quote\"}",
+          "f:blank": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:blank\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"quote\":\"   \"}],\"tags\":[],\"text\":\"Blank quote\"}"
         },
         "edges": {},
         "deliveries": {},
@@ -1099,47 +1100,20 @@
         [
           "E2_INVALID_SPAN",
           "error",
-          "f:bad_range"
+          "f:empty_doc"
         ],
         [
           "E2_INVALID_SPAN",
           "error",
           "f:empty"
-        ]
-      ],
-      "notes": "Reversed start/end range and anchorless SourceSpan both fire E2_INVALID_SPAN."
-    },
-    {
-      "name": "e2_invalid_span_codepoint_vs_utf16_oob",
-      "pack": "core",
-      "maps": {
-        "nodes": {
-          "f:cp_oob": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:cp_oob\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"end\":4,\"start\":0}],\"tags\":[],\"text\":\"Code-point OOB\"}",
-          "f:u16_ok": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:u16_ok\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"block_id\":\"blk:1\",\"doc_id\":\"doc:1\",\"end\":4,\"start\":0}],\"tags\":[],\"text\":\"UTF-16 valid\"}",
-          "f:u16_oob": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:u16_oob\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"block_id\":\"blk:1\",\"doc_id\":\"doc:1\",\"end\":5,\"start\":0}],\"tags\":[],\"text\":\"UTF-16 OOB\"}"
-        },
-        "edges": {},
-        "deliveries": {},
-        "beliefs": {},
-        "reader": {},
-        "signals": {}
-      },
-      "expected_rule_ids": [
-        [
-          "E2_INVALID_SPAN",
-          "error",
-          "f:cp_oob"
         ],
         [
           "E2_INVALID_SPAN",
           "error",
-          "f:u16_oob"
+          "f:blank"
         ]
       ],
-      "notes": "Emoji doc 'a😀b' is 3 Unicode code points (block_id=None) vs 4 UTF-16 code units (block_id set).",
-      "source_texts": {
-        "doc:1": "a😀b"
-      }
+      "notes": "SourceSpan without doc_id or a non-empty quote fires E2_INVALID_SPAN."
     },
     {
       "name": "e3_invalid_interval_node_edge_signal",
@@ -2882,11 +2856,11 @@
       "pack": "core",
       "maps": {
         "nodes": {
-          "f:ok_cp": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ok_cp\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"end\":2,\"quote\":\"a😀\",\"start\":0}],\"tags\":[],\"text\":\"Matching code-point quote\"}",
-          "f:ok_u16": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ok_u16\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"block_id\":\"blk:1\",\"doc_id\":\"doc:1\",\"end\":3,\"quote\":\"😀\",\"start\":1}],\"tags\":[],\"text\":\"Matching UTF-16 quote\"}",
+          "f:ok_ws": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ok_ws\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"quote\":\"river cup\\nlamp smoke\"}],\"tags\":[],\"text\":\"Whitespace-normalized quote\"}",
           "f:ok_qonly": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ok_qonly\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"quote\":\"😀b\"}],\"tags\":[],\"text\":\"Matching quote-only\"}",
-          "f:bad_off": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:bad_off\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"end\":2,\"quote\":\"wrong\",\"start\":0}],\"tags\":[],\"text\":\"Mismatched quote at offsets\"}",
-          "f:bad_qonly": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:bad_qonly\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"quote\":\"missing\"}],\"tags\":[],\"text\":\"Missing quote-only\"}"
+          "f:ambig": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ambig\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"quote\":\"cup\"}],\"tags\":[],\"text\":\"Ambiguous quote\"}",
+          "f:missing": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:missing\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"quote\":\"missing\"}],\"tags\":[],\"text\":\"Missing quote\"}",
+          "f:no_doc": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:no_doc\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:2\",\"quote\":\"hi\"}],\"tags\":[],\"text\":\"Missing doc\"}"
         },
         "edges": {},
         "deliveries": {},
@@ -2896,19 +2870,24 @@
       },
       "expected_rule_ids": [
         [
-          "E2_INVALID_SPAN",
-          "error",
-          "f:bad_off"
+          "R11_SPAN_QUOTE",
+          "warning",
+          "f:ambig"
         ],
         [
-          "E2_INVALID_SPAN",
-          "error",
-          "f:bad_qonly"
+          "R11_SPAN_QUOTE",
+          "warning",
+          "f:missing"
+        ],
+        [
+          "R11_SPAN_QUOTE",
+          "warning",
+          "f:no_doc"
         ]
       ],
-      "notes": "When source_texts are supplied, spans with quotes must match the literal substring at offsets or exist in the text.",
+      "notes": "When source_texts are supplied, quotes match reader-visible text by words; missing or duplicate quotes fire R11_SPAN_QUOTE warnings.",
       "source_texts": {
-        "doc:1": "a😀b"
+        "doc:1": "a😀b river  cup\r\n<!-- note --> lamp smoke cup"
       }
     },
     {
