@@ -91,6 +91,17 @@ pub struct RawKbMaps {
 }
 
 impl RawKbMaps {
+    pub fn map(&self, name: &str) -> &Strings {
+        match name {
+            "nodes" => &self.nodes,
+            "edges" => &self.edges,
+            "deliveries" => &self.deliveries,
+            "beliefs" => &self.beliefs,
+            "reader" => &self.reader,
+            "signals" => &self.signals,
+            _ => unreachable!(),
+        }
+    }
     pub fn map_mut(&mut self, name: &str) -> &mut Strings {
         match name {
             "nodes" => &mut self.nodes,
@@ -148,6 +159,33 @@ impl SourceSpan {
                     .or_else(|| texts.get(&format!("{}:{block}", self.doc_id)))
             })
             .or_else(|| texts.get(&self.doc_id))
+    }
+
+    /// The byte an offset is at, or else the last one before it that starts a character, and why.
+    pub fn byte_at(&self, text: &str, offset: i64) -> Result<usize, (usize, &'static str)> {
+        let mut seen = 0;
+        for (i, c) in text.char_indices() {
+            if seen >= offset {
+                return if seen == offset {
+                    Ok(i)
+                } else {
+                    Err((i, "out_of_range"))
+                };
+            }
+            seen += if self.block_id.is_some() {
+                c.len_utf16() as i64
+            } else {
+                1
+            };
+            if seen > offset {
+                return Err((i, "split_surrogate"));
+            }
+        }
+        if seen == offset {
+            Ok(text.len())
+        } else {
+            Err((text.len(), "out_of_range"))
+        }
     }
 }
 
@@ -591,109 +629,73 @@ pub struct Belief {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Char {
-    #[serde(default)]
     pub description: String,
-    #[serde(default)]
     pub tags: Vec<String>,
     pub name: String,
-    #[serde(default)]
     pub public_name: String,
-    #[serde(default)]
     pub aliases: Vec<String>,
-    #[serde(default)]
     pub lang: Lang,
-    #[serde(default)]
     pub lifecycle: Lifecycle,
-    #[serde(default)]
     pub skills_and_limits: Vec<String>,
-    #[serde(default)]
     pub wants: Vec<String>,
-    #[serde(default)]
     pub boundaries: Vec<String>,
-    #[serde(default)]
     pub voice_notes: Vec<String>,
-    #[serde(default)]
     pub motive: String,
-    #[serde(default)]
     pub wound: String,
-    #[serde(default)]
     pub social_role: String,
-    #[serde(default)]
     pub public_role: String,
-    #[serde(default)]
     pub blind_spots: Vec<String>,
     pub external_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Place {
-    #[serde(default)]
     pub description: String,
-    #[serde(default)]
     pub tags: Vec<String>,
     pub name: String,
-    #[serde(default)]
     pub aliases: Vec<String>,
-    #[serde(default)]
     pub lang: Lang,
     pub parent_place_id: Option<String>,
     pub external_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Object {
-    #[serde(default)]
     pub description: String,
-    #[serde(default)]
     pub tags: Vec<String>,
     pub name: String,
-    #[serde(default)]
     pub aliases: Vec<String>,
-    #[serde(default)]
     pub lang: Lang,
-    #[serde(default)]
     pub unique: bool,
-    #[serde(default)]
     pub concealed: bool,
-    #[serde(default)]
     pub condition: Condition,
     pub quantity: Option<i64>,
     pub external_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Event {
-    #[serde(default)]
     pub description: String,
-    #[serde(default)]
     pub tags: Vec<String>,
     pub summary: String,
     pub t_story: Option<i64>,
     pub t_page: Option<i64>,
     pub location_id: Option<String>,
-    #[serde(default)]
     pub role: EventRole,
     pub track: Option<Track>,
     pub turn_type: Option<Turn>,
-    #[serde(default)]
     pub actors: Vec<String>,
-    #[serde(default)]
     pub participants: Vec<String>,
-    #[serde(default)]
     pub observers: Vec<String>,
-    #[serde(default)]
     pub kills: Vec<String>,
-    #[serde(default)]
     pub posthumous_actors: Vec<String>,
-    #[serde(default)]
     pub mentions: Vec<String>,
     pub staging_pos: Option<i64>,
-    #[serde(default)]
     pub staging_mode: StagingMode,
     pub referenced_event_id: Option<String>,
     pub temporal_rel: Option<String>,
@@ -701,109 +703,102 @@ pub struct Event {
     pub external_id: Option<String>,
 }
 
+impl Event {
+    /// Everyone present. `mentions` are only talked about, so they witness nothing.
+    pub fn present_chars(&self) -> impl Iterator<Item = &str> {
+        [
+            &self.actors,
+            &self.participants,
+            &self.observers,
+            &self.kills,
+            &self.posthumous_actors,
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Thread {
-    #[serde(default)]
     pub description: String,
-    #[serde(default)]
     pub tags: Vec<String>,
     pub summary: String,
-    #[serde(default)]
     pub status: ThreadStatus,
     pub affect_type: Option<Affect>,
-    #[serde(default)]
     pub mode: Mode,
-    #[serde(default)]
     pub truth_mode: Truth,
     pub track: Option<Track>,
     pub parent_id: Option<String>,
     pub setup_event_id: Option<String>,
     pub payoff_event_id: Option<String>,
     pub deadline: Option<i64>,
-    #[serde(default)]
     pub projected_outcome: String,
-    #[serde(default)]
     pub visible_sign: String,
-    #[serde(default)]
     pub visibility: Visibility,
-    #[serde(default)]
     pub closed_by: Vec<String>,
-    #[serde(default)]
     pub closure_note: String,
     pub stakes: Option<Stakes>,
-    #[serde(default)]
     pub commitment: Commitment,
     pub target_payoff_page: Option<i64>,
     pub last_touched_page: Option<i64>,
     pub needs_plant_before_page: Option<i64>,
 }
 
+impl Thread {
+    pub fn is_open(&self) -> bool {
+        use ThreadStatus::*;
+        matches!(self.status, Planted | Open | Advanced | Blocked)
+    }
+    pub fn closers(&self) -> impl Iterator<Item = &String> {
+        self.payoff_event_id.iter().chain(&self.closed_by)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Fact {
-    #[serde(default)]
     pub description: String,
-    #[serde(default)]
     pub tags: Vec<String>,
     pub text: String,
-    #[serde(default)]
     pub visibility: Visibility,
-    #[serde(default)]
     pub truth_mode: Truth,
-    #[serde(default)]
     pub observable_sign: String,
     pub role: Option<FactRole>,
-    #[serde(default)]
     pub mutability: Mutability,
     pub decay_after_story: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Group {
-    #[serde(default)]
     pub description: String,
-    #[serde(default)]
     pub tags: Vec<String>,
     pub name: String,
-    #[serde(default)]
     pub aliases: Vec<String>,
-    #[serde(default)]
     pub lang: Lang,
-    #[serde(default)]
     pub group_kind: String,
-    #[serde(default)]
     pub public_face: String,
-    #[serde(default)]
     pub impulse: String,
     pub leader_id: Option<String>,
     pub home_place_id: Option<String>,
-    #[serde(default)]
     pub dissolved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Constraint {
-    #[serde(default)]
     pub description: String,
-    #[serde(default)]
     pub tags: Vec<String>,
     pub name: String,
-    #[serde(default)]
     pub layer: Layer,
-    #[serde(default)]
     pub rigor: Rigor,
     pub statement: String,
-    #[serde(default)]
     pub cost_or_consequence: String,
     pub enforced_by: Option<String>,
-    #[serde(default)]
     pub observable_sign: String,
-    #[serde(default)]
     pub exception_or_dissent: String,
-    #[serde(default)]
     pub forbids_tags: Vec<String>,
 }
 
@@ -811,25 +806,18 @@ pub struct Constraint {
 ///
 /// It starts at `from_page` and runs until the next one starts, so what it holds is never written down twice.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Part {
-    #[serde(default)]
     pub description: String,
-    #[serde(default)]
     pub tags: Vec<String>,
     pub summary: String,
-    #[serde(default)]
     pub level: String,
     pub parent_id: Option<String>,
     pub from_page: Option<i64>,
     pub words: Option<u64>,
-    #[serde(default)]
     pub before: String,
-    #[serde(default)]
     pub change: String,
-    #[serde(default)]
     pub after: String,
-    #[serde(default)]
     pub function: String,
 }
 
@@ -988,6 +976,49 @@ impl Record {
             Body::Fact(x) => &x.text,
             _ => return None,
         })
+    }
+    pub fn description(&self) -> &str {
+        match &self.body {
+            Body::Char(x) => &x.description,
+            Body::Place(x) => &x.description,
+            Body::Object(x) => &x.description,
+            Body::Event(x) => &x.description,
+            Body::Thread(x) => &x.description,
+            Body::Fact(x) => &x.description,
+            Body::Group(x) => &x.description,
+            Body::Constraint(x) => &x.description,
+            Body::Part(x) => &x.description,
+            _ => "",
+        }
+    }
+    pub fn tags(&self) -> &[String] {
+        match &self.body {
+            Body::Char(x) => &x.tags,
+            Body::Place(x) => &x.tags,
+            Body::Object(x) => &x.tags,
+            Body::Event(x) => &x.tags,
+            Body::Thread(x) => &x.tags,
+            Body::Fact(x) => &x.tags,
+            Body::Group(x) => &x.tags,
+            Body::Constraint(x) => &x.tags,
+            Body::Part(x) => &x.tags,
+            _ => &[],
+        }
+    }
+    pub fn aliases(&self) -> &[String] {
+        match &self.body {
+            Body::Char(x) => &x.aliases,
+            Body::Place(x) => &x.aliases,
+            Body::Object(x) => &x.aliases,
+            Body::Group(x) => &x.aliases,
+            _ => &[],
+        }
+    }
+    pub fn event_page(&self) -> Option<i64> {
+        match &self.body {
+            Body::Event(e) => e.t_page,
+            _ => None,
+        }
     }
     pub fn view(&self) -> &'static str {
         if self.canon_status == Status::Hypothetical {

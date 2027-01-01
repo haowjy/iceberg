@@ -299,11 +299,10 @@ fn open_project(root: &Path) -> Result<Kb> {
     errors.append(&mut drop_invalid(&mut parsed));
     errors.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
     let content = serde_json::to_vec(&parsed.maps).expect("maps are JSON");
-    let hash = Sha256::digest(content);
     Ok(Kb {
         pack: config.pack,
         branch: "main".into(),
-        frontier: hash[..8].iter().map(|b| format!("{b:02x}")).collect(),
+        frontier: format!("{:x}", Sha256::digest(content))[..16].into(),
         home: Some(root.into()),
         project: Some(Project {
             root: root.into(),

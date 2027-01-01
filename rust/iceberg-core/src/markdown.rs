@@ -49,6 +49,7 @@ fn bullet(r: &Record, labels: &HashMap<&str, String>, names_only: bool) -> Strin
         Some(label) => label.clone(),
         None => format!("`{id}`"),
     };
+    let label_only = [r.label_field()];
     let (said, claim): (&[&str], String) = match &r.body {
         Body::Edge(e) => (
             &["src", "rel", "dst"],
@@ -91,14 +92,7 @@ fn bullet(r: &Record, labels: &HashMap<&str, String>, names_only: bool) -> Strin
                 None => format!("{} {}", s.concept, Value::from(s.value)),
             },
         ),
-        _ => (
-            match r.label_field() {
-                "text" => &["text"],
-                "summary" => &["summary"],
-                _ => &["name"],
-            },
-            format!("**{}**", name(&r.id)),
-        ),
+        _ => (&label_only[..], format!("**{}**", name(&r.id))),
     };
     let mut marks = vec![format!("`{}`", r.id)];
     if r.is_node() && r.label_field() == "name" {
@@ -456,7 +450,6 @@ struct Page<'a> {
 
 impl Page<'_> {
     fn render(&self) -> String {
-        use ThreadStatus::*;
         let nodes = |kinds: &[&str]| -> Vec<&Record> {
             let mut found: Vec<_> = self
                 .snap
@@ -471,10 +464,7 @@ impl Page<'_> {
             let (story, page) = (e.t_story, e.t_page);
             (story.is_none(), story, page.is_none(), page, &r.id)
         });
-        let (open, closed): (Vec<_>, Vec<_>) = self
-            .snap
-            .threads()
-            .partition(|(_, t)| matches!(t.status, Planted | Open | Advanced | Blocked));
+        let (open, closed): (Vec<_>, Vec<_>) = self.snap.threads().partition(|(_, t)| t.is_open());
         let only = |found: Vec<(&Record, &Thread)>| -> String {
             found.into_iter().map(|(r, _)| self.node(r)).collect()
         };
@@ -661,19 +651,9 @@ impl Page<'_> {
         }
         out += "\n";
         let rows = self.rows(r, &[r.label_field(), "description"]);
-        let description = match &r.body {
-            Body::Char(x) => &x.description,
-            Body::Place(x) => &x.description,
-            Body::Object(x) => &x.description,
-            Body::Event(x) => &x.description,
-            Body::Thread(x) => &x.description,
-            Body::Fact(x) => &x.description,
-            Body::Group(x) => &x.description,
-            Body::Constraint(x) => &x.description,
-            _ => "",
-        };
-        if !description.trim().is_empty() {
-            out += &format!("\n{}\n", description.trim());
+        let description = r.description().trim();
+        if !description.is_empty() {
+            out += &format!("\n{description}\n");
         }
         out += &self.sources(r, "");
         if !rows.is_empty() {
@@ -927,20 +907,8 @@ impl SourceSpan {
     }
 
     fn byte_range(&self, text: &str) -> Option<Range<usize>> {
-        let byte = |at: i64| {
-            let mut seen = 0;
-            for (i, c) in text.char_indices() {
-                if seen >= at {
-                    return (seen == at).then_some(i);
-                }
-                seen += if self.block_id.is_some() {
-                    c.len_utf16() as i64
-                } else {
-                    1
-                };
-            }
-            (seen == at).then_some(text.len())
-        };
-        Some(byte(self.start?)?..byte(self.end?)?).filter(|at| at.start < at.end)
+        let a = self.byte_at(text, self.start?).ok()?;
+        let b = self.byte_at(text, self.end?).ok()?;
+        (a < b).then_some(a..b)
     }
 }

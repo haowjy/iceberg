@@ -511,11 +511,6 @@ fn last_touched_pages(snap: &Snapshot, page: Option<i64>) -> HashMap<&str, i64> 
         .collect()
 }
 
-fn is_open(t: &Thread) -> bool {
-    use ThreadStatus::*;
-    matches!(t.status, Planted | Open | Advanced | Blocked)
-}
-
 /// Unresolved Threads of the given tier, and setups nothing has paid off, most pressing first.
 ///
 /// A `foreshadows` edge belongs to the Thread at either end, or else to the Threads its source sets up, and is
@@ -532,7 +527,7 @@ fn open_setups(snap: &Snapshot, page: Option<i64>, tier: Tier, limit: usize) -> 
     let mut wanted = Vec::new();
     for (r, t) in snap
         .threads()
-        .filter(|(r, t)| r.view() == "D" && tier.covers(t.commitment) && is_open(t))
+        .filter(|(r, t)| r.view() == "D" && tier.covers(t.commitment) && t.is_open())
     {
         let note = notes.entry(r.id.clone()).or_default();
         let last = touched.get(r.id.as_str());
@@ -644,14 +639,13 @@ fn told(snap: &Snapshot, char_id: &str, fact_id: &str, by_story: Option<i64>) ->
 /// delivery has told them. `what_if` also holds the hypothetical records.
 fn readiness(snap: &Snapshot, what_if: &Snapshot, page: Option<i64>, limit: usize) -> SliceResult {
     let ahead = |at: Option<i64>| matches!((at, page), (Some(at), Some(page)) if at > page);
-    let t_page = |r: &Record| snap.event(&r.id).and_then(|e| e.t_page);
     let tentative = |r: &Record| r.canon_status == Status::Tentative;
     let planned = |r: &Record| match &r.body {
         Body::Event(e) => tentative(r) || ahead(e.t_page),
         Body::Thread(t) => {
             let payoff = t.payoff_event_id.as_deref().and_then(|id| snap.event(id));
             t.commitment != Commitment::Dropped
-                && is_open(t)
+                && t.is_open()
                 && (tentative(r)
                     || ahead(t.target_payoff_page)
                     || ahead(payoff.and_then(|e| e.t_page)))
@@ -668,7 +662,7 @@ fn readiness(snap: &Snapshot, what_if: &Snapshot, page: Option<i64>, limit: usiz
     }
 
     let mut beats: Vec<_> = snap.nodes().filter(|r| planned(r)).collect();
-    beats.sort_by_key(|r| (t_page(r).is_none(), t_page(r), &r.id));
+    beats.sort_by_key(|r| (r.event_page().is_none(), r.event_page(), &r.id));
     let mut notes = Notes::new();
     let (mut not_ready, mut causes) = (Vec::new(), Vec::new());
     for beat in beats {

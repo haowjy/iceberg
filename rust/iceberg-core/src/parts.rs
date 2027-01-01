@@ -164,10 +164,6 @@ pub(crate) struct Lifted<'a> {
     pub inside: &'a str,
 }
 
-fn closers(t: &Thread) -> impl Iterator<Item = &String> {
-    t.payoff_event_id.iter().chain(&t.closed_by)
-}
-
 impl<'a> Telling<'a> {
     pub fn new(snap: &'a Snapshot) -> Self {
         let layout = Layout::new(snap.parts().map(|(r, p)| (r.id.as_str(), p)));
@@ -240,7 +236,8 @@ impl<'a> Telling<'a> {
         let questions = snap
             .threads()
             .map(|(record, thread)| {
-                let ended = closers(thread)
+                let ended = thread
+                    .closers()
                     .filter_map(|id| {
                         on_page(id).or_else(|| Some((id.as_str(), *shown.get(id.as_str())?)))
                     })
@@ -250,11 +247,11 @@ impl<'a> Telling<'a> {
                     _ if thread.commitment == Commitment::Dropped => Ending::SetAside,
                     (_, ThreadStatus::Parked | ThreadStatus::Refuted) => Ending::SetAside,
                     (_, ThreadStatus::Resolved) => Ending::Unplaced,
-                    _ if closers(thread).next().is_some() => Ending::Unplaced,
+                    _ if thread.closers().next().is_some() => Ending::Unplaced,
                     _ => Ending::Open,
                 };
                 let is_end = |id: &str| {
-                    let mut ends = thread.setup_event_id.iter().chain(closers(thread));
+                    let mut ends = thread.setup_event_id.iter().chain(thread.closers());
                     ends.any(|end| end == id)
                 };
                 let moves: BTreeSet<_> = tied
@@ -484,8 +481,10 @@ impl<'a> Telling<'a> {
                 }
             }
         }
-        let page = |r: &Record| self.snap.event(&r.id).and_then(|e| e.t_page);
-        found.sort_by_key(|l| (page(l.record).is_none(), page(l.record), &l.record.id));
+        found.sort_by_key(|l| {
+            let p = l.record.event_page();
+            (p.is_none(), p, &l.record.id)
+        });
         found
     }
 }

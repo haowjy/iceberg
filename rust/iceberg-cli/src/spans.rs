@@ -328,8 +328,7 @@ fn diff(old: &str, new: &str) -> String {
 }
 
 fn sha(text: &str) -> String {
-    let hash = Sha256::digest(text.as_bytes());
-    hash.iter().map(|b| format!("{b:02x}")).collect()
+    format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
 /// The size of a text in the units its spans count.
@@ -338,33 +337,6 @@ fn size(text: &str, utf16: bool) -> i64 {
         text.encode_utf16().count() as i64
     } else {
         text.chars().count() as i64
-    }
-}
-
-/// The byte an offset is at, or else the last one before it that starts a character, and why.
-fn byte_at(
-    text: &str,
-    offset: i64,
-    utf16: bool,
-) -> std::result::Result<usize, (usize, &'static str)> {
-    let mut seen = 0;
-    for (i, c) in text.char_indices() {
-        if seen >= offset {
-            return if seen == offset {
-                Ok(i)
-            } else {
-                Err((i, "out_of_range"))
-            };
-        }
-        seen += if utf16 { c.len_utf16() as i64 } else { 1 };
-        if seen > offset {
-            return Err((i, "split_surrogate"));
-        }
-    }
-    if seen == offset {
-        Ok(text.len())
-    } else {
-        Err((text.len(), "out_of_range"))
     }
 }
 
@@ -460,8 +432,8 @@ fn check_span(prose: &Prose, span: &SourceSpan) -> Check {
     let mut reason = "text_changed";
     let mut live = None;
     if let (Some(start), Some(end)) = (span.start, span.end) {
-        let first = byte_at(text, start, utf16);
-        match (first, byte_at(text, end, utf16)) {
+        let first = span.byte_at(text, start);
+        match (first, span.byte_at(text, end)) {
             (Ok(a), Ok(b)) if a <= b => {
                 let exact = &text[a..b];
                 if quote.is_none() && span.sha256.is_none() {
@@ -479,14 +451,12 @@ fn check_span(prose: &Prose, span: &SourceSpan) -> Check {
         }
         if let Some(quote) = quote.filter(|_| !hits.is_empty()) {
             let start = first.unwrap_or_else(|(at, _)| at);
-            let mut all = text.match_indices(quote);
             // The nearest copy may come after the few in `hits`.
-            let mut nearest = all.next().unwrap().0;
-            for (at, _) in all {
-                if at.abs_diff(start) < nearest.abs_diff(start) {
-                    nearest = at;
-                }
-            }
+            let nearest = text
+                .match_indices(quote)
+                .min_by_key(|&(at, _)| (at.abs_diff(start), at))
+                .unwrap()
+                .0;
             return clean(nearest..nearest + quote.len());
         }
     } else if quote.is_none() {

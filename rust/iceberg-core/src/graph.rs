@@ -12,12 +12,12 @@ fn conflicts(mut claims: Vec<Claim<'_>>, report: &mut Report) {
     claims
         .sort_unstable_by_key(|&(x, custody, scope, _, _, (start, _))| (x, custody, scope, start));
     for group in claims.chunk_by(|a, b| (a.0, a.1, a.2) == (b.0, b.1, b.2)) {
-        let mut open: Vec<(Option<i64>, &str, &str)> = Vec::new();
-        for &(x, custody, _, id, owner, (start, end)) in group {
-            if matches!((start, end), (Some(a), Some(b)) if a >= b) {
+        let mut open: Vec<(Interval, &str, &str)> = Vec::new();
+        for &(x, custody, _, id, owner, span) in group {
+            if !overlaps(span, span) {
                 continue;
             }
-            open.retain(|&(until, _, _)| start.is_none_or(|t| until.is_none_or(|u| t < u)));
+            open.retain(|&(prior, _, _)| overlaps(prior, span));
             for &(_, other, prior) in &open {
                 if owner == other {
                     continue;
@@ -36,7 +36,7 @@ fn conflicts(mut claims: Vec<Claim<'_>>, report: &mut Report) {
                     format!("Set valid_until_story on {prior} no later than {id} begins, or reject one of them"),
                 );
             }
-            open.push((end, owner, id));
+            open.push((span, owner, id));
         }
     }
 }
@@ -211,13 +211,6 @@ impl Record {
     fn event_time(&self) -> Option<i64> {
         if let Body::Event(Event { t_story, .. }) = self.body {
             t_story
-        } else {
-            None
-        }
-    }
-    fn page(&self) -> Option<i64> {
-        if let Body::Event(Event { t_page, .. }) = self.body {
-            t_page
         } else {
             None
         }
@@ -532,7 +525,7 @@ pub(super) fn validate(
                 let setup = setup_event_id.as_deref().and_then(|t| live.get(t));
                 if let (Some(target), Some((setup, page))) = (
                     *target_payoff_page,
-                    setup.and_then(|s| Some((s.id.as_str(), s.page()?))),
+                    setup.and_then(|s| Some((s.id.as_str(), s.event_page()?))),
                 ) {
                     if page >= target {
                         report.emit(
@@ -745,7 +738,7 @@ pub(super) fn validate(
                         } else {
                             (dst, src)
                         };
-                        if let (Some(s), Some(p)) = (setup.page(), payoff.page()) {
+                        if let (Some(s), Some(p)) = (setup.event_page(), payoff.event_page()) {
                             if s >= p {
                                 report.emit(
                                     SETUP_AFTER_PAYOFF,
@@ -1047,42 +1040,26 @@ impl<'a> Canon<'a> {
                 | Body::Thread(Thread {
                     truth_mode: Truth::UnknowableByDesign,
                     ..
-                }) => continue,
-                Body::Fact(Fact { tags, .. })
-                | Body::Thread(Thread { tags, .. })
-                | Body::Char(Char { tags, .. })
-                | Body::Object(Object { tags, .. })
-                | Body::Event(Event { tags, .. })
-                | Body::Group(Group { tags, .. })
-                | Body::Place(Place { tags, .. }) => tags,
-                _ => continue,
+                })
+                | Body::Constraint(_)
+                | Body::Part(_) => continue,
+                _ => r.tags(),
             };
             for tag in tags {
                 c.tagged.entry(tag).or_default().push(&r.id);
             }
-            if let Body::Event(Event {
-                t_story: Some(t),
-                staging_mode: StagingMode::Diegetic,
-                actors,
-                participants,
-                observers,
-                kills,
-                posthumous_actors,
-                location_id,
-                referenced_event_id,
-                ..
-            }) = &r.body
-            {
-                let refs = [actors, participants, observers, kills, posthumous_actors]
-                    .into_iter()
-                    .flatten()
-                    .chain(location_id)
-                    .chain(referenced_event_id);
-                for x in refs {
-                    c.involved
-                        .entry((x, r.frame_id.as_deref()))
-                        .or_default()
-                        .push((*t, &r.id));
+            if let Body::Event(e) = &r.body {
+                if let (Some(t), StagingMode::Diegetic) = (e.t_story, e.staging_mode) {
+                    let refs = e
+                        .present_chars()
+                        .chain(e.location_id.as_deref())
+                        .chain(e.referenced_event_id.as_deref());
+                    for x in refs {
+                        c.involved
+                            .entry((x, r.frame_id.as_deref()))
+                            .or_default()
+                            .push((t, &r.id));
+                    }
                 }
             }
         }
@@ -1327,7 +1304,7 @@ fn breach(
             format!("Set props.cost_paid to true on {id} once the story shows the cost of breaking {rule}"),
         );
     }
-    let (Some(w), Some(page)) = (waiver, src.page()) else {
+    let (Some(w), Some(page)) = (waiver, src.event_page()) else {
         return;
     };
     if index.shown.get(w.id.as_str()).is_none_or(|&p| p >= page) {
