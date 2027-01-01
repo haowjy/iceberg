@@ -257,22 +257,16 @@ To keep the old version on record, add a new line with a new ID and `"supersedes
 
 ## When to stop patching
 
-When fixes do not hold, stop patching locally and check how far up the problem goes. A premise is a `Fact` that a `Part` `depends_on`. The author marks what must survive with `"keep":true`. Leave those records intact, including their wording and status. Ask the author before cutting a link that would make one fall or lose an end. Link counts only know what was written down, and neither `problems` nor `without` scores prose or tells the author to delete.
+After two failed fixes, or when excuses pile up around a beat, check how far the problem goes.
 
-1. **Notice the loop:** two fixes have failed on the same trouble (`tried` has two or more entries), or excuses (`rationalizes`) are piling up to defend a weak beat.
-2. **Write the `Problem`s down** (`text`, `on`, `tried`, and `because_of` once you have an idea) and link any excuse with `rationalizes`.
-3. **Ask `ikb slice problems [PART]`** to see what the complaints lead back to, which enclosing Parts' premises they reach (and which they do not), and what `without` counts for each.
-4. **Name the premise** as one sentence (a `Fact` that the `Part` `depends_on`) if nobody has written it down yet.
-5. **Ask whether it is worth keeping at all.** Run `ikb slice without ID` on the premise or Part to see what falls, what is shaken, what is left hanging, and which `keep` records are touched.
-6. **Bring the author two or three different premises**, each with what `without` says falls and what happens to the `keep` records. The author picks.
-7. **Write the new version from the new premise and the `keep`s**, on a git branch, and bring old pieces back only if they fit.
-8. **Ask `ikb slice problems` again**, since a problem can move instead of going away.
+1. Record each `Problem` with `text`, where it shows (`on`), failed fixes (`tried`) and any suspected cause (`because_of`). An excuse `rationalizes` the beat it defends.
+2. Run `ikb slice problems [PART]`. It traces open complaints from their suspected causes, falling back to where they show. In `order`, shared causes come first after the requested Part, most complaints first, then the lowest common Part. Cycles count once. Check which enclosing premises the complaints actually reach.
+3. Write the premise in one sentence if it is missing, as a `Fact` the `Part` `depends_on`. Ask whether it is worth keeping. Run `ikb slice without ID` on it or the Part.
+4. Bring the author two or three different premises with the losses and affected keeps for each. Once they pick, draft on a branch from that premise and the keeps. Bring back only what fits. Run `problems` again to see whether the trouble moved.
 
-Read `order` for the IDs in priority order. After the requested Part, shared causes come first, sorted by how many complaints they explain, then by how deep their lowest common Part lies. A cycle counts once. Parallel explanations can both appear. `shared_causes: 0` means the complaints have no recorded cause in common.
+**Zero falls does not mean safe to cut.** Read `lost` and `remaining`. A required input or last reason lost makes a record fall. Another reason leaves it shaken. Losing a setup, payoff, sole reveal, Part premise, cast member or place leaves a loose end. Losing all of several distinct ends makes a record fall. Only falls propagate. Counts miss unwritten links, mood and voice.
 
-In `without`, read `lost` for the missing records grouped by what they did. Losing a required record or the last reason makes a record fall. With another reason it is shaken. Losing a setup, payoff, sole reveal or Part premise leaves a loose end, and so does a scene that loses someone in it or its place: cut a character and you get every scene to recast. A record with several ends falls if it loses them all. Only falls propagate. Kept records come first after the target. `assertions` counts other fallen links, beliefs, reveals, deliveries, sayings and signals together.
-
-Removing a Part takes its nested Parts and records dated on its pages. An `unplaced` Part still has explicit links and children. A character forgetting a fact or the reader losing its reveal leaves the fact itself in the story.
+A Part takes its nested Parts and records dated on its pages. An `unplaced` Part still has children and links. Counts describe what changes **outside** the cut. `assertions` counts fallen assertions without a keep. `keeps` includes records inside the cut too. They come first after the target. Only the author can change a `"keep":true` record, even its cast or page. Ask before removing its support.
 
 ```bash
 cat >> outline.ikb <<'IKB'

@@ -999,7 +999,7 @@ fn check_part_perspective(live: &HashMap<&str, &Record>, layout: &Layout<'_>, re
     for (&ev_id, &r) in live {
         let Body::Event(ev) = &r.body else { continue };
         let Some(page) = ev.t_page else { continue };
-        for part_id in layout.innermost_at(page) {
+        if let Some(part_id) = layout.innermost_at(page) {
             let Some((seen_by, owner)) = layout.effective_seen_by(part_id) else {
                 continue;
             };

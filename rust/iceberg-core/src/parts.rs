@@ -8,7 +8,6 @@ use serde_json::{json, Map, Value};
 
 /// The pages a Part covers: from its first page up to, and not including, its last.
 pub(crate) type Stretch = (i64, Option<i64>);
-type PlacedChild<'a> = (i64, Option<i64>, &'a str);
 
 pub(crate) fn within((from, until): Stretch, page: i64) -> bool {
     from <= page && until.is_none_or(|until| page < until)
@@ -22,8 +21,8 @@ pub(crate) struct Layout<'a> {
     pub(crate) parts: BTreeMap<&'a str, &'a Part>,
     /// In reading order, those without a page last. A Part that no other holds is under "".
     children: HashMap<&'a str, Vec<&'a str>>,
-    /// Placed children of each parent, sorted by ascending start page with disjoint stretches.
-    placed_children: HashMap<&'a str, Vec<PlacedChild<'a>>>,
+    /// Innermost Part from each change of page range. "" marks a gap at the top level.
+    pages: BTreeMap<i64, &'a str>,
     pub(crate) stretches: HashMap<&'a str, Stretch>,
     /// Its own count, or else the sum of its Parts' when all of them have one.
     words: HashMap<&'a str, u64>,
@@ -36,7 +35,7 @@ impl<'a> Layout<'a> {
         let mut layout = Self {
             parts: parts.collect(),
             children: HashMap::new(),
-            placed_children: HashMap::new(),
+            pages: BTreeMap::new(),
             stretches: HashMap::new(),
             words: HashMap::new(),
             clashes: Vec::new(),
@@ -88,22 +87,20 @@ impl<'a> Layout<'a> {
                 }
             }
             let mut until = around.1;
-            let mut placed_kids = Vec::new();
             for together in placed.chunk_by(|a, b| a.0 == b.0).rev() {
                 let (from, first) = together[0];
+                // Children are visited after their parents, so a deeper start
+                // on the same page wins. A clash leaves only the parent.
                 if together.len() == 1 {
                     layout.stretches.insert(first, (from, until));
-                    placed_kids.push((from, until, first));
+                    layout.pages.insert(from, first);
                 } else {
+                    layout.pages.insert(from, parent);
                     layout
                         .clashes
                         .extend(together[1..].iter().map(|(_, id)| (*id, first)));
                 }
                 until = Some(from);
-            }
-            if !placed_kids.is_empty() {
-                placed_kids.reverse();
-                layout.placed_children.insert(parent, placed_kids);
             }
         }
         layout
@@ -130,24 +127,9 @@ impl<'a> Layout<'a> {
     }
 
     /// The Part and every one around it, from innermost to outermost.
-    pub(crate) fn ancestors(&self, mut id: &'a str) -> Vec<&'a str> {
-        let mut out = vec![id];
-        let mut seen = HashSet::from([id]);
-        while let Some(up) = self.parent(id).filter(|up| seen.insert(up)) {
-            out.push(up);
-            id = up;
-        }
-        out
-    }
-
-    /// The Part and every one around it.
-    pub(crate) fn around(&self, id: &'a str) -> HashSet<&'a str> {
-        self.ancestors(id).into_iter().collect()
-    }
-
-    /// Depth in the Part tree (1 for a top-level Part, 2 for its child, ...).
-    pub(crate) fn depth(&self, id: &'a str) -> usize {
-        self.ancestors(id).len()
+    pub(crate) fn ancestors(&self, id: &'a str) -> impl Iterator<Item = &'a str> + '_ {
+        let mut seen = HashSet::new();
+        std::iter::successors(Some(id), |id| self.parent(id)).take_while(move |&p| seen.insert(p))
     }
 
     /// Lowest Part that holds every site. An unplaced site leaves it unknown.
@@ -156,28 +138,22 @@ impl<'a> Layout<'a> {
     }
 
     /// Lowest common ancestor of two Parts in the Part tree, or `None` if they share none.
-    pub(crate) fn lca(&self, a: &'a str, b: &'a str) -> Option<&'a str> {
+    fn lca(&self, a: &'a str, b: &'a str) -> Option<&'a str> {
         if a == b {
             return Some(a);
         }
-        let above_a = self.around(a);
-        self.ancestors(b).into_iter().find(|p| above_a.contains(p))
+        let above_a: HashSet<_> = self.ancestors(a).collect();
+        self.ancestors(b).find(|p| above_a.contains(p))
     }
 
     /// Walk `id` then its enclosing Parts until `pick` returns `Some`.
     fn inherit<T>(
         &self,
-        mut id: &'a str,
+        id: &'a str,
         pick: impl Fn(&'a Part) -> Option<T>,
     ) -> Option<(T, &'a str)> {
-        let mut seen = HashSet::from([id]);
-        loop {
-            if let Some(value) = self.parts.get(id).copied().and_then(&pick) {
-                return Some((value, id));
-            }
-            let up = self.parent(id).filter(|up| seen.insert(up))?;
-            id = up;
-        }
+        self.ancestors(id)
+            .find_map(|id| Some((pick(self.parts.get(id)?)?, id)))
     }
 
     pub fn effective_voice(&self, id: &'a str) -> Option<(&'a str, &'a str)> {
@@ -192,26 +168,9 @@ impl<'a> Layout<'a> {
         self.inherit(id, |p| p.distance)
     }
 
-    /// Placed Parts covering `page` that have no placed child Part also covering `page`, in ID order.
-    pub fn innermost_at(&self, page: i64) -> Vec<&'a str> {
-        let mut cur = "";
-        while let Some(kids) = self.placed_children.get(cur) {
-            let idx = kids.partition_point(|&(from, _, _)| from <= page);
-            if idx == 0 {
-                break;
-            }
-            let (from, until, child) = kids[idx - 1];
-            if within((from, until), page) {
-                cur = child;
-            } else {
-                break;
-            }
-        }
-        if cur.is_empty() {
-            Vec::new()
-        } else {
-            vec![cur]
-        }
+    pub fn innermost_at(&self, page: i64) -> Option<&'a str> {
+        let (_, &id) = self.pages.range(..=page).next_back()?;
+        (!id.is_empty()).then_some(id)
     }
 }
 
@@ -241,6 +200,7 @@ pub(crate) struct Telling<'a> {
     told_late: HashSet<&'a str>,
     questions: Vec<Question>,
     pub(crate) deps: crate::refactor::DepIndex<'a>,
+    dated: std::cell::OnceCell<Vec<(i64, &'a str)>>,
 }
 
 struct Question {
@@ -376,15 +336,17 @@ impl<'a> Telling<'a> {
                     _ if thread.closers().next().is_some() => Ending::Unplaced,
                     _ => Ending::Open,
                 };
-                let is_end = |id: &str| {
-                    let mut ends = thread.setup_event_id.iter().chain(thread.closers());
-                    ends.any(|end| end == id)
-                };
+                let ends: HashSet<_> = thread
+                    .setup_event_id
+                    .iter()
+                    .chain(thread.closers())
+                    .map(String::as_str)
+                    .collect();
                 let moves: BTreeSet<_> = tied
                     .get(record.id.as_str())
                     .into_iter()
                     .flatten()
-                    .filter(|id| !is_end(id))
+                    .filter(|&&id| !ends.contains(id))
                     .filter_map(|id| on_page(id))
                     .collect();
                 Question {
@@ -407,6 +369,7 @@ impl<'a> Telling<'a> {
             told_late,
             questions,
             deps: crate::refactor::DepIndex::new(snap),
+            dated: Default::default(),
         }
     }
 
@@ -429,7 +392,7 @@ impl<'a> Telling<'a> {
             let page = Floors::of(r, &self.snap.records)
                 .page
                 .or_else(|| self.given.get(r.id.as_str()).copied())?;
-            self.layout.innermost_at(page).first().copied()
+            self.layout.innermost_at(page)
         };
         place(self.snap.get(id)?).or_else(|| {
             let e = self.snap.edge(id)?;
@@ -442,12 +405,20 @@ impl<'a> Telling<'a> {
 
     pub fn contents(&self, id: &'a str) -> HashSet<&'a str> {
         let mut ids = self.layout.family(id);
-        if let Some(&stretch) = self.layout.stretches.get(id) {
-            for r in self.snap.records.values() {
-                if page_of(r, self.snap).is_some_and(|p| within(stretch, p)) {
-                    ids.insert(&r.id);
-                }
-            }
+        if let Some(&(from, until)) = self.layout.stretches.get(id) {
+            let dated = self.dated.get_or_init(|| {
+                let mut rows: Vec<_> = self
+                    .snap
+                    .records
+                    .values()
+                    .filter_map(|r| Some((page_of(r, self.snap)?, r.id.as_str())))
+                    .collect();
+                rows.sort_unstable_by_key(|r| r.0);
+                rows
+            });
+            let start = dated.partition_point(|r| r.0 < from);
+            let end = until.map_or(dated.len(), |p| dated.partition_point(|r| r.0 < p));
+            ids.extend(dated[start..end].iter().map(|r| r.1));
         }
         ids
     }
@@ -458,7 +429,7 @@ impl<'a> Telling<'a> {
         let Some(peers) = self.by_function.get(&function) else {
             return 0;
         };
-        let around = self.layout.around(id);
+        let around: HashSet<_> = self.layout.ancestors(id).collect();
         peers
             .iter()
             .filter(|&&(other, start)| start < from && !around.contains(other))

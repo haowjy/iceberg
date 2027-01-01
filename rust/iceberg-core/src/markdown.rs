@@ -562,7 +562,7 @@ impl Page<'_> {
             }
             if let Some(used) = n("used_elsewhere") {
                 said.push(match used {
-                    0 => "nothing recorded elsewhere rests on it".into(),
+                    0 => "no outside nodes or kept assertions affected".into(),
                     used => format!("used elsewhere: {used}"),
                 });
             }

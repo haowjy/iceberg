@@ -1035,3 +1035,43 @@ reader_knows(f:a, 2, reliable) ^r [committed] {}
         .iter()
         .any(|d| d.code == "keep-unauthored"));
 }
+
+#[test]
+fn kept_scene_edits_are_distinct_from_edits_to_the_cast() {
+    let before = dsl(r#"
+:: c:a [Char committed] {"name":"Ann"}
+:: c:b [Char committed] {"name":"Bo"}
+:: e:a [Event committed] {"summary":"A","actors":["c:a"],"keep":true,"t_page":2}
+"#);
+    for patch in [json!({"actors":["c:a","c:b"]}), json!({"t_page":3})] {
+        let mut after = before.clone();
+        update(&mut after.nodes, "e:a", patch);
+        assert!(tx(&before, &after)
+            .new_errors
+            .iter()
+            .any(|d| d.code == "keep-unauthored"));
+    }
+    let mut after = before.clone();
+    update(&mut after.nodes, "c:a", json!({"name":"Anna"}));
+    update(&mut after.nodes, "e:a", json!({"observers":[]}));
+    assert!(tx(&before, &after).ok);
+}
+
+#[test]
+fn a_kept_draft_cannot_lose_its_last_reason_in_the_tentative_view() {
+    let before = dsl(r#"
+:: f:a [Fact committed] {"text":"A"}
+:: e:a [Event tentative] {"summary":"A","keep":true}
+e:a -depends_on-> f:a ^d [tentative] {}
+"#);
+    let mut after = before.clone();
+    update(
+        &mut after.edges,
+        "^d",
+        json!({"canon_status":"hypothetical"}),
+    );
+    assert!(tx(&before, &after)
+        .new_errors
+        .iter()
+        .any(|d| d.code == "keep-unauthored"));
+}

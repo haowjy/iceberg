@@ -4679,6 +4679,51 @@
       "expected": [["E1_TRUST_VIOLATION", "keep-unauthored", "error", "e:a", "support"]]
     },
     {
+      "name": "keep_successor_enters_tentative_view",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:a": "{\"id\":\"f:a\",\"kind\":\"Fact\",\"text\":\"A\",\"keep\":true}",
+          "f:b": "{\"id\":\"f:b\",\"kind\":\"Fact\",\"text\":\"B\",\"canon_status\":\"hypothetical\",\"supersedes\":\"f:a\"}"
+        }
+      },
+      "after": {
+        "nodes": {
+          "f:a": "{\"id\":\"f:a\",\"kind\":\"Fact\",\"text\":\"A\",\"keep\":true}",
+          "f:b": "{\"id\":\"f:b\",\"kind\":\"Fact\",\"text\":\"B\",\"canon_status\":\"tentative\",\"supersedes\":\"f:a\"}"
+        }
+      },
+      "expected": [["E1_TRUST_VIOLATION", "keep-unauthored", "error", "f:b", "supersedes"]]
+    },
+    {
+      "name": "keep_indirect_input_dropped",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "c:a": "{\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"A\"}",
+          "v:a": "{\"id\":\"v:a\",\"kind\":\"Voice\",\"name\":\"Voice\",\"char_id\":\"c:a\"}",
+          "e:a": "{\"id\":\"e:a\",\"kind\":\"Event\",\"summary\":\"A\",\"keep\":true}"
+        },
+        "edges": {
+          "^d": "{\"id\":\"^d\",\"src\":\"e:a\",\"rel\":\"depends_on\",\"dst\":\"v:a\"}"
+        }
+      },
+      "after": {
+        "nodes": {
+          "c:a": "{\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"A\"}",
+          "v:a": "{\"id\":\"v:a\",\"kind\":\"Voice\",\"name\":\"Voice\"}",
+          "e:a": "{\"id\":\"e:a\",\"kind\":\"Event\",\"summary\":\"A\",\"keep\":true}"
+        },
+        "edges": {
+          "^d": "{\"id\":\"^d\",\"src\":\"e:a\",\"rel\":\"depends_on\",\"dst\":\"v:a\"}"
+        }
+      },
+      "expected": [
+        ["E1_TRUST_VIOLATION", "keep-unauthored", "error", "e:a", "support"],
+        ["R7_STALE_DEPENDENCY", "stale-dependent", "warning", "e:a", "target"]
+      ]
+    },
+    {
       "name": "keep_author_allowed",
       "ctx": {
         "allow_trust_override": true

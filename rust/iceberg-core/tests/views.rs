@@ -141,8 +141,10 @@ believes(c:ann, t:a_local, misremembers) ^b_local_t [committed] {"acquisition":"
     (
         "problems_and_rationalizes",
         r#"
-:: prob:a_note [Problem committed] {"because_of":["f:oil"],"on":["e:meet"],"text":"UNSEEN problem","tried":["UNSEEN fix"]}
-f:oil -rationalizes-> e:meet ^rat_note [committed] {"valid_from_page":1}
+:: prob:a_note [Problem committed] {"because_of":["f:oil"],"on":["e:meet"],"text":"UNSEEN problem","tried":["UNSEEN fix"],"supersedes":"e:meet","keep":true}
+f:oil -rationalizes-> e:meet ^rat_note [committed] {"valid_from_page":1,"supersedes":"^road"}
+^rat_note -rationalizes-> prob:a_note ^rat_chain [committed] {"valid_from_page":1}
+reader_knows(^rat_chain, 1, reliable) ^r_chain [committed] {}
 says(c:ann, prob:a_note, asserts) ^s_note [committed] {"event_id":"e:meet","words":"UNSEEN complaint"}
 reader_knows(^rat_note, 2, reliable) ^r_note [committed] {}
 :: f:a_kept [Fact committed] {"keep":true,"text":"UNSEEN kept secret","visibility":"secret"}
@@ -1889,4 +1891,20 @@ e:a -depends_on-> part:b ^ab [committed] {}
     assert!(!out.order.contains(&"e:b".into()));
     let causes = run_slice(&maps, Slice::Problems, Some("part:a"), &options).unwrap();
     assert_eq!(causes.notes["part:b"]["lowest_part"], "part:b");
+}
+
+#[test]
+fn a_lost_edge_can_leave_both_endpoints_in_place() {
+    let maps = kb(r#"
+:: f:a [Fact committed] {"text":"A"}
+:: f:b [Fact committed] {"text":"B"}
+:: f:c [Fact committed] {"text":"C"}
+:: e:act [Event committed] {"summary":"Act"}
+e:act -depends_on-> f:a ^first [committed] {}
+e:act -depends_on-> f:b ^second [committed] {}
+^first -depends_on-> f:c ^evidence [committed] {}
+"#);
+    let out = run_slice(&maps, Slice::Without, Some("f:c"), &Default::default()).unwrap();
+    assert_eq!(out.notes["e:act"]["lost"]["depends_on"], json!(["^first"]));
+    assert_eq!(out.notes["e:act"]["remaining"], json!(["f:b"]));
 }

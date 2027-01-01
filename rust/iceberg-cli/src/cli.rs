@@ -771,21 +771,9 @@ fn sliced(result: &Value) -> String {
         lines.push(format!("# {id}: {}", notes.join(", ")));
     }
     if result["slice"] == "problems" {
-        let totals = object(&result["totals"]);
-        let problems = totals
-            .get("open_problems")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let workarounds = totals
-            .get("workarounds")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let shared = totals
-            .get("shared_causes")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        if problems + workarounds >= 2 && shared == 0 {
-            lines.push("# problems share nothing".into());
+        let count = |key: &str| result["totals"][key].as_u64().unwrap_or(0);
+        if count("open_problems") + count("workarounds") >= 2 && count("shared_causes") == 0 {
+            lines.push("# No recorded cause connects these complaints.".into());
         }
     }
     let totals: Vec<_> = object(&result["totals"])

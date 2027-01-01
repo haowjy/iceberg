@@ -5,6 +5,7 @@ use crate::schema::*;
 use crate::slices::{bounded, SliceResult};
 use serde_json::json;
 use std::cmp::Reverse;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Strength {
@@ -131,6 +132,7 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
 
 #[derive(Default)]
 pub(crate) struct DepIndex<'a> {
+    detached: Vec<Link<'a>>,
     back: HashMap<&'a str, Inputs<'a>>,
     forward: HashMap<&'a str, Vec<Link<'a>>>,
 }
@@ -158,6 +160,10 @@ impl Link<'_> {
 
 impl<'a> DepIndex<'a> {
     pub(crate) fn new(snap: &'a Snapshot) -> Self {
+        Self::build(snap, |_, _, _| false)
+    }
+
+    fn build(snap: &'a Snapshot, detached: impl Fn(&str, &str, &str) -> bool) -> Self {
         let mut index = Self::default();
         visit_dependencies(snap, |link| {
             let inputs = index.back.entry(link.to).or_default();
@@ -167,9 +173,30 @@ impl<'a> DepIndex<'a> {
             // Removing the edge itself also removes the reason. Losing either endpoint
             // already takes the edge with it, so count the loss just once, at the edge.
             let trigger = link.edge.map_or(link.from, |r| r.id.as_str());
-            index.forward.entry(trigger).or_default().push(link);
+            if detached(link.to, link.from, link.word) {
+                index.detached.push(link);
+            } else {
+                index.forward.entry(trigger).or_default().push(link);
+            }
         });
         index
+    }
+
+    /// An edited record can drop an input even when both IDs survive.
+    /// Count that loss once, even if the old source itself later falls.
+    pub(crate) fn before_edit(snap: &'a Snapshot, now: &Snapshot, edited: &HashSet<&str>) -> Self {
+        if edited.is_empty() {
+            return Self::new(snap);
+        }
+        let mut retained = HashSet::new();
+        visit_dependencies(now, |link| {
+            if edited.contains(link.to) {
+                retained.insert((link.to, link.from, link.word));
+            }
+        });
+        Self::build(snap, |to, from, word| {
+            word != "reveal" && edited.contains(to) && !retained.contains(&(to, from, word))
+        })
     }
 
     fn incoming(&self, id: &str) -> &[Link<'a>] {
@@ -182,10 +209,11 @@ impl<'a> DepIndex<'a> {
 
     /// Each fallen record joins the work list once. A partial loss never propagates.
     pub(crate) fn sweep(&self, removed: &HashSet<&'a str>) -> HashMap<&'a str, Loss> {
-        let mut pending: Vec<_> = removed.iter().copied().collect();
+        let mut pending = vec![&self.detached];
+        pending.extend(removed.iter().filter_map(|id| self.forward.get(id)));
         let mut losses = HashMap::<_, Loss>::new();
-        while let Some(id) = pending.pop() {
-            for link in self.forward.get(id).into_iter().flatten() {
+        while let Some(links) = pending.pop() {
+            for link in links {
                 let to = link.to;
                 if removed.contains(to) {
                     continue;
@@ -215,7 +243,7 @@ impl<'a> DepIndex<'a> {
                     }
                 };
                 if loss.falls {
-                    pending.push(to);
+                    pending.extend(self.forward.get(to));
                 }
             }
         }
@@ -307,12 +335,12 @@ pub(crate) fn without_slice<'a>(
         .map(|&id| &snap.records[id])
         .filter(|r| r.keep || (r.is_node() && !removed.contains(r.id.as_str())))
         .collect();
-    items.sort_by_key(|r| {
+    items.sort_by_cached_key(|r| {
         let loss = losses.get(r.id.as_str());
         let page = r.own_dates().page;
         (
             !r.keep,
-            loss.map(|l| (!l.falls, l.reasons == 0)),
+            loss.map(|l| (!l.falls, !l.falls && l.reasons == 0)),
             page.is_none(),
             page,
             &r.id,
@@ -338,15 +366,14 @@ pub(crate) fn without_slice<'a>(
         };
         let mut lost = BTreeMap::<_, BTreeSet<_>>::new();
         let mut remaining = BTreeSet::new();
+        let gone = |id: &str| removed.contains(id) || losses.get(id).is_some_and(|l| l.falls);
         for link in telling.deps.incoming(id) {
-            let source = link
-                .edge
-                .filter(|e| removed.contains(e.id.as_str()))
-                .map_or(link.from, |e| &e.id);
-            if removed.contains(source) || losses.get(source).is_some_and(|l| l.falls) {
-                lost.entry(link.word).or_default().insert(source);
+            if gone(link.from) {
+                lost.entry(link.word).or_default().insert(link.from);
+            } else if let Some(edge) = link.edge.filter(|e| gone(&e.id)) {
+                lost.entry(link.word).or_default().insert(&edge.id);
             } else if link.strength == Strength::Reason {
-                remaining.insert(source);
+                remaining.insert(link.from);
             }
         }
         note.insert("status".into(), json!(loss.status()));
@@ -359,54 +386,120 @@ pub(crate) fn without_slice<'a>(
     Ok(result)
 }
 
-type Explanations<'a> = HashMap<&'a str, Vec<&'a str>>;
+type Starts<'a> = BTreeMap<&'a str, Vec<&'a str>>;
+
+#[derive(Default)]
+struct Causes<'a> {
+    downstream: HashMap<&'a str, Vec<&'a str>>,
+    summary: HashMap<&'a str, (usize, Option<&'a str>)>,
+    nearest: Vec<&'a str>,
+}
+
+impl<'a> Causes<'a> {
+    /// Recover the actual complaint IDs only for the bounded rows we show.
+    fn explains(&self, id: &'a str, starts: &Starts<'a>) -> Vec<&'a str> {
+        let mut seen = HashSet::from([id]);
+        let mut stack = vec![id];
+        while let Some(cur) = stack.pop() {
+            stack.extend(self.downstream[cur].iter().filter(|&&d| seen.insert(d)));
+        }
+        starts
+            .iter()
+            .filter_map(|(&p, roots)| roots.iter().any(|r| seen.contains(r)).then_some(p))
+            .collect()
+    }
+}
+
+/// A chain passes one growing set upstream. Parallel branches share the
+/// same set until one of them gains another complaint.
+type Hits<'a> = Rc<HashSet<&'a str>>;
+
+fn unite<'a>(into: &mut Hits<'a>, mut other: Hits<'a>) {
+    if other.len() > into.len() {
+        std::mem::swap(into, &mut other);
+    }
+    if !other.is_empty() && !Rc::ptr_eq(into, &other) {
+        Rc::make_mut(into).extend(other.iter().copied());
+    }
+}
 
 impl<'a> DepIndex<'a> {
-    /// Walk back once per complaint. The first visits also give a depth-first
-    /// finishing order for the union of the walks, even when links form cycles.
-    fn causes(&self, starts: &BTreeMap<&'a str, Vec<&'a str>>) -> (Explanations<'a>, Vec<&'a str>) {
-        let mut explains = Explanations::new();
+    fn causes(
+        &self,
+        starts: &Starts<'a>,
+        locations: &BTreeMap<&'a str, Option<&'a str>>,
+        layout: &crate::parts::Layout<'a>,
+    ) -> Causes<'a> {
+        // Kosaraju's two walks, limited to records a complaint reaches. The
+        // first records the reverse links and a depth-first finishing order.
+        let mut result = Causes::default();
+        let mut local = HashMap::<_, Vec<_>>::new();
+        let mut seen = HashSet::new();
         let mut finished = Vec::new();
         for (&problem, roots) in starts {
+            for &id in roots {
+                local.entry(id).or_default().push(problem);
+            }
             let mut stack: Vec<_> = roots.iter().map(|&id| (id, false)).collect();
             while let Some((id, done)) = stack.pop() {
                 if done {
                     finished.push(id);
-                    continue;
-                }
-                let hits = explains.entry(id).or_default();
-                if hits.last() == Some(&problem) {
-                    continue;
-                }
-                if hits.is_empty() {
+                } else if seen.insert(id) {
                     stack.push((id, true));
-                }
-                hits.push(problem);
-                stack.extend(self.explanations(id).map(|l| (l.from, false)));
-            }
-        }
-
-        // Downstream first. Upstream can only gain explanations, so equal
-        // counts mean equal sets. A cycle keeps its first entry, parallel
-        // causes keep one each.
-        let mut covered = HashSet::new();
-        let mut nearest = Vec::new();
-        for id in finished.into_iter().rev() {
-            if covered.insert(id) {
-                nearest.push(id);
-                let mut stack = vec![id];
-                while let Some(cur) = stack.pop() {
-                    for link in self.explanations(cur) {
-                        if explains[link.from].len() == explains[id].len()
-                            && covered.insert(link.from)
-                        {
-                            stack.push(link.from);
-                        }
+                    result.downstream.entry(id).or_default();
+                    for link in self.explanations(id) {
+                        result.downstream.entry(link.from).or_default().push(id);
+                        stack.push((link.from, false));
                     }
                 }
             }
         }
-        (explains, nearest)
+
+        // Each cycle is one cause. Its downstream neighbours have already
+        // been counted. Each explains a subset of its complaints, so equal
+        // counts on one link prove equal sets, even with several roots.
+        let mut pending = HashMap::<_, Vec<Hits>>::new();
+        for id in finished.into_iter().rev() {
+            if !seen.remove(id) {
+                continue;
+            }
+            let mut members = Vec::new();
+            let mut stack = vec![id];
+            let mut hits = Hits::default();
+            let mut sites = Vec::new();
+            let mut most = 0;
+            while let Some(cur) = stack.pop() {
+                members.push(cur);
+                for set in pending.remove(cur).into_iter().flatten() {
+                    unite(&mut hits, set);
+                }
+                for &problem in local.get(cur).into_iter().flatten() {
+                    Rc::make_mut(&mut hits).insert(problem);
+                    sites.push(locations[problem]);
+                }
+                for &child in &result.downstream[cur] {
+                    if seen.remove(child) {
+                        stack.push(child);
+                    } else if let Some(&(count, part)) = result.summary.get(child) {
+                        most = most.max(count);
+                        sites.push(part);
+                    }
+                }
+            }
+            if hits.len() > most {
+                result.nearest.push(id);
+            }
+            let summary = (hits.len(), layout.common(sites));
+            for &cur in &members {
+                result.summary.insert(cur, summary);
+            }
+            for link in members.iter().flat_map(|cur| self.explanations(cur)) {
+                if seen.contains(link.from) {
+                    pending.entry(link.from).or_default().push(Rc::clone(&hits));
+                }
+            }
+        }
+        result
     }
 }
 
@@ -425,13 +518,12 @@ pub(crate) fn problems_slice<'a>(
     if let Some(r) = root {
         enclosing.extend(layout.ancestors(&r.id));
     }
-    let at = |page: i64| layout.innermost_at(page).first().copied();
     let mut starts = BTreeMap::new();
     let mut locations = BTreeMap::new();
     let mut repeated = BTreeSet::new();
     let mut open = 0;
     let mut include = |r: &'a Record, parts: &[Option<&'a str>], roots: &'a [String]| {
-        let own = r.valid_from_page.and_then(at);
+        let own = r.valid_from_page.and_then(|page| layout.innermost_at(page));
         let mut sites = parts.iter().copied().flatten().chain(own);
         if let Some(family) = &scope {
             if !sites.clone().any(|p| family.contains(p)) {
@@ -439,7 +531,11 @@ pub(crate) fn problems_slice<'a>(
             }
         }
         for part in sites.clone() {
-            enclosing.extend(layout.ancestors(part));
+            for ancestor in layout.ancestors(part) {
+                if !enclosing.insert(ancestor) {
+                    break;
+                }
+            }
         }
         let id = r.id.as_str();
         let part = if let Body::Problem(p) = &r.body {
@@ -488,13 +584,14 @@ pub(crate) fn problems_slice<'a>(
         }
     }
 
-    let (explains, mut causes) = telling.deps.causes(&starts);
-    let lowest = |id: &str| layout.common(explains[id].iter().map(|p| locations[p]));
+    let mut found = telling.deps.causes(&starts, &locations, layout);
+    let causes = &mut found.nearest;
     causes.sort_by_cached_key(|&id| {
-        let depth = lowest(id).map_or(0, |p| layout.depth(p));
-        (Reverse(explains[id].len()), Reverse(depth), id)
+        let (count, part) = found.summary[id];
+        let depth = part.map_or(0, |p| layout.ancestors(p).count());
+        (Reverse(count), Reverse(depth), id)
     });
-    let shared = causes.partition_point(|&id| explains[id].len() > 1);
+    let shared = causes.partition_point(|&id| found.summary[id].0 > 1);
     let ordered = causes[..shared]
         .iter()
         .chain(&repeated)
@@ -517,7 +614,7 @@ pub(crate) fn problems_slice<'a>(
             "untouched_premises",
             premises
                 .keys()
-                .filter(|p| !explains.contains_key(**p))
+                .filter(|p| !found.summary.contains_key(**p))
                 .count(),
         ),
     ]);
@@ -536,14 +633,17 @@ pub(crate) fn problems_slice<'a>(
         }
         if let Some(parts) = premises.get(id) {
             note.insert("premise_of".into(), json!(parts));
-            if !explains.contains_key(id) {
+            if !found.summary.contains_key(id) {
                 note.insert("no_problem_leads_to".into(), json!(true));
             }
         }
-        if premises.contains_key(id) || causes.contains(&id) {
-            if let Some(hits) = explains.get(id) {
-                note.insert("explains".into(), json!(hits));
-                if let Some(part) = lowest(id) {
+        if premises.contains_key(id) || found.nearest.contains(&id) {
+            if let Some(&(_, part)) = found.summary.get(id) {
+                note.insert(
+                    "explains".into(),
+                    json!(found.explains(&snap.records[id].id, &starts)),
+                );
+                if let Some(part) = part {
                     note.insert("lowest_part".into(), json!(part));
                 }
             }

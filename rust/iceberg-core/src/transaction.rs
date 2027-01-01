@@ -116,12 +116,14 @@ fn same_content(a: &str, b: &str, also_ignored: &[&str]) -> bool {
     content(a) == content(b)
 }
 
-/// How firmly a record displaces its predecessor.
+/// Each step hides the predecessor in another view. A hypothetical
+/// replacement promoted to tentative now hides it in --include-tentative.
 fn displaces(r: &Record) -> u8 {
     match r.canon_status {
-        Status::Committed => 2,
-        s if s.retired().is_some() => 0,
-        _ => 1,
+        Status::Committed => 3,
+        Status::Tentative => 2,
+        Status::Hypothetical => 1,
+        Status::Rejected | Status::Shelved => 0,
     }
 }
 
@@ -167,14 +169,16 @@ fn envelope(
     records: &Records,
     ctx: &CommitContext,
     report: &mut Report,
-) -> Vec<String> {
+) -> (Vec<String>, bool) {
     let mut seeds = Vec::new();
+    let mut may_cut = false;
     let allowed = ctx.allow_trust_override;
     for ((map, previous), (_, entries)) in before.maps().into_iter().zip(after.maps()) {
         for (id, raw) in previous {
             if entries.contains_key(id) {
                 continue;
             }
+            may_cut = true;
             if let Ok(old) = Record::parse(map, id, raw) {
                 if old.provenance > ctx.max_provenance && !allowed {
                     report.emit(
@@ -241,6 +245,13 @@ fn envelope(
             }
             let Some(r) = records.get(id) else { continue };
             let prior = old.and_then(|raw| Record::parse(map, id, raw).ok());
+            // A fresh record cannot remove support unless it replaces another.
+            // Renaming a character or moving a scene changes no dependency.
+            may_cut |= r.supersedes.is_some()
+                || prior.as_ref().is_some_and(|p| {
+                    p.canon_status != r.canon_status
+                        || !matches!(p.body, Body::Char(_) | Body::Event(_) | Body::Fact(_))
+                });
             if r.provenance > ctx.max_provenance {
                 let advice = if prior.as_ref().is_some_and(|p| {
                     (p.provenance > ctx.max_provenance && !ctx.allow_trust_override)
@@ -285,7 +296,10 @@ fn envelope(
                     format!("Remove props.anachrony from {id}, or have the author commit it"),
                 );
             }
-            if !allowed && (r.keep || prior.as_ref().is_some_and(|p| p.keep)) {
+            if !allowed
+                && (r.keep || prior.as_ref().is_some_and(|p| p.keep))
+                && prior.as_ref() != Some(r)
+            {
                 let field = match &prior {
                     Some(p) if p.keep && r.keep && p.canon_status != r.canon_status => {
                         "canon_status"
@@ -395,20 +409,30 @@ fn envelope(
             }
         }
     }
-    seeds
+    (seeds, may_cut)
 }
 
 /// A model could otherwise erase the only reason for a kept scene by
 /// taking out its depends_on edge along with the premise.
-fn protect_support(before: &RawKbMaps, after: &Records, report: &mut Report) {
+fn protect_support(before: &RawKbMaps, after: &Records, seeds: &[String], report: &mut Report) {
     if !after.values().any(|r| r.keep) {
         return;
     }
     let old = ingest(before, None, &mut Report::default());
-    for full in [false, true] {
+    let edited = seeds.iter().map(String::as_str).collect();
+    let mut statuses = old.values().chain(after.values()).map(|r| r.canon_status);
+    let tentative = statuses.clone().any(|s| s == Status::Tentative);
+    let hypothetical = statuses.any(|s| s == Status::Hypothetical);
+    // Canon, the author's tentative view, and the full plan. Skip identical cuts.
+    let views = [
+        Some((false, false)),
+        tentative.then_some((true, false)),
+        hypothetical.then_some((true, true)),
+    ];
+    for (include_tentative, include_hypothetical) in views.into_iter().flatten() {
         let q = QueryContext {
-            include_tentative: full,
-            include_hypothetical: full,
+            include_tentative,
+            include_hypothetical,
             ..Default::default()
         };
         let prior = snapshot::cut(&old, &q).0;
@@ -431,10 +455,11 @@ fn protect_support(before: &RawKbMaps, after: &Records, report: &mut Report) {
             })
             .map(|r| r.id.as_str())
             .collect::<HashSet<_>>();
-        if removed.is_empty() {
+        if removed.is_empty() && seeds.is_empty() {
             continue;
         }
-        for (id, loss) in refactor::DepIndex::new(&prior).sweep(&removed) {
+        for (id, loss) in refactor::DepIndex::before_edit(&prior, &current, &edited).sweep(&removed)
+        {
             if prior.records[id].keep && loss.breaks_keep() {
                 report.emit(
                     KEEP_UNAUTHORED,
@@ -460,9 +485,9 @@ pub fn validate_transaction(
 ) -> TransactionValidationResult {
     let mut report = Report::default();
     let records = ingest(after, source_texts, &mut report);
-    let seeds = envelope(before, after, &records, ctx, &mut report);
-    if !ctx.allow_trust_override {
-        protect_support(before, &records, &mut report);
+    let (seeds, may_cut) = envelope(before, after, &records, ctx, &mut report);
+    if !ctx.allow_trust_override && may_cut {
+        protect_support(before, &records, &seeds, &mut report);
     }
     check_graph(&records, pack, historical_status, &seeds, &mut report);
     let mut base = Report::default();
