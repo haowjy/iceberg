@@ -158,97 +158,50 @@ pub fn lookup_schema(query: &str) -> Option<String> {
         }
     }
 
-    // 4. Individual Node kinds (`Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Group`, `Constraint`, `Part`)
-    if let Some(nodes) = extract_h2_section(SCHEMA_MD, |title| title.eq_ignore_ascii_case("Nodes"))
-    {
-        let lines: Vec<&str> = nodes.lines().collect();
-        if let Some(row) = lines.iter().copied().find(|line| {
-            table_first_cell(line)
-                .map(|c| c.trim_matches('`'))
-                .is_some_and(|c| c != "Kind" && c.eq_ignore_ascii_case(q))
-        }) {
-            let mut out = vec![
-                "## Nodes",
-                "",
-                "All also take `description` and `tags`. **Bold** is required.",
-                "",
-                "| Kind | Fields |",
-                "|---|---|",
-                row,
-            ];
-            if row.contains("`track`") || row.contains("`truth_mode`") {
-                if let Some(footer) = lines
-                    .iter()
-                    .rev()
-                    .copied()
-                    .find(|l| l.starts_with("`track`:"))
-                {
-                    out.push("");
-                    out.push(footer);
-                }
+    // 4. Individual rows in the four reference tables (Nodes, Assertions, Every record, Relations)
+    for (heading, skip, cols) in [
+        ("Nodes", "Kind", "| Kind | Fields |\n|---|---|"),
+        ("Assertions", "Record", "| Record | Fields |\n|---|---|"),
+        ("Every record", "Field", "| Field | Holds |\n|---|---|"),
+        (
+            "Relations",
+            "rel",
+            "| `rel` | `src` | `dst` | `props` |\n|---|---|---|---|",
+        ),
+    ] {
+        let Some(section) = extract_h2_section(SCHEMA_MD, |t| t.eq_ignore_ascii_case(heading))
+        else {
+            continue;
+        };
+        if heading == "Relations" && lower == "anachrony" {
+            if let Some(note) = section.lines().rev().find(|l| l.starts_with("`anachrony`")) {
+                return Some(format!("## Relations\n\n{note}"));
             }
-            return Some(out.join("\n"));
         }
-    }
-
-    // 5. Individual Assertion kinds (`Edge`, `Delivery`, `Belief`, `Reader`, `Signal`)
-    if let Some(assertions) =
-        extract_h2_section(SCHEMA_MD, |title| title.eq_ignore_ascii_case("Assertions"))
-    {
-        if let Some(row) = assertions.lines().find(|line| {
-            table_first_cell(line)
-                .map(|c| c.trim_matches('`'))
-                .is_some_and(|c| c != "Record" && c.eq_ignore_ascii_case(q))
-        }) {
-            return Some(["## Assertions", "", "| Record | Fields |", "|---|---|", row].join("\n"));
-        }
-    }
-
-    // 6. Common record fields in `## Every record` (e.g. `spans`, `canon_status`, `provenance`)
-    if let Some(every) = extract_h2_section(SCHEMA_MD, |title| {
-        title.eq_ignore_ascii_case("Every record")
-    }) {
-        if let Some(row) = every.lines().find(|line| {
+        let Some(row) = section.lines().find(|line| {
             table_first_cell(line).is_some_and(|cell| {
-                cell != "Field"
+                cell.trim_matches('`') != skip
                     && cell
                         .split(',')
                         .any(|item| item.trim().trim_matches('`').eq_ignore_ascii_case(q))
             })
-        }) {
-            return Some(["## Every record", "", "| Field | Holds |", "|---|---|", row].join("\n"));
+        }) else {
+            continue;
+        };
+        let mut out = vec![format!("## {heading}"), String::new()];
+        if heading == "Nodes" {
+            out.extend([
+                "All also take `description` and `tags`. **Bold** is required.".into(),
+                String::new(),
+            ]);
         }
-    }
-
-    // 7. Individual relations (or `anachrony`) in `## Relations`
-    if let Some(relations) =
-        extract_h2_section(SCHEMA_MD, |title| title.eq_ignore_ascii_case("Relations"))
-    {
-        if lower == "anachrony" {
-            if let Some(note) = relations
-                .lines()
-                .rev()
-                .find(|l| l.starts_with("`anachrony`"))
-            {
-                return Some(format!("## Relations\n\n{note}"));
+        out.extend([cols.into(), row.into()]);
+        if heading == "Nodes" && (row.contains("`track`") || row.contains("`truth_mode`")) {
+            if let Some(footer) = section.lines().rev().find(|l| l.starts_with("`track`:")) {
+                out.extend([String::new(), footer.into()]);
             }
         }
-        if let Some(row) = relations.lines().find(|line| {
-            table_first_cell(line)
-                .map(|c| c.trim_matches('`'))
-                .is_some_and(|c| c != "rel" && c.eq_ignore_ascii_case(q))
-        }) {
-            return Some(
-                [
-                    "## Relations",
-                    "",
-                    "| `rel` | `src` | `dst` | `props` |",
-                    "|---|---|---|---|",
-                    row,
-                ]
-                .join("\n"),
-            );
-        }
+        return Some(out.join("\n"));
     }
 
     None

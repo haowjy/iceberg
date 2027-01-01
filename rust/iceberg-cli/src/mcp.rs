@@ -568,25 +568,17 @@ fn help(topic: &str) -> Result<Value> {
     match skill_help(topic) {
         Ok(content) => Ok(json!({"ok": true, "topic": topic, "content": content})),
         Err(problem) => {
-            let trimmed = topic.trim();
             let err = Error::new(
                 problem,
                 "Use \"schema\", \"schema:<kind>\", \"errors\", or \"errors:<rule_or_code>\"",
             );
-            let err = if trimmed
-                .split_once(':')
-                .is_some_and(|(p, _)| p.eq_ignore_ascii_case("schema"))
-            {
-                err.options(SCHEMA_TOPICS.iter().copied())
-            } else if trimmed
-                .split_once(':')
-                .is_some_and(|(p, _)| p.eq_ignore_ascii_case("errors"))
-            {
-                err.options(error_rules())
-            } else {
-                err.options(["schema", "schema:<kind>", "errors", "errors:<rule_or_code>"])
-            };
-            Err(err)
+            Err(match topic.trim().split_once(':') {
+                Some((p, _)) if p.eq_ignore_ascii_case("schema") => {
+                    err.options(SCHEMA_TOPICS.iter().copied())
+                }
+                Some((p, _)) if p.eq_ignore_ascii_case("errors") => err.options(error_rules()),
+                _ => err.options(["schema", "schema:<kind>", "errors", "errors:<rule_or_code>"]),
+            })
         }
     }
 }

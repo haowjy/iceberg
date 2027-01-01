@@ -119,6 +119,13 @@ fn bullet(r: &Record, labels: &HashMap<&str, String>, names_only: bool) -> Strin
     one_line(&line)
 }
 
+fn push_section(lines: &mut Vec<String>, heading: &str, rows: Vec<String>) {
+    if !rows.is_empty() {
+        lines.extend([String::new(), format!("## {heading}"), String::new()]);
+        lines.extend(rows);
+    }
+}
+
 /// What the character of a pov `key` may know, by kind, each kind in the order given.
 ///
 /// It shows `records` and `traces`, which must already be projected for `key`, and says nothing about the rest. A
@@ -147,21 +154,16 @@ pub fn render_pov_markdown<'a>(
         title += &format!(", as of {}", cuts.join(", "));
     }
     let mut lines = vec![title];
-    let mut section = |heading: &str, rows: Vec<String>| {
-        if !rows.is_empty() {
-            lines.extend([String::new(), format!("## {heading}"), String::new()]);
-            lines.extend(rows);
-        }
-    };
     for (heading, kinds) in BRIEF_SECTIONS {
-        let rows = records.iter().filter(|r| kinds.contains(&r.kind()));
-        section(
-            heading,
-            rows.map(|r| bullet(r, &labels, names_only)).collect(),
-        );
+        let rows = records
+            .iter()
+            .filter(|r| kinds.contains(&r.kind()))
+            .map(|r| bullet(r, &labels, names_only))
+            .collect();
+        push_section(&mut lines, heading, rows);
     }
     let signs = traces.iter().map(|t| format!("- {}", one_line(&t.text)));
-    section("In plain sight", signs.collect());
+    push_section(&mut lines, "In plain sight", signs.collect());
     lines.join("\n")
 }
 
@@ -376,12 +378,6 @@ pub fn render_check_markdown(report: &CheckReport) -> String {
         String::new(),
         report.base_line(),
     ];
-    let mut section = |heading: &str, rows: Vec<String>| {
-        if !rows.is_empty() {
-            lines.extend([String::new(), format!("## {heading}"), String::new()]);
-            lines.extend(rows);
-        }
-    };
     for (heading, rows) in [
         ("Errors", errors),
         ("Ripple: reread these", ripple),
@@ -395,10 +391,10 @@ pub fn render_check_markdown(report: &CheckReport) -> String {
             };
             format!("- `{}` **{}** {message}{to_do}", r.place(), r.code)
         });
-        section(heading, rows.collect());
+        push_section(&mut lines, heading, rows.collect());
     }
     let suppressed = report.suppressed.iter().map(|s| format!("- {}", s.line()));
-    section("Suppressed warnings", suppressed.collect());
+    push_section(&mut lines, "Suppressed warnings", suppressed.collect());
     if let Some(chapter) = &report.chapter {
         let mut rows: Vec<_> = chapter.lines().iter().map(|l| format!("- {l}")).collect();
         if chapter.status == "current" && chapter.unanchored.is_empty() {

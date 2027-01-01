@@ -770,10 +770,7 @@ fn recalled(result: &Value) -> String {
 
 /// The records of a slice, then what it worked out about them as `#` comment lines.
 fn sliced(result: &Value) -> String {
-    let mut lines: Vec<String> = strings(&json!([result["dsl"]]))
-        .iter()
-        .map(|dsl| dsl.to_string())
-        .collect();
+    let mut lines = vec![result["dsl"].as_str().unwrap_or_default().to_string()];
     let shown = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
     let object = |v: &Value| v.as_object().cloned().unwrap_or_default();
     for (id, note) in object(&result["notes"]) {
