@@ -818,8 +818,8 @@ fn trace(
     bounded(limit, found)
 }
 
-/// A Part, then the Parts right inside it, in reading order, with what can be counted of each. With no target, the
-/// Parts at the top of the outline.
+/// A Part and the Parts right inside it, with what can be counted of each. With no target, the Parts at the top of the
+/// outline. The limit keeps the ones that come first in reading order.
 fn shape(snap: &Snapshot, telling: &Telling, target: &str, limit: usize) -> SliceResult {
     let root = if target.is_empty() {
         None

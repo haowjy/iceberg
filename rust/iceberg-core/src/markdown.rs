@@ -560,18 +560,12 @@ impl Page<'_> {
                 .map(|n| format!("{n} words"))
                 .into_iter()
                 .collect();
-            if let (Some(turns), Some(news), Some(used)) =
-                (n("turns"), n("news"), n("used_elsewhere"))
-            {
+            if let (Some(turns), Some(news)) = (n("turns"), n("news")) {
                 let moved: u64 = ["opens", "moves", "closes"].into_iter().filter_map(n).sum();
                 said.extend([
                     format!("turning points: {turns}"),
                     format!("new to the reader: {news}"),
                     format!("questions moved: {moved}"),
-                    match used {
-                        0 => "nothing recorded elsewhere rests on it".into(),
-                        used => format!("used elsewhere: {used}"),
-                    },
                 ]);
             }
             if counts.contains_key("unplaced") {
@@ -579,6 +573,12 @@ impl Page<'_> {
             }
             if counts.contains_key("nothing_recorded") {
                 said.push("nothing recorded in it yet".into());
+            }
+            if let Some(used) = n("used_elsewhere") {
+                said.push(match used {
+                    0 => "nothing recorded elsewhere rests on it".into(),
+                    used => format!("used elsewhere: {used}"),
+                });
             }
             if let Some(same) = n("same_function_before") {
                 said.push(format!("same kind of move as {same} before it"));
@@ -670,7 +670,6 @@ impl Page<'_> {
             Body::Fact(x) => &x.description,
             Body::Group(x) => &x.description,
             Body::Constraint(x) => &x.description,
-            Body::Part(x) => &x.description,
             _ => "",
         };
         if !description.trim().is_empty() {

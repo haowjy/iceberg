@@ -1064,6 +1064,65 @@ reader_knows(part:a, 1, reliable) ^x11 [committed] {}
     }
 }
 
+/// The outline may not say the reader learns something on a page where their own view does not show it.
+#[test]
+fn an_outline_places_a_reveal_where_the_reader_sees_it() {
+    let maps = kb(r#"
+:: part:a [Part committed] {"summary":"A","from_page":1}
+:: part:b [Part committed] {"summary":"B","from_page":3}
+:: part:c [Part committed] {"summary":"C","from_page":5}
+:: c:ann [Char committed] {"name":"Ann"}
+:: e:1 [Event committed] {"summary":"x","t_page":1}
+:: e:3 [Event committed] {"summary":"x","t_page":3}
+:: f:late [Fact committed] {"text":"x"}
+:: f:later [Fact committed] {"text":"x","valid_from_page":3}
+:: t:q [Thread committed] {"summary":"x","status":"resolved","setup_event_id":"e:1","closed_by":["f:late"]}
+:: t:both [Thread committed] {"summary":"x","setup_event_id":"e:1","payoff_event_id":"e:3"}
+e:3 -depends_on-> t:both ^both [committed] {}
+e:3 -depends_on-> f:late ^needs [committed] {}
+e:3 -depends_on-> part:c ^plans [committed] {"props":{"anachrony":true}}
+part:a -contains-> c:ann ^has [committed] {}
+reader_knows(^has, 1, reliable) ^r_has [committed] {}
+reader_knows(f:late, 1, reliable) ^r_late [committed] {"valid_from_page":3}
+reader_knows(f:later, 1, reliable) ^r_later [committed] {}
+"#);
+    let options = SliceOptions::default();
+    let notes = json!(
+        run_slice(&maps, Slice::Shape, None, &options)
+            .unwrap()
+            .notes
+    );
+    let count = |part: &str, name: &str| notes[part][name].as_u64();
+    assert_eq!(
+        (count("part:a", "news"), count("part:b", "news")),
+        (Some(0), Some(2))
+    );
+    assert_eq!(
+        (count("part:a", "closes"), count("part:b", "closes")),
+        (Some(0), Some(2))
+    );
+    assert_eq!(
+        notes["part:c"],
+        json!({"nothing_recorded": true, "used_elsewhere": 1})
+    );
+    let lifted = run_slice(&maps, Slice::LiftOut, Some("part:a"), &options).unwrap();
+    let inside: BTreeMap<_, _> = lifted
+        .notes
+        .iter()
+        .map(|(id, n)| (id.as_str(), &n["inside"]))
+        .collect();
+    assert_eq!(
+        inside,
+        [
+            ("e:3", &json!("e:1")),
+            ("t:both", &json!("e:1")),
+            ("t:q", &json!("e:1"))
+        ]
+        .into(),
+        "an Event that closes a question may also rest on it"
+    );
+}
+
 #[test]
 fn a_project_page_links_and_quotes_every_source() {
     let chapter =

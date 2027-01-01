@@ -156,19 +156,14 @@ pub(crate) fn author_only(rec: &Record) -> bool {
     )
 }
 
-/// Take out what is only for the author, and every claim about it. Done before anything else is worked out, so a
-/// restricted view comes out as if they had never been written.
-pub(crate) fn keep_story(records: &mut Records) {
-    let mut gone: Vec<String> = records
-        .values()
-        .filter(|r| author_only(r))
-        .map(|r| r.id.clone())
-        .collect();
-    while !gone.is_empty() {
-        let removed: HashSet<_> = gone.drain(..).collect();
-        records.retain(|id, _| !removed.contains(id));
+/// What is only for the author, and every claim about it.
+pub(crate) fn author_ids(records: &Records) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    let mut found: Vec<_> = records.values().filter(|r| author_only(r)).collect();
+    while !found.is_empty() {
+        ids.extend(found.iter().map(|r| r.id.clone()));
         let about = |r: &Record| {
-            let ids = match &r.body {
+            let about = match &r.body {
                 Body::Edge(e) => [Some(&e.src), Some(&e.dst)],
                 Body::Reader(x) => [Some(&x.target), None],
                 Body::Belief(b) => [Some(&b.target), None],
@@ -176,10 +171,20 @@ pub(crate) fn keep_story(records: &mut Records) {
                 Body::Signal(s) => [s.target.as_ref(), None],
                 _ => [None; 2],
             };
-            ids.into_iter().flatten().any(|id| removed.contains(id))
+            about.into_iter().flatten().any(|id| ids.contains(id))
         };
-        gone.extend(records.values().filter(|r| about(r)).map(|r| r.id.clone()));
+        found = records
+            .values()
+            .filter(|r| !ids.contains(&r.id) && about(r))
+            .collect();
     }
+    ids
+}
+
+/// Take that out before anything else is worked out, so a restricted view comes out as if it had never been written.
+pub(crate) fn keep_story(records: &mut Records) {
+    let author = author_ids(records);
+    records.retain(|id, _| !author.contains(id));
 }
 
 /// What may lie ahead of a cutoff for all anyone wrote down. Something dated must vouch for it.

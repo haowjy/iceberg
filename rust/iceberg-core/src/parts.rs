@@ -2,7 +2,7 @@
 //!
 //! These are counts, not verdicts. A quiet stretch may be deliberate, and no view says that one is dull.
 use super::*;
-use crate::projections::author_only;
+use crate::projections::author_ids;
 use crate::schema::*;
 use serde_json::{json, Map, Value};
 
@@ -22,6 +22,8 @@ pub(crate) struct Layout<'a> {
     /// In reading order, those without a page last. A Part that no other holds is under "".
     children: HashMap<&'a str, Vec<&'a str>>,
     stretches: HashMap<&'a str, Stretch>,
+    /// Its own count, or else the sum of its Parts' when all of them have one.
+    words: HashMap<&'a str, u64>,
     /// A Part whose start fits none of the pages left to it, and the Part it disagrees with.
     pub clashes: Vec<(&'a str, &'a str)>,
 }
@@ -32,6 +34,7 @@ impl<'a> Layout<'a> {
             parts: parts.collect(),
             children: HashMap::new(),
             stretches: HashMap::new(),
+            words: HashMap::new(),
             clashes: Vec::new(),
         };
         for &id in layout.parts.keys() {
@@ -51,6 +54,15 @@ impl<'a> Layout<'a> {
             let inside = || layout.children(id).iter().filter_map(|c| starts.get(c));
             if let Some(from) = own.or_else(|| inside().min().copied()) {
                 starts.insert(id, from);
+            }
+            let inside = layout.children(id);
+            let sum = || {
+                let mut words = inside.iter().map(|c| layout.words.get(c));
+                words.try_fold(0u64, |sum, n| sum.checked_add(*n?))
+            };
+            let own = layout.parts.get(id).and_then(|p| p.words);
+            if let Some(words) = own.or_else(|| sum().filter(|_| !inside.is_empty())) {
+                layout.words.insert(id, words);
             }
         }
         for siblings in layout.children.values_mut() {
@@ -107,13 +119,10 @@ impl<'a> Layout<'a> {
     }
 
     /// The Part and every one around it.
-    fn around(&self, id: &'a str) -> Vec<&'a str> {
-        let mut around = vec![id];
-        while let Some(up) = self.parent(around[around.len() - 1]) {
-            if around.contains(&up) {
-                break;
-            }
-            around.push(up);
+    fn around(&self, mut id: &'a str) -> HashSet<&'a str> {
+        let mut around = HashSet::from([id]);
+        while let Some(up) = self.parent(id).filter(|up| around.insert(up)) {
+            id = up;
         }
         around
     }
@@ -135,7 +144,6 @@ pub(crate) struct Telling<'a> {
 
 struct Question<'a> {
     record: &'a Record,
-    thread: &'a Thread,
     opened: Option<(&'a str, i64)>,
     moves: Vec<i64>,
     ending: Ending<'a>,
@@ -168,14 +176,19 @@ impl<'a> Telling<'a> {
             .map(|(r, p)| (r.id.as_str(), p.function.trim().to_lowercase()))
             .collect();
 
+        // The same exclusions and dates as a reader's view, or the outline would place a reveal where no reader sees it.
+        let author = author_ids(&snap.records);
+        let first_page = |r: &Record| Floors::of(r, &snap.records).page;
         let mut shown: HashMap<&str, i64> = HashMap::new();
-        for (_, x) in snap.reader_assertions() {
-            let Some(target) = snap.get(&x.target).filter(|r| !author_only(r)) else {
+        for (r, x) in snap.reader_assertions() {
+            let Some(target) = snap.get(&x.target).filter(|_| !author.contains(&r.id)) else {
                 continue;
             };
-            if let (Some(page), false) = (x.revealed_at_page, x.exposure == Exposure::Withheld) {
-                let first = shown.entry(&target.id).or_insert(page);
-                *first = page.min(*first);
+            if x.revealed_at_page.is_some() && x.exposure != Exposure::Withheld {
+                if let Some(page) = first_page(r).max(first_page(target)) {
+                    let first = shown.entry(&target.id).or_insert(page);
+                    *first = page.min(*first);
+                }
             }
         }
         // Events and Threads are counted as what they are.
@@ -188,11 +201,10 @@ impl<'a> Telling<'a> {
         let news = news.map(|(id, page)| (*id, *page)).collect();
 
         let mut told: HashMap<(&str, &str), Option<i64>> = HashMap::new();
-        for (_, d) in snap.deliveries() {
+        for (r, d) in snap.deliveries() {
             if let Some(fact) = &d.fact_id {
                 // Known from the start, or since nobody knows when, comes before every page.
-                let event = d.event_id.as_deref().and_then(|id| snap.event(id));
-                let page = event.and_then(|e| e.t_page);
+                let page = first_page(r);
                 let first = told.entry((&d.recipient_id, fact)).or_insert(page);
                 *first = page.min(*first);
             }
@@ -254,7 +266,6 @@ impl<'a> Telling<'a> {
                     .collect();
                 Question {
                     record,
-                    thread,
                     opened: thread.setup_event_id.as_deref().and_then(on_page),
                     moves: moves.into_iter().map(|(_, page)| page).collect(),
                     ending,
@@ -283,21 +294,6 @@ impl<'a> Telling<'a> {
         self.layout.stretches.contains_key(id)
     }
 
-    /// Its own count, or else the sum of its Parts' when all of them have one.
-    fn words(&self, id: &'a str, above: &mut Vec<&'a str>) -> Option<u64> {
-        let words = self.layout.parts[id].words;
-        let inside = self.layout.children(id);
-        if words.is_some() || above.contains(&id) || inside.is_empty() {
-            return words;
-        }
-        above.push(id);
-        let sum = inside
-            .iter()
-            .try_fold(0u64, |sum, c| sum.checked_add(self.words(c, above)?));
-        above.pop();
-        sum
-    }
-
     /// How many Parts that start earlier, at any level but those around it, make the same kind of move.
     fn same_function_before(&self, id: &'a str, from: i64) -> usize {
         let function = &self.functions[id];
@@ -312,7 +308,7 @@ impl<'a> Telling<'a> {
         self.functions
             .iter()
             .filter(|(_, other)| *other == function)
-            .filter(|(other, _)| earlier(other) && !around.contains(other))
+            .filter(|(other, _)| earlier(other) && !around.contains(*other))
             .count()
     }
 
@@ -326,7 +322,7 @@ impl<'a> Telling<'a> {
         if inside > 0 {
             note.insert("parts".into(), json!(inside));
         }
-        let words = self.words(id, &mut Vec::new());
+        let words = self.layout.words.get(id).copied();
         if let Some(words) = words {
             note.insert("words".into(), json!(words));
         }
@@ -380,7 +376,11 @@ impl<'a> Telling<'a> {
             .filter(|t| matches!(t.ending, Ending::Unplaced))
             .count();
         // An outline that stops here is not an empty stretch of story.
+        let used = self.lift(id).len();
         if turns + texture + news + opens + moves + closes == 0 {
+            if used > 0 {
+                note.insert("used_elsewhere".into(), json!(used));
+            }
             note.insert("nothing_recorded".into(), json!(true));
             return note;
         }
@@ -413,7 +413,7 @@ impl<'a> Telling<'a> {
                 json!(per(opens + moves + closes)),
             );
         }
-        note.insert("used_elsewhere".into(), json!(self.lift(id).len()));
+        note.insert("used_elsewhere".into(), json!(used));
         note
     }
 
@@ -442,11 +442,11 @@ impl<'a> Telling<'a> {
                 inside,
             });
         }
-        let opened: HashMap<&str, &Thread> = self
+        let opened: HashSet<&str> = self
             .questions
             .iter()
             .filter(|t| t.opened.is_some_and(|(_, page)| here(page)))
-            .map(|t| (t.record.id.as_str(), t.thread))
+            .map(|t| t.record.id.as_str())
             .collect();
         let events = self.snap.events();
         let events = events.filter(|(_, e)| e.t_page.is_some_and(here));
@@ -466,15 +466,8 @@ impl<'a> Telling<'a> {
                 let Some(record) = self.snap.get(to) else {
                     continue;
                 };
-                // The question is already listed with its own ending.
-                if opened
-                    .get(at)
-                    .is_some_and(|t| closers(t).any(|id| id == to))
-                {
-                    continue;
-                }
                 // What rests on a question that opened elsewhere rests on that opening.
-                if matches!(record.body, Body::Thread(_)) && !opened.contains_key(to) {
+                if matches!(record.body, Body::Thread(_)) && !opened.contains(to) {
                     continue;
                 }
                 if !seen.insert(&record.id) {
