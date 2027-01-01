@@ -996,7 +996,8 @@ impl Saying {
         b: &Belief,
         get: impl Fn(&str) -> Option<&'a Record>,
     ) -> bool {
-        if self.words.trim().is_empty()
+        if self.open_target().is_none()
+            || self.words.trim().is_empty()
             || self.speaker == b.holder
             || !self.heard_by(&b.holder, &get)
         {
