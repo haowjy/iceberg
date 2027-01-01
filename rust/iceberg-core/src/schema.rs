@@ -12,6 +12,8 @@ pub const NODE_KINDS: &[&str] = &[
     "Group",
     "Constraint",
     "Part",
+    "Voice",
+    "Image",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize, Serialize)]
@@ -88,6 +90,7 @@ pub struct RawKbMaps {
     pub beliefs: Strings,
     pub reader: Strings,
     pub signals: Strings,
+    pub sayings: Strings,
 }
 
 impl RawKbMaps {
@@ -99,6 +102,7 @@ impl RawKbMaps {
             "beliefs" => &self.beliefs,
             "reader" => &self.reader,
             "signals" => &self.signals,
+            "sayings" => &self.sayings,
             _ => unreachable!(),
         }
     }
@@ -110,10 +114,11 @@ impl RawKbMaps {
             "beliefs" => &mut self.beliefs,
             "reader" => &mut self.reader,
             "signals" => &mut self.signals,
+            "sayings" => &mut self.sayings,
             _ => unreachable!(),
         }
     }
-    pub fn maps(&self) -> [(&'static str, &Strings); 6] {
+    pub fn maps(&self) -> [(&'static str, &Strings); 7] {
         [
             ("nodes", &self.nodes),
             ("edges", &self.edges),
@@ -121,6 +126,7 @@ impl RawKbMaps {
             ("beliefs", &self.beliefs),
             ("reader", &self.reader),
             ("signals", &self.signals),
+            ("sayings", &self.sayings),
         ]
     }
 }
@@ -396,11 +402,60 @@ pub enum Exposure {
 #[serde(rename_all = "snake_case")]
 pub enum Channel {
     VisualAction,
-    AudibleSpeech,
-    PrivateSpeech,
     SensoryClue,
     InitialFact,
     SystemNotice,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Person {
+    First,
+    Second,
+    Third,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tense {
+    Past,
+    Present,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceKnows {
+    Everything,
+    Own,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SayingHow {
+    Names,
+    Asserts,
+    Denies,
+    Asks,
+    Promises,
+    Hides,
+    Likens,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LikeningForm {
+    Simile,
+    Metaphor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Angle {
+    Unknowing,
+    Refusing,
+    Sense,
+    Place,
+    Parts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -412,6 +467,11 @@ pub enum Epistemic {
     Unaware,
     Uncertain,
     Misremembers,
+    // Output only. A character can report confidence without the author's verdict.
+    #[serde(skip_deserializing)]
+    Certain,
+    #[serde(skip_deserializing)]
+    Disbelieves,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -460,6 +520,7 @@ pub enum Rel {
     Violates,
     Refutes,
     Implies,
+    Evokes,
 }
 
 /// What a known prop of an edge may hold.
@@ -483,7 +544,8 @@ impl Prop {
             | (Violates, "detected" | "cost_paid" | "public")
             | (Controls, "exclusive")
             | (MemberOf, "covert")
-            | (RelatesTo, "public") => Prop::Flag,
+            | (RelatesTo, "public")
+            | (Evokes, "real") => Prop::Flag,
             (ConnectedTo, "door") => Prop::OneOf(&["open", "closed", "locked"]),
             (ConnectedTo, "distance_band") => {
                 Prop::OneOf(&["adjacent", "local", "regional", "distant"])
@@ -494,7 +556,8 @@ impl Prop {
             (RelatesTo, "status_label" | "frame")
             | (MemberOf, "role")
             | (DisposedBy, "reason")
-            | (Violates, "waiver_scope" | "cost_note") => Prop::Text,
+            | (Violates, "waiver_scope" | "cost_note")
+            | (Evokes, "ground") => Prop::Text,
             (Violates, "waiver_ref") => Prop::NodeId,
             (DisposedBy, "decision") => Prop::OneOf(&["adopt", "reject"]),
             _ => return None,
@@ -551,12 +614,9 @@ pub struct Delivery {
     pub fact_id: Option<String>,
     pub channel: Channel,
     pub summary: String,
-    pub speech: Option<String>,
     pub t_story: Option<i64>,
     #[serde(default)]
     pub seq: i64,
-    #[serde(default)]
-    pub addressed_to: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -597,8 +657,6 @@ pub struct Char {
     pub wants: Vec<String>,
     #[serde(default)]
     pub boundaries: Vec<String>,
-    #[serde(default)]
-    pub voice_notes: Vec<String>,
     #[serde(default)]
     pub motive: String,
     #[serde(default)]
@@ -680,7 +738,6 @@ pub struct Event {
     pub staging_pos: Option<i64>,
     #[serde(default)]
     pub staging_mode: StagingMode,
-    pub referenced_event_id: Option<String>,
     pub temporal_rel: Option<String>,
     pub duration_mode: Option<String>,
     pub external_id: Option<String>,
@@ -699,6 +756,17 @@ impl Event {
         .into_iter()
         .flatten()
         .map(String::as_str)
+    }
+
+    /// Characters who directly witness a non-dream event.
+    pub(crate) fn witnesses_char(&self, holder: &str) -> bool {
+        self.staging_mode != StagingMode::Dream
+            && self
+                .actors
+                .iter()
+                .chain(&self.participants)
+                .chain(&self.observers)
+                .any(|c| c == holder)
     }
 }
 
@@ -842,6 +910,141 @@ pub struct Part {
     pub after: String,
     #[serde(default)]
     pub function: String,
+    pub voice: Option<String>,
+    pub seen_by: Option<String>,
+    pub distance: Option<u8>,
+    pub dominant: Option<String>,
+}
+
+/// Who is speaking or narrating, and how they talk. Author only.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Voice {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub name: String,
+    pub char_id: Option<String>,
+    pub person: Option<Person>,
+    pub tense: Option<Tense>,
+    pub knows: Option<VoiceKnows>,
+    pub to: Option<String>,
+    #[serde(default)]
+    pub traits: Vec<String>,
+}
+
+impl Voice {
+    /// Default is `own` with a `char_id` and `everything` without.
+    pub fn effective_knows(&self) -> VoiceKnows {
+        self.knows.unwrap_or(if self.char_id.is_some() {
+            VoiceKnows::Own
+        } else {
+            VoiceKnows::Everything
+        })
+    }
+}
+
+/// A recurring image or figure. `parent_id` nests smaller images inside larger ones. Author only.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Image {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub name: String,
+    pub parent_id: Option<String>,
+}
+
+impl Fact {
+    pub(crate) fn is_canon(&self) -> bool {
+        use FactRole::*;
+        !matches!(
+            self.role,
+            Some(Claim | Alibi | RedHerring | Evidence | HotNote | Tombstone)
+        )
+    }
+}
+
+impl Saying {
+    /// An explicit addressee need not be on the scene. Nobody hears a dream or narration.
+    pub(crate) fn heard_by<'a>(&self, who: &str, get: impl Fn(&str) -> Option<&'a Record>) -> bool {
+        if self.how == Some(SayingHow::Hides)
+            || !matches!(get(&self.speaker).map(|r| &r.body), Some(Body::Char(_)))
+        {
+            return false;
+        }
+        let addressed = self.to.iter().any(|id| id == who);
+        let Some(scene) = &self.event_id else {
+            return addressed;
+        };
+        matches!(get(scene).map(|r| &r.body), Some(Body::Event(e))
+            if e.staging_mode != StagingMode::Dream
+            && (addressed || (!self.private && e.witnesses_char(who))))
+    }
+
+    pub(crate) fn authorizes<'a>(
+        &self,
+        line: &'a Record,
+        belief: &Record,
+        b: &Belief,
+        get: impl Fn(&str) -> Option<&'a Record>,
+    ) -> bool {
+        if self.words.trim().is_empty()
+            || self.speaker == b.holder
+            || !self.heard_by(&b.holder, &get)
+        {
+            return false;
+        }
+        let event_frame = self
+            .event_id
+            .as_deref()
+            .and_then(&get)
+            .and_then(|e| e.frame_id.as_ref());
+        let spoken = Floors::from_lookup(line, &get).story;
+        if line.frame_id.as_ref().or(event_frame) != belief.frame_id.as_ref()
+            || event_frame.is_some_and(|frame| Some(frame) != belief.frame_id.as_ref())
+            || matches!((spoken, belief.valid_from_story), (Some(t), Some(k)) if t > k)
+        {
+            return false;
+        }
+        let same_event =
+            self.event_id.is_none() || b.source_event.is_none() || self.event_id == b.source_event;
+        (b.acquisition != Acquisition::Observed || same_event)
+            && (self.target.as_ref() == Some(&b.target)
+                || (self.event_id.as_ref() == Some(&b.target)
+                    && matches!(get(&b.target).map(|t| &t.body), Some(Body::Event(_)))))
+    }
+}
+
+/// A voice or character puts something into words, or hides it.
+/// `target` and `how` are always required on input; a restricted view drops both when the target is hidden.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Saying {
+    pub speaker: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub how: Option<SayingHow>,
+    #[serde(default)]
+    pub words: String,
+    #[serde(default)]
+    pub to: Vec<String>,
+    #[serde(default)]
+    pub private: bool,
+    pub event_id: Option<String>,
+    pub t_page: Option<i64>,
+    pub t_story: Option<i64>,
+    #[serde(rename = "as")]
+    pub liken_as: Option<String>,
+    pub form: Option<LikeningForm>,
+    #[serde(default)]
+    pub ground: String,
+    pub colored_by: Option<String>,
+    pub angle: Option<Angle>,
+    pub recognized_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
@@ -853,11 +1056,6 @@ pub struct Reader {
     pub reliability: Reliability,
     #[serde(default)]
     pub exposure: Exposure,
-    #[serde(default)]
-    pub framing: String,
-    #[serde(default)]
-    pub omitted_by_narrator: bool,
-    pub narrator_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
@@ -890,11 +1088,14 @@ pub enum Body {
     Group(Group),
     Constraint(Constraint),
     Part(Part),
+    Voice(Voice),
+    Image(Image),
     Edge(Edge),
     Delivery(Delivery),
     Belief(Belief),
     Reader(Reader),
     Signal(Signal),
+    Saying(Saying),
 }
 
 /// As it is stored: only a node says its kind.
@@ -923,11 +1124,14 @@ impl Serialize for Body {
             Body::Group(x) => node("Group", x, s),
             Body::Constraint(x) => node("Constraint", x, s),
             Body::Part(x) => node("Part", x, s),
+            Body::Voice(x) => node("Voice", x, s),
+            Body::Image(x) => node("Image", x, s),
             Body::Edge(x) => x.serialize(s),
             Body::Delivery(x) => x.serialize(s),
             Body::Belief(x) => x.serialize(s),
             Body::Reader(x) => x.serialize(s),
             Body::Signal(x) => x.serialize(s),
+            Body::Saying(x) => x.serialize(s),
         }
     }
 }
@@ -964,11 +1168,14 @@ impl Record {
             Body::Fact(_) => "Fact",
             Body::Constraint(_) => "Constraint",
             Body::Part(_) => "Part",
+            Body::Voice(_) => "Voice",
+            Body::Image(_) => "Image",
             Body::Edge(_) => "Edge",
             Body::Delivery(_) => "Delivery",
             Body::Belief(_) => "Belief",
             Body::Reader(_) => "Reader",
             Body::Signal(_) => "Signal",
+            Body::Saying(_) => "Saying",
         }
     }
     pub fn is_node(&self) -> bool {
@@ -982,6 +1189,7 @@ impl Record {
             Body::Belief(_) => "beliefs",
             Body::Reader(_) => "reader",
             Body::Signal(_) => "signals",
+            Body::Saying(_) => "sayings",
             _ => "nodes",
         }
     }
@@ -993,6 +1201,8 @@ impl Record {
             Body::Object(x) => &x.name,
             Body::Group(x) => &x.name,
             Body::Constraint(x) => &x.name,
+            Body::Voice(x) => &x.name,
+            Body::Image(x) => &x.name,
             Body::Event(x) => &x.summary,
             Body::Thread(x) => &x.summary,
             Body::Part(x) => &x.summary,
@@ -1011,6 +1221,8 @@ impl Record {
             Body::Group(x) => &x.description,
             Body::Constraint(x) => &x.description,
             Body::Part(x) => &x.description,
+            Body::Voice(x) => &x.description,
+            Body::Image(x) => &x.description,
             _ => "",
         }
     }
@@ -1025,6 +1237,8 @@ impl Record {
             Body::Group(x) => &x.tags,
             Body::Constraint(x) => &x.tags,
             Body::Part(x) => &x.tags,
+            Body::Voice(x) => &x.tags,
+            Body::Image(x) => &x.tags,
             _ => &[],
         }
     }
@@ -1050,7 +1264,12 @@ impl Record {
         match self.body {
             Body::Delivery(_) | Body::Belief(_) => "B",
             Body::Reader(_) => "R",
-            Body::Thread(_) | Body::Signal(_) | Body::Part(_) => "D",
+            Body::Thread(_)
+            | Body::Signal(_)
+            | Body::Part(_)
+            | Body::Voice(_)
+            | Body::Image(_)
+            | Body::Saying(_) => "D",
             _ => "W",
         }
     }
@@ -1107,6 +1326,7 @@ impl Record {
             "beliefs" => Some("Belief"),
             "reader" => Some("Reader"),
             "signals" => Some("Signal"),
+            "sayings" => Some("Saying"),
             _ => unreachable!(),
         };
         if let Some(k) = kind {
@@ -1138,6 +1358,29 @@ impl Record {
                     return Err("Invalid signal phase".into());
                 }
                 &s.concept
+            }
+            Body::Part(p) => {
+                if p.distance.is_some_and(|d| !(1..=5).contains(&d)) {
+                    return Err("Invalid part distance (must be 1..=5)".into());
+                }
+                &p.summary
+            }
+            Body::Saying(s) => {
+                let (Some(target), Some(how)) = (&s.target, s.how) else {
+                    return Err("Saying requires 'target' and 'how'".into());
+                };
+                if target.is_empty() {
+                    return Err("Saying requires non-empty 'target'".into());
+                }
+                if how == SayingHow::Likens && s.liken_as.is_none() {
+                    return Err("likens requires 'as'".into());
+                }
+                if how != SayingHow::Likens
+                    && (s.liken_as.is_some() || s.form.is_some() || !s.ground.is_empty())
+                {
+                    return Err("as, form and ground are only for how='likens'".into());
+                }
+                id
             }
             _ if kind.is_none() => r.label().ok_or("Expected node kind")?,
             _ => id,

@@ -127,6 +127,47 @@ impl<'a> Layout<'a> {
         }
         around
     }
+
+    /// Walk `id` then its enclosing Parts until `pick` returns `Some`.
+    fn inherit<T>(
+        &self,
+        mut id: &'a str,
+        pick: impl Fn(&'a Part) -> Option<T>,
+    ) -> Option<(T, &'a str)> {
+        let mut seen = HashSet::from([id]);
+        loop {
+            if let Some(value) = self.parts.get(id).copied().and_then(&pick) {
+                return Some((value, id));
+            }
+            let up = self.parent(id).filter(|up| seen.insert(up))?;
+            id = up;
+        }
+    }
+
+    pub fn effective_voice(&self, id: &'a str) -> Option<(&'a str, &'a str)> {
+        self.inherit(id, |p| p.voice.as_deref())
+    }
+
+    pub fn effective_seen_by(&self, id: &'a str) -> Option<(&'a str, &'a str)> {
+        self.inherit(id, |p| p.seen_by.as_deref())
+    }
+
+    pub fn effective_distance(&self, id: &'a str) -> Option<(u8, &'a str)> {
+        self.inherit(id, |p| p.distance)
+    }
+
+    /// Placed Parts covering `page` that have no placed child Part also covering `page`, in ID order.
+    pub fn innermost_at(&self, page: i64) -> Vec<&'a str> {
+        let covers = |id: &str| self.stretches.get(id).is_some_and(|&s| within(s, page));
+        let mut out: Vec<&'a str> = self
+            .parts
+            .keys()
+            .copied()
+            .filter(|&id| covers(id) && !self.children(id).iter().any(|&c| covers(c)))
+            .collect();
+        out.sort_unstable();
+        out
+    }
 }
 
 /// The Parts of a snapshot, with what its other records put on their pages.
@@ -212,6 +253,27 @@ impl<'a> Telling<'a> {
                 let page = first_page(r);
                 let first = told.entry((&d.recipient_id, fact)).or_insert(page);
                 *first = page.min(*first);
+            }
+        }
+        for (r, s) in snap.sayings() {
+            let Some(target) = s.target.as_deref() else {
+                continue;
+            };
+            if !matches!(snap.get(target).map(|t| &t.body), Some(Body::Fact(_))) {
+                continue;
+            }
+            let present = s
+                .event_id
+                .as_deref()
+                .and_then(|id| snap.event(id))
+                .into_iter()
+                .flat_map(Event::present_chars);
+            let page = first_page(r);
+            for recipient in s.to.iter().map(String::as_str).chain(present) {
+                if recipient != s.speaker && s.heard_by(recipient, |id| snap.get(id)) {
+                    let first = told.entry((recipient, target)).or_insert(page);
+                    *first = page.min(*first);
+                }
             }
         }
         let unpaged = |id: &str| snap.event(id).is_none_or(|e| e.t_page.is_none());
@@ -317,9 +379,21 @@ impl<'a> Telling<'a> {
     /// What can be counted of one Part. What its records do not say is left out, never guessed.
     pub fn counts(&self, id: &str) -> Map<String, Value> {
         let mut note = Map::new();
-        let Some((&id, _)) = self.layout.parts.get_key_value(id) else {
+        let Some((&id, part)) = self.layout.parts.get_key_value(id) else {
             return note;
         };
+        if let Some((voice, _)) = self.layout.effective_voice(id) {
+            note.insert("voice".into(), json!(voice));
+        }
+        if let Some((seen_by, _)) = self.layout.effective_seen_by(id) {
+            note.insert("seen_by".into(), json!(seen_by));
+        }
+        if let Some((distance, _)) = self.layout.effective_distance(id) {
+            note.insert("distance".into(), json!(distance));
+        }
+        if let Some(dominant) = &part.dominant {
+            note.insert("dominant".into(), json!(dominant));
+        }
         let inside = self.layout.children(id).len();
         if inside > 0 {
             note.insert("parts".into(), json!(inside));

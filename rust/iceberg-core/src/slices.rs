@@ -7,6 +7,7 @@ use crate::parts::Telling;
 use crate::projections::*;
 use crate::schema::*;
 use crate::snapshot::{cut, load};
+use crate::telling::{image_slice, told_slice, voice_slice};
 use serde_json::{json, Map, Value};
 use std::cmp::Reverse;
 use std::collections::VecDeque;
@@ -27,10 +28,13 @@ pub enum Slice {
     Relations,
     Shape,
     LiftOut,
+    Voice,
+    Image,
+    Told,
 }
 
 impl Slice {
-    pub const ALL: [Slice; 11] = [
+    pub const ALL: [Slice; 14] = [
         Slice::WhatKnows,
         Slice::Sightlines,
         Slice::OpenSetups,
@@ -42,6 +46,9 @@ impl Slice {
         Slice::Relations,
         Slice::Shape,
         Slice::LiftOut,
+        Slice::Voice,
+        Slice::Image,
+        Slice::Told,
     ];
     pub fn name(self) -> String {
         word(&self)
@@ -51,6 +58,10 @@ impl Slice {
         use Slice::*;
         matches!(self, NeedsPlant | Readiness | Shape | LiftOut)
     }
+    fn author_only(self) -> bool {
+        use Slice::*;
+        self.whole_plan() || matches!(self, Voice | Image | Told)
+    }
     /// The argument that names the record to start from, if the slice needs one.
     pub fn target(self) -> Option<&'static str> {
         match self {
@@ -59,6 +70,9 @@ impl Slice {
             Slice::TraceBack | Slice::TraceForward => Some("target_id"),
             Slice::Relations => Some("entity_id"),
             Slice::LiftOut => Some("part_id"),
+            Slice::Voice => Some("voice_id"),
+            Slice::Image => Some("image_id"),
+            Slice::Told => Some("target_id"),
             _ => None,
         }
     }
@@ -134,7 +148,7 @@ impl SliceOptions {
     }
 }
 
-type Notes = BTreeMap<String, Map<String, Value>>;
+pub(crate) type Notes = BTreeMap<String, Map<String, Value>>;
 
 /// A bounded read.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -148,7 +162,7 @@ pub struct SliceResult {
 }
 
 impl SliceResult {
-    fn with_notes(mut self, notes: Notes) -> Self {
+    pub(crate) fn with_notes(mut self, notes: Notes) -> Self {
         self.notes = notes
             .into_iter()
             .filter(|(id, note)| !note.is_empty() && self.snapshot.get(id).is_some())
@@ -187,6 +201,7 @@ pub fn run_slice(
         ("beliefs", 0),
         ("reader_assertions", 0),
         ("signals", 0),
+        ("sayings", 0),
     ]);
     for r in res.snapshot.records.values() {
         let map = match r.map() {
@@ -201,11 +216,7 @@ pub fn run_slice(
         counts,
         totals: res.totals,
         notes: res.notes,
-        dsl: render_dsl(
-            res.snapshot.records.values(),
-            options.detail,
-            options.mode != ProjectionMode::Author,
-        ),
+        dsl: render_dsl(res.snapshot.records.values(), options.detail),
     })
 }
 
@@ -256,10 +267,8 @@ pub fn slice_records(
     if let Some(hops) = options.max_hops.filter(|h| *h > MAX_HOPS) {
         return invalid(format!("max_hops must be in [0, {MAX_HOPS}], got {hops}"));
     }
-    if slice.whole_plan() && options.mode != ProjectionMode::Author {
-        return invalid(format!(
-            "{name} reads the whole plan, so it is for author mode only"
-        ));
+    if slice.author_only() && options.mode != ProjectionMode::Author {
+        return invalid(format!("{name} is for author mode only"));
     }
     // A cutoff would remove what these look for.
     if slice.whole_plan() && options.as_of_story.is_some() {
@@ -281,24 +290,28 @@ pub fn slice_records(
         return slice_view(maps, slice, &target, options, &key);
     }
 
-    let mut records = load(maps)?;
     if slice == Slice::WhatKnows {
-        keep_story(&mut records);
+        let pov = ProjectionKey {
+            mode: ProjectionMode::Pov,
+            pov_char_id: Some(target.clone()),
+            ..key
+        };
+        return match project_snapshot(maps, &pov) {
+            Ok(view) => Ok(what_knows(&view, &target, limit)),
+            Err(ProjectionError::NotFoundOrHidden) => Ok(SliceResult::default()),
+            Err(e) => Err(e),
+        };
     }
+    let records = load(maps)?;
     let mut q = key.query();
     if slice == Slice::Readiness {
         // The page says what counts as planned.
         q.as_of_page = None;
         q.include_tentative = true;
     }
-    let (snap, dates) = cut(&records, &q);
+    let (snap, _) = crate::snapshot::cut_records(&records, &q, slice == Slice::Voice);
     Ok(match slice {
-        Slice::WhatKnows => {
-            match project_pov(&snap, &target, &[], &undated_ids(&snap, &dates, &q)) {
-                Ok(view) => what_knows(&view, &target, limit),
-                Err(_) => SliceResult::default(),
-            }
-        }
+        Slice::WhatKnows => unreachable!("already projected"),
         Slice::Sightlines => sightlines(&snap, &target, options.max_hops.unwrap_or(2), limit),
         Slice::OpenSetups => {
             let tier = options.commitment.unwrap_or(Tier::Promised);
@@ -330,6 +343,9 @@ pub fn slice_records(
                 lift_out(&snap, &telling, &target, limit)
             }
         }
+        Slice::Voice => voice_slice(&snap, &target, limit)?,
+        Slice::Image => image_slice(&snap, &target, limit)?,
+        Slice::Told => told_slice(&snap, &target, limit)?,
     })
 }
 
@@ -362,7 +378,13 @@ fn slice_view(
             trace(&view, target, &links, hops.unwrap_or(MAX_HOPS), limit)
         }
         Slice::Relations => relations(&view, target, options.kind.as_deref(), limit),
-        Slice::NeedsPlant | Slice::Readiness | Slice::Shape | Slice::LiftOut => {
+        Slice::NeedsPlant
+        | Slice::Readiness
+        | Slice::Shape
+        | Slice::LiftOut
+        | Slice::Voice
+        | Slice::Image
+        | Slice::Told => {
             unreachable!("refused above")
         }
     })
@@ -415,7 +437,10 @@ impl<'a> DependencyGraph<'a> {
 }
 
 /// The first `limit` distinct records.
-fn bounded<'a>(limit: usize, records: impl IntoIterator<Item = &'a Record>) -> SliceResult {
+pub(crate) fn bounded<'a>(
+    limit: usize,
+    records: impl IntoIterator<Item = &'a Record>,
+) -> SliceResult {
     let mut result = SliceResult::default();
     let kept = &mut result.snapshot.records;
     for r in records {
@@ -441,6 +466,12 @@ fn what_knows(view: &Snapshot, char_id: &str, limit: usize) -> SliceResult {
     let mut told: Vec<_> = view.deliveries().collect();
     told.sort_by_key(|(r, d)| Reverse((d.t_story, d.seq, &r.id)));
     known.extend(told.into_iter().map(|(r, _)| r));
+    let mut heard: Vec<_> = view.sayings().collect();
+    heard.sort_by_key(|(r, _)| {
+        let at = Floors::of(r, &view.records);
+        Reverse((at.page, at.story, &r.id))
+    });
+    known.extend(heard.into_iter().map(|(r, _)| r));
     for (r, b) in view.beliefs() {
         known.push(r);
         known.extend(view.get(&b.target));
@@ -657,22 +688,30 @@ fn needs_plant(snap: &Snapshot, before_page: Option<i64>, limit: usize) -> Slice
     bounded(limit, threads.chain(setups)).with_notes(notes)
 }
 
-/// Whether a delivery has let this character know or suspect the fact by then.
+/// Whether a delivery or hearable saying has let this character know or suspect the fact by then.
 fn told(snap: &Snapshot, char_id: &str, fact_id: &str, by_story: Option<i64>) -> bool {
     snap.beliefs().any(|(r, b)| {
-        let delivery = b.delivery_id.as_deref().and_then(|id| snap.get(id));
-        let Some(Body::Delivery(d)) = delivery.map(|r| &r.body) else {
-            return false;
-        };
-        let when = r.valid_from_story.max(d.t_story);
-        b.holder == char_id
-            && b.target == fact_id
-            && !matches!(
+        if b.holder != char_id
+            || b.target != fact_id
+            || matches!(
                 b.epistemic_state,
                 Epistemic::Unaware | Epistemic::BelievesFalse
             )
-            && d.recipient_id == char_id
-            && !matches!((when, by_story), (Some(when), Some(by)) if when > by)
+        {
+            return false;
+        }
+        let Some(src) = b.delivery_id.as_deref().and_then(|id| snap.get(id)) else {
+            return false;
+        };
+        let (ok, when) = match &src.body {
+            Body::Delivery(d) => (d.recipient_id == char_id, r.valid_from_story.max(d.t_story)),
+            Body::Saying(s) => (
+                s.authorizes(src, r, b, |id| snap.get(id)),
+                Floors::of(r, &snap.records).story,
+            ),
+            _ => (false, None),
+        };
+        ok && !matches!((when, by_story), (Some(when), Some(by)) if when > by)
     })
 }
 
@@ -814,6 +853,17 @@ pub(crate) fn dependency_links(snap: &Snapshot, forward: bool) -> Dependencies<'
     }
     for (r, s) in snap.signals() {
         link(s.target.as_ref(), &r.id, None);
+    }
+    for (r, s) in snap.sayings() {
+        link(s.target.as_ref(), &r.id, None);
+        link(s.event_id.as_ref(), &r.id, None);
+        link(s.liken_as.as_ref(), &r.id, None);
+    }
+    for (r, img) in snap.images() {
+        link(img.parent_id.as_ref(), &r.id, None);
+    }
+    for (r, v) in snap.voices() {
+        link(v.char_id.as_ref(), &r.id, None);
     }
     for (r, t) in snap.threads() {
         for id in [&t.setup_event_id, &t.payoff_event_id, &t.parent_id] {

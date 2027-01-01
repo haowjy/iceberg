@@ -22,6 +22,7 @@ fn at_page(page: i64, key: ProjectionKey) -> ProjectionKey {
         ..key
     }
 }
+
 fn at_story(story: i64, key: ProjectionKey) -> ProjectionKey {
     ProjectionKey {
         as_of_story: Some(story),
@@ -72,7 +73,8 @@ f:killer -about-> o:lamp ^killer [committed] {"valid_from_page":1}
 f:killer -about-> p:port ^killer_port [committed] {"valid_from_page":1}
 reader_knows(f:killer, 40, reliable) ^r_killer [committed] {}
 believes(c:ann, f:killer, suspects) ^guess [committed] {"acquisition":"assumed","valid_from_page":1}
-delivery(c:ann, private_speech) ^told [committed] {"fact_id":"f:killer","speech":"UNSEEN","summary":"UNSEEN","valid_from_page":1}
+delivery(c:ann, initial_fact) ^told [committed] {"fact_id":"f:killer","summary":"UNSEEN","valid_from_page":1}
+says(c:bob, f:killer, asserts) ^told_say [committed] {"to":["c:ann"],"private":true,"words":"UNSEEN","t_page":50}
 "#,
     ),
     (
@@ -160,6 +162,17 @@ part:a_scene -contains-> c:a_lurker ^part_has [committed] {"valid_from_page":1}
 reader_knows(^part_has, 1, reliable) ^r_part_has [committed] {}
 "#,
     ),
+    (
+        "voices_images_sayings",
+        r#"
+:: v:nar [Voice committed] {"name":"UNSEEN narrator","person":"third","tense":"past","traits":["UNSEEN trait"]}
+:: i:fire [Image committed] {"name":"UNSEEN fire"}
+o:lamp -evokes-> i:fire ^evokes_fire [committed] {"valid_from_page":1}
+says(v:nar, f:oil, hides) ^nar_hides [committed] {"t_page":2,"words":"UNSEEN withheld"}
+says(v:nar, o:lamp, asserts) ^nar_future [committed] {"t_page":50,"words":"UNSEEN future","supersedes":"^r_oil"}
+says(c:bob, o:lamp, asserts) ^bob_private [committed] {"event_id":"e:meet","to":["c:cat"],"private":true,"t_page":50,"words":"UNSEEN whisper","angle":"unknowing","colored_by":"v:nar"}
+"#,
+    ),
 ];
 /// These leak only across the two audiences.
 const HIDDEN_FROM_ANN: &str = r#"
@@ -170,6 +183,9 @@ believes(c:bob, f:oil, misremembers) ^b_bob [committed] {"acquisition":"assumed"
 :: part:irony [Part committed] {"from_page":1,"summary":"UNSEEN part"}
 :: e:irony [Event committed] {"actors":["c:bob"],"summary":"UNSEEN meeting","t_page":1,"t_story":1}
 believes(c:ann, part:irony, knows_true) ^b_irony [committed] {"acquisition":"observed","source_event":"e:irony"}
+:: v:omniscient [Voice committed] {"name":"UNSEEN voice","person":"third","tense":"past"}
+says(v:omniscient, o:lamp, asserts) ^nar_note [committed] {"t_page":2,"words":"UNSEEN narrator line"}
+says(c:bob, o:lamp, asserts) ^bob_cat [committed] {"event_id":"e:meet","to":["c:cat"],"private":true,"words":"UNSEEN private line","supersedes":"^at_ann"}
 "#;
 const HIDDEN_FROM_READER: &str = r#"
 believes(c:bob, f:oil, misremembers) ^b_bob [committed] {"acquisition":"assumed"}
@@ -187,6 +203,8 @@ const HIDDEN_IDS: &[&str] = &[
     "f:a_local",
     "t:a_local",
     "f:a_note",
+    "v:nar",
+    "i:fire",
 ];
 
 /// Everything a caller could ask of one view, probes for hidden and missing IDs alike.
@@ -202,10 +220,7 @@ fn transcript(maps: &RawKbMaps, key: &ProjectionKey) -> Vec<String> {
     let snap = project_snapshot(maps, key).unwrap();
     say("snapshot".into(), Ok(json!(snap).to_string()));
     for detail in details {
-        say(
-            "dsl".into(),
-            Ok(render_dsl(snap.records.values(), detail, true)),
-        );
+        say("dsl".into(), Ok(render_dsl(snap.records.values(), detail)));
     }
     say(
         "markdown".into(),
@@ -248,6 +263,21 @@ fn transcript(maps: &RawKbMaps, key: &ProjectionKey) -> Vec<String> {
         "x:missing",
     ];
     let probes = || probes.iter().chain(HIDDEN_IDS);
+    for slice in Slice::ALL {
+        let target = slice.target().map(|_| match slice {
+            Slice::WhatKnows => "c:ann",
+            Slice::Sightlines => "p:hall",
+            _ => "o:lamp",
+        });
+        let options = SliceOptions {
+            limit: Some(2),
+            ..SliceOptions::for_key(key)
+        };
+        say(
+            slice.name(),
+            run_slice(maps, slice, target, &options).map(|r| json!(r).to_string()),
+        );
+    }
     for view in [
         MermaidView::Cluster,
         MermaidView::Causal,
@@ -369,10 +399,11 @@ fn every_hidden_class_would_show_up_if_it_leaked() {
 fn rewording_what_only_the_author_sees_changes_nothing() {
     let story = |word: &str| {
         let private = r#"
-:: c:zed [Char committed] {"name":"@@","public_name":"Zed","aliases":["@@"],"social_role":"@@","description":"@@","tags":["@@"],"wound":"@@","voice_notes":["@@"],"disposition_reason":"@@","meta":{"n":"@@"}}
+:: c:zed [Char committed] {"name":"@@","public_name":"Zed","aliases":["@@"],"social_role":"@@","description":"@@","tags":["@@"],"wound":"@@","disposition_reason":"@@","meta":{"n":"@@"}}
 c:zed -located_at-> p:hall ^at_zed [committed] {"valid_from_page":1,"props":{"custom":"@@"},"spans":[{"doc_id":"@@","quote":"@@"}]}
 :: k:law [Constraint committed] {"name":"Law","statement":"No fire","forbids_tags":["@@"]}
 :: t:open [Thread committed] {"summary":"Who is Zed?","visibility":"common","valid_from_page":1,"projected_outcome":"@@","closure_note":"@@","stakes":{"cost_if_fail":"@@"}}
+says(c:bob, f:oil, likens) ^say_reword [committed] {"event_id":"e:meet","as":"o:lamp","form":"simile","ground":"@@","angle":"sense","colored_by":"c:ann","recognized_at":9,"words":"Like a lamp"}
 reader_knows(c:zed, 1, reliable) ^r_zed [committed] {}
 "#;
         format!("{BASE}{}", private.replace("@@", word))
@@ -396,11 +427,12 @@ fn a_reference_to_a_hidden_record_reads_as_none() {
 :: t:shut [Thread committed] {"summary":"When?","setup_event_id":"e:meet"@{,"closed_by":["e:late"],"status":"refuted"}}
 :: p:yard [Place committed] {"name":"Yard"}
 :: g:guild [Group committed] {"name":"Guild"@{,"leader_id":"c:ghost","home_place_id":"p:lair"}}
-:: e:again [Event committed] {"summary":"Again","t_page":3,"location_id":"p:yard","actors":["c:ann"]@{,"mentions":["c:ghost"],"referenced_event_id":"e:late"}}
+:: e:again [Event committed] {"summary":"Again","t_page":3,"location_id":"p:yard","actors":["c:ann"]@{,"mentions":["c:ghost"]}}
 c:ann -member_of-> g:guild ^guild [committed] {"valid_from_page":1@{,"frame_id":"g:cult"}}
 e:again -violates-> k:law ^breach [committed] {"valid_from_page":1,"props":{"detected":true@{,"waiver_ref":"f:killer","waiver_scope":"UNSEEN","cost_note":"UNSEEN"}}}
 believes(c:ann, e:again, knows_true) ^b_again [committed] {"acquisition":"observed","valid_from_page":1@{,"origin_event_id":"e:late"}}
-reader_knows(g:guild, 3, reliable) ^r_guild [committed] {@{"narrator_id":"c:ghost"}}
+says(c:bob, o:lamp, asserts) ^say_ref [committed] {"event_id":"e:meet","words":"Bright lamp"@{,"to":["c:ghost"],"colored_by":"c:ghost"}}
+reader_knows(g:guild, 3, reliable) ^r_guild [committed] {}
 "#;
     let (mut plain, mut naming) = (String::new(), String::new());
     for (i, part) in story.split("@{").enumerate() {
@@ -466,7 +498,7 @@ believes(c:bob, f:denied, believes_false) ^b4 [committed] {"acquisition":"assume
             "t:witnessed"
         ]
     );
-    let brief = render_dsl(snap.records.values(), Detail::Compact, true);
+    let brief = render_dsl(snap.records.values(), Detail::Compact);
     assert!(brief.contains("believes(c:bob, f:sure, certain)") && !brief.contains("knows_true"));
 }
 
@@ -475,7 +507,7 @@ fn a_character_knows_more_of_themselves_than_others_do() {
     let text = r#"
 :: p:hall [Place committed] {"name":"Hall"}
 :: c:bob [Char committed] {"name":"Bob"}
-:: c:amber [Char committed] {"name":"UNSEEN","aliases":["UNSEEN"],"public_name":"Amber","public_role":"Clerk","social_role":"UNSEEN","skills_and_limits":["Forges"],"boundaries":["No blood"],"voice_notes":["Dry"]}
+:: c:amber [Char committed] {"name":"UNSEEN","aliases":["UNSEEN"],"public_name":"Amber","public_role":"Clerk","social_role":"UNSEEN","skills_and_limits":["Forges"],"boundaries":["No blood"]}
 c:amber -located_at-> p:hall ^a [committed] {}
 c:bob -located_at-> p:hall ^b [committed] {}
 "#;
@@ -492,7 +524,6 @@ c:bob -located_at-> p:hall ^b [committed] {}
     let own = Char {
         skills_and_limits: vec!["Forges".into()],
         boundaries: vec!["No blood".into()],
-        voice_notes: vec!["Dry".into()],
         ..seen
     };
     assert_eq!(amber("c:amber"), own);
@@ -546,8 +577,8 @@ fn a_record_waits_for_the_latest_of_its_dates() {
 :: e:early_note [Event committed] {"summary":"x","actors":["c:bob"],"valid_from_page":2,"t_page":6,"t_story":1}
 :: f:rain [Fact committed] {"text":"x","valid_from_page":2,"valid_from_story":1}
 :: t:why [Thread committed] {"summary":"x","setup_event_id":"e:seen","valid_from_page":1,"valid_from_story":1}
-delivery(c:bob, audible_speech) ^d [committed] {"event_id":"e:seen","fact_id":"f:rain","speech":"x","summary":"x","valid_from_page":1}
-believes(c:bob, f:rain, knows_true) ^b [committed] {"acquisition":"told_by","delivery_id":"^d","valid_from_page":1}
+delivery(c:bob, visual_action) ^d [committed] {"event_id":"e:seen","fact_id":"f:rain","summary":"x","valid_from_page":1}
+believes(c:bob, f:rain, knows_true) ^b [committed] {"acquisition":"observed","delivery_id":"^d","valid_from_page":1}
 "#;
     let bob = || ProjectionKey::pov("c:bob");
     assert_eq!(ids(&view(text, &at_page(4, bob()))), ["c:bob"]);
@@ -634,7 +665,9 @@ fn a_rating_ceiling_clears_prose_and_keeps_structure() {
 :: e:fight [Event committed] {"summary":"GORE","content_rating":"mature","t_page":2,"actors":["c:ann"],"spans":[{"doc_id":"ch1","quote":"GORE"}],"meta":{"n":"GORE"}}
 :: t:end [Thread committed] {"summary":"GORE","content_rating":"mature","visible_sign":"GORE","stakes":{"at_risk":["c:ann"],"cost_if_fail":"GORE"}}
 c:ann -relates_to-> c:ann ^e [committed] {"content_rating":"mature","props":{"trust":1,"status_label":"GORE","custom":"GORE"}}
-delivery(c:ann, private_speech) ^d [committed] {"summary":"GORE","speech":" ","content_rating":"mature"}
+delivery(c:ann, visual_action) ^d [committed] {"summary":"GORE","content_rating":"mature"}
+says(c:ann, e:fight, likens) ^s [committed] {"as":"e:fight","form":"simile","ground":"GORE","words":"GORE","content_rating":"mature"}
+says(c:ann, e:fight, asserts) ^s_blank [committed] {"words":" ","content_rating":"mature"}
 believes(c:ann, e:fight, suspects) ^b [committed] {"acquisition":"assumed","value":"GORE","content_rating":"mature"}
 "#;
     let rated = |ceiling| {
@@ -660,7 +693,15 @@ believes(c:ann, e:fight, suspects) ^b [committed] {"acquisition":"assumed","valu
     let Body::Delivery(d) = &snap.records["^d"].body else {
         unreachable!()
     };
-    assert_eq!((d.summary.as_str(), &d.speech), (REDACTED, &None));
+    assert_eq!(d.summary.as_str(), REDACTED);
+    let Body::Saying(s) = &snap.records["^s"].body else {
+        unreachable!()
+    };
+    assert_eq!(s.words.as_str(), REDACTED);
+    let Body::Saying(sb) = &snap.records["^s_blank"].body else {
+        unreachable!()
+    };
+    assert_eq!(sb.words.as_str(), "");
     let ceiling = |key: ProjectionKey| ProjectionKey {
         max_content_rating: Some(ContentRating::General),
         ..key
@@ -740,7 +781,7 @@ fn a_redacted_record_breaks_the_same_rules() {
 fn line_dsl_loses_nothing() {
     let maps = kb(BASE);
     let every = snapshot(&maps, &QueryContext::default()).unwrap();
-    let text = render_dsl(every.records.values(), Detail::Full, false);
+    let text = render_dsl(every.records.values(), Detail::Full);
     assert_eq!(
         snapshot(&kb(&text), &QueryContext::default()).unwrap(),
         every
@@ -1026,9 +1067,9 @@ e:by_thread -depends_on-> t:within ^x3 [committed] {}
 e:by_told -depends_on-> f:told ^x4 [committed] {}
 e:by_known -depends_on-> f:known ^x5 [committed] {}
 e:second_hand -depends_on-> e:by_told ^x6 [committed] {}
-delivery(c:ann, audible_speech) ^x7 [committed] {"event_id":"e:1","fact_id":"f:told","summary":"x","speech":"x"}
+says(c:bo, f:told, asserts) ^x7 [committed] {"event_id":"e:1","to":["c:ann"],"words":"x"}
 delivery(c:bo, initial_fact) ^x8 [committed] {"fact_id":"f:known","summary":"x"}
-delivery(c:bo, audible_speech) ^x9 [committed] {"event_id":"e:1","fact_id":"f:known","summary":"x","speech":"x"}
+says(c:ann, f:known, asserts) ^x9 [committed] {"event_id":"e:1","to":["c:bo"],"words":"x"}
 reader_knows(f:answer, 2, reliable) ^x10 [committed] {}
 reader_knows(part:a, 1, reliable) ^x11 [committed] {}
 "#);
@@ -1201,4 +1242,345 @@ fn a_check_reads_as_markdown() {
          ## Errors\n\n- `a.ikb:3` **some-code** It broke. *To do:* Mend it\n\n\
          ## Ripple: reread these\n\n- `a.ikb:3` **some-code** It broke"
     );
+}
+
+#[test]
+fn sayings_respect_pov_and_reader_boundaries() {
+    let text = r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: c:bo [Char committed] {"name":"Bo"}
+:: c:cat [Char committed] {"name":"Cat"}
+:: v:nar [Voice committed] {"name":"Narrator","person":"third","tense":"past"}
+:: v:bo [Voice committed] {"name":"Bo's voice","char_id":"c:bo","traits":["terse"]}
+:: i:wolf [Image committed] {"name":"Wolf"}
+:: o:ring [Object committed] {"name":"Silver ring"}
+:: f:secret [Fact committed] {"text":"Bo stole the ring","visibility":"secret"}
+:: e:talk [Event committed] {"summary":"They talk","t_page":2,"t_story":2,"actors":["c:ann","c:bo"]}
+c:bo -holds-> o:ring ^bo_ring [committed] {"valid_from_page":2}
+o:ring -evokes-> i:wolf ^ev_wolf [committed] {"valid_from_page":2}
+says(c:bo, o:ring, likens) ^bo_public [committed] {"event_id":"e:talk","as":"i:wolf","form":"simile","ground":"predatory","angle":"sense","colored_by":"v:nar","recognized_at":8,"words":"Like a wolf's tooth."}
+says(c:bo, f:secret, denies) ^bo_lie_secret [committed] {"event_id":"e:talk","words":"I never touched any ring."}
+says(v:bo, o:ring, asserts) ^bo_narration [committed] {"event_id":"e:talk","words":"Bo kept his hand over the pocket."}
+says(c:bo, f:secret, asserts) ^bo_secret_whisper [committed] {"event_id":"e:talk","to":["c:cat"],"private":true,"words":"I stole it."}
+says(v:nar, o:ring, asserts) ^nar_tells [committed] {"t_page":3,"angle":"unknowing","colored_by":"c:ann","words":"A silver hoop lay in the dust."}
+says(v:nar, o:ring, hides) ^nar_hides [committed] {"t_page":3,"words":"Never told."}
+says(v:nar, f:secret, asserts) ^nar_secret [committed] {"t_page":3,"words":"He took it."}
+reader_knows(o:ring, 2, reliable) ^r_ring [committed] {}
+"#;
+    // Ann's POV at page 5:
+    // - sees ^bo_public (c:bo speech, target o:ring visible, author-only fields + hidden Image `as`/`form` stripped)
+    // - sees ^bo_lie_secret (c:bo speech heard by Ann: speaker + words shown, target & how omitted!)
+    // - NEVER sees ^bo_narration (v:bo is a Voice = narration, even with no person/tense!)
+    // - NEVER sees narrator sayings, private whisper to Cat, Voice, Image, evokes, or f:secret.
+    let ann = view(text, &at_page(5, ProjectionKey::pov("c:ann")));
+    assert!(ann.records.contains_key("^bo_public"));
+    assert!(ann.records.contains_key("^bo_lie_secret"));
+    for absent in [
+        "v:nar",
+        "v:bo",
+        "i:wolf",
+        "^ev_wolf",
+        "^bo_narration",
+        "^bo_secret_whisper",
+        "^nar_tells",
+        "^nar_hides",
+        "^nar_secret",
+        "f:secret",
+    ] {
+        assert!(!ann.records.contains_key(absent), "POV leaked {absent}");
+    }
+    let Body::Saying(s) = &ann.records["^bo_public"].body else {
+        unreachable!()
+    };
+    assert_eq!(s.speaker, "c:bo");
+    assert_eq!(s.target.as_deref(), Some("o:ring"));
+    assert_eq!(s.how, Some(SayingHow::Likens));
+    assert_eq!(s.words, "Like a wolf's tooth.");
+    assert_eq!(s.ground, "");
+    assert_eq!(s.angle, None);
+    assert_eq!(s.colored_by, None);
+    assert_eq!(s.recognized_at, None);
+    assert_eq!(s.liken_as, None);
+    assert_eq!(s.form, None);
+
+    // ^bo_lie_secret has a hidden target (f:secret): speaker and words remain, target and how are omitted.
+    let Body::Saying(heard_lie) = &ann.records["^bo_lie_secret"].body else {
+        unreachable!()
+    };
+    assert_eq!(heard_lie.speaker, "c:bo");
+    assert_eq!(heard_lie.words, "I never touched any ring.");
+    assert_eq!(heard_lie.target, None);
+    assert_eq!(heard_lie.how, None);
+
+    // Reader at page 2: sees ^bo_public and ^bo_lie_secret (words only, no target/how), not ^nar_tells (page 3).
+    let r2 = view(text, &ProjectionKey::reader(2));
+    assert!(r2.records.contains_key("^bo_public"));
+    assert!(r2.records.contains_key("^bo_lie_secret"));
+    assert!(!r2.records.contains_key("^nar_tells"));
+
+    // Reader at page 3: sees ^nar_tells (visible target o:ring) and ^nar_secret (words only, no target/how!),
+    // with Voice speaker anonymized to "narrator" and author fields stripped;
+    // does NOT see ^nar_hides, Voice/Image/evokes, or f:secret (a Saying alone never adds f:secret!).
+    let r3 = view(text, &ProjectionKey::reader(3));
+    assert!(r3.records.contains_key("^nar_tells"));
+    assert!(r3.records.contains_key("^nar_secret"));
+    for absent in [
+        "v:nar",
+        "v:bo",
+        "i:wolf",
+        "^ev_wolf",
+        "^nar_hides",
+        "f:secret",
+    ] {
+        assert!(!r3.records.contains_key(absent), "Reader leaked {absent}");
+    }
+    let Body::Saying(ns) = &r3.records["^nar_tells"].body else {
+        unreachable!()
+    };
+    assert_eq!(ns.speaker, "narrator");
+    assert_eq!(ns.target.as_deref(), Some("o:ring"));
+    assert_eq!(ns.how, Some(SayingHow::Asserts));
+    assert_eq!(ns.words, "A silver hoop lay in the dust.");
+    assert_eq!(ns.angle, None);
+    assert_eq!(ns.colored_by, None);
+
+    let Body::Saying(ns_sec) = &r3.records["^nar_secret"].body else {
+        unreachable!()
+    };
+    assert_eq!(ns_sec.speaker, "narrator");
+    assert_eq!(ns_sec.words, "He took it.");
+    assert_eq!(ns_sec.target, None);
+    assert_eq!(ns_sec.how, None);
+}
+
+#[test]
+fn author_slices_voice_image_told_and_restricted_refusal() {
+    let text = r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: c:bo [Char committed] {"name":"Bo","aliases":["Robert"]}
+:: v:nar [Voice committed] {"name":"Ann's chronicle","char_id":"c:ann","person":"first","tense":"past"}
+:: i:fire [Image committed] {"name":"Fire"}
+:: i:ember [Image committed] {"name":"Ember","parent_id":"i:fire"}
+:: i:frost [Image committed] {"name":"Frost"}
+:: o:lamp [Object committed] {"name":"Brass lamp"}
+:: o:hearth [Object committed] {"name":"Kitchen hearth"}
+:: f:real [Fact committed] {"text":"Bo broke the lock"}
+:: f:alibi [Fact committed] {"text":"Bo stayed in bed","role":"alibi"}
+f:real -refutes-> f:alibi ^ref [committed] {}
+believes(c:ann, f:real, knows_true) ^b_real [committed] {"acquisition":"initial","valid_from_story":1}
+believes(c:ann, f:alibi, believes_false) ^b_alibi [committed] {"acquisition":"inferred","valid_from_story":1}
+believes(c:bo, f:alibi, knows_true) ^bo_wrong [committed] {"acquisition":"assumed","valid_from_story":1}
+believes(c:bo, f:alibi, believes_false) ^bo_learns_later [committed] {"acquisition":"inferred","valid_from_story":10}
+:: e:blaze [Event committed] {"summary":"The barn burns","t_page":8,"actors":["c:ann"]}
+e:blaze -evokes-> i:fire ^ev_blaze [committed] {"props":{"real":true}}
+c:ann -evokes-> i:frost ^ev_frost_mood [committed] {}
+says(v:nar, f:alibi, asserts) ^lie1 [committed] {"t_page":1,"t_story":2,"words":"Bo never left his bed."}
+says(v:nar, f:real, hides) ^hide1 [committed] {"t_page":2,"t_story":2,"words":"Skipped the lock."}
+says(c:ann, f:real, asserts) ^ann_speech [committed] {"t_page":3,"t_story":3,"words":"Bo broke the lock."}
+says(v:nar, c:bo, names) ^name1 [committed] {"t_page":1,"words":"Mr. Vance"}
+says(v:nar, c:bo, names) ^name2 [committed] {"t_page":5,"words":"Bo"}
+says(v:nar, o:lamp, likens) ^lik1 [committed] {"t_page":2,"as":"i:ember","form":"simile","ground":"warmth","words":"Like a banked ember."}
+says(v:nar, o:hearth, likens) ^lik2 [committed] {"t_page":6,"as":"i:fire","form":"metaphor","ground":"ruin","words":"A mouth of fire."}
+says(v:nar, o:lamp, asserts) ^unlab [committed] {"t_page":1,"angle":"unknowing","recognized_at":4,"words":"A dented tin cylinder with a wick."}
+says(c:bo, f:alibi, asserts) ^mistake1 [committed] {"t_page":3,"t_story":3,"words":"I stayed in bed."}
+says(c:bo, f:real, asserts) ^nobelief [committed] {"t_page":4,"t_story":4,"words":"Someone broke it."}
+"#;
+    let maps = kb(text);
+    let opt = SliceOptions::default();
+
+    // Voice slice on v:nar: narration only (1 lie, 1 hidden_though_known, 2 names in page order, 2 likens).
+    let v = run_slice(&maps, Slice::Voice, Some("v:nar"), &opt).unwrap();
+    assert_eq!(v.totals["narration"], 7);
+    assert_eq!(v.totals["speech"], 0);
+    assert_eq!(v.totals["lies"], 1);
+    assert_eq!(v.totals["hidden_though_known"], 1);
+    assert_eq!(v.totals["names"], 2);
+    assert_eq!(v.totals["likens"], 2);
+    assert_eq!(v.notes["^lie1"]["kind"], "narration");
+    assert_eq!(v.notes["^lie1"]["verdict"], "lie");
+    assert_eq!(v.notes["^hide1"]["verdict"], "hidden_though_known");
+    assert_eq!(
+        v.notes["v:nar"]["name_order"]["c:bo"],
+        json!(["^name1", "^name2"])
+    );
+
+    // Voice slice on c:ann: covers BOTH her speech (^ann_speech) AND her Voice v:nar's narration, each marked.
+    let va = run_slice(&maps, Slice::Voice, Some("c:ann"), &opt).unwrap();
+    assert_eq!(va.totals["speech"], 1);
+    assert_eq!(va.totals["narration"], 7);
+    assert_eq!(va.notes["c:ann"]["voices"], json!(["v:nar"]));
+    assert_eq!(va.notes["^ann_speech"]["kind"], "speech");
+    assert_eq!(va.notes["^lie1"]["kind"], "narration");
+
+    // Voice slice on c:bo: uses belief in force at t_story=3 (mistake) and notes belief_changes_later (^bo_learns_later);
+    // ^nobelief is unknown with belief="not_recorded" (never "honest").
+    let vb = run_slice(&maps, Slice::Voice, Some("c:bo"), &opt).unwrap();
+    assert_eq!(vb.totals["mistakes"], 1);
+    assert_eq!(vb.totals["unknown_belief"], 1);
+    assert_eq!(vb.notes["^mistake1"]["verdict"], "mistake");
+    assert_eq!(
+        vb.notes["^mistake1"]["belief_changes_later"],
+        "^bo_learns_later"
+    );
+    assert_eq!(vb.notes["^nobelief"]["verdict"], "unknown");
+    assert_eq!(vb.notes["^nobelief"]["belief"], "not_recorded");
+
+    // Image slice on i:fire: includes nested i:ember, 3 appearances in page order, is_real_thing via props.real=true,
+    // and unlinked_pairs [o:hearth, o:lamp].
+    let img = run_slice(&maps, Slice::Image, Some("i:fire"), &opt).unwrap();
+    assert_eq!(img.totals["appearances"], 3);
+    assert_eq!(img.notes["i:fire"]["is_real_thing"], true);
+    assert_eq!(
+        img.notes["i:fire"]["order"],
+        json!(["^lik1", "^lik2", "^ev_blaze"])
+    );
+    assert_eq!(img.notes["^ev_blaze"]["real"], true);
+    assert_eq!(img.totals["unlinked_pairs"], 1);
+    let pairs = img.notes["i:fire"]["unlinked_pairs"].as_array().unwrap();
+    assert_eq!(pairs[0]["targets"], json!(["o:hearth", "o:lamp"]));
+
+    // Mood evokes (no props.real: true) does NOT make an image a real thing.
+    let frost = run_slice(&maps, Slice::Image, Some("i:frost"), &opt).unwrap();
+    assert_eq!(frost.totals["appearances"], 1);
+    assert_eq!(frost.notes["i:frost"]["is_real_thing"], false);
+    assert_eq!(frost.totals["real_things"], 0);
+
+    // Told slice on c:bo: first_seen page 1, first_named page 5 ("Bo"), pages_until_named = 4, 1 unlabelled ("Mr. Vance").
+    let told_bo = run_slice(&maps, Slice::Told, Some("c:bo"), &opt).unwrap();
+    assert_eq!(told_bo.notes["c:bo"]["first_seen"]["page"], 1);
+    assert_eq!(told_bo.notes["c:bo"]["first_named"]["page"], 5);
+    assert_eq!(told_bo.notes["c:bo"]["pages_until_named"], 4);
+    assert_eq!(told_bo.totals["unlabelled"], 1);
+
+    // Told slice on o:lamp: unlabelled at page 1, pages_until_recognized = 3.
+    let told_lamp = run_slice(&maps, Slice::Told, Some("o:lamp"), &opt).unwrap();
+    assert_eq!(told_lamp.notes["^unlab"]["unlabelled"], true);
+    assert_eq!(told_lamp.notes["^unlab"]["pages_until_recognized"], 3);
+
+    // All three new slices are author-only and refused in POV and Reader modes.
+    for slice in [Slice::Voice, Slice::Image, Slice::Told] {
+        for mode in [
+            SliceOptions {
+                mode: ProjectionMode::Pov,
+                pov_char_id: Some("c:ann".into()),
+                ..Default::default()
+            },
+            SliceOptions {
+                mode: ProjectionMode::Reader,
+                as_of_page: Some(10),
+                ..Default::default()
+            },
+        ] {
+            let err = run_slice(&maps, slice, Some("c:bo"), &mode).unwrap_err();
+            assert!(matches!(err, ProjectionError::Invalid(_)), "{slice:?}");
+        }
+    }
+}
+
+#[test]
+fn a_bad_citation_cannot_make_speech_or_its_secret_reachable() {
+    let base = r#"
+:: c:a [Char committed] {"name":"Ann"}
+:: c:b [Char committed] {"name":"Bo"}
+:: v:b [Voice committed] {"name":"Bo's account","char_id":"c:b"}
+:: g:g [Group committed] {"name":"Guard"}
+:: f:s [Fact committed] {"text":"Secret","visibility":"secret"}
+:: e:d [Event committed] {"summary":"Dream","staging_mode":"dream","t_page":1}
+says(c:b, g:g, names) ^blank [committed] {"to":["c:a"],"t_page":1}
+"#;
+    for citation in [
+        r#"{"acquisition":"told_by"}"#,
+        r#"{"acquisition":"lied_to","delivery_id":"^missing"}"#,
+    ] {
+        let story = format!("{base}believes(c:a, f:s, knows_true) ^b [committed] {citation}");
+        assert_eq!(ids(&view(&story, &ProjectionKey::pov("c:a"))), ["c:a"]);
+    }
+    for line in [
+        r#"says(c:b, f:s, asserts) ^s [committed] {"to":["c:a"],"words":"Dream","event_id":"e:d"}"#,
+        r#"says(v:b, f:s, asserts) ^s [committed] {"to":["c:a"],"words":"Narration","t_page":1}"#,
+        r#"says(c:b, f:s, hides) ^s [committed] {"to":["c:a"],"words":"Hidden","t_page":1}"#,
+        r#"says(c:b, f:s, asserts) ^s [committed] {"to":["c:a"],"words":" ","t_page":1}"#,
+    ] {
+        let story = format!(
+            "{base}{line}\n{}",
+            r#"believes(c:a, f:s, knows_true) ^b [committed] {"acquisition":"told_by","delivery_id":"^s"}"#
+        );
+        for key in [
+            ProjectionKey::pov("c:a"),
+            at_page(1, ProjectionKey::pov("c:a")),
+        ] {
+            assert_eq!(ids(&view(&story, &key)), ["c:a"], "{line}");
+        }
+    }
+}
+
+#[test]
+fn judge_the_line_at_its_own_time_and_only_on_settled_evidence() {
+    let maps = kb(r#"
+:: c:a [Char committed] {"name":"Ann"}
+:: f:a [Fact committed] {"text":"A"}
+:: f:b [Fact committed] {"text":"B","role":"claim"}
+:: f:c [Fact committed] {"text":"C"}
+:: e:d [Event committed] {"summary":"Dream","staging_mode":"dream"}
+believes(c:a, f:a, knows_true) ^old [committed] {"acquisition":"initial","valid_from_story":1,"valid_until_story":3}
+believes(c:a, f:a, knows_true) ^repeat [committed] {"acquisition":"initial","valid_from_story":2,"valid_until_story":3}
+believes(c:a, f:a, believes_false) ^other [committed] {"acquisition":"inferred","valid_from_story":2,"frame_id":"inner"}
+believes(c:a, f:a, believes_false) ^draft [tentative] {"acquisition":"inferred","valid_from_story":2}
+believes(c:a, f:a, believes_false) ^later [committed] {"acquisition":"inferred","valid_from_story":4}
+believes(c:a, f:a, believes_false) ^same [committed] {"acquisition":"inferred","valid_from_story":5}
+believes(c:a, f:a, knows_true) ^tie [committed] {"acquisition":"inferred","valid_from_story":5}
+says(c:a, f:a, denies) ^early [committed] {"t_story":1}
+says(c:a, f:a, asserts) ^now [committed] {"t_story":2}
+says(c:a, f:a, denies) ^gap [committed] {"t_story":3}
+says(c:a, f:a, asserts) ^ambiguous [committed] {"t_story":5}
+says(c:a, f:a, asserts) ^undated [committed] {}
+believes(c:a, f:b, knows_true) ^claim [committed] {"acquisition":"assumed"}
+e:d -refutes-> f:b ^dream [committed] {}
+f:a -refutes-> f:b ^one [committed] {"valid_from_story":2}
+f:c -refutes-> f:b ^two [committed] {"valid_from_story":2}
+says(c:a, f:b, asserts) ^before [committed] {"t_story":1}
+says(c:a, f:b, asserts) ^after [committed] {"t_story":3}
+"#);
+    let options = SliceOptions {
+        as_of_story: Some(5),
+        include_tentative: true,
+        ..Default::default()
+    };
+    let report = run_slice(&maps, Slice::Voice, Some("c:a"), &options).unwrap();
+    assert_eq!(report.totals["lies"], 1);
+    assert_eq!(report.notes["^early"]["verdict"], "lie");
+    assert_eq!(report.notes["^early"]["belief_changes_later"], "^later");
+    assert_eq!(report.notes["^now"]["verdict"], "matches_belief");
+    for id in ["^gap", "^ambiguous", "^undated"] {
+        assert_eq!(report.notes[id]["verdict"], "unknown");
+    }
+    assert_eq!(report.notes["^before"]["verdict"], "matches_belief");
+    assert_eq!(report.notes["^after"]["verdict"], "mistake");
+    assert_eq!(
+        report.notes["^after"]["rests_on"],
+        json!(["^claim", "f:b", "^one", "f:a", "^two", "f:c"])
+    );
+}
+
+#[test]
+fn appearances_follow_the_source_page_and_names_match_entire_words() {
+    let maps = kb(r#"
+:: c:a [Char committed] {"name":"Ann"}
+:: c:b [Char committed] {"name":"Bo"}
+:: i:a [Image committed] {"name":"Flood"}
+:: e:f [Event committed] {"summary":"Flood","t_page":8}
+e:f -evokes-> i:a ^f [committed] {}
+says(c:b, c:a, names) ^a [committed] {"words":"the annual winner","t_page":1}
+says(c:b, c:b, likens) ^b [committed] {"words":"like Ann","as":"c:a","t_page":3}
+says(c:b, i:a, names) ^c [committed] {"words":"the Flood","t_page":4}
+"#);
+    let options = SliceOptions {
+        as_of_page: Some(5),
+        ..Default::default()
+    };
+    let image = run_slice(&maps, Slice::Image, Some("i:a"), &options).unwrap();
+    assert_eq!(image.notes["i:a"]["order"], json!(["^c"]));
+    let told = run_slice(&maps, Slice::Told, Some("c:a"), &options).unwrap();
+    assert_eq!(told.notes["c:a"]["pages_until_named"], 2);
+    assert_eq!(told.totals["likens"], 1);
 }

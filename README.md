@@ -113,12 +113,13 @@ echo 'believes(c:alice, f:letter, knows_true) ^knows [committed] {"acquisition":
 ikb check
 ```
 
-Record the conversation (`delivery`) where Bo tells her, cite it in the belief, and check again. Then see what Alice is allowed to know:
+Record the words Bo tells her (`says`), cite them in the belief, and check again. Then see what Alice is allowed to know:
 
 ```sh
 grep -v '\^knows' world.ikb > world.tmp && mv world.tmp world.ikb
 cat >> world.ikb <<'IKB'
-delivery(c:alice, private_speech) ^told [committed] {"fact_id":"f:letter","speech":"It is a forgery.","summary":"Bo tells Alice"}
+:: c:bo [Char committed] {"name":"Bo"}
+says(c:bo, f:letter, asserts) ^told [committed] {"words":"It is a forgery.","to":["c:alice"],"private":true}
 believes(c:alice, f:letter, knows_true) ^knows [committed] {"acquisition":"told_by","delivery_id":"^told"}
 IKB
 ikb check
@@ -133,6 +134,15 @@ To check continuity automatically on every commit (~6–11 ms), add a `.git/hook
 ```sh
 #!/bin/sh
 exec ikb check --as author
+```
+
+### Catch a lie, and follow an image
+
+Record what someone says and what they believe; a lie is worked out, never labelled. Narrators (`Voice`) can lie and hide things too, and an `Image` can run through a book. The examples in [`tests/ideas/`](tests/ideas/) each show one idea: an honest mistake, an unreliable narrator, a thing described before it is named, one event told by two witnesses.
+
+```sh
+echo 'says(c:alice, f:letter, denies) ^lie [committed] {"words":"I am sure it is genuine.","to":["c:bo"]}' >> world.ikb
+ikb slice voice c:alice    # ^lie: verdict=lie, resting on ^knows and f:letter
 ```
 
 ### Write inline records, edit, check, and ask what connects

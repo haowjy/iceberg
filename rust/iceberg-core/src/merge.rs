@@ -97,6 +97,7 @@ pub fn plan_merge(
         "deliveries",
         "reader",
         "signals",
+        "sayings",
     ] {
         *merged_maps.map_mut(name) = merge_map(
             name,

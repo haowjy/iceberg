@@ -53,7 +53,7 @@ pub struct Snapshot {
 
 impl Serialize for Snapshot {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut out = s.serialize_map(Some(6))?;
+        let mut out = s.serialize_map(Some(7))?;
         for (name, map) in [
             ("nodes", "nodes"),
             ("edges", "edges"),
@@ -61,6 +61,7 @@ impl Serialize for Snapshot {
             ("beliefs", "beliefs"),
             ("reader_assertions", "reader"),
             ("signals", "signals"),
+            ("sayings", "sayings"),
         ] {
             let group: BTreeMap<_, _> = self
                 .records
@@ -87,7 +88,7 @@ macro_rules! bodies {
 /// Each iterator is in ID order.
 impl Snapshot {
     bodies!(edges: Edge, deliveries: Delivery, beliefs: Belief, reader_assertions: Reader, signals: Signal,
-        events: Event, threads: Thread, parts: Part);
+        sayings: Saying, events: Event, threads: Thread, parts: Part, voices: Voice, images: Image);
 
     pub fn nodes(&self) -> impl Iterator<Item = &Record> {
         self.records.values().filter(|r| r.is_node())
@@ -118,6 +119,8 @@ impl Record {
         let refs = match &self.body {
             Body::Thread(t) => [t.setup_event_id.as_deref(), None, None],
             Body::Delivery(d) => [d.event_id.as_deref(), None, None],
+            Body::Saying(s) => [s.event_id.as_deref(), None, None],
+            Body::Edge(e) if e.rel == Rel::Evokes => [Some(e.src.as_str()), None, None],
             Body::Belief(b) => [
                 b.source_event.as_deref(),
                 b.delivery_id.as_deref(),
@@ -131,6 +134,7 @@ impl Record {
         let (page, story) = match &self.body {
             Body::Event(e) => (e.t_page, e.t_story),
             Body::Signal(s) => (s.t_page, s.t_story),
+            Body::Saying(s) => (s.t_page, s.t_story),
             Body::Delivery(d) => (None, d.t_story),
             Body::Reader(r) => (r.revealed_at_page, None),
             _ => (None, None),
@@ -153,6 +157,13 @@ pub struct Floors {
 impl Floors {
     /// `records` must hold superseded ones too, since evidence for a memory may have been replaced.
     pub fn of(rec: &Record, records: &Records) -> Self {
+        Self::from_lookup(rec, |id| records.get(id))
+    }
+
+    pub(crate) fn from_lookup<'a>(
+        rec: &'a Record,
+        get: impl Fn(&str) -> Option<&'a Record>,
+    ) -> Self {
         let mut floors = Floors::default();
         let mut seen = HashSet::from([rec.id.as_str()]);
         let mut queue = vec![rec];
@@ -160,11 +171,7 @@ impl Floors {
             let own = r.own_dates();
             floors.page = floors.page.max(own.page);
             floors.story = floors.story.max(own.story);
-            queue.extend(
-                r.rests_on()
-                    .filter_map(|id| records.get(id))
-                    .filter(|r| seen.insert(&r.id)),
-            );
+            queue.extend(r.rests_on().filter_map(&get).filter(|r| seen.insert(&r.id)));
         }
         floors
     }
@@ -195,37 +202,57 @@ struct Cut<'a> {
     q: &'a QueryContext,
     statuses: Vec<Status>,
     replaced: HashSet<&'a str>,
+    history: bool,
 }
 
 impl<'a> Cut<'a> {
-    fn new(records: &'a Records, q: &'a QueryContext) -> Self {
+    fn new(records: &'a Records, q: &'a QueryContext, history: bool) -> Self {
         let mut statuses = vec![Status::Committed];
         statuses.extend(q.include_hypothetical.then_some(Status::Hypothetical));
         statuses.extend(q.include_tentative.then_some(Status::Tentative));
-        let replaced = if q.include_superseded {
-            HashSet::new()
-        } else {
-            records
-                .values()
-                .filter(|r| statuses.contains(&r.canon_status))
-                .filter_map(|r| r.supersedes.as_deref())
-                .collect()
-        };
-        // Added after `replaced`: a replacement that was set aside hides nothing.
-        statuses.extend(q.include_shelved.then_some(Status::Shelved));
-        statuses.extend(q.include_rejected.then_some(Status::Rejected));
-        Self {
+        let mut cut = Self {
             records,
             q,
             statuses,
-            replaced,
+            replaced: HashSet::new(),
+            history,
+        };
+        if !q.include_superseded {
+            cut.replaced = records
+                .values()
+                .filter_map(|r| {
+                    let old = r.supersedes.as_deref()?;
+                    if !cut.statuses.contains(&r.canon_status) {
+                        return None;
+                    }
+                    // A line on a later page cannot remove something from this page.
+                    if matches!(r.body, Body::Saying(_)) {
+                        let at = cut.visible(r)?;
+                        if q.as_of_story.is_some()
+                            && at.story.is_none()
+                            && !q.include_undated_reveals
+                        {
+                            return None;
+                        }
+                    }
+                    Some(old)
+                })
+                .collect();
         }
+        // A replacement that was set aside hides nothing.
+        cut.statuses
+            .extend(q.include_shelved.then_some(Status::Shelved));
+        cut.statuses
+            .extend(q.include_rejected.then_some(Status::Rejected));
+        cut
     }
 
     /// A page cutoff cannot tell whether something with no page has happened yet.
     fn unplaced(&self, r: &Record) -> bool {
-        matches!(r.body, Body::Event(_) | Body::Reader(_) | Body::Signal(_))
-            && self.q.as_of_page.is_some()
+        matches!(
+            r.body,
+            Body::Event(_) | Body::Reader(_) | Body::Signal(_) | Body::Saying(_)
+        ) && self.q.as_of_page.is_some()
             && !self.q.include_undated_reveals
             && Floors::of(r, self.records).page.is_none()
     }
@@ -237,8 +264,14 @@ impl<'a> Cut<'a> {
             return None;
         }
         let floors = Floors::of(r, self.records);
+        // A voice is judged when the line was spoken, even if the evidence
+        // has since expired. The cutoff still excludes future information.
+        let historical =
+            self.history && matches!(r.body, Body::Belief(_) | Body::Fact(_) | Body::Edge(_));
         let outside = |at: Option<i64>, from: Option<i64>, until: Option<i64>| {
-            at.is_some_and(|at| from.is_some_and(|t| t > at) || until.is_some_and(|t| at >= t))
+            at.is_some_and(|at| {
+                from.is_some_and(|t| t > at) || (!historical && until.is_some_and(|t| at >= t))
+            })
         };
         if outside(q.as_of_page, floors.page, r.valid_until_page)
             || outside(q.as_of_story, floors.story, r.valid_until_story)
@@ -267,7 +300,7 @@ impl<'a> Cut<'a> {
             if q.as_of_story.is_some() || q.as_of_page.is_some() {
                 self.records
                     .get(id)
-                    .filter(|d| matches!(d.body, Body::Delivery(_)))
+                    .filter(|d| matches!(d.body, Body::Delivery(_) | Body::Saying(_)))
                     .and_then(|d| self.visible(d))?;
             }
         }
@@ -276,7 +309,11 @@ impl<'a> Cut<'a> {
 }
 
 pub(crate) fn cut(records: &Records, q: &QueryContext) -> (Snapshot, Dates) {
-    let cut = Cut::new(records, q);
+    cut_records(records, q, false)
+}
+
+pub(crate) fn cut_records(records: &Records, q: &QueryContext, history: bool) -> (Snapshot, Dates) {
+    let cut = Cut::new(records, q, history);
     let mut snap = Snapshot::default();
     let mut dates = Dates::new();
     for (id, r) in records {

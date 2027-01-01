@@ -21,10 +21,10 @@ c:bo -located_at-> p:attic ^bo_at [committed] {}
 
 ## `R6_EPISTEMIC_LEAK`
 
-Someone knows what they had no way to learn. `epistemic-leak-secret`: `knows_true` on a `secret` fact needs a delivery to that character with the same `fact_id`, by `initial_fact`, or by `private_speech` or `audible_speech` with the words in `speech`, or direct `observed` presence at a non-dream `source_event` that the secret fact is `about`. `epistemic-leak-unobserved`: an `observed` belief needs a delivery, or a `source_event` where the character was present or within sight or hearing.
+Someone knows what they had no way to learn. `epistemic-leak-secret`: `knows_true` on a `secret` fact needs an `initial_fact` delivery to that character with the same `fact_id`, a hearable `Saying` about that fact with its words in `words` (a different character speaking outside a dream in the same frame, excluding `hides` and narration), or direct `observed` presence at a non-dream `source_event` that the secret fact is `about`. `epistemic-leak-unobserved`: an `observed` belief needs a delivery or saying, or a `source_event` where the character was present or within sight or hearing.
 
 ```ikb
-delivery(c:ann, private_speech) ^told [committed] {"fact_id":"f:poison","speech":"Do not drink.","summary":"The cook warns Ann"}
+says(c:bo, f:poison, asserts) ^told [committed] {"to":["c:ann"],"private":true,"words":"Do not drink."}
 believes(c:ann, f:poison, knows_true) ^knows [committed] {"acquisition":"told_by","delivery_id":"^told"}
 ```
 
@@ -112,7 +112,7 @@ A warning, `unresolved-refutation`: two live committed canon facts overlap in th
 
 ## `R2_CAUSAL_CYCLE`
 
-A chain leads back to its own start. `causal-cycle` through `caused_by` and `enables`, `thread-parent-cycle` and `part-parent-cycle` through `parent_id`, `warrant-cycle` through `implies` edges. Remove the link that is not true, or reject it to keep the reason.
+A chain leads back to its own start. `causal-cycle` through `caused_by` and `enables`, `thread-parent-cycle`, `part-parent-cycle` and `image-parent-cycle` through `parent_id`, `warrant-cycle` through `implies` edges. Remove the link that is not true, or reject it to keep the reason.
 
 ```ikb
 e:brew -caused_by-> e:toast ^back [rejected] {"disposition_reason":"The toast did not cause the brewing"}
@@ -120,11 +120,11 @@ e:brew -caused_by-> e:toast ^back [rejected] {"disposition_reason":"The toast di
 
 ## `E4_KIND_IMMUTABILITY`
 
-A record keeps its kind for good. `id-in-two-maps`: two lines give the same ID, and the message names both; merge them, or give one a new ID. `kind-changed`: use a new ID. `delivery-rewritten`: what was said stays said, so put the line back and supersede it.
+A record keeps its kind for good. `id-in-two-maps`: two lines give the same ID, and the message names both; merge them, or give one a new ID. `kind-changed`: use a new ID. `delivery-rewritten`: what was delivered stays delivered, so put the line back and supersede it.
 
 ```ikb
-delivery(c:ann, private_speech) ^told [committed] {"fact_id":"f:poison","speech":"Do not drink.","summary":"A warning"}
-delivery(c:ann, private_speech) ^told_2 [committed] {"supersedes":"^told","fact_id":"f:poison","speech":"Leave the wine alone.","summary":"A warning"}
+delivery(c:ann, initial_fact) ^told [committed] {"fact_id":"f:poison","summary":"Ann knew beforehand"}
+delivery(c:ann, initial_fact) ^told_2 [committed] {"supersedes":"^told","fact_id":"f:poison","summary":"Ann knew from the start"}
 ```
 
 ## `E3_INVALID_INTERVAL`
@@ -216,4 +216,20 @@ c:ann -controls-> p:cellar ^ann_runs [committed] {"props":{"exclusive":true},"va
 
 ```ikb
 :: f:first [Fact committed] {"text":"Early draft"}
+```
+
+## `R12_VOICE_KNOWLEDGE`
+
+A warning, `voice-out-of-knowledge`: a `Voice` whose `knows` is `own` speaks about something its character is recorded as `unaware` of at that story time, a secret with no belief recorded at that story time, or an event its character neither attended nor holds a belief about (noting any belief recorded at a later story time). A `hides` line is silent and needs no such warning. Record how the character learns it, set `knows` to `everything` if the voice is omniscient, or suppress with `@allow`.
+
+```ikb
+:: v:nar [Voice committed] {"name":"Ann's telling","char_id":"c:ann","knows":"everything"}
+```
+
+## `R13_PART_PERSPECTIVE`
+
+A warning, `part-seen-by-absent`: a `Part` (or an enclosing Part it inherits from) sets `seen_by` to a character who is not present in an event shown on its pages. Add that character to the event's `actors`, `participants` or `observers`, change `seen_by` on the Part, or suppress with `@allow`.
+
+```ikb
+:: e:alone [Event committed] {"summary":"Bo pours the wine","t_page":4,"actors":["c:bo"],"observers":["c:ann"]}
 ```

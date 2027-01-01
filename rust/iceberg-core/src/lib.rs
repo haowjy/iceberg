@@ -5,6 +5,7 @@ mod docs;
 mod dsl;
 mod dsl_render;
 mod graph;
+mod knowledge;
 mod markdown;
 mod merge;
 mod mermaid;
@@ -16,6 +17,7 @@ mod redaction;
 pub mod schema;
 mod slices;
 mod snapshot;
+mod telling;
 mod transaction;
 
 pub use allow::*;

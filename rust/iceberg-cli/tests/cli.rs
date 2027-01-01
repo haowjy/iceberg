@@ -9,7 +9,7 @@ const WORLD: &str = r#"# People
 :: f:poison [Fact committed] {"text":"Bo poisoned the wine","visibility":"secret"}
 :: f:fear [Fact committed] {"text":"The guests fear the wine","visibility":"common"}
 f:fear -depends_on-> f:poison ^rests [committed] {}
-delivery(c:ann, private_speech) ^told [committed] {"fact_id":"f:poison","speech":"Do not drink.","summary":"A warning"}
+says(c:bo, f:poison, asserts) ^told [committed] {"private":true,"to":["c:ann"],"words":"Do not drink."}
 believes(c:ann, f:poison, knows_true) ^knows [committed] {"acquisition":"told_by","delivery_id":"^told"}
 "#;
 const HALL: &str = "# The hall\n\n```ikb\n:: p:hall [Place committed] {\"name\":\"Hall\"}\n\
@@ -95,9 +95,14 @@ fn lines_that_cannot_be_read_come_first_and_stop_every_read() {
     dir.ikb(&["check", "--format", "md"])
         .exits(2)
         .has("- `kb/more.ikb:3` **ref-missing**");
+    dir.ikb(&["pov", "c:ann", "--json"])
+        .exits(2)
+        .has("cannot be read")
+        .lacks("kb/more.ikb")
+        .lacks("Annie")
+        .lacks("poisoned");
     for read in [
-        &["pov", "c:ann"][..],
-        &["find", "wine"],
+        &["find", "wine"][..],
         &["render"],
         &["warnings"],
         &["passage", "story/ch01.md"],
@@ -419,6 +424,10 @@ fn a_view_shows_only_what_its_character_knows() {
     .exits(0)
     .has("Ann (certain): Bo poisoned the wine (`^knows`)")
     .lacks("knows_true");
+    dir.ikb(&["pov", "c:ann", "--json"])
+        .exits(0)
+        .has("certain")
+        .lacks("knows_true");
     let near = dir
         .ikb(&[
             "pov",

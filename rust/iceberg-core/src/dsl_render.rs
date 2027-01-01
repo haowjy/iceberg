@@ -16,7 +16,7 @@ pub enum Detail {
     NamesOnly,
 }
 
-const HEADERS: [(&str, &[&str]); 6] = [
+const HEADERS: [(&str, &[&str]); 7] = [
     ("nodes", &["id", "kind", "canon_status"]),
     ("edges", &["src", "rel", "dst", "id", "canon_status"]),
     (
@@ -40,6 +40,10 @@ const HEADERS: [(&str, &[&str]); 6] = [
     (
         "signals",
         &["concept", "target", "value", "id", "canon_status"],
+    ),
+    (
+        "sayings",
+        &["speaker", "target", "how", "id", "canon_status"],
     ),
 ];
 
@@ -67,11 +71,15 @@ pub fn render_fields(map: &str, mut fields: Map<String, Value>) -> String {
     let front = match (map, args.as_slice()) {
         ("nodes", [id, kind, status]) => format!(":: {id} [{kind} {status}]"),
         ("edges", [src, rel, dst, id, status]) => format!("{src} -{rel}-> {dst} {id} [{status}]"),
+        ("sayings", [speaker, target, how, id, status]) if target == "-" && how == "-" => {
+            format!("says({speaker}) {id} [{status}]")
+        }
         (_, [args @ .., id, status]) => {
             let call = match map {
                 "deliveries" => "delivery",
                 "beliefs" => "believes",
                 "reader" => "reader_knows",
+                "sayings" => "says",
                 _ => "signal",
             };
             format!("{call}({}) {id} [{status}]", args.join(", "))
@@ -143,6 +151,8 @@ impl Record {
                 Body::Group(_) => Body::Group(Default::default()),
                 Body::Constraint(_) => Body::Constraint(Default::default()),
                 Body::Part(_) => Body::Part(Default::default()),
+                Body::Voice(_) => Body::Voice(Default::default()),
+                Body::Image(_) => Body::Image(Default::default()),
                 Body::Reader(_) => Body::Reader(Default::default()),
                 Body::Signal(_) => Body::Signal(Default::default()),
                 Body::Edge(e) => Body::Edge(Edge {
@@ -157,10 +167,8 @@ impl Record {
                     fact_id: None,
                     channel: d.channel,
                     summary: String::new(),
-                    speech: None,
                     t_story: None,
                     seq: 0,
-                    addressed_to: Vec::new(),
                 }),
                 Body::Belief(b) => Body::Belief(Belief {
                     holder: String::new(),
@@ -173,19 +181,37 @@ impl Record {
                     source_event: None,
                     delivery_id: None,
                 }),
+                Body::Saying(s) => Body::Saying(Saying {
+                    speaker: String::new(),
+                    target: s.target.is_some().then(String::new),
+                    how: s.how,
+                    words: String::new(),
+                    to: Vec::new(),
+                    private: false,
+                    event_id: None,
+                    t_page: None,
+                    t_story: None,
+                    liken_as: None,
+                    form: None,
+                    ground: String::new(),
+                    colored_by: None,
+                    angle: None,
+                    recognized_at: None,
+                }),
             },
         }
     }
 
     /// The fields that differ from their default, or have none, in schema order. Those in `always` are kept.
     fn said(&self, always: &[&str]) -> Vec<(String, Value)> {
+        let defaults: HashMap<String, Value> = in_order(&self.blank()).into_iter().collect();
         in_order(self)
             .into_iter()
-            .zip(in_order(&self.blank()))
-            .filter(|((name, value), (_, default))| {
-                value != default || name == "acquisition" || always.contains(&name.as_str())
+            .filter(|(name, value)| {
+                defaults.get(name) != Some(value)
+                    || name == "acquisition"
+                    || always.contains(&name.as_str())
             })
-            .map(|(field, _)| field)
             .collect()
     }
 
@@ -250,21 +276,12 @@ pub(crate) fn word(value: &impl Serialize) -> String {
     }
 }
 
-/// How sure the holder is. `epistemic_state` also says whether they are right, which is the author's to know.
-pub(crate) fn stance_of(b: &Belief) -> String {
-    match b.epistemic_state {
-        Epistemic::KnowsTrue => "certain".into(),
-        Epistemic::BelievesFalse => "disbelieves".into(),
-        other => word(&other),
-    }
-}
-
 pub(crate) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// One record on one line. Below full detail, `stance` words a belief as its holder would, for a view that is theirs.
-pub fn render_record(rec: &Record, detail: Detail, stance: bool) -> String {
+/// One already projected record on one line.
+pub fn render_record(rec: &Record, detail: Detail) -> String {
     if detail == Detail::Full {
         let map = rec.map();
         // Provenance is always written, so a reader need not know the default.
@@ -283,11 +300,7 @@ pub fn render_record(rec: &Record, detail: Detail, stance: bool) -> String {
             format!("delivery({}, {})", d.recipient_id, word(&d.channel)),
         ),
         Body::Belief(b) => {
-            let state = if stance {
-                stance_of(b)
-            } else {
-                word(&b.epistemic_state)
-            };
+            let state = word(&b.epistemic_state);
             (
                 &["holder", "target", "epistemic_state"],
                 format!("believes({}, {}, {state})", b.holder, b.target),
@@ -308,6 +321,13 @@ pub fn render_record(rec: &Record, detail: Detail, stance: bool) -> String {
                 s.target.as_deref().unwrap_or("-"),
                 Value::from(s.value)
             ),
+        ),
+        Body::Saying(s) => (
+            &["speaker", "target", "how"],
+            match (&s.target, s.how) {
+                (Some(t), Some(h)) => format!("says({}, {}, {})", s.speaker, t, word(&h)),
+                _ => format!("says({})", s.speaker),
+            },
         ),
         _ => (&label_only[..], one_line(rec.label().unwrap_or_default())),
     };
@@ -334,11 +354,7 @@ pub fn render_record(rec: &Record, detail: Detail, stance: bool) -> String {
 }
 
 /// Records one per line: nodes by kind, then the rest by map, each in ID order.
-pub fn render_dsl<'a>(
-    records: impl IntoIterator<Item = &'a Record>,
-    detail: Detail,
-    stance: bool,
-) -> String {
+pub fn render_dsl<'a>(records: impl IntoIterator<Item = &'a Record>, detail: Detail) -> String {
     let rank = |r: &Record| {
         let node = NODE_KINDS.iter().position(|k| *k == r.kind());
         let map = HEADERS.iter().position(|(name, _)| *name == r.map());
@@ -348,7 +364,7 @@ pub fn render_dsl<'a>(
     records.sort_by_key(|r| (rank(r), &r.id));
     let lines: Vec<_> = records
         .into_iter()
-        .map(|r| render_record(r, detail, stance))
+        .map(|r| render_record(r, detail))
         .collect();
     lines.join("\n")
 }

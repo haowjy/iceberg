@@ -6,14 +6,19 @@ One record per line; `#` starts a comment line. The JSON at the end holds every 
 
 ```dsl
 :: c:ann [Char committed] {"name":"Ann","wants":["the truth"]}
+:: c:cook [Char committed] {"name":"The Cook"}
+:: v:nar [Voice committed] {"name":"Narrator","person":"third","tense":"past"}
+:: i:fire [Image committed] {"name":"Fire"}
 :: p:hall [Place committed] {"name":"Great Hall"}
-:: part:feast [Part committed] {"summary":"The feast","level":"chapter","from_page":3,"change":"Ann stops trusting her host"}
-:: e:toast [Event committed] {"summary":"A toast","t_page":3,"t_story":3,"location_id":"p:hall","actors":["c:ann"]}
+:: part:feast [Part committed] {"summary":"The feast","level":"chapter","from_page":3,"voice":"v:nar","seen_by":"c:ann","distance":3,"change":"Ann stops trusting her host"}
+:: e:toast [Event committed] {"summary":"A toast","t_page":3,"t_story":3,"location_id":"p:hall","actors":["c:ann","c:cook"]}
 :: f:poison [Fact committed] {"text":"The wine is poisoned","visibility":"secret","spans":[{"doc_id":"ch01.md","quote":"It smelled of almonds."}]}
 c:ann -located_at-> p:hall ^at1 [committed] {"valid_from_story":1}
 p:hall -connected_to-> p:hall ^door [tentative] {"props":{"door":"locked"}}
-delivery(c:ann, private_speech) ^d1 [committed] {"fact_id":"f:poison","speech":"Do not drink.","summary":"The cook warns Ann"}
-believes(c:ann, f:poison, knows_true) ^b1 [committed] {"acquisition":"told_by","delivery_id":"^d1"}
+e:toast -evokes-> i:fire ^ev1 [committed] {}
+delivery(c:cook, initial_fact) ^d1 [committed] {"fact_id":"f:poison","summary":"The cook saw the vial"}
+says(c:cook, f:poison, asserts) ^s_warn [committed] {"event_id":"e:toast","to":["c:ann"],"private":true,"words":"Do not drink."}
+believes(c:ann, f:poison, knows_true) ^b1 [committed] {"acquisition":"told_by","delivery_id":"^s_warn"}
 reader_knows(f:poison, 12, reliable) ^r1 [committed] {"exposure":"prominent"}
 signal(tension, c:ann, 0.8) ^s1 [committed] {"t_page":3}
 ```
@@ -50,15 +55,17 @@ All also take `description` and `tags`. **Bold** is required.
 
 | Kind | Fields |
 |---|---|
-| `Char` | **`name`**, `aliases`, `lang`, `lifecycle` (`alive`, `dead`, `incapacitated`, `absent`, `unborn`), `wants`, `motive`, `wound`, `boundaries`, `blind_spots`, `voice_notes`, `skills_and_limits`, `social_role`, `public_name` (what other views show in place of `name`), `public_role` (the role anyone can see; `social_role` is author only), `external_id` |
+| `Char` | **`name`**, `aliases`, `lang`, `lifecycle` (`alive`, `dead`, `incapacitated`, `absent`, `unborn`), `wants`, `motive`, `wound`, `boundaries`, `blind_spots`, `skills_and_limits`, `social_role`, `public_name` (what other views show in place of `name`), `public_role` (the role anyone can see; `social_role` is author only), `external_id` |
 | `Place` | **`name`**, `aliases`, `lang`, `parent_place_id`, `external_id` |
 | `Object` | **`name`**, `aliases`, `lang`, `unique` (one holder at a time), `concealed`, `condition` (`intact`, `damaged`, `consumed`, `lost`), `quantity`, `external_id` |
-| `Event` | **`summary`**, `t_story`, `t_page`, `location_id`, `actors` (they act), `participants`, `observers`, `kills`, `posthumous_actors`, `mentions` (talked about, not there), `role` (`turning_point`, `texture`), `turn_type` (`conflict`, `juxtaposition`, `revelation`, `decision`), `track`, `staging_mode` (`diegetic`, `flashback`, `dream`, `montage`, `frame`), `staging_pos`, `referenced_event_id`, `temporal_rel`, `duration_mode`, `external_id` |
+| `Event` | **`summary`**, `t_story`, `t_page`, `location_id`, `actors` (they act), `participants`, `observers`, `kills`, `posthumous_actors`, `mentions` (talked about, not there), `role` (`turning_point`, `texture`), `turn_type` (`conflict`, `juxtaposition`, `revelation`, `decision`), `track`, `staging_mode` (`diegetic`, `flashback`, `dream`, `montage`, `frame`), `staging_pos`, `temporal_rel`, `duration_mode`, `external_id` |
 | `Fact` | **`text`**, `visibility` (`local` shown only to a character with a reason to know, `common` everyone, `secret` only on `knows_true`), `role` (`background`, `clue`, `red_herring`, `secret`, `alibi`, `anomaly`, `claim`, `evidence`, `hot_note` a note to yourself, `tombstone` something that is not so), `truth_mode`, `observable_sign`, `mutability` (`invariant`, `evolving`, `conditional`), `decay_after_story` (how long after `valid_from_story` an `evolving` fact stays good) |
 | `Thread` | **`summary`**, `commitment` (`promised` nags until paid, `ambient`, `dropped`), `status` (`planted`, `open`, `advanced`, `resolved`, `blocked`, `refuted`, `parked`), `setup_event_id`, `payoff_event_id`, `target_payoff_page`, `needs_plant_before_page`, `last_touched_page`, `closed_by`, `closure_note`, `parent_id`, `visibility` (as on `Fact`), `stakes` (`at_risk`, `for_char`, `cost_if_fail`, `gain_if_succeed`), `deadline`, `projected_outcome`, `visible_sign`, `truth_mode`, `track`, `affect_type` (`suspense`, `curiosity`, `surprise`, `promise`, `yearning`, `anticipation`, `comfort`), `mode` (`linear`, `recurring`, `ritual`) |
 | `Group` | **`name`**, `aliases`, `lang`, `group_kind`, `public_face`, `impulse`, `leader_id`, `home_place_id`, `dissolved` |
 | `Constraint` | **`name`**, **`statement`**, `layer` (`diegetic` a law of the world, `norm` a custom, `contract` a promise about the book), `rigor` (`hard`, `soft`, `opaque`), `cost_or_consequence`, `enforced_by`, `forbids_tags`, `observable_sign`, `exception_or_dissent` |
-| `Part` | **`summary`**, `level` (your word: volume, chapter, beat, section), `parent_id` (the Part it sits in), `from_page` (it runs until the next Part starts, so everything dated in between is in it), `words`, `before`, `change`, `after` (the situation going in, what turns, the situation coming out), `function` (what it does for the story, in your own word, whoever does it: `chase`, `refusal`; the same word marks a repeat). Author only: no `pov` or `reader` view shows one |
+| `Part` | **`summary`**, `level` (your word: volume, chapter, beat, section), `parent_id` (the Part it sits in), `from_page` (it runs until the next Part starts, so everything dated in between is in it), `words`, `before`, `change`, `after` (the situation going in, what turns, the situation coming out), `function` (what it does for the story, in your own word, whoever does it: `chase`, `refusal`; the same word marks a repeat), `voice` (who tells it: `Voice` or `Char`), `seen_by` (`Char` whose eyes it follows), `distance` (`1` far off to `5` inside the thoughts), `dominant` (the record the rest of it serves). Nested Parts inherit `voice`, `seen_by` and `distance`. Author only: no `pov` or `reader` view shows one |
+| `Voice` | **`name`**, `char_id` (when it is a character's own), `person` (`first`, `second`, `third`), `tense` (`past`, `present`), `knows` (`everything`, or `own`: what its character believes; default `own` with `char_id`, `everything` without), `to` (`Char` or `Group` whom the telling addresses), `traits` (how it talks, in words). Author only |
+| `Image` | **`name`**, `parent_id` (a larger `Image` it sits inside, e.g. ember inside fire). Author only |
 
 `track`: `external`, `internal`, `relational`, `thematic`, `ritual`. `truth_mode`: `settled`, `open_slot`, `unknowable_by_design`, `superposed`.
 
@@ -67,10 +74,11 @@ All also take `description` and `tags`. **Bold** is required.
 | Record | Fields |
 |---|---|
 | Edge | **`src`**, **`rel`**, **`dst`**, `props` |
-| Delivery | **`recipient_id`**, **`channel`** (`visual_action`, `audible_speech`, `private_speech`, `sensory_clue`, `initial_fact` known from the start, `system_notice`), **`summary`**, `speech` (the words; a secret needs them), `fact_id`, `event_id`, `t_story`, `seq`, `addressed_to` |
-| Belief | **`holder`**, **`target`**, **`epistemic_state`** (`knows_true`, `believes_false` thinks target is untrue, `suspects`, `unaware`, `uncertain`, `misremembers`), **`acquisition`** (`observed`, `told_by`, `inferred`, `assumed`, `lied_to`, `initial`), `delivery_id`, `source_event`, `origin_event_id`, `value`, `modality` (`factual`, `lens` how they see it, not what they know) |
-| Reader | **`target`**, `revealed_at_page`, `exposure` (`withheld`, `buried`, `prominent`, `flagged`), `reliability` (`reliable`, `misreport`, `underreport`, `ambiguous`), `framing`, `omitted_by_narrator`, `narrator_id` |
+| Delivery | **`recipient_id`**, **`channel`** (`visual_action`, `sensory_clue`, `initial_fact` known from the start, `system_notice`), **`summary`**, `fact_id`, `event_id`, `t_story`, `seq` |
+| Belief | **`holder`**, **`target`**, **`epistemic_state`** (`knows_true`, `believes_false` thinks target is untrue, `suspects`, `unaware`, `uncertain`, `misremembers`), **`acquisition`** (`observed`, `told_by`, `inferred`, `assumed`, `lied_to`, `initial`), `delivery_id` (a `Delivery` or `Saying`), `source_event`, `origin_event_id`, `value`, `modality` (`factual`, `lens` how they see it, not what they know) |
+| Reader | **`target`**, `revealed_at_page`, `exposure` (`withheld`, `buried`, `prominent`, `flagged`), `reliability` (`reliable`, `misreport`, `underreport`, `ambiguous`) |
 | Signal | **`concept`**, **`value`**, `target`, `t_page`, `t_story`, `phase`, `phase_label`, `cycle`, `note`, `secret` |
+| Saying | **`speaker`** (`Char` is speech, heard in-world; `Voice` is narration, never heard in-world), **`target`** (any node; omitted with `how` in restricted views when hidden), **`how`** (`names`, `asserts`, `denies`, `asks`, `promises`, `hides`, `likens`), `words` (a secret needs them), `to` (`Char`s it is said to), `private` (only `to` hears it; otherwise anyone witnessing `event_id` does, and nobody hears speech in a dream), `event_id` (gives its page, story time and place), `t_page`, `t_story`, `as` (for `likens`: an `Image` or any node), `form` (`simile`, `metaphor`), `ground` (what the two share), `colored_by` (`Voice` or `Char`, free indirect style), `angle` (`unknowing`, `refusing`, `sense`, `place`, `parts`), `recognized_at` (page where it becomes plain what it is) |
 
 ## Relations
 
@@ -102,5 +110,6 @@ All also take `description` and `tags`. **Bold** is required.
 | `controls` | Char, Group | Place, Object | `exclusive` |
 | `shaped_by` | Char, Group | Event | |
 | `rationalizes` | Event, Fact | Event, Object, Place | |
+| `evokes` | any | Image | `real` (true when the thing itself is real in the story; omit for mood), `ground` |
 
 `anachrony` on any causal or setup edge exempts it from time order. Only the author sets it.

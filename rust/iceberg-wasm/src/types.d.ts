@@ -6,6 +6,7 @@ export interface KbMaps {
   beliefs?: Record<string, string>;
   reader?: Record<string, string>;
   signals?: Record<string, string>;
+  sayings?: Record<string, string>;
 }
 
 /** `fiction` (the default) adds the story rules to `core`. */
@@ -238,7 +239,18 @@ export interface KbRecord {
   [field: string]: unknown;
 }
 
-export type NodeKind = "Char" | "Place" | "Object" | "Event" | "Thread" | "Fact" | "Group" | "Constraint" | "Part";
+export type NodeKind =
+  | "Char"
+  | "Place"
+  | "Object"
+  | "Event"
+  | "Thread"
+  | "Fact"
+  | "Group"
+  | "Constraint"
+  | "Part"
+  | "Voice"
+  | "Image";
 
 /** Records by ID. */
 export interface Snapshot {
@@ -248,6 +260,7 @@ export interface Snapshot {
   beliefs: Record<string, KbRecord>;
   reader_assertions: Record<string, KbRecord>;
   signals: Record<string, KbRecord>;
+  sayings: Record<string, KbRecord>;
 }
 
 export interface FindOptions {
@@ -274,13 +287,16 @@ export type SliceName =
   | "trace_forward"
   | "relations"
   | "shape"
-  | "lift_out";
+  | "lift_out"
+  | "voice"
+  | "image"
+  | "told";
 
 /** `full` is Line-DSL; the others are for reading only. */
 export type Detail = "full" | "compact" | "names_only";
 
 export interface SliceOptions extends PovOptions {
-  /** Whose view to read: the author's by default. `needs_plant`, `readiness`, `shape` and `lift_out` are for the author only. */
+  /** Whose view to read: the author's by default. `needs_plant`, `readiness`, `shape`, `lift_out`, `voice`, `image` and `told` are for the author only. */
   mode?: "author" | "pov" | "reader";
   /** The character, in `pov` mode. */
   pov_char_id?: string;
