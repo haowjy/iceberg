@@ -219,31 +219,18 @@ fn exclude_claims(records: &Records, hidden: &mut HashSet<String>) {
         if author_only(r) {
             hidden.insert(r.id.clone());
         }
+        let mut add = |id| claims.entry(id).or_default().push(r.id.as_str());
         match &r.body {
-            Body::Edge(e) => {
-                for id in std::iter::once(e.src.as_str()).chain(e.dst.iter()) {
-                    claims.entry(id).or_default().push(&r.id);
-                }
-            }
-            Body::Reader(x) => {
-                claims.entry(&x.target).or_default().push(&r.id);
-            }
+            Body::Edge(e) => std::iter::once(e.src.as_str())
+                .chain(e.dst.iter())
+                .for_each(add),
+            Body::Reader(x) => add(&x.target),
             Body::Belief(b) => {
-                claims.entry(&b.target).or_default().push(&r.id);
-                if let Some(d) = &b.delivery_id {
-                    claims.entry(d).or_default().push(&r.id);
-                }
+                add(&b.target);
+                b.delivery_id.as_deref().into_iter().for_each(add);
             }
-            Body::Delivery(d) => {
-                if let Some(f) = &d.fact_id {
-                    claims.entry(f).or_default().push(&r.id);
-                }
-            }
-            Body::Signal(s) => {
-                if let Some(t) = &s.target {
-                    claims.entry(t).or_default().push(&r.id);
-                }
-            }
+            Body::Delivery(d) => d.fact_id.as_deref().into_iter().for_each(add),
+            Body::Signal(s) => s.target.as_deref().into_iter().for_each(add),
             // A line about an editorial note (or a claim about one) is private too,
             // even its words. A line about an Image can be heard without the Image's name.
             Body::Saying(s) => {

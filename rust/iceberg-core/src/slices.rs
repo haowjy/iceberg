@@ -370,7 +370,7 @@ pub fn slice_records(
             if hops == 0 {
                 result
             } else {
-                crate::refactor::with_reasons(&snap, result, limit, [])
+                crate::refactor::with_reasons(&snap, result, limit, None, None)
             }
         }
         Slice::Relations => relations(&snap, &target, options.kind.as_deref(), limit),

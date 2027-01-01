@@ -959,6 +959,28 @@ c -depends_on-> a + b ^both [committed] {}
 }
 
 #[test]
+fn joint_caused_by_checks_cycles_and_dsl_rejects_bad_joint_edges() {
+    let cycle = dsl(r#"
+:: a [Event committed] {"summary":"A"}
+:: b [Event committed] {"summary":"B"}
+:: c [Event committed] {"summary":"C"}
+a -caused_by-> b + c ^ab [committed] {}
+c -caused_by-> a ^ca [committed] {}
+"#);
+    let diags = validate_raw_maps(&cycle, Pack::Core, None, None, None).diagnostics;
+    assert!(diags.iter().any(|d| d.code == "causal-cycle"), "{diags:?}");
+
+    for bad in [
+        ":: a [Fact committed] {\"text\":\"A\"}\n:: b [Fact committed] {\"text\":\"B\"}\na -depends_on-> b + b ^dup [committed] {}\n",
+        ":: a [Char committed] {\"name\":\"A\"}\n:: p1 [Place committed] {\"name\":\"P1\"}\n:: p2 [Place committed] {\"name\":\"P2\"}\na -located_at-> p1 + p2 ^bad [committed] {}\n",
+    ] {
+        let maps = dsl(bad);
+        let diags = validate_raw_maps(&maps, Pack::Core, None, None, None).diagnostics;
+        assert!(diags.iter().any(|d| d.code == "record-invalid"), "{diags:?}");
+    }
+}
+
+#[test]
 fn kept_content_and_support_survive_model_transactions() {
     let base = dsl(r#"
 :: f:p [Fact committed] {"text":"The only key"}

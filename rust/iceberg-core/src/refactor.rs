@@ -456,25 +456,57 @@ pub(crate) fn without_slice<'a>(
         }
     }
     result.notes.retain(|_, note| !note.is_empty());
-    Ok(with_reasons(snap, result, limit, removed.iter().copied()))
+    Ok(with_reasons(
+        snap,
+        result,
+        limit,
+        Some(&telling.deps),
+        Some(removed),
+    ))
 }
 
-/// Show the author's actual lines beside the answer. A reservation or an
-/// opinion about a step must never become an input to the dependency walk.
+fn live<'a>(snap: &'a Snapshot, id: &'a str, seen: &mut HashSet<&'a str>) -> bool {
+    let Some(r) = snap.get(id) else { return false };
+    !seen.insert(id)
+        || match &r.body {
+            Body::Edge(e) => live(snap, &e.src, seen) && e.dst.iter().all(|d| live(snap, d, seen)),
+            Body::Saying(s) => {
+                live(snap, &s.speaker, seen)
+                    && s.target.as_deref().is_none_or(|t| live(snap, t, seen))
+            }
+            _ => true,
+        }
+}
+
+/// Show the author's actual lines beside the answer: support edges that carry a
+/// joint reason, ground, objection or dissent, plus nested objections and stances
+/// on everything shown. None of these enter the dependency walk.
 pub(crate) fn with_reasons<'a>(
     snap: &'a Snapshot,
     mut result: SliceResult,
     limit: usize,
-    roots: impl IntoIterator<Item = &'a str>,
+    deps: Option<&DepIndex<'a>>,
+    cut: Option<&HashSet<&'a str>>,
 ) -> SliceResult {
     if result.truncated {
         return result;
     }
-    let mut subjects: HashSet<_> = roots.into_iter().collect();
-    subjects.extend(result.order.iter().map(String::as_str));
-    // Even when only the objection was cut, show which step it questioned.
-    let mut claims = HashSet::new();
-    let mut comments = Vec::new();
+    let mut comments: HashMap<&'a str, Vec<(&'a Record, Option<&'a Record>)>> = HashMap::new();
+    let mut queue: VecDeque<&'a str> = result
+        .order
+        .iter()
+        .filter_map(|id| snap.get(id).map(|r| r.id.as_str()))
+        .collect();
+    let mut seen: HashSet<&'a str> = queue.iter().copied().collect();
+    let (mut extra, mut checked) = (Vec::new(), HashSet::new());
+    let mut add = |r: &'a Record, queue: &mut VecDeque<&'a str>, expand: bool| {
+        if seen.insert(&r.id) {
+            extra.push(r);
+            if expand {
+                queue.push_back(&r.id);
+            }
+        }
+    };
     for r in snap.records.values() {
         let (target, source) = match &r.body {
             Body::Edge(e) if e.rel == Rel::CountsAgainst => (e.dst.first(), Some(e.src.as_str())),
@@ -482,36 +514,48 @@ pub(crate) fn with_reasons<'a>(
                 Some(t) if t.starts_with('^') => (t, None),
                 _ => continue,
             },
-            Body::Edge(e) if e.rel == Rel::DependsOn && e.annotated() => {
-                if subjects.contains(e.src.as_str()) || subjects.contains(r.id.as_str()) {
-                    claims.insert(e.src.as_str());
-                }
-                continue;
-            }
             _ => continue,
         };
-        let claim = snap.edge(target).map_or(target, |e| e.src.as_str());
-        if [target, claim, &r.id]
-            .into_iter()
-            .chain(source)
-            .any(|id| subjects.contains(id))
-        {
-            claims.insert(claim);
+        checked.clear();
+        if !live(snap, &r.id, &mut checked) {
+            continue;
         }
-        comments.push((claim, r, source));
-    }
-    if claims.is_empty() {
-        return result;
-    }
-    let steps = snap.edges().filter_map(|(r, e)| {
-        (e.rel == Rel::DependsOn && claims.contains(e.src.as_str())).then_some(r)
-    });
-    let extra = steps.chain(
         comments
-            .into_iter()
-            .filter(|(claim, ..)| claims.contains(claim))
-            .flat_map(|(_, r, source)| std::iter::once(r).chain(source.and_then(|s| snap.get(s)))),
-    );
+            .entry(target)
+            .or_default()
+            .push((r, source.and_then(|s| snap.get(s))));
+        // Even when only an objection or its source was cut, show what it questioned.
+        if cut.is_some_and(|cut| {
+            !cut.contains(target)
+                && (cut.contains(r.id.as_str()) || source.is_some_and(|s| cut.contains(s)))
+        }) {
+            add(r, &mut queue, true);
+            add(&snap.records[target], &mut queue, true);
+        }
+    }
+    if let Some(deps) = deps {
+        for id in queue.iter().copied().collect::<Vec<_>>() {
+            let mut edges: Vec<_> = deps.incoming(id).iter().filter_map(|l| l.edge).collect();
+            edges.sort_by_key(|r| &r.id);
+            edges.dedup_by_key(|r| &r.id);
+            if comments.contains_key(id)
+                || edges.iter().any(|r| {
+                    comments.contains_key(r.id.as_str())
+                        || matches!(&r.body, Body::Edge(e) if e.annotated())
+                })
+            {
+                edges.into_iter().for_each(|e| add(e, &mut queue, true));
+            }
+        }
+    }
+    while let Some(id) = queue.pop_front() {
+        for &(comment, source) in comments.get(id).into_iter().flatten() {
+            add(comment, &mut queue, true);
+            if let Some(src) = source {
+                add(src, &mut queue, false);
+            }
+        }
+    }
     result.extend(limit, extra);
     result
 }
@@ -784,5 +828,5 @@ pub(crate) fn problems_slice<'a>(
         }
     }
     result.notes.retain(|_, note| !note.is_empty());
-    with_reasons(snap, result, limit, found.summary.keys().copied())
+    with_reasons(snap, result, limit, Some(&telling.deps), None)
 }

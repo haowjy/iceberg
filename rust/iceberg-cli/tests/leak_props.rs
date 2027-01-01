@@ -424,10 +424,13 @@ fn saying_non_interference_holds_on_cli_and_locked_mcp() {
          says(v:nar, f:zz_secret, hides) ^hide_nar [committed] {\"t_page\":3}\n\
          says(v:bo, f:zz_secret, asserts) ^bo_nar [committed] {\"event_id\":\"e:talk\",\"words\":\"ZZSECRET bo narration\"}\n\
          c:ann -depends_on-> c:bo + e:talk ^step [committed] {\"props\":{\"ground\":\"ZZSECRET\"},\"valid_from_page\":1}\n\
+         c:ann -caused_by-> c:bo + e:talk ^jc [committed] {\"valid_from_page\":1}\n\
          c:ann -counts_against-> e:talk ^objection [committed] {\"valid_from_page\":1}\n\
+         c:bo -counts_against-> ^objection ^rebut [committed] {\"valid_from_page\":1}\n\
          says(c:bo, ^step, denies) ^dissent [committed] {\"event_id\":\"e:talk\",\"words\":\"ZZSECRET\"}\n\
          :: k:style [Constraint committed] {\"name\":\"ZZSECRET\",\"statement\":\"ZZSECRET\",\"layer\":\"style\"}\n\
-         v:nar -bound_by-> k:style ^style [committed] {}\n",
+         v:nar -bound_by-> k:style ^style [committed] {}\n\
+         e:talk -violates-> k:style ^v_style [committed] {\"props\":{\"public\":true},\"valid_from_page\":1}\n",
     );
     let story_b = saying_story(
         "o:zz_other",
@@ -457,9 +460,12 @@ fn saying_non_interference_holds_on_cli_and_locked_mcp() {
         "i:zz_img",
         "^hide_bo",
         "^step",
+        "^jc",
         "^objection",
+        "^rebut",
         "^dissent",
         "k:style",
+        "^v_style",
         "^hide_nar",
         "^bo_nar",
     ] {

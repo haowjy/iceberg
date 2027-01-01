@@ -46,6 +46,10 @@ const BRIEF_SECTIONS: [(&str, &[&str]); 14] = [
     ("Signals", &["Signal"]),
 ];
 
+fn join_names(ids: &Targets, f: impl Fn(&str) -> String) -> String {
+    ids.iter().map(f).collect::<Vec<_>>().join(" and ")
+}
+
 fn bullet(r: &Record, labels: &HashMap<&str, String>, names_only: bool) -> String {
     let name = |id: &str| match labels.get(id) {
         Some(label) => label.clone(),
@@ -59,7 +63,7 @@ fn bullet(r: &Record, labels: &HashMap<&str, String>, names_only: bool) -> Strin
                 "{} → {} → {}",
                 name(&e.src),
                 spaced(&word(&e.rel)),
-                e.dst.iter().map(name).collect::<Vec<_>>().join(" and ")
+                join_names(&e.dst, name)
             ),
         ),
         Body::Delivery(d) => (
@@ -610,11 +614,7 @@ impl Page<'_> {
                     "“{} {} {}”",
                     self.node_name(&e.src),
                     spaced(&word(&e.rel)),
-                    e.dst
-                        .iter()
-                        .map(|d| self.node_name(d))
-                        .collect::<Vec<_>>()
-                        .join(" and ")
+                    join_names(&e.dst, |d| self.node_name(d))
                 ),
                 Body::Delivery(d) => format!("“{}”", one_line(&d.summary)),
                 Body::Saying(s) => {
@@ -713,11 +713,7 @@ impl Page<'_> {
                 &format!(
                     "{} {}",
                     spaced(&word(&e.rel)),
-                    e.dst
-                        .iter()
-                        .map(|d| self.name(d))
-                        .collect::<Vec<_>>()
-                        .join(" and ")
+                    join_names(&e.dst, |d| self.name(d))
                 ),
                 &["src", "rel", "dst"],
             );
@@ -886,11 +882,7 @@ impl Page<'_> {
                     "{} {} {}",
                     self.name(&e.src),
                     spaced(&word(&e.rel)),
-                    e.dst
-                        .iter()
-                        .map(|d| self.name(d))
-                        .collect::<Vec<_>>()
-                        .join(" and ")
+                    join_names(&e.dst, |d| self.name(d))
                 );
                 self.item(r, &claim, &["src", "rel", "dst"])
             })
