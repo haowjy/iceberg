@@ -58,7 +58,6 @@ fn maps_from_states(states: &[FactState; 4]) -> RawKbMaps {
 
 fn author_ctx() -> CommitContext {
     CommitContext {
-        branch_id: "main".into(),
         max_provenance: Provenance::AuthorStated,
         allow_trust_override: true,
         allow_anachrony_exemption: true,

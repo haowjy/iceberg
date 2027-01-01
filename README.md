@@ -166,7 +166,7 @@ ikb render --out notes.md
 
 Each record is one line that stands on its own, so text merges work well: two people who add or edit different records merge without a conflict, in git or in a text CRDT.
 
-Meridian Flow keeps `*.ikb` files as `LoroText` and runs the WASM `meridian-iceberg` package directly in the app. Edits to different lines merge cleanly. Two edits to the same line can interleave into a line that is no longer a record, or leave two lines with one ID; `ikb check` reports either at its `file:line`, and every other reading command refuses to answer until it is fixed.
+The WASM `meridian-iceberg` package is meant to run inside an editor such as Meridian Flow, which does not use it yet. In a text CRDT, edits to different lines merge cleanly. Two edits to the same line can interleave into a line that is no longer a record, or leave two lines with one ID; `ikb check` reports either at its `file:line`, and every other reading command refuses to answer until it is fixed.
 
 ## MCP server
 

@@ -66,7 +66,7 @@ compatibility: an older format is refused, not migrated.
 
 ## Merging text, and Meridian Flow
 
-Meridian Flow edits `*.ikb` files as `LoroText` and runs the WASM `meridian-iceberg` package in-app. A record is one line
+Meridian Flow is to run the WASM `meridian-iceberg` package in-app, and does not yet. A record is one line
 that stands on its own, so edits to different records merge cleanly; two edits to one line can leave a broken line or a
 repeated ID, which `ikb check` reports at its `file:line`. Keep it so: no record may span lines or depend on the order
 of lines.
