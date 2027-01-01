@@ -3013,6 +3013,37 @@
       "notes": "Saying without non-empty words cannot authorize knows_true on a secret Fact."
     },
     {
+      "name": "r6_addressed_in_a_dream",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"canon_status\":\"committed\"}",
+          "c:b": "{\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"canon_status\":\"committed\"}",
+          "c:c": "{\"id\":\"c:c\",\"kind\":\"Char\",\"name\":\"Cat\",\"canon_status\":\"committed\"}",
+          "e:say": "{\"id\":\"e:say\",\"kind\":\"Event\",\"summary\":\"Dream\",\"staging_mode\":\"dream\",\"t_story\":1,\"actors\":[\"c:b\",\"c:c\"],\"observers\":[\"c:a\"],\"canon_status\":\"committed\"}",
+          "f:s": "{\"id\":\"f:s\",\"kind\":\"Fact\",\"text\":\"Secret\",\"visibility\":\"secret\",\"canon_status\":\"committed\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {
+          "^b1": "{\"id\":\"^b1\",\"holder\":\"c:a\",\"target\":\"f:s\",\"epistemic_state\":\"knows_true\",\"acquisition\":\"told_by\",\"delivery_id\":\"^s1\",\"canon_status\":\"committed\"}"
+        },
+        "reader": {},
+        "signals": {},
+        "sayings": {
+          "^s1": "{\"id\":\"^s1\",\"speaker\":\"c:b\",\"target\":\"f:s\",\"how\":\"asserts\",\"event_id\":\"e:say\",\"to\":[\"c:a\"],\"private\":true,\"words\":\"Secret code\",\"canon_status\":\"committed\"}"
+        }
+      },
+      "expected_rule_ids": [
+        [
+          "R6_EPISTEMIC_LEAK",
+          "error",
+          "^b1"
+        ]
+      ],
+      "notes": "A dream does not tell even a named recipient the secret."
+    },
+    {
       "name": "r6_saying_private_blocks_bystander",
       "pack": "fiction",
       "maps": {

@@ -276,21 +276,12 @@ pub(crate) fn word(value: &impl Serialize) -> String {
     }
 }
 
-/// How sure the holder is. `epistemic_state` also says whether they are right, which is the author's to know.
-pub(crate) fn stance_of(b: &Belief) -> String {
-    match b.epistemic_state {
-        Epistemic::KnowsTrue => "certain".into(),
-        Epistemic::BelievesFalse => "disbelieves".into(),
-        other => word(&other),
-    }
-}
-
 pub(crate) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// One record on one line. Below full detail, `stance` words a belief as its holder would, for a view that is theirs.
-pub fn render_record(rec: &Record, detail: Detail, stance: bool) -> String {
+/// One already projected record on one line.
+pub fn render_record(rec: &Record, detail: Detail) -> String {
     if detail == Detail::Full {
         let map = rec.map();
         // Provenance is always written, so a reader need not know the default.
@@ -309,11 +300,7 @@ pub fn render_record(rec: &Record, detail: Detail, stance: bool) -> String {
             format!("delivery({}, {})", d.recipient_id, word(&d.channel)),
         ),
         Body::Belief(b) => {
-            let state = if stance {
-                stance_of(b)
-            } else {
-                word(&b.epistemic_state)
-            };
+            let state = word(&b.epistemic_state);
             (
                 &["holder", "target", "epistemic_state"],
                 format!("believes({}, {}, {state})", b.holder, b.target),
@@ -367,11 +354,7 @@ pub fn render_record(rec: &Record, detail: Detail, stance: bool) -> String {
 }
 
 /// Records one per line: nodes by kind, then the rest by map, each in ID order.
-pub fn render_dsl<'a>(
-    records: impl IntoIterator<Item = &'a Record>,
-    detail: Detail,
-    stance: bool,
-) -> String {
+pub fn render_dsl<'a>(records: impl IntoIterator<Item = &'a Record>, detail: Detail) -> String {
     let rank = |r: &Record| {
         let node = NODE_KINDS.iter().position(|k| *k == r.kind());
         let map = HEADERS.iter().position(|(name, _)| *name == r.map());
@@ -381,7 +364,7 @@ pub fn render_dsl<'a>(
     records.sort_by_key(|r| (rank(r), &r.id));
     let lines: Vec<_> = records
         .into_iter()
-        .map(|r| render_record(r, detail, stance))
+        .map(|r| render_record(r, detail))
         .collect();
     lines.join("\n")
 }

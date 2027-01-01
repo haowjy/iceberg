@@ -44,7 +44,7 @@ pub fn pov(
         let records = snap.records.values();
         let mut payload = json!({"mode": "snapshot", "rendered": match markdown {
             true => render_pov_markdown(key, records, &[], names),
-            false => render_dsl(records, detail, true),
+            false => render_dsl(records, detail),
         }});
         if detail == Detail::Full {
             payload["snapshot"] = json!(snap);
@@ -204,7 +204,7 @@ pub fn recall(project: &Project, key: &ProjectionKey, id: &str, detail: Detail) 
         .ok_or(ProjectionError::NotFoundOrHidden)?;
     let label = |r: &Record| match r.label() {
         Some(label) => label.to_string(),
-        None => render_record(r, Detail::NamesOnly, !author),
+        None => render_record(r, Detail::NamesOnly),
     };
     let quotes = |r: &Record| -> Vec<Value> {
         // Restricted snapshots already hold exactly the explicit quotes allowed.
@@ -245,7 +245,7 @@ pub fn recall(project: &Project, key: &ProjectionKey, id: &str, detail: Detail) 
     });
     Ok(json!({
         "id": rec.id, "kind": rec.kind(), "label": label(rec), "canon_status": rec.canon_status,
-        "rendered": render_record(rec, detail, !author), "spans": quotes(rec),
+        "rendered": render_record(rec, detail), "spans": quotes(rec),
         "plants": plants.collect::<Vec<_>>(),
     }))
 }

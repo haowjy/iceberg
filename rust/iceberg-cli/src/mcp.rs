@@ -460,12 +460,9 @@ impl Server {
                 _ => read(&project.readable()?, tool.name, &key, args, false),
             };
         };
-        let project = Project::open(&self.root).and_then(Project::readable).ok();
-        // A record that cannot be read may be a hidden one, which its error would name.
-        let project =
-            project.filter(|p| snapshot(&p.parsed.maps, &QueryContext::default()).is_ok());
-        let project = project
-            .ok_or_else(|| Error::new("The story cannot be read right now", "Try again later"))?;
+        let project = Project::open(&self.root)
+            .and_then(Project::readable)
+            .map_err(|_| Error::new("The story cannot be read right now", "Try again later"))?;
         read(&project, tool.name, key, args, true)
     }
 }

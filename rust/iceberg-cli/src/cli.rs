@@ -424,6 +424,18 @@ fn run_command(cli: &Cli) -> Result<Answer> {
     let root = || find_root(common.root.as_deref());
     let open = || Project::open(&root()?);
     let reader = || open()?.readable();
+    let for_view = |mode| {
+        reader().map_err(|error| {
+            if mode == ProjectionMode::Author {
+                error
+            } else {
+                Error {
+                    code: error.code,
+                    ..Error::new("The story cannot be read right now", "Try again later")
+                }
+            }
+        })
+    };
     match &cli.command {
         Cmd::Check {
             against,
@@ -502,7 +514,7 @@ fn run_command(cli: &Cli) -> Result<Answer> {
                 limit: *limit,
             };
             held(
-                reads::pov(&reader()?, &key, scene, *detail, format == "md")?,
+                reads::pov(&for_view(key.mode)?, &key, scene, *detail, format == "md")?,
                 "rendered",
             )
         }
@@ -514,7 +526,14 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             offset,
         } => {
             let kinds = (!kind.is_empty()).then_some(&kind[..]);
-            let found = reads::find(&reader()?, &view.key(), query, kinds, *limit, *offset)?;
+            let found = reads::find(
+                &for_view(view.mode)?,
+                &view.key(),
+                query,
+                kinds,
+                *limit,
+                *offset,
+            )?;
             let mut lines: Vec<_> = found["nodes"]
                 .as_array()
                 .into_iter()
@@ -536,7 +555,7 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             include_quotes,
             detail,
         } => {
-            let project = reader()?;
+            let project = for_view(view.mode)?;
             let key = ProjectionKey {
                 include_quotes: *include_quotes,
                 ..view.key()
@@ -565,7 +584,7 @@ fn run_command(cli: &Cli) -> Result<Answer> {
                 limit: Some(*limit),
                 ..SliceOptions::for_key(&view.key())
             };
-            let result = reads::slice(&reader()?, *slice, target.as_deref(), &options)?;
+            let result = reads::slice(&for_view(view.mode)?, *slice, target.as_deref(), &options)?;
             let text = sliced(&result);
             answer(result, text)
         }
@@ -585,7 +604,10 @@ fn run_command(cli: &Cli) -> Result<Answer> {
                 direction: *direction,
                 ..Default::default()
             };
-            held(reads::mermaid(&reader()?, &view.key(), options)?, "mermaid")
+            held(
+                reads::mermaid(&for_view(view.mode)?, &view.key(), options)?,
+                "mermaid",
+            )
         }
         Cmd::Render { out } => {
             let result = text::render(&reader()?, out.as_deref())?;

@@ -363,7 +363,7 @@ pub fn query_passage(
             PassageRecord {
                 id: id.clone(),
                 kind: r.kind().into(),
-                rendered: render_record(r, detail, false),
+                rendered: render_record(r, detail),
                 canon_status: r.canon_status,
                 at: SourceLocation {
                     file: file.into(),
@@ -386,7 +386,7 @@ pub fn query_passage(
             ConnectedRecord {
                 id: id.clone(),
                 kind: r.kind().into(),
-                rendered: render_record(r, detail, false),
+                rendered: render_record(r, detail),
                 via: via.iter().cloned().collect(),
                 canon_status: r.canon_status,
                 also_at: also_at(id, (&file, line), None),

@@ -21,7 +21,7 @@ c:bo -located_at-> p:attic ^bo_at [committed] {}
 
 ## `R6_EPISTEMIC_LEAK`
 
-Someone knows what they had no way to learn. `epistemic-leak-secret`: `knows_true` on a `secret` fact needs an `initial_fact` delivery to that character with the same `fact_id`, a hearable `Saying` about that fact with its words in `words` (not `hides` and not a narrator's saying), or direct `observed` presence at a non-dream `source_event` that the secret fact is `about`. `epistemic-leak-unobserved`: an `observed` belief needs a delivery or saying, or a `source_event` where the character was present or within sight or hearing.
+Someone knows what they had no way to learn. `epistemic-leak-secret`: `knows_true` on a `secret` fact needs an `initial_fact` delivery to that character with the same `fact_id`, a hearable `Saying` about that fact with its words in `words` (a different character speaking outside a dream in the same frame, excluding `hides` and narration), or direct `observed` presence at a non-dream `source_event` that the secret fact is `about`. `epistemic-leak-unobserved`: an `observed` belief needs a delivery or saying, or a `source_event` where the character was present or within sight or hearing.
 
 ```ikb
 says(c:bo, f:poison, asserts) ^told [committed] {"to":["c:ann"],"private":true,"words":"Do not drink."}
@@ -220,7 +220,7 @@ c:ann -controls-> p:cellar ^ann_runs [committed] {"props":{"exclusive":true},"va
 
 ## `R12_VOICE_KNOWLEDGE`
 
-A warning, `voice-out-of-knowledge`: a `Voice` whose `knows` is `own` speaks about something its character is recorded as `unaware` of at that story time, a secret with no belief recorded at that story time, or an event its character neither attended nor holds a belief about (noting any belief recorded at a later story time). Record how the character learns it, set `knows` to `everything` if the voice is omniscient, or suppress with `@allow`.
+A warning, `voice-out-of-knowledge`: a `Voice` whose `knows` is `own` speaks about something its character is recorded as `unaware` of at that story time, a secret with no belief recorded at that story time, or an event its character neither attended nor holds a belief about (noting any belief recorded at a later story time). A `hides` line is silent and needs no such warning. Record how the character learns it, set `knows` to `everything` if the voice is omniscient, or suppress with `@allow`.
 
 ```ikb
 :: v:nar [Voice committed] {"name":"Ann's telling","char_id":"c:ann","knows":"everything"}

@@ -121,9 +121,15 @@ fn project(
 ) -> Result<Snapshot, ProjectionError> {
     key.check()?;
     let mut q = key.query();
-    let mut records = load(maps)?;
+    let mut records = load(maps).map_err(|error| {
+        if key.mode == ProjectionMode::Author {
+            error
+        } else {
+            ProjectionError::Invalid("The story cannot be read right now".into())
+        }
+    })?;
     if key.mode != ProjectionMode::Author {
-        keep_story_for(&mut records, key.mode);
+        keep_story(&mut records, key);
     }
     let (snap, dates) = cut(&records, &q);
     match (key.mode, &key.pov_char_id, key.as_of_page) {
@@ -154,6 +160,14 @@ pub(crate) fn author_only(rec: &Record) -> bool {
         Body::Part(_)
             | Body::Voice(_)
             | Body::Image(_)
+            | Body::Saying(Saying {
+                how: Some(SayingHow::Hides),
+                ..
+            })
+            | Body::Edge(Edge {
+                rel: Rel::Evokes,
+                ..
+            })
             | Body::Fact(Fact {
                 role: Some(FactRole::HotNote),
                 ..
@@ -163,70 +177,72 @@ pub(crate) fn author_only(rec: &Record) -> bool {
 
 /// What is only for the author, and every claim about it.
 pub(crate) fn author_ids(records: &Records) -> HashSet<String> {
-    let mut ids = HashSet::new();
-    let mut found: Vec<_> = records.values().filter(|r| author_only(r)).collect();
-    while !found.is_empty() {
-        ids.extend(found.iter().map(|r| r.id.clone()));
-        let about = |r: &Record| {
-            let about = match &r.body {
-                Body::Edge(e) => [Some(&e.src), Some(&e.dst)],
-                Body::Reader(x) => [Some(&x.target), None],
-                Body::Belief(b) => [Some(&b.target), None],
-                Body::Delivery(d) => [d.fact_id.as_ref(), None],
-                Body::Signal(s) => [s.target.as_ref(), None],
-                _ => [None; 2],
-            };
-            about.into_iter().flatten().any(|id| ids.contains(id))
+    let mut hidden = HashSet::new();
+    exclude_claims(records, &mut hidden);
+    hidden
+}
+
+fn exclude_claims(records: &Records, hidden: &mut HashSet<String>) {
+    let mut claims: HashMap<&str, Vec<&str>> = HashMap::new();
+    for r in records.values() {
+        if author_only(r) {
+            hidden.insert(r.id.clone());
+        }
+        let about = match &r.body {
+            Body::Edge(e) => [Some(&e.src), Some(&e.dst)],
+            Body::Reader(x) => [Some(&x.target), None],
+            Body::Belief(b) => [Some(&b.target), b.delivery_id.as_ref()],
+            Body::Delivery(d) => [d.fact_id.as_ref(), None],
+            Body::Signal(s) => [s.target.as_ref(), None],
+            _ => [None; 2],
         };
-        found = records
-            .values()
-            .filter(|r| !ids.contains(&r.id) && about(r))
-            .collect();
+        for id in about.into_iter().flatten() {
+            claims.entry(id).or_default().push(&r.id);
+        }
     }
-    ids
-}
-
-/// Take author-only records out before anything else is worked out, so a restricted view comes out as if they had
-/// never been written. A Saying by a `Char` is speech; a Saying by a `Voice` is narration (dropped in POV, and
-/// anonymized to `NARRATOR_SPEAKER` in Reader). `hides` Sayings are always author-only.
-pub(crate) fn keep_story(records: &mut Records) {
-    keep_story_for(records, ProjectionMode::Pov);
-}
-
-fn keep_story_for(records: &mut Records, mode: ProjectionMode) {
-    let voice_ids: HashSet<String> = records
-        .values()
-        .filter(|r| matches!(r.body, Body::Voice(_)))
-        .map(|r| r.id.clone())
-        .collect();
-    let author = author_ids(records);
-    records.retain(|id, r| {
-        if author.contains(id) {
-            return false;
-        }
-        if let Body::Saying(s) = &r.body {
-            if s.how == Some(SayingHow::Hides) {
-                return false;
-            }
-            if mode == ProjectionMode::Pov && voice_ids.contains(&s.speaker) {
-                return false;
+    let mut pending: Vec<_> = hidden.iter().cloned().collect();
+    while let Some(id) = pending.pop() {
+        for &claim in claims.get(id.as_str()).into_iter().flatten() {
+            if hidden.insert(claim.into()) {
+                pending.push(claim.into());
             }
         }
-        true
-    });
-    if mode == ProjectionMode::Reader {
-        for r in records.values_mut() {
-            if let Body::Saying(s) = &mut r.body {
-                if voice_ids.contains(&s.speaker) {
-                    s.speaker = NARRATOR_SPEAKER.into();
-                }
-            }
+    }
+}
+
+/// Remove private material before replacements, dates and reachability can depend on it.
+fn keep_story(records: &mut Records, key: &ProjectionKey) {
+    let mut hidden = HashSet::new();
+    let pov = key.pov_char_id.as_deref().map(nfc);
+    let mut narration = Vec::new();
+    for r in records.values() {
+        let Body::Saying(s) = &r.body else { continue };
+        let speaker = records.get(&s.speaker).map(|r| &r.body);
+        let audible = match &pov {
+            Some(who) => s.speaker == *who || s.heard_by(who, |id| records.get(id)),
+            None => matches!(speaker, Some(Body::Char(_) | Body::Voice(_))),
+        };
+        if !audible {
+            hidden.insert(r.id.clone());
+        } else if matches!(speaker, Some(Body::Voice(_))) {
+            narration.push(r.id.clone());
+        }
+    }
+    exclude_claims(records, &mut hidden);
+    records.retain(|id, _| !hidden.contains(id));
+    for id in narration {
+        if let Some(Record {
+            body: Body::Saying(s),
+            ..
+        }) = records.get_mut(&id)
+        {
+            s.speaker = NARRATOR_SPEAKER.into();
         }
     }
 }
 
 /// What may lie ahead of a cutoff for all anyone wrote down. Something dated must vouch for it.
-pub(crate) fn undated_ids<'a>(snap: &'a Snapshot, dates: &Dates, q: &QueryContext) -> Ids<'a> {
+fn undated_ids<'a>(snap: &'a Snapshot, dates: &Dates, q: &QueryContext) -> Ids<'a> {
     if q.include_undated_reveals {
         return Ids::new();
     }
@@ -275,7 +291,7 @@ fn is_public_relation(e: &Edge, snap: &Snapshot) -> bool {
 /// What character `pov` may see.
 ///
 /// A Fact or Thread needs a reason to be here: it is common, they know it, or it is theirs to guess at.
-pub(crate) fn project_pov(
+fn project_pov(
     snap: &Snapshot,
     pov: &str,
     scene: &[&str],
@@ -290,7 +306,25 @@ pub(crate) fn project_pov(
     let beliefs: Vec<_> = snap
         .beliefs()
         .filter(|(r, b)| {
-            b.holder == pov && dated(r) && !matches!(b.epistemic_state, Unaware | Misremembers)
+            if b.holder != pov || !dated(r) || matches!(b.epistemic_state, Unaware | Misremembers) {
+                return false;
+            }
+            // A file can be read before check has caught a bad citation. Never let a
+            // missing, unheard or unrelated Saying unlock the target in the meantime.
+            let secret = snap.get(&b.target).is_some_and(Record::secret_fact);
+            let Some(id) = &b.delivery_id else {
+                return !secret
+                    || !matches!(b.acquisition, Acquisition::ToldBy | Acquisition::LiedTo);
+            };
+            let Some(source) = snap.get(id) else {
+                return false;
+            };
+            match &source.body {
+                Body::Saying(s) => dated(source) && s.authorizes(source, r, b, |id| snap.get(id)),
+                Body::Delivery(d) if secret => d.authorizes(b, true, false, r.valid_from_story),
+                Body::Delivery(d) => d.recipient_id == pov,
+                _ => false,
+            }
         })
         .collect();
     // Thinking something untrue gives no access to the record that says it is true.
@@ -311,14 +345,9 @@ pub(crate) fn project_pov(
         .deliveries()
         .filter(|(r, d)| d.recipient_id == pov && dated(r))
         .collect();
-    // Narration (`Voice` sayings) and `hides` were already removed by `keep_story_for`.
     let sayings: Vec<_> = snap
         .sayings()
-        .filter(|(r, s)| {
-            dated(r)
-                && s.how != Some(SayingHow::Hides)
-                && (s.speaker == pov || can_hear_saying(s, pov, |id| snap.get(id)))
-        })
+        .filter(|(r, s)| dated(r) && (s.speaker == pov || s.heard_by(pov, |id| snap.get(id))))
         .collect();
     let received: Ids = deliveries
         .iter()
@@ -454,9 +483,7 @@ pub(crate) fn project_pov(
         }
     }
     for (_, s) in &sayings {
-        let showable =
-            !s.words.trim().is_empty() || s.target.as_deref().is_some_and(|t| allowed.contains(t));
-        if showable && allowed.contains(s.speaker.as_str()) {
+        if !s.words.trim().is_empty() && allowed.contains(s.speaker.as_str()) {
             link(&mut links, pov, &s.speaker);
         }
     }
@@ -516,7 +543,7 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
     }
     let sayings: Vec<_> = snap
         .sayings()
-        .filter(|(r, s)| !undated.contains(r.id.as_str()) && s.how != Some(SayingHow::Hides))
+        .filter(|(r, _)| !undated.contains(r.id.as_str()))
         .collect();
     for (_, s) in &sayings {
         if s.speaker != NARRATOR_SPEAKER && !s.words.trim().is_empty() {
@@ -893,9 +920,16 @@ impl<'a> View<'a> {
             Body::Belief(x) => Body::Belief(Belief {
                 holder: x.holder,
                 target: x.target,
-                epistemic_state: x.epistemic_state,
+                epistemic_state: match x.epistemic_state {
+                    Epistemic::KnowsTrue => Epistemic::Certain,
+                    Epistemic::BelievesFalse => Epistemic::Disbelieves,
+                    state => state,
+                },
                 value: x.value,
-                acquisition: x.acquisition,
+                acquisition: match x.acquisition {
+                    Acquisition::LiedTo => Acquisition::ToldBy,
+                    other => other,
+                },
                 modality: x.modality,
                 origin_event_id: self.reference(&x.origin_event_id),
                 source_event: self.reference(&x.source_event),
@@ -1030,7 +1064,7 @@ impl WorldViewPacket {
     pub fn render(&self, detail: Detail) -> String {
         let items = self.items.iter().map(|i| {
             let mark = if i.secret { "[SECRET] " } else { "" };
-            let line = render_record(&i.record, detail, self.pov_char_id.is_some());
+            let line = render_record(&i.record, detail);
             format!("{mark}{line}")
         });
         let traces = self
@@ -1082,7 +1116,11 @@ pub fn build_world_packet(
         .map(String::as_str)
         .collect();
     let snap = project(maps, key, if known_scene_only { &[] } else { &scene })?;
-    if !scene.iter().all(|id| snap.node(id).is_some()) {
+    if !matches!(snap.node(&place).map(|r| &r.body), Some(Body::Place(_)))
+        || !chars
+            .iter()
+            .all(|id| matches!(snap.node(id).map(|r| &r.body), Some(Body::Char(_))))
+    {
         return Err(ProjectionError::NotFoundOrHidden);
     }
 

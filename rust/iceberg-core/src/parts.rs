@@ -256,15 +256,23 @@ impl<'a> Telling<'a> {
             }
         }
         for (r, s) in snap.sayings() {
-            if let (Some(target), Some(how)) = (s.target.as_deref(), s.how) {
-                if how != SayingHow::Hides
-                    && matches!(snap.get(target).map(|t| &t.body), Some(Body::Fact(_)))
-                {
-                    let page = first_page(r);
-                    for recipient in &s.to {
-                        let first = told.entry((recipient, target)).or_insert(page);
-                        *first = page.min(*first);
-                    }
+            let Some(target) = s.target.as_deref() else {
+                continue;
+            };
+            if !matches!(snap.get(target).map(|t| &t.body), Some(Body::Fact(_))) {
+                continue;
+            }
+            let present = s
+                .event_id
+                .as_deref()
+                .and_then(|id| snap.event(id))
+                .into_iter()
+                .flat_map(Event::present_chars);
+            let page = first_page(r);
+            for recipient in s.to.iter().map(String::as_str).chain(present) {
+                if recipient != s.speaker && s.heard_by(recipient, |id| snap.get(id)) {
+                    let first = told.entry((recipient, target)).or_insert(page);
+                    *first = page.min(*first);
                 }
             }
         }

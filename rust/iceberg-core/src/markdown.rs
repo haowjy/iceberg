@@ -74,7 +74,7 @@ fn bullet(r: &Record, labels: &HashMap<&str, String>, names_only: bool) -> Strin
             format!(
                 "{} ({}): {}",
                 name(&b.holder),
-                spaced(&stance_of(b)),
+                spaced(&word(&b.epistemic_state)),
                 name(&b.target)
             ),
         ),
@@ -719,6 +719,8 @@ impl Page<'_> {
         for (r, b) in self.snap.beliefs() {
             let state = match b.epistemic_state {
                 Epistemic::KnowsTrue => "knows",
+                Epistemic::Certain => "is certain",
+                Epistemic::Disbelieves => "disbelieves",
                 Epistemic::BelievesFalse => "wrongly disbelieves",
                 Epistemic::Suspects => "suspects",
                 Epistemic::Unaware => "does not know",

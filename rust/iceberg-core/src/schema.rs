@@ -467,6 +467,11 @@ pub enum Epistemic {
     Unaware,
     Uncertain,
     Misremembers,
+    // Output only. A character can report confidence without the author's verdict.
+    #[serde(skip_deserializing)]
+    Certain,
+    #[serde(skip_deserializing)]
+    Disbelieves,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -765,30 +770,6 @@ impl Event {
     }
 }
 
-/// Whether character `holder` can hear Saying `s` in the story world.
-/// A Saying by a `Char` is speech; a Saying by a `Voice` is narration and nobody in the story hears it.
-pub(crate) fn can_hear_saying<'a>(
-    s: &Saying,
-    holder: &str,
-    lookup: impl Fn(&str) -> Option<&'a Record>,
-) -> bool {
-    if s.how == Some(SayingHow::Hides)
-        || !matches!(lookup(&s.speaker).map(|r| &r.body), Some(Body::Char(_)))
-    {
-        return false;
-    }
-    if s.to.iter().any(|c| c == holder) {
-        return true;
-    }
-    if s.private {
-        return false;
-    }
-    s.event_id
-        .as_deref()
-        .and_then(lookup)
-        .is_some_and(|r| matches!(&r.body, Body::Event(ev) if ev.witnesses_char(holder)))
-}
-
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Thread {
@@ -974,6 +955,67 @@ pub struct Image {
     pub tags: Vec<String>,
     pub name: String,
     pub parent_id: Option<String>,
+}
+
+impl Fact {
+    pub(crate) fn is_canon(&self) -> bool {
+        use FactRole::*;
+        !matches!(
+            self.role,
+            Some(Claim | Alibi | RedHerring | Evidence | HotNote | Tombstone)
+        )
+    }
+}
+
+impl Saying {
+    /// An explicit addressee need not be on the scene. Nobody hears a dream or narration.
+    pub(crate) fn heard_by<'a>(&self, who: &str, get: impl Fn(&str) -> Option<&'a Record>) -> bool {
+        if self.how == Some(SayingHow::Hides)
+            || !matches!(get(&self.speaker).map(|r| &r.body), Some(Body::Char(_)))
+        {
+            return false;
+        }
+        let addressed = self.to.iter().any(|id| id == who);
+        let Some(scene) = &self.event_id else {
+            return addressed;
+        };
+        matches!(get(scene).map(|r| &r.body), Some(Body::Event(e))
+            if e.staging_mode != StagingMode::Dream
+            && (addressed || (!self.private && e.witnesses_char(who))))
+    }
+
+    pub(crate) fn authorizes<'a>(
+        &self,
+        line: &'a Record,
+        belief: &Record,
+        b: &Belief,
+        get: impl Fn(&str) -> Option<&'a Record>,
+    ) -> bool {
+        if self.words.trim().is_empty()
+            || self.speaker == b.holder
+            || !self.heard_by(&b.holder, &get)
+        {
+            return false;
+        }
+        let event_frame = self
+            .event_id
+            .as_deref()
+            .and_then(&get)
+            .and_then(|e| e.frame_id.as_ref());
+        let spoken = Floors::from_lookup(line, &get).story;
+        if line.frame_id.as_ref().or(event_frame) != belief.frame_id.as_ref()
+            || event_frame.is_some_and(|frame| Some(frame) != belief.frame_id.as_ref())
+            || matches!((spoken, belief.valid_from_story), (Some(t), Some(k)) if t > k)
+        {
+            return false;
+        }
+        let same_event =
+            self.event_id.is_none() || b.source_event.is_none() || self.event_id == b.source_event;
+        (b.acquisition != Acquisition::Observed || same_event)
+            && (self.target.as_ref() == Some(&b.target)
+                || (self.event_id.as_ref() == Some(&b.target)
+                    && matches!(get(&b.target).map(|t| &t.body), Some(Body::Event(_)))))
+    }
 }
 
 /// A voice or character puts something into words, or hides it.

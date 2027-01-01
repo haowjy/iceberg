@@ -306,7 +306,8 @@ fn saying_story(
          :: f:zz_refuter [Fact committed] {{\"text\":\"ZZSECRET refuter\",\"visibility\":\"secret\"}}\n\
          :: o:zz_tube [Object committed] {{\"name\":\"ZZSECRET telescope\",\"concealed\":true}}\n\
          :: o:zz_other [Object committed] {{\"name\":\"ZZSECRET key\",\"concealed\":true}}\n\
-         :: e:talk [Event committed] {{\"summary\":\"They meet by the wall\",\"t_page\":2,\"t_story\":2,\"actors\":[\"c:ann\",\"c:bo\"]}}\n\
+         :: p:wall [Place committed] {{\"name\":\"Wall\"}}\n\
+         :: e:talk [Event committed] {{\"summary\":\"They meet by the wall\",\"location_id\":\"p:wall\",\"t_page\":2,\"t_story\":2,\"actors\":[\"c:ann\",\"c:bo\"]}}\n\
          says(c:bo, {heard_target}, {heard_how}) ^heard [committed] {{\"event_id\":\"e:talk\",\"words\":\"The gate is locked.\"{heard_extra}}}\n\
          says(v:nar, {nar_target}, {nar_how}) ^nar_strange [committed] {{\"t_page\":3,\"words\":\"A gleaming brass flute.\"{nar_extra}}}\n\
          {extras}"
@@ -371,6 +372,8 @@ proptest! {
 
         let pov_cmds: &[&[&str]] = &[
             &["pov", "c:ann", "--page", "5", "--json"],
+            &["pov", "c:ann", "--page", "5", "--place", "p:wall", "--limit", "4", "--json"],
+            &["slice", "trace_back", "^heard", "--mode", "pov", "--pov", "c:ann", "--page", "5", "--limit", "2", "--json"],
             &["recall", "^heard", "--mode", "pov", "--pov", "c:ann", "--page", "5", "--json"],
             &["find", "gate", "--mode", "pov", "--pov", "c:ann", "--page", "5", "--json"],
             &["find", "ZZSECRET", "--mode", "pov", "--pov", "c:ann", "--page", "5", "--json"],
@@ -471,11 +474,17 @@ fn saying_non_interference_holds_on_cli_and_locked_mcp() {
     let mut mcp_pov_a = McpClient::start(&dir_a, &pov_lock);
     let mut mcp_pov_b = McpClient::start(&dir_b, &pov_lock);
     for (tool, args) in [
-        ("ikb_recall", json!({"record_id": "^heard"})),
-        ("ikb_recall", json!({"record_id": "f:zz_secret"})),
-        ("ikb_recall", json!({"record_id": "o:zz_other"})),
-        ("ikb_recall", json!({"record_id": "^bo_nar"})),
-        ("ikb_recall", json!({"record_id": "^hide_bo"})),
+        ("ikb_pov", json!({})),
+        ("ikb_pov", json!({"place_id":"p:wall","limit":2})),
+        ("ikb_pov", json!({"place_id":"v:bo","limit":1})),
+        (
+            "ikb_slice",
+            json!({"slice_name":"trace_back","target_id":"^heard","limit":2}),
+        ),
+        (
+            "ikb_slice",
+            json!({"slice_name":"trace_forward","target_id":"f:zz_secret"}),
+        ),
         ("ikb_find", json!({"query": "gate"})),
         ("ikb_find", json!({"query": "ZZSECRET"})),
         (

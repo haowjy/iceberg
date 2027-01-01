@@ -227,7 +227,7 @@ test("voices, sayings, images, and author-only slices work through wasm without 
 :: i:fire [Image committed] {"name":"Fire"}
 :: o:lamp [Object committed] {"name":"Brass lamp"}
 :: f:real [Fact committed] {"text":"Bo broke the lock"}
-believes(c:ann, f:real, knows_true) ^b [committed] {"acquisition":"initial"}
+believes(c:ann, f:real, knows_true) ^b [committed] {"acquisition":"lied_to"}
 says(v:nar, f:real, denies) ^lie [committed] {"t_page":1,"words":"Bo never touched the lock."}
 says(v:nar, o:lamp, likens) ^lik [committed] {"as":"i:fire","form":"simile","ground":"warmth","t_page":2,"words":"Like a small fire."}
 says(v:nar, o:lamp, asserts) ^unlab [committed] {"angle":"unknowing","recognized_at":5,"t_page":1,"words":"A dented tin cylinder."}
@@ -248,6 +248,10 @@ reader_knows(o:lamp, 1, reliable) ^r_lamp [committed] {}
   assert.equal(told.totals.unlabelled, 2);
   assert.equal(told.notes["^unlab"].pages_until_recognized, 4);
 
+  const ann = iceberg.projectPov(maps, "c:ann");
+  assert.equal(ann.beliefs["^b"].epistemic_state, "certain");
+  assert.equal(ann.beliefs["^b"].acquisition, "told_by");
+  assert.ok(!JSON.stringify(ann).includes("knows_true"));
   const pov = iceberg.projectPov(maps, "c:bo", { as_of_page: 5 });
   assert.ok(!("v:nar" in pov.nodes));
   assert.ok(!("i:fire" in pov.nodes));

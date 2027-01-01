@@ -95,9 +95,14 @@ fn lines_that_cannot_be_read_come_first_and_stop_every_read() {
     dir.ikb(&["check", "--format", "md"])
         .exits(2)
         .has("- `kb/more.ikb:3` **ref-missing**");
+    dir.ikb(&["pov", "c:ann", "--json"])
+        .exits(2)
+        .has("cannot be read")
+        .lacks("kb/more.ikb")
+        .lacks("Annie")
+        .lacks("poisoned");
     for read in [
-        &["pov", "c:ann"][..],
-        &["find", "wine"],
+        &["find", "wine"][..],
         &["render"],
         &["warnings"],
         &["passage", "story/ch01.md"],
@@ -419,6 +424,10 @@ fn a_view_shows_only_what_its_character_knows() {
     .exits(0)
     .has("Ann (certain): Bo poisoned the wine (`^knows`)")
     .lacks("knows_true");
+    dir.ikb(&["pov", "c:ann", "--json"])
+        .exits(0)
+        .has("certain")
+        .lacks("knows_true");
     let near = dir
         .ikb(&[
             "pov",

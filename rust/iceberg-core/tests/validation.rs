@@ -683,6 +683,14 @@ believes(c:alice, f:s, knows_true) ^b [committed] {"acquisition":"told_by","deli
 "#);
     assert!(check(&public_ok).is_empty(), "{:?}", check(&public_ok));
 
+    let mut postponed = public_ok.clone();
+    update(
+        &mut postponed.nodes,
+        "e:room",
+        json!({"valid_from_story":6}),
+    );
+    assert_eq!(rules(&postponed), ["R6_EPISTEMIC_LEAK"]);
+
     // Each boundary bypass must fail with R6_EPISTEMIC_LEAK.
     let bypasses: &[(&str, &str)] = &[
         (

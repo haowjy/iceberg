@@ -216,11 +216,7 @@ pub fn run_slice(
         counts,
         totals: res.totals,
         notes: res.notes,
-        dsl: render_dsl(
-            res.snapshot.records.values(),
-            options.detail,
-            options.mode != ProjectionMode::Author,
-        ),
+        dsl: render_dsl(res.snapshot.records.values(), options.detail),
     })
 }
 
@@ -294,24 +290,28 @@ pub fn slice_records(
         return slice_view(maps, slice, &target, options, &key);
     }
 
-    let mut records = load(maps)?;
     if slice == Slice::WhatKnows {
-        keep_story(&mut records);
+        let pov = ProjectionKey {
+            mode: ProjectionMode::Pov,
+            pov_char_id: Some(target.clone()),
+            ..key
+        };
+        return match project_snapshot(maps, &pov) {
+            Ok(view) => Ok(what_knows(&view, &target, limit)),
+            Err(ProjectionError::NotFoundOrHidden) => Ok(SliceResult::default()),
+            Err(e) => Err(e),
+        };
     }
+    let records = load(maps)?;
     let mut q = key.query();
     if slice == Slice::Readiness {
         // The page says what counts as planned.
         q.as_of_page = None;
         q.include_tentative = true;
     }
-    let (snap, dates) = cut(&records, &q);
+    let (snap, _) = crate::snapshot::cut_records(&records, &q, slice == Slice::Voice);
     Ok(match slice {
-        Slice::WhatKnows => {
-            match project_pov(&snap, &target, &[], &undated_ids(&snap, &dates, &q)) {
-                Ok(view) => what_knows(&view, &target, limit),
-                Err(_) => SliceResult::default(),
-            }
-        }
+        Slice::WhatKnows => unreachable!("already projected"),
         Slice::Sightlines => sightlines(&snap, &target, options.max_hops.unwrap_or(2), limit),
         Slice::OpenSetups => {
             let tier = options.commitment.unwrap_or(Tier::Promised);
@@ -705,13 +705,10 @@ fn told(snap: &Snapshot, char_id: &str, fact_id: &str, by_story: Option<i64>) ->
         };
         let (ok, when) = match &src.body {
             Body::Delivery(d) => (d.recipient_id == char_id, r.valid_from_story.max(d.t_story)),
-            Body::Saying(s) => {
-                let can = !s.words.trim().is_empty()
-                    && s.target.as_deref() == Some(fact_id)
-                    && can_hear_saying(s, char_id, |id| snap.get(id));
-                let at = Floors::of(src, &snap.records).story;
-                (can, r.valid_from_story.max(at))
-            }
+            Body::Saying(s) => (
+                s.authorizes(src, r, b, |id| snap.get(id)),
+                Floors::of(r, &snap.records).story,
+            ),
             _ => (false, None),
         };
         ok && !matches!((when, by_story), (Some(when), Some(by)) if when > by)
