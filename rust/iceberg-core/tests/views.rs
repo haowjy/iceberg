@@ -169,7 +169,7 @@ reader_knows(^part_has, 1, reliable) ^r_part_has [committed] {}
 :: v:nar [Voice committed] {"name":"UNSEEN narrator","person":"third","tense":"past","traits":["UNSEEN trait"]}
 :: i:fire [Image committed] {"name":"UNSEEN fire"}
 o:lamp -evokes-> i:fire ^evokes_fire [committed] {"valid_from_page":1}
-says(v:nar, f:oil, hides) ^nar_hides [committed] {"t_page":2,"words":"UNSEEN withheld"}
+says(v:nar, f:oil, hides) ^nar_hides [committed] {"t_page":2}
 says(v:nar, o:lamp, asserts) ^nar_future [committed] {"t_page":50,"words":"UNSEEN future","supersedes":"^r_oil"}
 says(c:bob, o:lamp, asserts) ^bob_private [committed] {"event_id":"e:meet","to":["c:cat"],"private":true,"t_page":50,"words":"UNSEEN whisper","angle":"unknowing","colored_by":"v:nar"}
 "#,
@@ -1279,7 +1279,7 @@ says(c:bo, f:secret, denies) ^bo_lie_secret [committed] {"event_id":"e:talk","wo
 says(v:bo, o:ring, asserts) ^bo_narration [committed] {"event_id":"e:talk","words":"Bo kept his hand over the pocket."}
 says(c:bo, f:secret, asserts) ^bo_secret_whisper [committed] {"event_id":"e:talk","to":["c:cat"],"private":true,"words":"I stole it."}
 says(v:nar, o:ring, asserts) ^nar_tells [committed] {"t_page":3,"angle":"unknowing","colored_by":"c:ann","words":"A silver hoop lay in the dust."}
-says(v:nar, o:ring, hides) ^nar_hides [committed] {"t_page":3,"words":"Never told."}
+says(v:nar, o:ring, hides) ^nar_hides [committed] {"t_page":3}
 says(v:nar, f:secret, asserts) ^nar_secret [committed] {"t_page":3,"words":"He took it."}
 reader_knows(o:ring, 2, reliable) ^r_ring [committed] {}
 "#;
@@ -1514,7 +1514,7 @@ says(c:b, g:g, names) ^blank [committed] {"to":["c:a"],"t_page":1}
     for line in [
         r#"says(c:b, f:s, asserts) ^s [committed] {"to":["c:a"],"words":"Dream","event_id":"e:d"}"#,
         r#"says(v:b, f:s, asserts) ^s [committed] {"to":["c:a"],"words":"Narration","t_page":1}"#,
-        r#"says(c:b, f:s, hides) ^s [committed] {"to":["c:a"],"words":"Hidden","t_page":1}"#,
+        r#"says(c:b, f:s, hides) ^s [committed] {"to":["c:a"],"t_page":1}"#,
         r#"says(c:b, f:s, asserts) ^s [committed] {"to":["c:a"],"words":" ","t_page":1}"#,
     ] {
         let story = format!(
@@ -1527,6 +1527,40 @@ says(c:b, g:g, names) ^blank [committed] {"to":["c:a"],"t_page":1}
         ] {
             assert_eq!(ids(&view(&story, &key)), ["c:a"], "{line}");
         }
+    }
+}
+
+#[test]
+fn an_evasion_is_heard_as_its_words_alone() {
+    let line = |target: &str, how: &str, words: &str| {
+        format!(
+            r#"
+:: c:ann [Char committed] {{"name":"Ann"}}
+:: c:bo [Char committed] {{"name":"Bo"}}
+:: o:ring [Object committed] {{"name":"Ring"}}
+:: f:secret [Fact committed] {{"text":"Bo stole it","visibility":"secret"}}
+:: e:talk [Event committed] {{"summary":"They talk","t_page":2,"t_story":2,"actors":["c:ann","c:bo"]}}
+c:ann -holds-> o:ring ^held [committed] {{"valid_from_page":1}}
+reader_knows(o:ring, 1, reliable) ^r [committed] {{}}
+says(c:bo, {target}, {how}) ^say [committed] {{"event_id":"e:talk"{words}}}
+"#
+        )
+    };
+    let words = r#","words":"Ask me tomorrow.""#;
+    for key in [
+        ProjectionKey::pov("c:ann"),
+        at_page(2, ProjectionKey::pov("c:ann")),
+        ProjectionKey::reader(2),
+    ] {
+        let of = |text: &str| serde_json::to_string(&view(text, &key)).unwrap();
+        let evasion = of(&line("o:ring", "hides", words));
+        assert!(evasion.contains("Ask me tomorrow.") && evasion.contains("o:ring"));
+        assert!(!evasion.contains("hides"));
+        // Nothing tells an evasion from a line about something they cannot see.
+        assert_eq!(evasion, of(&line("f:secret", "hides", words)));
+        assert_eq!(evasion, of(&line("f:secret", "asserts", words)));
+        // A silence leaves no trace.
+        assert!(!of(&line("o:ring", "hides", "")).contains("^say"));
     }
 }
 

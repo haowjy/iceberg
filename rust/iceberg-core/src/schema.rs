@@ -998,11 +998,16 @@ impl Fact {
 }
 
 impl Saying {
+    /// What the line openly speaks of. Nobody who hears an evasion is told what it avoids.
+    pub(crate) fn open_target(&self) -> Option<&String> {
+        self.target
+            .as_ref()
+            .filter(|_| self.how != Some(SayingHow::Hides))
+    }
+
     /// An explicit addressee need not be on the scene. Nobody hears a dream or narration.
     pub(crate) fn heard_by<'a>(&self, who: &str, get: impl Fn(&str) -> Option<&'a Record>) -> bool {
-        if self.how == Some(SayingHow::Hides)
-            || !matches!(get(&self.speaker).map(|r| &r.body), Some(Body::Char(_)))
-        {
+        if !matches!(get(&self.speaker).map(|r| &r.body), Some(Body::Char(_))) {
             return false;
         }
         let addressed = self.to.iter().any(|id| id == who);
@@ -1021,7 +1026,8 @@ impl Saying {
         b: &Belief,
         get: impl Fn(&str) -> Option<&'a Record>,
     ) -> bool {
-        if self.words.trim().is_empty()
+        if self.open_target().is_none()
+            || self.words.trim().is_empty()
             || self.speaker == b.holder
             || !self.heard_by(&b.holder, &get)
         {
@@ -1042,7 +1048,7 @@ impl Saying {
         let same_event =
             self.event_id.is_none() || b.source_event.is_none() || self.event_id == b.source_event;
         (b.acquisition != Acquisition::Observed || same_event)
-            && (self.target.as_ref() == Some(&b.target)
+            && (self.open_target() == Some(&b.target)
                 || (self.event_id.as_ref() == Some(&b.target)
                     && matches!(get(&b.target).map(|t| &t.body), Some(Body::Event(_)))))
     }

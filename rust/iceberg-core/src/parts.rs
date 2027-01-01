@@ -306,7 +306,7 @@ impl<'a> Telling<'a> {
             }
         }
         for (r, s) in snap.sayings() {
-            let Some(target) = s.target.as_deref() else {
+            let Some(target) = s.open_target() else {
                 continue;
             };
             if !matches!(snap.get(target).map(|t| &t.body), Some(Body::Fact(_))) {
@@ -321,7 +321,7 @@ impl<'a> Telling<'a> {
             let page = first_page(r);
             for recipient in s.to.iter().map(String::as_str).chain(present) {
                 if recipient != s.speaker && s.heard_by(recipient, |id| snap.get(id)) {
-                    let first = told.entry((recipient, target)).or_insert(page);
+                    let first = told.entry((recipient, target.as_str())).or_insert(page);
                     *first = page.min(*first);
                 }
             }

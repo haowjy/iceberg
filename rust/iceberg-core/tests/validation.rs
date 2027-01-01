@@ -719,6 +719,16 @@ believes(c:alice, f:s, knows_true) ^b [committed] {"acquisition":"told_by","deli
 "#,
         ),
         (
+            "an_evasion_about_its_own_event_cannot_authorize",
+            r#"
+:: c:alice [Char committed] {"name":"Alice"}
+:: c:bob [Char committed] {"name":"Bob"}
+:: e:x [Event committed] {"summary":"Theft","t_story":1,"actors":["c:bob"]}
+says(c:bob, e:x, hides) ^say [committed] {"event_id":"e:x","to":["c:alice"],"private":true,"words":"What a day."}
+believes(c:alice, e:x, knows_true) ^b [committed] {"acquisition":"observed","delivery_id":"^say"}
+"#,
+        ),
+        (
             "narrator_voice_cannot_authorize",
             r#"
 :: c:alice [Char committed] {"name":"Alice"}

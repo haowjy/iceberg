@@ -166,16 +166,16 @@ fn editorial(rec: &Record) -> bool {
 
 /// Author-only notes and how the telling is built.
 pub(crate) fn author_only(rec: &Record) -> bool {
-    editorial(rec)
+    // Something passed over in silence. With words, it is a line like any other.
+    let silence = matches!(&rec.body, Body::Saying(s)
+        if s.how == Some(SayingHow::Hides) && s.words.trim().is_empty());
+    silence
+        || editorial(rec)
         || matches!(
             rec.body,
             Body::Part(_)
                 | Body::Voice(_)
                 | Body::Image(_)
-                | Body::Saying(Saying {
-                    how: Some(SayingHow::Hides),
-                    ..
-                })
                 | Body::Edge(Edge {
                     rel: Rel::Evokes,
                     ..
@@ -968,7 +968,7 @@ impl<'a> View<'a> {
                 secret: x.secret,
             }),
             Body::Saying(x) => {
-                let target = self.reference(&x.target);
+                let target = self.reference(&x.open_target().cloned());
                 let how = x.how.filter(|_| target.is_some());
                 let liken_as = target.as_ref().and_then(|_| self.reference(&x.liken_as));
                 Body::Saying(Saying {
