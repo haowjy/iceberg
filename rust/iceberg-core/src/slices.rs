@@ -3,6 +3,7 @@
 //! A slice returns at most `MAX_LIMIT` records, so everything is filtered before `bounded`, never after.
 use super::*;
 use crate::dsl::nfc;
+use crate::parts::Telling;
 use crate::projections::*;
 use crate::schema::*;
 use crate::snapshot::{cut, load};
@@ -24,10 +25,12 @@ pub enum Slice {
     TraceBack,
     TraceForward,
     Relations,
+    Shape,
+    LiftOut,
 }
 
 impl Slice {
-    pub const ALL: [Slice; 9] = [
+    pub const ALL: [Slice; 11] = [
         Slice::WhatKnows,
         Slice::Sightlines,
         Slice::OpenSetups,
@@ -37,9 +40,16 @@ impl Slice {
         Slice::TraceBack,
         Slice::TraceForward,
         Slice::Relations,
+        Slice::Shape,
+        Slice::LiftOut,
     ];
     pub fn name(self) -> String {
         word(&self)
+    }
+    /// It reads how the telling is planned, so it is the author's and takes no cutoff in story time.
+    fn whole_plan(self) -> bool {
+        use Slice::*;
+        matches!(self, NeedsPlant | Readiness | Shape | LiftOut)
     }
     /// The argument that names the record to start from, if the slice needs one.
     pub fn target(self) -> Option<&'static str> {
@@ -48,6 +58,7 @@ impl Slice {
             Slice::Sightlines => Some("place_id"),
             Slice::TraceBack | Slice::TraceForward => Some("target_id"),
             Slice::Relations => Some("entity_id"),
+            Slice::LiftOut => Some("part_id"),
             _ => None,
         }
     }
@@ -210,7 +221,10 @@ pub fn slice_records(
                 "slice '{name}' needs {arg}, the record to start from"
             ))
         }
-        (None, Some(_)) => return invalid(format!("slice '{name}' takes no record to start from")),
+        // Without one, it starts from the top of the outline.
+        (None, Some(_)) if slice != Slice::Shape => {
+            return invalid(format!("slice '{name}' takes no record to start from"))
+        }
         (_, target) => target.map(nfc).unwrap_or_default(),
     };
     let hops = matches!(
@@ -240,16 +254,23 @@ pub fn slice_records(
     if let Some(hops) = options.max_hops.filter(|h| *h > MAX_HOPS) {
         return invalid(format!("max_hops must be in [0, {MAX_HOPS}], got {hops}"));
     }
+    if slice.whole_plan() && options.mode != ProjectionMode::Author {
+        return invalid(format!(
+            "{name} reads the whole plan, so it is for author mode only"
+        ));
+    }
     // A cutoff would remove what these look for.
-    if matches!(slice, Slice::NeedsPlant | Slice::Readiness) && options.as_of_story.is_some() {
+    if slice.whole_plan() && options.as_of_story.is_some() {
         return invalid(format!(
             "{name} reads the whole plan, so it takes no story-time cutoff"
         ));
     }
-    if slice == Slice::NeedsPlant && options.as_of_page.is_some() {
-        return invalid(
-            "needs_plant reads the whole plan; use before_page instead of a page cutoff",
-        );
+    if slice.whole_plan() && slice != Slice::Readiness && options.as_of_page.is_some() {
+        let instead = match slice {
+            Slice::NeedsPlant => "; use before_page instead of a page cutoff",
+            _ => ", so it takes no page cutoff",
+        };
+        return invalid(format!("{name} reads the whole plan{instead}"));
     }
 
     let key = options.key();
@@ -258,7 +279,10 @@ pub fn slice_records(
         return slice_view(maps, slice, &target, options, &key);
     }
 
-    let records = load(maps)?;
+    let mut records = load(maps)?;
+    if slice == Slice::WhatKnows {
+        keep_story(&mut records);
+    }
     let mut q = options.query();
     if slice == Slice::Readiness {
         // The page says what counts as planned.
@@ -291,6 +315,19 @@ pub fn slice_records(
             trace(&snap, &target, &links, hops, limit)
         }
         Slice::Relations => relations(&snap, &target, options.kind.as_deref(), limit),
+        Slice::Shape | Slice::LiftOut => {
+            let telling = Telling::new(&snap);
+            if !target.is_empty() && !telling.has(&target) {
+                return invalid(format!(
+                    "slice '{name}' reads a Part, and {target} is not one in this view"
+                ));
+            }
+            if slice == Slice::Shape {
+                shape(&snap, &telling, &target, limit)
+            } else {
+                lift_out(&snap, &telling, &target, limit)
+            }
+        }
     })
 }
 
@@ -302,12 +339,6 @@ fn slice_view(
     options: &SliceOptions,
     key: &ProjectionKey,
 ) -> Result<SliceResult, ProjectionError> {
-    let name = slice.name();
-    if matches!(slice, Slice::NeedsPlant | Slice::Readiness) {
-        return invalid(format!(
-            "{name} reads the whole plan, so it is for author mode only"
-        ));
-    }
     if options.commitment.is_some() {
         return invalid("commitment is for author mode only: no other view shows it");
     }
@@ -336,7 +367,9 @@ fn slice_view(
             trace(&view, target, &links, hops.unwrap_or(MAX_HOPS), limit)
         }
         Slice::Relations => relations(&view, target, options.kind.as_deref(), limit),
-        Slice::NeedsPlant | Slice::Readiness => unreachable!("refused above"),
+        Slice::NeedsPlant | Slice::Readiness | Slice::Shape | Slice::LiftOut => {
+            unreachable!("refused above")
+        }
     })
 }
 
@@ -695,7 +728,7 @@ fn reader_knows(snap: &Snapshot, limit: usize) -> SliceResult {
     let mut disclosed: Vec<_> = snap
         .reader_assertions()
         .filter(|(_, x)| x.exposure != Exposure::Withheld)
-        .filter(|(_, x)| !snap.get(&x.target).is_some_and(is_hot_note))
+        .filter(|(_, x)| !snap.get(&x.target).is_some_and(author_only))
         .collect();
     disclosed.sort_by_key(|(r, x)| (x.revealed_at_page.is_none(), x.revealed_at_page, &r.id));
     let found = disclosed
@@ -704,10 +737,10 @@ fn reader_knows(snap: &Snapshot, limit: usize) -> SliceResult {
     bounded(limit, found.flatten())
 }
 
-type Dependencies<'a> = HashMap<&'a str, Vec<(&'a str, Option<&'a Record>)>>;
+pub(crate) type Dependencies<'a> = HashMap<&'a str, Vec<(&'a str, Option<&'a Record>)>>;
 
 /// Each record's direct dependents (`forward`) or dependencies, with the edge that says so.
-fn dependency_links(snap: &Snapshot, forward: bool) -> Dependencies<'_> {
+pub(crate) fn dependency_links(snap: &Snapshot, forward: bool) -> Dependencies<'_> {
     let mut links = Dependencies::new();
     let mut link = |parent: Option<&'_ String>, child, edge| {
         // Borrowed again from the snapshot. A parent that is not in it leads nowhere.
@@ -783,6 +816,50 @@ fn trace(
         }
     }
     bounded(limit, found)
+}
+
+/// A Part and the Parts right inside it, with what can be counted of each. With no target, the Parts at the top of the
+/// outline. The limit keeps the ones that come first in reading order.
+fn shape(snap: &Snapshot, telling: &Telling, target: &str, limit: usize) -> SliceResult {
+    let root = if target.is_empty() {
+        None
+    } else {
+        snap.get(target)
+    };
+    let inside = telling.layout.children(target).iter();
+    let result = bounded(
+        limit,
+        root.into_iter().chain(inside.filter_map(|id| snap.get(id))),
+    );
+    let ids = result.snapshot.records.keys();
+    let notes = ids.map(|id| (id.clone(), telling.counts(id))).collect();
+    result.with_notes(notes)
+}
+
+/// What outside a Part rests directly on something inside it: what has to be rebuilt elsewhere if the Part goes.
+fn lift_out(snap: &Snapshot, telling: &Telling, target: &str, limit: usize) -> SliceResult {
+    let mut notes = Notes::new();
+    if !telling.placed(target) {
+        notes.insert(target.into(), telling.counts(target));
+        return bounded(limit, snap.get(target)).with_notes(notes);
+    }
+    let mut totals = BTreeMap::from([("rests_on_it", 0), ("questions", 0)]);
+    let lifted = telling.lift(target);
+    for l in &lifted {
+        let kind = match l.record.body {
+            Body::Thread(_) => "questions",
+            _ => "rests_on_it",
+        };
+        *totals.get_mut(kind).unwrap() += 1;
+        let note = notes.entry(l.record.id.clone()).or_default();
+        note.insert("why".into(), json!(l.why));
+        note.insert("inside".into(), json!(l.inside));
+    }
+    let found = snap.get(target).into_iter();
+    SliceResult {
+        totals,
+        ..bounded(limit, found.chain(lifted.iter().map(|l| l.record))).with_notes(notes)
+    }
 }
 
 fn relations(snap: &Snapshot, entity_id: &str, kind: Option<&str>, limit: usize) -> SliceResult {

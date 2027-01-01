@@ -1,7 +1,8 @@
 //! What a view shows, and that a hidden record never changes a byte of it.
 use iceberg_core::schema::*;
 use iceberg_core::*;
-use serde_json::json;
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 
 /// The records of some Line-DSL.
 fn kb(text: &str) -> RawKbMaps {
@@ -144,6 +145,21 @@ believes(c:ann, f:a_note, knows_true) ^b_note [committed] {"acquisition":"assume
 reader_knows(f:a_note, 2, reliable) ^r_note [committed] {}
 "#,
     ),
+    (
+        "outline",
+        r#"
+:: part:a_act [Part committed] {"after":"UNSEEN after","before":"UNSEEN before","from_page":1,"level":"UNSEEN level","summary":"UNSEEN act","supersedes":"e:meet"}
+:: part:a_scene [Part committed] {"change":"UNSEEN change","from_page":2,"parent_id":"part:a_act","summary":"UNSEEN scene"}
+part:a_scene -located_at-> p:port ^part_at [committed] {"valid_from_page":1}
+e:meet -depends_on-> part:a_scene ^part_of [committed] {"valid_from_page":1}
+believes(c:ann, part:a_scene, knows_true) ^b_part [committed] {"acquisition":"assumed","valid_from_page":1}
+reader_knows(part:a_scene, 2, reliable) ^r_part [committed] {}
+signal(tension, part:a_scene, 0.9) ^sig_part [committed] {"note":"UNSEEN part","t_page":2}
+:: c:a_lurker [Char committed] {"name":"UNSEEN lurker"}
+part:a_scene -contains-> c:a_lurker ^part_has [committed] {"valid_from_page":1}
+reader_knows(^part_has, 1, reliable) ^r_part_has [committed] {}
+"#,
+    ),
 ];
 /// These leak only across the two audiences.
 const HIDDEN_FROM_ANN: &str = r#"
@@ -151,6 +167,9 @@ const HIDDEN_FROM_ANN: &str = r#"
 reader_knows(f:irony, 3, reliable) ^r_irony [committed] {}
 reader_knows(f:oil, 5, reliable) ^r_oil2 [committed] {"exposure":"flagged"}
 believes(c:bob, f:oil, misremembers) ^b_bob [committed] {"acquisition":"assumed"}
+:: part:irony [Part committed] {"from_page":1,"summary":"UNSEEN part"}
+:: e:irony [Event committed] {"actors":["c:bob"],"summary":"UNSEEN meeting","t_page":1,"t_story":1}
+believes(c:ann, part:irony, knows_true) ^b_irony [committed] {"acquisition":"observed","source_event":"e:irony"}
 "#;
 const HIDDEN_FROM_READER: &str = r#"
 believes(c:bob, f:oil, misremembers) ^b_bob [committed] {"acquisition":"assumed"}
@@ -813,6 +832,295 @@ e:two -depends_on-> f:key ^needs [committed] {}
             "{slice:?}"
         );
     }
+}
+
+/// Two chapters: the first has two scenes and plants what the second needs.
+const OUTLINE: &str = r#"
+:: part:one [Part committed] {"summary":"One","from_page":1}
+:: part:a [Part committed] {"summary":"A","parent_id":"part:one","from_page":1,"words":500,"function":"Chase"}
+:: part:b [Part committed] {"summary":"B","parent_id":"part:one","from_page":3,"words":1500,"function":"chase"}
+:: part:two [Part committed] {"summary":"Two","from_page":5}
+:: part:later [Part committed] {"summary":"Unplaced"}
+:: part:three [Part committed] {"summary":"Three","from_page":9,"function":"chase"}
+:: e:plant [Event committed] {"summary":"x","t_page":1,"t_story":5}
+:: e:back [Event committed] {"summary":"x","t_page":2,"t_story":2,"role":"texture"}
+:: e:idle [Event committed] {"summary":"x","t_page":4,"t_story":6}
+:: e:use [Event committed] {"summary":"x","t_page":5,"t_story":7}
+:: e:planned [Event committed] {"summary":"x"}
+:: f:key [Fact committed] {"text":"x"}
+:: f:hid [Fact committed] {"text":"x"}
+:: t:closed [Thread committed] {"summary":"x","setup_event_id":"e:plant","payoff_event_id":"e:use"}
+:: t:within [Thread committed] {"summary":"x","setup_event_id":"e:plant","payoff_event_id":"e:back"}
+e:use -depends_on-> f:key ^needs [committed] {}
+e:planned -caused_by-> e:plant ^cause [committed] {}
+t:closed -depends_on-> e:idle ^move [committed] {}
+reader_knows(f:key, 2, reliable) ^r_key [committed] {}
+reader_knows(f:key, 4, reliable) ^r_again [committed] {}
+reader_knows(f:hid, 2, reliable) ^r_hid [committed] {"exposure":"withheld"}
+"#;
+
+#[test]
+fn a_part_holds_what_its_pages_hold() {
+    let maps = kb(OUTLINE);
+    let run = |slice, target| {
+        let options = SliceOptions::default();
+        run_slice(&maps, slice, target, &options).unwrap()
+    };
+    let top = run(Slice::Shape, None).notes;
+    assert_eq!(
+        top.keys().collect::<Vec<_>>(),
+        ["part:later", "part:one", "part:three", "part:two"],
+    );
+    assert_eq!(json!(top["part:later"]), json!({"unplaced": true}));
+    assert_eq!(
+        json!(top["part:three"]),
+        json!({"nothing_recorded": true, "same_function_before": 2})
+    );
+    let notes = json!(run(Slice::Shape, Some("part:one")).notes);
+    assert_eq!(
+        notes["part:one"],
+        json!({
+            "parts": 2, "words": 2000, "turns": 2, "texture": 1, "news": 1, "opens": 2, "moves": 1, "closes": 1,
+            "open_at_end": 1, "told_late": 1, "story_time": 4, "turns_per_1000_words": 1.0,
+            "news_per_1000_words": 0.5, "questions_per_1000_words": 2.0, "used_elsewhere": 3,
+        })
+    );
+    assert_eq!(notes["part:b"]["same_function_before"], 1);
+    assert_eq!(notes["part:b"]["news"], 0, "only the first reveal is news");
+
+    let lifted = run(Slice::LiftOut, Some("part:a"));
+    assert_eq!(
+        json!(lifted.notes),
+        json!({
+            "e:use": {"why": "rests on it", "inside": "f:key"},
+            "e:planned": {"why": "rests on it", "inside": "e:plant"},
+            "t:closed": {"why": "opened here, closed elsewhere", "inside": "e:plant"},
+        })
+    );
+    assert_eq!(json!(run(Slice::LiftOut, Some("part:b")).notes), json!({}));
+    let closed = json!(run(Slice::LiftOut, Some("part:two")).notes);
+    assert_eq!(closed["t:closed"]["why"], "closed here");
+
+    for (slice, target, options) in [
+        (Slice::LiftOut, None, SliceOptions::default()),
+        (Slice::Shape, Some("e:use"), SliceOptions::default()),
+        (
+            Slice::Shape,
+            None,
+            SliceOptions {
+                as_of_page: Some(3),
+                ..Default::default()
+            },
+        ),
+        (
+            Slice::Shape,
+            None,
+            SliceOptions {
+                mode: ProjectionMode::Reader,
+                as_of_page: Some(3),
+                ..Default::default()
+            },
+        ),
+    ] {
+        let refused = run_slice(&maps, slice, target, &options);
+        assert!(
+            matches!(refused, Err(ProjectionError::Invalid(_))),
+            "{slice:?}"
+        );
+    }
+}
+
+/// Only what the outline settles is counted: two Parts that claim one page get no count, never a shared one.
+#[test]
+fn parts_that_disagree_about_a_page_are_not_counted() {
+    let text = r#"
+:: part:a [Part committed] {"summary":"A","from_page":1}
+:: part:b [Part committed] {"summary":"B","from_page":3}
+:: part:b1 [Part committed] {"summary":"B1","parent_id":"part:b","from_page":3}
+:: part:outside [Part committed] {"summary":"Of A, on a page of B","parent_id":"part:a","from_page":5}
+:: part:x [Part committed] {"summary":"X","from_page":7}
+:: part:y [Part committed] {"summary":"Y","from_page":7}
+:: part:in_y [Part committed] {"summary":"In Y","parent_id":"part:y","from_page":8}
+:: part:z [Part committed] {"summary":"Z","from_page":9}
+:: e:1 [Event committed] {"summary":"x","t_page":1,"t_story":-9223372036854775808}
+:: e:2 [Event committed] {"summary":"x","t_page":2,"t_story":9223372036854775807}
+:: e:3 [Event committed] {"summary":"x","t_page":3}
+:: e:5 [Event committed] {"summary":"x","t_page":5}
+:: e:7 [Event committed] {"summary":"x","t_page":7}
+:: e:8 [Event committed] {"summary":"x","t_page":8}
+:: e:9 [Event committed] {"summary":"x","t_page":9}
+"#;
+    let maps = kb(text);
+    let turns = |target| {
+        let notes = run_slice(&maps, Slice::Shape, target, &SliceOptions::default())
+            .unwrap()
+            .notes;
+        let turns = |n: &Map<String, Value>| n.get("turns").and_then(Value::as_u64);
+        let turns = notes.iter().map(|(id, n)| (id.clone(), turns(n)));
+        turns.collect::<BTreeMap<_, _>>()
+    };
+    let top = [
+        ("a", Some(2)),
+        ("b", Some(2)),
+        ("x", None),
+        ("y", None),
+        ("z", Some(1)),
+    ];
+    assert_eq!(
+        turns(None),
+        top.map(|(id, n)| (format!("part:{id}"), n)).into()
+    );
+    assert_eq!(turns(Some("part:a"))["part:outside"], None);
+    assert_eq!(turns(Some("part:b"))["part:b1"], Some(2));
+    assert_eq!(turns(Some("part:y"))["part:in_y"], None);
+    let lifted = run_slice(
+        &maps,
+        Slice::LiftOut,
+        Some("part:x"),
+        &SliceOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(json!(lifted.notes), json!({"part:x": {"unplaced": true}}));
+    assert!(
+        lifted.totals.is_empty(),
+        "zero would say that nothing rests on it"
+    );
+
+    let report = validate_raw_maps(&maps, Pack::Fiction, None, None, None);
+    let clashes: Vec<_> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "part-pages-clash")
+        .map(|d| d.subject_id.as_str())
+        .collect();
+    assert_eq!(clashes, ["part:outside", "part:y"]);
+}
+
+/// Everything that can rest on a Part without naming one of its Events.
+#[test]
+fn lifting_a_part_out_follows_every_link() {
+    let maps = kb(r#"
+:: part:a [Part committed] {"summary":"A","from_page":1}
+:: part:b [Part committed] {"summary":"B","from_page":5}
+:: part:sequel [Part committed] {"summary":"Sequel"}
+:: c:ann [Char committed] {"name":"Ann"}
+:: c:bo [Char committed] {"name":"Bo"}
+:: f:told [Fact committed] {"text":"x"}
+:: f:known [Fact committed] {"text":"x"}
+:: f:answer [Fact committed] {"text":"x"}
+:: e:1 [Event committed] {"summary":"x","t_page":1}
+:: e:2 [Event committed] {"summary":"x","t_page":2}
+:: e:by_part [Event committed] {"summary":"x","t_page":5}
+:: e:by_thread [Event committed] {"summary":"x","t_page":6}
+:: e:by_told [Event committed] {"summary":"x","t_page":7}
+:: e:by_known [Event committed] {"summary":"x","t_page":8}
+:: e:second_hand [Event committed] {"summary":"x","t_page":9}
+:: e:unplaced [Event committed] {"summary":"x"}
+:: t:within [Thread committed] {"summary":"x","setup_event_id":"e:1","payoff_event_id":"e:2"}
+:: t:answered [Thread committed] {"summary":"x","status":"resolved","setup_event_id":"e:1","closed_by":["f:answer"]}
+:: t:dropped [Thread committed] {"summary":"x","commitment":"dropped","setup_event_id":"e:1"}
+:: t:undated [Thread committed] {"summary":"x","setup_event_id":"e:1","payoff_event_id":"e:unplaced"}
+e:by_part -depends_on-> part:a ^x1 [committed] {}
+part:sequel -depends_on-> part:a ^x2 [committed] {}
+e:by_thread -depends_on-> t:within ^x3 [committed] {}
+e:by_told -depends_on-> f:told ^x4 [committed] {}
+e:by_known -depends_on-> f:known ^x5 [committed] {}
+e:second_hand -depends_on-> e:by_told ^x6 [committed] {}
+delivery(c:ann, audible_speech) ^x7 [committed] {"event_id":"e:1","fact_id":"f:told","summary":"x","speech":"x"}
+delivery(c:bo, initial_fact) ^x8 [committed] {"fact_id":"f:known","summary":"x"}
+delivery(c:bo, audible_speech) ^x9 [committed] {"event_id":"e:1","fact_id":"f:known","summary":"x","speech":"x"}
+reader_knows(f:answer, 2, reliable) ^x10 [committed] {}
+reader_knows(part:a, 1, reliable) ^x11 [committed] {}
+"#);
+    let options = SliceOptions::default();
+    let lifted = run_slice(&maps, Slice::LiftOut, Some("part:a"), &options).unwrap();
+    let why: BTreeMap<_, _> = lifted
+        .notes
+        .iter()
+        .map(|(id, n)| (id.as_str(), n["why"].as_str().unwrap()))
+        .collect();
+    let rests = "rests on it";
+    assert_eq!(
+        why,
+        [
+            ("e:by_part", rests),
+            ("e:by_thread", rests),
+            ("e:by_told", rests),
+            ("part:sequel", rests),
+            ("t:dropped", "opened here, set aside"),
+            ("t:undated", "opened here, no page for its closing"),
+        ]
+        .into()
+    );
+    let shape = run_slice(&maps, Slice::Shape, None, &options).unwrap();
+    let a = json!(shape.notes["part:a"]);
+    for (name, n) in [
+        ("closes", 2),
+        ("open_at_end", 0),
+        ("closing_unplaced", 1),
+        ("news", 1),
+    ] {
+        assert_eq!(a[name], n, "{name}");
+    }
+}
+
+/// The outline may not say the reader learns something on a page where their own view does not show it.
+#[test]
+fn an_outline_places_a_reveal_where_the_reader_sees_it() {
+    let maps = kb(r#"
+:: part:a [Part committed] {"summary":"A","from_page":1}
+:: part:b [Part committed] {"summary":"B","from_page":3}
+:: part:c [Part committed] {"summary":"C","from_page":5}
+:: c:ann [Char committed] {"name":"Ann"}
+:: e:1 [Event committed] {"summary":"x","t_page":1}
+:: e:3 [Event committed] {"summary":"x","t_page":3}
+:: f:late [Fact committed] {"text":"x"}
+:: f:later [Fact committed] {"text":"x","valid_from_page":3}
+:: t:q [Thread committed] {"summary":"x","status":"resolved","setup_event_id":"e:1","closed_by":["f:late"]}
+:: t:both [Thread committed] {"summary":"x","setup_event_id":"e:1","payoff_event_id":"e:3"}
+e:3 -depends_on-> t:both ^both [committed] {}
+e:3 -depends_on-> f:late ^needs [committed] {}
+e:3 -depends_on-> part:c ^plans [committed] {"props":{"anachrony":true}}
+part:a -contains-> c:ann ^has [committed] {}
+reader_knows(^has, 1, reliable) ^r_has [committed] {}
+reader_knows(f:late, 1, reliable) ^r_late [committed] {"valid_from_page":3}
+reader_knows(f:later, 1, reliable) ^r_later [committed] {}
+"#);
+    let options = SliceOptions::default();
+    let notes = json!(
+        run_slice(&maps, Slice::Shape, None, &options)
+            .unwrap()
+            .notes
+    );
+    let count = |part: &str, name: &str| notes[part][name].as_u64();
+    assert_eq!(
+        (count("part:a", "news"), count("part:b", "news")),
+        (Some(0), Some(2))
+    );
+    assert_eq!(
+        (count("part:a", "closes"), count("part:b", "closes")),
+        (Some(0), Some(2))
+    );
+    assert_eq!(
+        notes["part:c"],
+        json!({"nothing_recorded": true, "used_elsewhere": 1})
+    );
+    let lifted = run_slice(&maps, Slice::LiftOut, Some("part:a"), &options).unwrap();
+    let inside: BTreeMap<_, _> = lifted
+        .notes
+        .iter()
+        .map(|(id, n)| (id.as_str(), &n["inside"]))
+        .collect();
+    assert_eq!(
+        inside,
+        [
+            ("e:3", &json!("e:1")),
+            ("t:both", &json!("e:1")),
+            ("t:q", &json!("e:1"))
+        ]
+        .into(),
+        "an Event that closes a question may also rest on it"
+    );
 }
 
 #[test]

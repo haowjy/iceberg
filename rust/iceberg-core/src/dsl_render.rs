@@ -142,6 +142,7 @@ impl Record {
                 Body::Fact(_) => Body::Fact(Default::default()),
                 Body::Group(_) => Body::Group(Default::default()),
                 Body::Constraint(_) => Body::Constraint(Default::default()),
+                Body::Part(_) => Body::Part(Default::default()),
                 Body::Reader(_) => Body::Reader(Default::default()),
                 Body::Signal(_) => Body::Signal(Default::default()),
                 Body::Edge(e) => Body::Edge(Edge {
@@ -235,7 +236,7 @@ impl Record {
     pub(crate) fn label_field(&self) -> &'static str {
         match self.body {
             Body::Fact(_) => "text",
-            Body::Event(_) | Body::Thread(_) => "summary",
+            Body::Event(_) | Body::Thread(_) | Body::Part(_) => "summary",
             _ => "name",
         }
     }

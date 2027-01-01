@@ -193,7 +193,7 @@ export interface KbRecord {
   [field: string]: unknown;
 }
 
-export type NodeKind = "Char" | "Place" | "Object" | "Event" | "Thread" | "Fact" | "Group" | "Constraint";
+export type NodeKind = "Char" | "Place" | "Object" | "Event" | "Thread" | "Fact" | "Group" | "Constraint" | "Part";
 
 /** Records by ID. */
 export interface Snapshot {
@@ -227,13 +227,15 @@ export type SliceName =
   | "reader_knows"
   | "trace_back"
   | "trace_forward"
-  | "relations";
+  | "relations"
+  | "shape"
+  | "lift_out";
 
 /** `full` is Line-DSL; the others are for reading only. */
 export type Detail = "full" | "compact" | "names_only";
 
 export interface SliceOptions extends PovOptions {
-  /** Whose view to read: the author's by default. `needs_plant` and `readiness` are for the author only. */
+  /** Whose view to read: the author's by default. `needs_plant`, `readiness`, `shape` and `lift_out` are for the author only. */
   mode?: "author" | "pov" | "reader";
   /** The character, in `pov` mode. */
   pov_char_id?: string;

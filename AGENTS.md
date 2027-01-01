@@ -27,6 +27,8 @@ compatibility: an older format is refused, not migrated.
     redaction, bounded slices, diagrams, and rendering over `RawKbMaps`.
     A new field stays out of a restricted or redacted view until `View::public` and `redaction::body` list it: both
     fill the rest with `..Default::default()`, so do not copy a record there with `..x`.
+  - `parts.rs` — what each `Part` of the outline holds. A Part's contents follow from page numbers, so no record lists
+    them. It reports counts, never a score or a verdict that a stretch is dull: nobody has shown that one predicts readers.
   - `markdown.rs` also has `render_project_markdown`, the whole project in words with a link and a passage for every
     span. It is the author's view and shows every secret.
 - `rust/iceberg-cli/` — the `ikb` and `iceberg` programs (`meridian-iceberg-cli`), one binary codebase under two names.
@@ -90,13 +92,13 @@ of lines.
 - **A record holds from the latest of its dates** (`page_floor`, `story_floor`), its own and those of what it cites. In
   a restricted view cut at a page or story time, one with no date is left out, except `common` Facts and the entities
   something visible leads to. A new reference that dates a record goes in the dependency list (`rests_on`).
-- **Restricted views reveal nothing by omission.** They never hold a `hot_note` Fact, and nothing they return may vary
+- **Restricted views reveal nothing by omission.** They never hold a `hot_note` Fact or a `Part`, and nothing they return may vary
   with hidden records, `budget` and `truncated` included. A field that can hold a record ID, inside a tag too, must be
   filtered by visibility rather than copied raw. A span names a chapter, so it is left out unless its quote is shown:
   only a reader with `include_quotes` sees one, the first span of a record that is itself dated by the page. Later spans
   may come from later chapters.
-- **Slices stay bounded.** A Thread nags (`open_setups`) only when its `commitment` is `promised`. `needs_plant` and
-  `readiness` read the whole plan (a page or story cutoff would remove what they look for). A slice returns at most 15
+- **Slices stay bounded.** A Thread nags (`open_setups`) only when its `commitment` is `promised`. `needs_plant`,
+  `readiness`, `shape` and `lift_out` read the whole plan (a page or story cutoff would remove what they look for). A slice returns at most 15
   records, so filter before bounding, never after. `what_knows` is cut from `project_pov`, so it can never show more than
   `ikb pov`.
 - **A `pov-read` MCP server's callers are the ones it hides things from.** No tool, parameter, schema, or error may name

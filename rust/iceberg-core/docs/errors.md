@@ -58,7 +58,7 @@ You tried to do what only the author, or the text, may. Your records are `model_
 
 ## `R3_TEMPORAL_PARADOX`
 
-Time runs backwards. `cause-after-effect`: a cause's `t_story` is not before its effect's. `setup-after-payoff`: a setup's `t_page` is not before its payoff's. Warnings: `payoff-target-before-setup`, a `target_payoff_page` at or before the setup; `anachrony-confirmed`, an exemption the author made.
+Time runs backwards. `cause-after-effect`: a cause's `t_story` is not before its effect's. `setup-after-payoff`: a setup's `t_page` is not before its payoff's. Warnings: `payoff-target-before-setup`, a `target_payoff_page` at or before the setup; `anachrony-confirmed`, an exemption the author made; `part-pages-clash`, a Part that starts on the same page as the one beside it, or outside the Part around it. Until it is moved, neither of two Parts on one page is counted.
 
 ```ikb
 :: e:brew [Event committed] {"summary":"Bo brews the poison","t_story":1}
@@ -112,7 +112,7 @@ A warning, `unresolved-refutation`: two live committed canon facts overlap in th
 
 ## `R2_CAUSAL_CYCLE`
 
-A chain leads back to its own start. `causal-cycle` through `caused_by` and `enables`, `thread-parent-cycle` through `parent_id`, `warrant-cycle` through `implies` edges. Remove the link that is not true, or reject it to keep the reason.
+A chain leads back to its own start. `causal-cycle` through `caused_by` and `enables`, `thread-parent-cycle` and `part-parent-cycle` through `parent_id`, `warrant-cycle` through `implies` edges. Remove the link that is not true, or reject it to keep the reason.
 
 ```ikb
 e:brew -caused_by-> e:toast ^back [rejected] {"disposition_reason":"The toast did not cause the brewing"}

@@ -1,4 +1,5 @@
 use super::*;
+use crate::parts::Layout;
 use ascent::ascent;
 use schema::*;
 use std::{cmp::Reverse, collections::BinaryHeap};
@@ -465,6 +466,7 @@ pub(super) fn validate(
     let mut causal = Dag::default();
     let mut warrants = Dag::default();
     let mut parents = Dag::default();
+    let mut parts = Dag::default();
     let mut places: HashMap<_, Dag> = HashMap::new();
 
     let mut canon_deaths = HashMap::new();
@@ -575,6 +577,12 @@ pub(super) fn validate(
                         ),
                     );
                 }
+            }
+            Body::Part(Part {
+                parent_id: Some(p), ..
+            }) => {
+                check("parent_id", p, &["Part"]);
+                parts.add(p, id);
             }
             Body::Group(Group {
                 leader_id,
@@ -832,6 +840,23 @@ pub(super) fn validate(
     }
     causal.check(CAUSAL_CYCLE, "rel", live, report);
     parents.check(THREAD_CYCLE, "parent_id", live, report);
+    parts.check(PART_CYCLE, "parent_id", live, report);
+    let outline = live.iter().filter_map(|(&id, r)| match &r.body {
+        Body::Part(p) => Some((id, p)),
+        _ => None,
+    });
+    for (id, other) in Layout::new(outline).clashes {
+        report.emit(
+            PART_PAGES,
+            id,
+            "from_page",
+            &[other],
+            "Its start disagrees with another Part's pages, so it cannot be counted",
+            format!(
+                "Start {id} on a page of its own, inside the Part around it and apart from {other}"
+            ),
+        );
+    }
     warrants.check(WARRANT_CYCLE, "dst", live, report);
     if pack == Pack::Fiction {
         for dag in places.into_values() {

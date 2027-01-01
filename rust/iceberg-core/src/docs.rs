@@ -17,6 +17,7 @@ pub const SCHEMA_TOPICS: &[&str] = &[
     "Thread",
     "Group",
     "Constraint",
+    "Part",
     "Edge",
     "Delivery",
     "Belief",
@@ -157,7 +158,7 @@ pub fn lookup_schema(query: &str) -> Option<String> {
         }
     }
 
-    // 4. Individual Node kinds (`Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Group`, `Constraint`)
+    // 4. Individual Node kinds (`Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Group`, `Constraint`, `Part`)
     if let Some(nodes) = extract_h2_section(SCHEMA_MD, |title| title.eq_ignore_ascii_case("Nodes"))
     {
         let lines: Vec<&str> = nodes.lines().collect();

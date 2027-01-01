@@ -275,6 +275,34 @@
       "notes": "Thread parent_id cycle fires R2_CAUSAL_CYCLE on both threads."
     },
     {
+      "name": "r2_part_parent_cycle",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "t:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"t:1\",\"kind\":\"Part\",\"parent_id\":\"t:2\",\"provenance\":\"author_stated\",\"summary\":\"T1\",\"tags\":[]}",
+          "t:2": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"t:2\",\"kind\":\"Part\",\"parent_id\":\"t:1\",\"provenance\":\"author_stated\",\"summary\":\"T2\",\"tags\":[]}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R2_CAUSAL_CYCLE",
+          "error",
+          "t:1"
+        ],
+        [
+          "R2_CAUSAL_CYCLE",
+          "error",
+          "t:2"
+        ]
+      ],
+      "notes": "Part parent_id cycle fires R2_CAUSAL_CYCLE on both Parts."
+    },
+    {
       "name": "r3_temporal_paradox_story_time_null_bridge",
       "pack": "core",
       "maps": {

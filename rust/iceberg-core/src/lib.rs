@@ -8,6 +8,7 @@ mod graph;
 mod markdown;
 mod merge;
 mod mermaid;
+mod parts;
 mod projections;
 mod redaction;
 pub mod schema;

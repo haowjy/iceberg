@@ -37,6 +37,9 @@ e:meet -foreshadows-> e:unseen_later ^unseen_plant [committed] {}
 believes(c:ann, f:unseen_secret, misremembers) ^unseen_wrong [committed] {"acquisition":"assumed","value":"UNSEEN value"}
 c:bo -member_of-> g:unseen_cult ^unseen_in [committed] {"valid_from_page":2,"valid_from_story":2,"props":{"covert":true}}
 reader_knows(f:unseen_secret, 40, reliable) ^unseen_r [committed] {}
+:: part:unseen [Part committed] {"summary":"UNSEEN part","from_page":1}
+part:unseen -contains-> c:unseen_villain ^unseen_holds [committed] {"valid_from_page":1}
+reader_knows(^unseen_holds, 1, reliable) ^unseen_told [committed] {}
 "#;
 const LOCKS: [&[&str]; 3] = [
     &[
@@ -213,6 +216,7 @@ fn calls() -> Vec<(&'static str, Value)> {
         "t:cold",
         "f:unseen_secret",
         "c:unseen_villain",
+        "part:unseen",
         "x:none",
     ];
     let slices = [
@@ -225,6 +229,8 @@ fn calls() -> Vec<(&'static str, Value)> {
         "trace_back",
         "trace_forward",
         "relations",
+        "shape",
+        "lift_out",
         "nothing",
     ];
     for slice in slices {

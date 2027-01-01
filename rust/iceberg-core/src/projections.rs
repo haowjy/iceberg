@@ -118,7 +118,11 @@ fn project(
 ) -> Result<Snapshot, ProjectionError> {
     key.check()?;
     let mut q = key.query();
-    let (snap, dates) = cut(&load(maps)?, &q);
+    let mut records = load(maps)?;
+    if key.mode != ProjectionMode::Author {
+        keep_story(&mut records);
+    }
+    let (snap, dates) = cut(&records, &q);
     match (key.mode, &key.pov_char_id, key.as_of_page) {
         (ProjectionMode::Pov, Some(pov), _) => {
             project_pov(&snap, &nfc(pov), scene, &undated_ids(&snap, &dates, &q))
@@ -140,15 +144,47 @@ fn project(
 type Ids<'a> = HashSet<&'a str>;
 pub(crate) type Links<'a> = HashMap<&'a str, BTreeSet<&'a str>>;
 
-/// The author's reminder about the next session. It is not part of the story.
-pub(crate) fn is_hot_note(rec: &Record) -> bool {
+/// The author's reminder about the next session, or how the telling is built. Neither is part of the story.
+pub(crate) fn author_only(rec: &Record) -> bool {
     matches!(
         rec.body,
-        Body::Fact(Fact {
-            role: Some(FactRole::HotNote),
-            ..
-        })
+        Body::Part(_)
+            | Body::Fact(Fact {
+                role: Some(FactRole::HotNote),
+                ..
+            })
     )
+}
+
+/// What is only for the author, and every claim about it.
+pub(crate) fn author_ids(records: &Records) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    let mut found: Vec<_> = records.values().filter(|r| author_only(r)).collect();
+    while !found.is_empty() {
+        ids.extend(found.iter().map(|r| r.id.clone()));
+        let about = |r: &Record| {
+            let about = match &r.body {
+                Body::Edge(e) => [Some(&e.src), Some(&e.dst)],
+                Body::Reader(x) => [Some(&x.target), None],
+                Body::Belief(b) => [Some(&b.target), None],
+                Body::Delivery(d) => [d.fact_id.as_ref(), None],
+                Body::Signal(s) => [s.target.as_ref(), None],
+                _ => [None; 2],
+            };
+            about.into_iter().flatten().any(|id| ids.contains(id))
+        };
+        found = records
+            .values()
+            .filter(|r| !ids.contains(&r.id) && about(r))
+            .collect();
+    }
+    ids
+}
+
+/// Take that out before anything else is worked out, so a restricted view comes out as if it had never been written.
+pub(crate) fn keep_story(records: &mut Records) {
+    let author = author_ids(records);
+    records.retain(|id, _| !author.contains(id));
 }
 
 /// What may lie ahead of a cutoff for all anyone wrote down. Something dated must vouch for it.
@@ -293,7 +329,6 @@ pub(crate) fn project_pov(
         _ => false,
     };
     let permitted = |r: &Record| match &r.body {
-        _ if is_hot_note(r) => false,
         Body::Fact(f) => f.visibility == Visibility::Common || grasped(r, f.visibility),
         Body::Thread(t) => {
             let open_to_them = match t.visibility {
@@ -436,7 +471,6 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
     let permitted = |r: &Record| {
         let told = revealed.contains(r.id.as_str());
         match &r.body {
-            _ if is_hot_note(r) => false,
             Body::Event(e) => shown(e.t_page),
             Body::Thread(t) => {
                 told || (t.visibility != Visibility::Secret
@@ -738,6 +772,7 @@ impl<'a> View<'a> {
                 exception_or_dissent: x.exception_or_dissent,
                 ..Default::default()
             }),
+            Body::Part(_) => unreachable!("only the author sees a Part"),
             Body::Edge(x) => {
                 let waiver_shown = x
                     .props
@@ -826,6 +861,7 @@ pub(crate) fn node_links(snap: &Snapshot) -> Links<'_> {
             Body::Thread(t) => vec![&t.setup_event_id, &t.payoff_event_id, &t.parent_id],
             Body::Group(g) => vec![&g.leader_id, &g.home_place_id],
             Body::Constraint(c) => vec![&c.enforced_by],
+            Body::Part(p) => vec![&p.parent_id],
             Body::Place(p) => vec![&p.parent_place_id],
             _ => vec![],
         };
@@ -1083,6 +1119,7 @@ fn searchable(r: &Record) -> String {
         Body::Constraint(x) => (&x.statement, none, &x.tags, &x.description),
         Body::Event(x) => ("", none, &x.tags, &x.description),
         Body::Thread(x) => ("", none, &x.tags, &x.description),
+        Body::Part(x) => (&x.change, none, &x.tags, &x.description),
         Body::Fact(x) => ("", none, &x.tags, &x.description),
         _ => ("", none, none, ""),
     };
