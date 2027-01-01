@@ -928,3 +928,100 @@ delivery(c:ann, initial_fact) ^d [committed] {"fact_id":"f:inv","summary":"Ann a
     assert!(codes.contains(&("f:inv", "keep-unauthored")), "{codes:?}");
     assert!(codes.contains(&("^d", "keep-unauthored")), "{codes:?}");
 }
+
+#[test]
+fn kept_content_and_support_survive_model_transactions() {
+    let base = dsl(r#"
+:: f:p [Fact committed] {"text":"The only key"}
+:: e:a [Event committed] {"summary":"The delay"}
+:: e:b [Event committed] {"summary":"The descent","keep":true}
+e:a -depends_on-> f:p ^first [committed] {}
+e:b -depends_on-> e:a ^second [committed] {}
+"#);
+    let denied = |after: &RawKbMaps| {
+        let result = tx(&base, after);
+        assert!(
+            !result.ok
+                && result
+                    .new_errors
+                    .iter()
+                    .any(|d| d.code == "keep-unauthored"),
+            "{:?}",
+            result.all_diagnostics
+        );
+    };
+    for change in [
+        json!({"summary":"Nothing happens"}),
+        json!({"canon_status":"tentative"}),
+        json!({"canon_status":"hypothetical"}),
+        json!({"valid_until_page":1}),
+    ] {
+        let mut after = base.clone();
+        update(&mut after.nodes, "e:b", change);
+        denied(&after);
+    }
+    let mut renamed = base.clone();
+    let mut record: Value = serde_json::from_str(&renamed.nodes.remove("e:b").unwrap()).unwrap();
+    record["keep"] = json!(false);
+    put(&mut renamed.nodes, "e:c", record);
+    update(&mut renamed.edges, "^second", json!({"src":"e:c"}));
+    denied(&renamed);
+
+    // Any assertion can supersede another assertion, even in another map.
+    let mut marked = base.clone();
+    update(&mut marked.edges, "^second", json!({"keep":true}));
+    let mut replaced = marked.clone();
+    put(
+        &mut replaced.reader,
+        "^other",
+        json!({"target":"f:p","supersedes":"^second"}),
+    );
+    let result = tx(&marked, &replaced);
+    assert!(result
+        .new_errors
+        .iter()
+        .any(|d| d.code == "keep-unauthored" && d.subject_id == "^other"));
+
+    let mut cut = base.clone();
+    cut.edges.remove("^first");
+    cut.nodes.remove("f:p");
+    denied(&cut);
+    let mut changed = base.clone();
+    update(&mut changed.edges, "^second", json!({"rel":"foreshadows"}));
+    denied(&changed);
+
+    let mut two_reasons = base.clone();
+    edge(&mut two_reasons, "^also", "e:b", "depends_on", "f:p");
+    let mut one = two_reasons.clone();
+    one.edges.remove("^second");
+    assert!(tx(&two_reasons, &one).ok);
+    assert!(
+        validate_transaction(
+            &base,
+            &cut,
+            &CommitContext {
+                allow_trust_override: true,
+                ..Default::default()
+            },
+            Pack::Fiction,
+            None,
+            None,
+            None
+        )
+        .ok
+    );
+}
+
+#[test]
+fn a_model_cannot_silently_withhold_a_kept_facts_only_reveal() {
+    let before = dsl(r#"
+:: f:a [Fact committed] {"text":"A","keep":true}
+reader_knows(f:a, 2, reliable) ^r [committed] {}
+"#);
+    let mut after = before.clone();
+    update(&mut after.reader, "^r", json!({"exposure":"withheld"}));
+    assert!(tx(&before, &after)
+        .new_errors
+        .iter()
+        .any(|d| d.code == "keep-unauthored"));
+}

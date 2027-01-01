@@ -43,7 +43,7 @@ With `refs`, `@allow` covers only a warning about those records; without, every 
 | `disposition_reason` | Why it was set aside |
 | `provenance` | `author_stated`, `text_explicit`, `model_inferred` (yours), `reader_assumed`, `from_memory` (never committed) |
 | `scaffolding` | `true` for a placeholder to take down later; `ikb slice readiness` counts them |
-| `keep` | `true` when the author won't give this up. Only the author may set it, clear it, or remove, retire or supersede a record that has it. Author only |
+| `keep` | `true` when the author won't give this up. Only the author may set it, change the record (including its text and status), remove it or supersede it. A model also cannot make it fall or lose an end by removing its support. Hidden from POV and reader views |
 | `content_rating` | `general`, `teen`, `mature`, `explicit`. `--max-content-rating` blanks the prose of anything above it |
 | `valid_from_story`, `valid_until_story`, `valid_from_page`, `valid_until_page` | When it holds, in story time (fabula) or page order (syuzhet). The end is not included. A view cut at a page or story time leaves out undated edges, beliefs, threads and facts that are not `common` |
 | `supersedes` | The record this one replaces |

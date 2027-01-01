@@ -157,6 +157,7 @@ pub(crate) type Notes = BTreeMap<String, Map<String, Value>>;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SliceResult {
     pub snapshot: Snapshot,
+    pub order: Vec<String>,
     pub truncated: bool,
     /// What the slice worked out about the records it returns, by record ID.
     pub notes: Notes,
@@ -178,6 +179,7 @@ impl SliceResult {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SliceReport {
     pub slice: Slice,
+    pub order: Vec<String>,
     pub truncated: bool,
     pub counts: BTreeMap<&'static str, usize>,
     pub totals: BTreeMap<&'static str, usize>,
@@ -213,13 +215,23 @@ pub fn run_slice(
         };
         *counts.get_mut(map).unwrap() += 1;
     }
+    let dsl = if matches!(slice, Slice::Problems | Slice::Without) {
+        res.order
+            .iter()
+            .map(|id| render_record(&res.snapshot.records[id], options.detail))
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        render_dsl(res.snapshot.records.values(), options.detail)
+    };
     Ok(SliceReport {
         slice,
+        order: res.order,
         truncated: res.truncated,
         counts,
         totals: res.totals,
         notes: res.notes,
-        dsl: render_dsl(res.snapshot.records.values(), options.detail),
+        dsl,
     })
 }
 
@@ -426,16 +438,11 @@ impl<'a> DependencyGraph<'a> {
         let mut queue = VecDeque::from([root.id.as_str()]);
         let mut out = Vec::new();
         while let Some(cur) = queue.pop_front() {
-            for &(to, edge) in self.forward.get(cur).into_iter().flatten() {
+            for &(to, _) in self.forward.get(cur).into_iter().flatten() {
                 if let Some(r) = self.snap.get(to) {
                     if seen.insert(r.id.as_str()) {
                         out.push(r);
                         queue.push_back(r.id.as_str());
-                    }
-                }
-                if let Some(edge) = edge {
-                    if seen.insert(edge.id.as_str()) {
-                        out.push(edge);
                     }
                 }
             }
@@ -459,6 +466,7 @@ pub(crate) fn bounded<'a>(
             result.truncated = true;
             break;
         }
+        result.order.push(r.id.clone());
         kept.insert(r.id.clone(), r.clone());
     }
     result
@@ -827,13 +835,18 @@ pub(crate) type Dependencies<'a> = HashMap<&'a str, Vec<(&'a str, Option<&'a Rec
 /// Each record's direct dependents (`forward`) or dependencies, with the edge that says so.
 pub(crate) fn dependency_links(snap: &Snapshot, forward: bool) -> Dependencies<'_> {
     let mut links = Dependencies::new();
-    visit_dependencies(snap, |parent, child, edge, _kind| {
+    visit_dependencies(snap, |link| {
+        let (parent, child, edge) = (link.from, link.to, link.edge);
         let (from, to) = if forward {
             (parent, child)
         } else {
             (child, parent)
         };
-        links.entry(from).or_default().push((to, edge));
+        // Forward, the edge itself already appears as a dependent of each endpoint.
+        links
+            .entry(from)
+            .or_default()
+            .push((to, if forward { None } else { edge }));
     });
     links
 }

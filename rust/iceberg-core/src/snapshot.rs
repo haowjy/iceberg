@@ -131,7 +131,7 @@ impl Record {
         };
         refs.into_iter().flatten()
     }
-    fn own_dates(&self) -> Floors {
+    pub(crate) fn own_dates(&self) -> Floors {
         let (page, story) = match &self.body {
             Body::Event(e) => (e.t_page, e.t_story),
             Body::Signal(s) => (s.t_page, s.t_story),

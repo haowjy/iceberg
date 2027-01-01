@@ -143,6 +143,8 @@ believes(c:ann, t:a_local, misremembers) ^b_local_t [committed] {"acquisition":"
         r#"
 :: prob:a_note [Problem committed] {"because_of":["f:oil"],"on":["e:meet"],"text":"UNSEEN problem","tried":["UNSEEN fix"]}
 f:oil -rationalizes-> e:meet ^rat_note [committed] {"valid_from_page":1}
+says(c:ann, prob:a_note, asserts) ^s_note [committed] {"event_id":"e:meet","words":"UNSEEN complaint"}
+reader_knows(^rat_note, 2, reliable) ^r_note [committed] {}
 :: f:a_kept [Fact committed] {"keep":true,"text":"UNSEEN kept secret","visibility":"secret"}
 "#,
     ),
@@ -201,7 +203,8 @@ const HIDDEN_IDS: &[&str] = &[
     "c:ghost",
     "f:a_local",
     "t:a_local",
-    "f:a_note",
+    "prob:a_note",
+    "^rat_note",
     "v:nar",
     "i:fire",
 ];
@@ -932,19 +935,19 @@ fn a_part_holds_what_its_pages_hold() {
     assert_eq!(
         json!(without_a.notes),
         json!({
-            "e:use": {"status": "falls", "why": "every recorded reason is gone", "lost": ["f:key"], "inside": "f:key"},
-            "e:planned": {"status": "falls", "why": "every recorded reason is gone", "lost": ["e:plant"], "inside": "e:plant"},
-            "t:closed": {"status": "left_hanging", "why": "opened here, closed elsewhere", "lost": ["e:plant", "e:use"], "inside": "e:plant"},
+            "e:planned": {"status": "falls", "lost": {"cause":["e:plant"]}},
+            "t:closed": {"status": "left_hanging", "lost":{"setup":["e:plant"]}},
+            "t:within": {"status": "falls", "lost":{"setup":["e:plant"],"closing":["e:back"]}},
         })
     );
     assert_eq!(
         json!(run(Slice::Without, Some("part:b")).notes),
         json!({
-            "t:closed": {"status": "falls", "why": "every recorded reason is gone", "lost": ["e:idle"], "inside": "e:idle"},
+            "t:closed": {"status": "falls", "lost":{"depends_on":["e:idle"]}},
         })
     );
     let closed = json!(run(Slice::Without, Some("part:two")).notes);
-    assert_eq!(closed["t:closed"]["why"], "closed here");
+    assert_eq!(closed["t:closed"]["lost"]["closing"], json!(["e:use"]));
     assert_eq!(closed["t:closed"]["status"], "left_hanging");
 
     for (slice, target, options) in [
@@ -1049,10 +1052,7 @@ fn parts_that_disagree_about_a_page_are_not_counted() {
         json!(without_x.notes),
         json!({"part:x": {"unplaced": true}})
     );
-    assert!(
-        without_x.totals.is_empty(),
-        "zero would say that nothing rests on it"
-    );
+    assert_eq!(without_x.totals["falls"], 0);
 
     let report = validate_raw_maps(&maps, Pack::Fiction, None, None, None);
     let clashes: Vec<_> = report
@@ -1102,25 +1102,19 @@ reader_knows(part:a, 1, reliable) ^x11 [committed] {}
 "#);
     let options = SliceOptions::default();
     let without = run_slice(&maps, Slice::Without, Some("part:a"), &options).unwrap();
-    let why: BTreeMap<_, _> = without
-        .notes
-        .iter()
-        .map(|(id, n)| (id.as_str(), n["why"].as_str().unwrap()))
-        .collect();
-    let falls = "every recorded reason is gone";
-    assert_eq!(
-        why,
-        [
-            ("e:by_part", falls),
-            ("e:by_thread", falls),
-            ("e:by_told", falls),
-            ("e:second_hand", falls),
-            ("part:sequel", falls),
-            ("t:dropped", "opened here, set aside"),
-            ("t:undated", "opened here, no page for its closing"),
-        ]
-        .into()
-    );
+    let notes = json!(without.notes);
+    for id in ["e:by_part", "e:by_thread", "part:sequel", "t:within"] {
+        assert_eq!(notes[id]["status"], "falls", "{id}");
+    }
+    for id in ["t:dropped", "t:undated", "t:answered"] {
+        assert_eq!(notes[id]["status"], "left_hanging", "{id}");
+        assert_eq!(notes[id]["lost"]["setup"], json!(["e:1"]));
+    }
+    assert_eq!(notes["f:answer"]["lost"]["reveal"], json!(["^x10"]));
+    // Losing a line of dialogue doesn't erase the fact it conveys.
+    for id in ["e:by_told", "e:by_known", "e:second_hand"] {
+        assert!(notes.get(id).is_none(), "{id}");
+    }
     let shape = run_slice(&maps, Slice::Shape, None, &options).unwrap();
     let a = json!(shape.notes["part:a"]);
     for (name, n) in [
@@ -1175,26 +1169,15 @@ reader_knows(f:later, 1, reliable) ^r_later [committed] {}
         json!({"nothing_recorded": true, "used_elsewhere": 1})
     );
     let without = run_slice(&maps, Slice::Without, Some("part:a"), &options).unwrap();
-    let inside: BTreeMap<_, _> = without
-        .notes
-        .iter()
-        .map(|(id, n)| (id.as_str(), &n["inside"]))
-        .collect();
-    assert_eq!(
-        inside,
-        [
-            ("e:3", &json!("e:1")),
-            ("t:both", &json!("e:1")),
-            ("t:q", &json!("e:1"))
-        ]
-        .into(),
-        "an Event that closes a question may also rest on it"
+    for id in ["t:both", "t:q"] {
+        assert_eq!(without.notes[id]["lost"]["setup"], json!(["e:1"]));
+    }
+    assert!(
+        !without.notes.contains_key("e:3"),
+        "an open question still exists"
     );
-    assert_eq!(without.notes["e:3"]["status"], "shaken");
-    assert_eq!(
-        without.notes["e:3"]["remaining"],
-        json!(["f:late", "part:c"])
-    );
+    assert!(!without.notes.contains_key("f:late"));
+    assert!(!without.notes.contains_key("f:later"));
 }
 
 #[test]
@@ -1634,7 +1617,7 @@ reader_knows(f:sky, 1, reliable) ^r [committed] {"keep":true}
         let a = project_snapshot(&bare, &key).unwrap();
         let b = project_snapshot(&kept, &key).unwrap();
         assert_eq!(a, b, "keep leaked into {key:?}");
-        assert!(!serde_json::to_string(&b).unwrap().contains("\"keep\":true"));
+        assert!(!serde_json::to_string(&b).unwrap().contains("\"keep\""));
     }
 }
 
@@ -1668,18 +1651,25 @@ c:ann -relates_to-> c:bo ^bond [committed] {"keep":true}
         &SliceOptions::default(),
     )
     .unwrap();
-    assert_eq!(full.totals["falls"], 2); // part:act, e:kept_scene
-    assert_eq!(full.totals["shaken"], 1); // e:shaken
-    assert_eq!(full.totals["left_hanging"], 5); // e:plant, t:q, ^d, ^b, ^r
-    assert_eq!(full.totals["keeps"], 1); // e:kept_scene
-    assert_eq!(full.notes["f:premise"]["keeps"], json!(["e:kept_scene"]));
+    assert_eq!(full.totals["falls"], 1);
+    assert_eq!(full.totals["shaken"], 1);
+    assert_eq!(full.totals["left_hanging"], 3);
+    assert_eq!(full.totals["assertions"], 7); // four edges, delivery, belief, reveal
+    assert_eq!(full.totals["keeps"], 1);
     assert_eq!(full.notes["e:kept_scene"]["status"], "falls");
     assert_eq!(full.notes["e:kept_scene"]["keep"], true);
     assert_eq!(full.notes["e:shaken"]["status"], "shaken");
     assert_eq!(full.notes["e:shaken"]["remaining"], json!(["f:other"]));
-    assert_eq!(full.notes["e:plant"]["why"], "plant loses its payoff");
-    assert_eq!(full.notes["t:q"]["why"], "question loses its setup");
-    assert_eq!(full.notes["^r"]["why"], "reveal loses its target");
+    assert_eq!(
+        full.notes["e:plant"]["lost"]["payoff"],
+        json!(["e:kept_scene"])
+    );
+    assert_eq!(full.notes["t:q"]["lost"]["setup"], json!(["e:kept_scene"]));
+    assert_eq!(
+        full.notes["part:act"]["lost"]["premise"],
+        json!(["f:premise"])
+    );
+    assert!(!full.order.iter().any(|id| id.starts_with('^')));
 
     // Keeps are prioritized so a tight limit still includes them while preserving truthful totals.
     let tight = run_slice(
@@ -1693,7 +1683,8 @@ c:ann -relates_to-> c:bo ^bond [committed] {"keep":true}
     )
     .unwrap();
     assert!(tight.truncated);
-    assert_eq!(tight.totals["falls"], 2);
+    assert_eq!(tight.totals, full.totals);
+    assert_eq!(tight.order, ["f:premise", "e:kept_scene"]);
     assert_eq!(tight.totals["keeps"], 1);
     assert!(tight.notes.contains_key("e:kept_scene"));
 
@@ -1707,12 +1698,8 @@ c:ann -relates_to-> c:bo ^bond [committed] {"keep":true}
     .unwrap();
     assert_eq!(part_out.totals["keeps"], 1);
     assert_eq!(part_out.notes["e:kept_scene"]["status"], "removed");
-    assert_eq!(
-        part_out.notes["e:kept_scene"]["why"],
-        "inside the removed Part"
-    );
 
-    // Removing a Char flags kept edges touching it as left_hanging + keeps.
+    // Kept assertions follow the same rule as the rest and are shown individually.
     let char_out = run_slice(
         &maps,
         Slice::Without,
@@ -1721,8 +1708,8 @@ c:ann -relates_to-> c:bo ^bond [committed] {"keep":true}
     )
     .unwrap();
     assert_eq!(char_out.totals["keeps"], 1);
-    assert_eq!(char_out.notes["^bond"]["status"], "left_hanging");
-    assert_eq!(char_out.notes["^bond"]["why"], "link loses an endpoint");
+    assert_eq!(char_out.notes["^bond"]["status"], "falls");
+    assert_eq!(char_out.notes["^bond"]["lost"]["source"], json!(["c:ann"]));
 }
 
 #[test]
@@ -1799,6 +1786,72 @@ e:4 -depends_on-> f:branch_b ^d4b [committed] {}
     )
     .unwrap();
     assert!(top2.truncated);
+    assert_eq!(top2.order, ["part:arc", "f:branch_a", "f:branch_b"]);
     assert!(top2.notes.contains_key("f:branch_a"));
     assert!(top2.notes.contains_key("f:branch_b"));
+}
+
+#[test]
+fn a_belief_needs_its_target_and_at_least_one_source() {
+    let maps = kb(r#"
+:: c:a [Char committed] {"name":"Ann"}
+:: f:p [Fact committed] {"text":"An accident"}
+:: e:saw [Event committed] {"summary":"Saw"}
+:: e:heard [Event committed] {"summary":"Heard"}
+delivery(c:a, visual_action) ^d [committed] {"event_id":"e:heard","fact_id":"f:p","summary":"Seen"}
+believes(c:a, f:p, knows_true) ^b [committed] {"keep":true,"source_event":"e:saw","acquisition":"observed","delivery_id":"^d"}
+:: e:act [Event committed] {"summary":"Act"}
+e:act -depends_on-> ^b ^act [committed] {}
+"#);
+    let run = |id| run_slice(&maps, Slice::Without, Some(id), &SliceOptions::default()).unwrap();
+    let shaken = run("e:heard");
+    assert_eq!(shaken.notes["^b"]["status"], "shaken");
+    assert_eq!(shaken.notes["^b"]["remaining"], json!(["e:saw"]));
+    assert_eq!(shaken.totals["falls"], 0);
+    let lost = run("f:p");
+    assert_eq!(lost.notes["^b"]["status"], "falls");
+    assert_eq!(lost.notes["e:act"]["status"], "falls");
+    assert_eq!(lost.totals["assertions"], 2);
+}
+
+#[test]
+fn cycles_keep_a_nearest_cause_and_stop_after_each_record_falls_once() {
+    let maps = kb(r#"
+:: e:a [Event committed] {"summary":"A"}
+:: e:b [Event committed] {"summary":"B"}
+:: e:c [Event committed] {"summary":"C"}
+e:a -depends_on-> e:b ^ab [committed] {}
+e:b -depends_on-> e:a ^ba [committed] {}
+e:c -depends_on-> e:a ^ca [committed] {}
+:: prob:a [Problem committed] {"on":["e:c"],"because_of":["e:a"],"text":"First"}
+:: prob:b [Problem committed] {"on":["e:b"],"text":"Second"}
+"#);
+    let options = SliceOptions::default();
+    let causes = run_slice(&maps, Slice::Problems, None, &options).unwrap();
+    assert_eq!(causes.totals["shared_causes"], 1);
+    assert_eq!(causes.notes["e:a"]["explains"], json!(["prob:a", "prob:b"]));
+    assert!(!causes.notes["e:a"].contains_key("lowest_part"));
+    let out = run_slice(&maps, Slice::Without, Some("e:a"), &options).unwrap();
+    assert_eq!(out.totals["falls"], 2);
+    assert_eq!(out.totals["assertions"], 3);
+}
+
+#[test]
+fn an_unplaced_part_still_has_children_and_explicit_links() {
+    let maps = kb(r#"
+:: part:a [Part committed] {"summary":"Arc"}
+:: part:b [Part committed] {"summary":"Scene","parent_id":"part:a","keep":true}
+:: e:a [Event committed] {"summary":"A"}
+:: e:b [Event committed] {"summary":"B","t_page":1}
+e:a -depends_on-> part:b ^ab [committed] {}
+:: prob:a [Problem committed] {"on":["part:b"],"text":"First"}
+"#);
+    let options = SliceOptions::default();
+    let out = run_slice(&maps, Slice::Without, Some("part:a"), &options).unwrap();
+    assert_eq!(out.notes["part:a"]["unplaced"], true);
+    assert_eq!(out.notes["part:b"]["status"], "removed");
+    assert_eq!(out.notes["e:a"]["status"], "falls");
+    assert!(!out.order.contains(&"e:b".into()));
+    let causes = run_slice(&maps, Slice::Problems, Some("part:a"), &options).unwrap();
+    assert_eq!(causes.notes["part:b"]["lowest_part"], "part:b");
 }

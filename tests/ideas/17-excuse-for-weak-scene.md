@@ -18,7 +18,7 @@ The next morning Clara shook her head at the open frame. "He never hooks the lat
 ---
 
 **Question:** `ikb slice problems part:ch9`, `ikb slice without e:theft`, and `ikb pov c:clara --page 115`.
-**Expected:** Both `rationalizes` edges (`^excuse_latch` and `^excuse_chat`) point to `e:theft` as their shared cause (`totals.workarounds == 2`, `totals.shared_causes == 1`). Dropping `e:theft` (`slice without e:theft`) makes both excuses fall with `"only rationalizes a removed record"`. Neither `rationalizes` edge leaks into `c:clara`'s POV.
+**Expected:** Both `rationalizes` edges (`^excuse_latch` and `^excuse_chat`) point to `e:theft` as their shared cause (`totals.workarounds == 2`, `totals.shared_causes == 1`). Dropping `e:theft` (`slice without e:theft`) makes both excuses fall because each loses the scene it rationalizes. Neither `rationalizes` edge leaks into `c:clara`'s POV.
 
 <!-- expect
 {
@@ -32,9 +32,8 @@ The next morning Clara shook her head at the open frame. "He never hooks the lat
         {"path": "notes.e:theft.explains", "contains": "^excuse_latch"},
         {"path": "notes.e:theft.explains", "contains": "^excuse_chat"},
         {"path": "notes.e:theft.without.falls", "eq": 2},
-        {"path": "notes.^excuse_latch.kind", "eq": "workaround"},
-        {"path": "notes.^excuse_latch.excuse", "eq": "f:forgets_latch"},
-        {"path": "notes.^excuse_latch.for", "eq": "e:theft"}
+        {"path": "notes.e:theft.without.assertions", "eq": 2},
+        {"raw_contains": "f:forgets_latch -rationalizes-> e:theft ^excuse_latch"}
       ]
     },
     {
@@ -42,9 +41,9 @@ The next morning Clara shook her head at the open frame. "He never hooks the lat
       "assertions": [
         {"path": "totals.falls", "eq": 2},
         {"path": "notes.f:forgets_latch.status", "eq": "falls"},
-        {"path": "notes.f:forgets_latch.why", "eq": "only rationalizes a removed record"},
+        {"path": "notes.f:forgets_latch.lost.rationalizes", "eq": ["e:theft"]},
         {"path": "notes.e:housekeeper_chat.status", "eq": "falls"},
-        {"path": "notes.e:housekeeper_chat.why", "eq": "only rationalizes a removed record"}
+        {"path": "notes.e:housekeeper_chat.lost.rationalizes", "eq": ["e:theft"]}
       ]
     },
     {

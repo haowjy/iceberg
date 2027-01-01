@@ -317,6 +317,8 @@ export interface SliceOptions extends PovOptions {
 
 export interface SliceReport {
   slice: SliceName;
+  /** Record IDs in selection order, after applying the limit. */
+  order: string[];
   truncated: boolean;
   counts: Record<keyof Snapshot, number>;
   totals: Record<string, number>;

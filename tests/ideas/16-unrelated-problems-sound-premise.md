@@ -25,7 +25,7 @@ Across the water, Ida could almost read the painted letters on the boathouse sig
 ---
 
 **Question:** `ikb slice problems part:ch7`.
-**Expected:** `prob:voice_flat` and `prob:geography` share no recorded cause (`totals.shared_causes == 0`, `notes.part:ch7.problems_share_nothing == true`). The chapter's premise `f:ferry_premise` is untouched (`no_problem_leads_to: true`), and `prob:voice_flat` is flagged for having two failed `tried` fixes.
+**Expected:** `prob:voice_flat` and `prob:geography` share no recorded cause (`totals.shared_causes == 0`). The chapter's premise `f:ferry_premise` is untouched (`no_problem_leads_to: true`), and `prob:voice_flat` is flagged for having two failed `tried` fixes.
 
 <!-- expect
 {
@@ -37,10 +37,9 @@ Across the water, Ida could almost read the painted letters on the boathouse sig
         {"path": "totals.shared_causes", "eq": 0},
         {"path": "totals.repeated_fixes", "eq": 1},
         {"path": "totals.untouched_premises", "eq": 1},
-        {"path": "notes.part:ch7.problems_share_nothing", "eq": true},
-        {"path": "notes.prob:voice_flat.shares_nothing", "eq": true},
+        {"path": "notes.e:fare.explains", "eq": ["prob:voice_flat"]},
         {"path": "notes.prob:voice_flat.repeated_fixes", "eq": true},
-        {"path": "notes.prob:geography.shares_nothing", "eq": true},
+        {"path": "notes.e:lantern.explains", "eq": ["prob:geography"]},
         {"path": "notes.f:ferry_premise.no_problem_leads_to", "eq": true}
       ]
     }

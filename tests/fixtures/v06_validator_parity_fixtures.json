@@ -4645,6 +4645,40 @@
       ]
     },
     {
+      "name": "keep_rewritten_unauthored",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}"
+        }
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Changed\", \"keep\": true}"
+        }
+      },
+      "expected": [["E1_TRUST_VIOLATION", "keep-unauthored", "error", "f:1", "content"]]
+    },
+    {
+      "name": "keep_support_cut_unauthored",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "e:a": "{\"id\":\"e:a\",\"kind\":\"Event\",\"summary\":\"A\",\"keep\":true}",
+          "f:p": "{\"id\":\"f:p\",\"kind\":\"Fact\",\"text\":\"Premise\"}"
+        },
+        "edges": {
+          "^d": "{\"id\":\"^d\",\"src\":\"e:a\",\"rel\":\"depends_on\",\"dst\":\"f:p\"}"
+        }
+      },
+      "after": {
+        "nodes": {
+          "e:a": "{\"id\":\"e:a\",\"kind\":\"Event\",\"summary\":\"A\",\"keep\":true}"
+        }
+      },
+      "expected": [["E1_TRUST_VIOLATION", "keep-unauthored", "error", "e:a", "support"]]
+    },
+    {
       "name": "keep_author_allowed",
       "ctx": {
         "allow_trust_override": true

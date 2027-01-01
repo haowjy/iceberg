@@ -25,7 +25,7 @@ That night Lin sat alone on the cistern stairs, keeping the promise she had made
 ---
 
 **Question:** `ikb slice without f:siege_premise` (and verify `ikb pov c:tessa --page 100` never exposes `keep`).
-**Expected:** Dropping `f:siege_premise` makes `part:act2` and the author-kept scene `e:descent` **fall** (`totals.falls == 2`, `totals.keeps == 1`, `notes.f:siege_premise.keeps` contains `e:descent`), **shakes** `e:vigil` (`remaining: ["f:second_reason"]`), and leaves **hanging** the question `t:bell`, the payoff `e:chime`, and the reveal `^r_siege` (`totals.left_hanging == 3`). `c:tessa`'s POV never contains `"keep"`.
+**Expected:** The kept descent falls. Lin still has her oath, so the vigil is shaken. The act needs a new premise, the bell question loses its setup and the chime loses its plant. Five assertions fall, including the reveal. Tessa's POV never contains `keep`.
 
 <!-- expect
 {
@@ -33,26 +33,27 @@ That night Lin sat alone on the cistern stairs, keeping the promise she had made
     {
       "args": ["slice", "without", "f:siege_premise", "--json"],
       "assertions": [
-        {"path": "totals.falls", "eq": 2},
+        {"path": "totals.falls", "eq": 1},
         {"path": "totals.shaken", "eq": 1},
         {"path": "totals.left_hanging", "eq": 3},
         {"path": "totals.keeps", "eq": 1},
-        {"path": "notes.f:siege_premise.keeps", "contains": "e:descent"},
+        {"path": "order.1", "eq": "e:descent"},
+        {"path": "totals.assertions", "eq": 5},
         {"path": "notes.e:descent.status", "eq": "falls"},
         {"path": "notes.e:descent.keep", "eq": true},
         {"path": "notes.e:vigil.status", "eq": "shaken"},
         {"path": "notes.e:vigil.remaining", "contains": "f:second_reason"},
         {"path": "notes.t:bell.status", "eq": "left_hanging"},
         {"path": "notes.e:chime.status", "eq": "left_hanging"},
-        {"path": "notes.^r_siege.status", "eq": "left_hanging"}
+        {"path": "notes.part:act2.status", "eq": "left_hanging"},
+        {"path": "notes.^r_siege", "absent": true}
       ]
     },
     {
       "args": ["pov", "c:tessa", "--page", "100", "--json"],
       "assertions": [
-        {"path": "snapshot.nodes.e:descent.keep", "eq": false},
-        {"raw_not_contains": "\"keep\": true"},
-        {"raw_not_contains": "\"keep\":true"}
+        {"path": "snapshot.nodes.e:descent.keep", "absent": true},
+        {"raw_not_contains": "\"keep\""}
       ]
     }
   ]

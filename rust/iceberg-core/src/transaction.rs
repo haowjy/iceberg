@@ -285,37 +285,22 @@ fn envelope(
                     format!("Remove props.anachrony from {id}, or have the author commit it"),
                 );
             }
-            if !allowed {
-                let was_keep = prior.as_ref().is_some_and(|p| p.keep);
-                if r.keep && !was_keep {
-                    report.emit(
-                        KEEP_UNAUTHORED,
-                        id,
-                        "keep",
-                        &[],
-                        "Only the author may set keep",
-                        format!("Remove keep from {id}, or have the author set it"),
-                    );
-                } else if was_keep && !r.keep {
-                    report.emit(
-                        KEEP_UNAUTHORED,
-                        id,
-                        "keep",
-                        &[],
-                        "Only the author may clear keep",
-                        format!("Leave keep=true on {id}, or have the author clear it"),
-                    );
-                }
-                if was_keep && r.canon_status.retired().is_some() {
-                    report.emit(
-                        KEEP_UNAUTHORED,
-                        id,
-                        "canon_status",
-                        &[],
-                        "Cannot retire a keep record without author permission",
-                        format!("Keep {id} live, or have the author retire it"),
-                    );
-                }
+            if !allowed && (r.keep || prior.as_ref().is_some_and(|p| p.keep)) {
+                let field = match &prior {
+                    Some(p) if p.keep && r.keep && p.canon_status != r.canon_status => {
+                        "canon_status"
+                    }
+                    Some(p) if p.keep && r.keep => "content",
+                    _ => "keep",
+                };
+                report.emit(
+                    KEEP_UNAUTHORED,
+                    id,
+                    field,
+                    &[],
+                    "Only the author can mark or change a kept record",
+                    format!("Leave {id} as it was, or have the author change it"),
+                );
             }
             if let Some(old) = prior.as_ref() {
                 if old.kind() != r.kind() {
@@ -381,9 +366,10 @@ fn envelope(
                 .filter(|p| p.supersedes == r.supersedes)
                 .map_or(0, displaces);
             if displaces(r) > held {
-                if let Some(old_target) = previous
-                    .get(target)
-                    .and_then(|raw| Record::parse(map, target, raw).ok())
+                if let Some(old_target) = before
+                    .maps()
+                    .into_iter()
+                    .find_map(|(kind, rows)| Record::parse(kind, target, rows.get(target)?).ok())
                 {
                     if old_target.invariant() {
                         Retcon { allowed, report }.emit(
@@ -412,6 +398,57 @@ fn envelope(
     seeds
 }
 
+/// A model could otherwise erase the only reason for a kept scene by
+/// taking out its depends_on edge along with the premise.
+fn protect_support(before: &RawKbMaps, after: &Records, report: &mut Report) {
+    if !after.values().any(|r| r.keep) {
+        return;
+    }
+    let old = ingest(before, None, &mut Report::default());
+    for full in [false, true] {
+        let q = QueryContext {
+            include_tentative: full,
+            include_hypothetical: full,
+            ..Default::default()
+        };
+        let prior = snapshot::cut(&old, &q).0;
+        let current = snapshot::cut(after, &q).0;
+        let removed = prior
+            .records
+            .values()
+            .filter(|r| match current.get(&r.id) {
+                None => true,
+                Some(now) => match (&r.body, &now.body) {
+                    (Body::Edge(a), Body::Edge(b)) => {
+                        (a.rel, &a.src, &a.dst) != (b.rel, &b.src, &b.dst)
+                    }
+                    (Body::Reader(a), Body::Reader(b)) => {
+                        a.target != b.target
+                            || b.exposure == schema::Exposure::Withheld && a.exposure != b.exposure
+                    }
+                    _ => false,
+                },
+            })
+            .map(|r| r.id.as_str())
+            .collect::<HashSet<_>>();
+        if removed.is_empty() {
+            continue;
+        }
+        for (id, loss) in refactor::DepIndex::new(&prior).sweep(&removed) {
+            if prior.records[id].keep && loss.breaks_keep() {
+                report.emit(
+                    KEEP_UNAUTHORED,
+                    id,
+                    "support",
+                    &[],
+                    "The change takes away the support for a kept record",
+                    format!("Restore the records supporting {id}, or ask the author to revise it"),
+                );
+            }
+        }
+    }
+}
+
 pub fn validate_transaction(
     before: &RawKbMaps,
     after: &RawKbMaps,
@@ -424,6 +461,9 @@ pub fn validate_transaction(
     let mut report = Report::default();
     let records = ingest(after, source_texts, &mut report);
     let seeds = envelope(before, after, &records, ctx, &mut report);
+    if !ctx.allow_trust_override {
+        protect_support(before, &records, &mut report);
+    }
     check_graph(&records, pack, historical_status, &seeds, &mut report);
     let mut base = Report::default();
     if report.items.iter().any(|(_, d)| d.severity == "error") {

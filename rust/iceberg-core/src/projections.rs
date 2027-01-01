@@ -153,23 +153,34 @@ fn project(
 type Ids<'a> = HashSet<&'a str>;
 pub(crate) type Links<'a> = HashMap<&'a str, BTreeSet<&'a str>>;
 
-/// Author-only notes, problems, workarounds, and how the telling is built. None is part of a restricted view.
-pub(crate) fn author_only(rec: &Record) -> bool {
+fn editorial(rec: &Record) -> bool {
     matches!(
         rec.body,
-        Body::Part(_)
-            | Body::Voice(_)
-            | Body::Image(_)
-            | Body::Problem(_)
-            | Body::Saying(Saying {
-                how: Some(SayingHow::Hides),
-                ..
-            })
+        Body::Problem(_)
             | Body::Edge(Edge {
-                rel: Rel::Evokes | Rel::Rationalizes,
+                rel: Rel::Rationalizes,
                 ..
             })
     )
+}
+
+/// Author-only notes and how the telling is built.
+pub(crate) fn author_only(rec: &Record) -> bool {
+    editorial(rec)
+        || matches!(
+            rec.body,
+            Body::Part(_)
+                | Body::Voice(_)
+                | Body::Image(_)
+                | Body::Saying(Saying {
+                    how: Some(SayingHow::Hides),
+                    ..
+                })
+                | Body::Edge(Edge {
+                    rel: Rel::Evokes,
+                    ..
+                })
+        )
 }
 
 /// What is only for the author, and every claim about it.
@@ -191,6 +202,12 @@ fn exclude_claims(records: &Records, hidden: &mut HashSet<String>) {
             Body::Belief(b) => [Some(&b.target), b.delivery_id.as_ref()],
             Body::Delivery(d) => [d.fact_id.as_ref(), None],
             Body::Signal(s) => [s.target.as_ref(), None],
+            // A line about a complaint is private too, even its words. A line
+            // about an Image can be heard without the Image's name.
+            Body::Saying(s) => [&s.target, &s.liken_as].map(|id| {
+                id.as_ref()
+                    .filter(|id| records.get(*id).is_some_and(editorial))
+            }),
             _ => [None; 2],
         };
         for id in about.into_iter().flatten() {

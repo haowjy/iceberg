@@ -176,7 +176,7 @@ pub struct Record {
     pub disposition_reason: String,
     #[serde(default)]
     pub scaffolding: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep: bool,
     #[serde(default)]
     pub content_rating: ContentRating,

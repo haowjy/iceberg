@@ -300,9 +300,11 @@ f:excuse -rationalizes-> e:scene2 ^rat [committed] {"valid_from_page":15}
   assert.equal(probs.notes["f:book_p"].no_problem_leads_to, true);
 
   const without = iceberg.runSlice(maps, "without", "f:arc_p");
-  assert.equal(without.totals.falls, 4); // part:arc, e:scene1, e:scene2, f:excuse
+  assert.equal(without.totals.falls, 3); // e:scene1, e:scene2, f:excuse
+  assert.equal(without.totals.assertions, 4);
+  assert.deepEqual(without.notes["part:arc"].lost.premise, ["f:arc_p"]);
   assert.equal(without.totals.keeps, 1);
-  assert.deepEqual(without.notes["f:arc_p"].keeps, ["e:scene1"]);
+  assert.deepEqual(without.order.slice(0, 2), ["f:arc_p", "e:scene1"]);
   assert.equal(without.notes["e:scene1"].status, "falls");
   assert.equal(without.notes["e:scene1"].keep, true);
 
@@ -310,11 +312,11 @@ f:excuse -rationalizes-> e:scene2 ^rat [committed] {"valid_from_page":15}
   const pov = iceberg.projectPov(maps, "c:ann", { as_of_page: 20 });
   assert.ok(!("prob:1" in pov.nodes));
   assert.ok(!("^rat" in pov.edges));
-  assert.ok(!JSON.stringify(pov).includes("\"keep\":true"));
+  assert.ok(!JSON.stringify(pov).includes("\"keep\""));
   const reader = iceberg.projectReader(maps, 20);
   assert.ok(!("prob:1" in reader.nodes));
   assert.ok(!("^rat" in reader.edges));
-  assert.ok(!JSON.stringify(reader).includes("\"keep\":true"));
+  assert.ok(!JSON.stringify(reader).includes("\"keep\""));
 
   // skillHelp exposes Problem and keep-unauthored.
   assert.ok(iceberg.skillHelp("schema:Problem").includes("| `Problem` |"));

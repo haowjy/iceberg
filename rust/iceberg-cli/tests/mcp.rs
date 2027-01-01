@@ -267,6 +267,10 @@ fn a_locked_server_answers_as_if_the_hidden_records_did_not_exist() {
     // A later chapter quotes a scene that the view does hold.
     let later = r#""quote":"Ann met Bo."},{"doc_id":"UNSEEN-ch40.md","quote":"UNSEEN"}"#;
     let shown = SHOWN.replace(r#""quote":"Ann met Bo."}"#, later);
+    let shown = shown.replace(
+        r#""summary":"Ann meets Bo""#,
+        r#""keep":true,"summary":"Ann meets Bo""#,
+    );
     let allow = "@allow(stale-belief, target=f:unseen_secret, hash=00000000, by=author, reason=\"UNSEEN\")\n";
     let full = Dir::new(&[
         ("iceberg.toml", ""),

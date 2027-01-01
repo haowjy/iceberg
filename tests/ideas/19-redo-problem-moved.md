@@ -28,7 +28,7 @@ Nothing before page one hundred forty is recorded in this draft, and no chapter 
       "assertions": [
         {"path": "totals.open_problems", "eq": 1},
         {"path": "totals.causes", "eq": 1},
-        {"path": "notes.prob:pacing.kind", "eq": "problem"},
+        {"path": "order", "eq": ["prob:pacing", "e:arrival"]},
         {"path": "notes.e:arrival.explains", "contains": "prob:pacing"},
         {"path": "notes.prob:weather", "absent": true},
         {"raw_not_contains": "prob:weather"}

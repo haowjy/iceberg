@@ -150,6 +150,11 @@ impl<'a> Layout<'a> {
         self.ancestors(id).len()
     }
 
+    /// Lowest Part that holds every site. An unplaced site leaves it unknown.
+    pub fn common(&self, parts: impl IntoIterator<Item = Option<&'a str>>) -> Option<&'a str> {
+        parts.into_iter().reduce(|a, b| self.lca(a?, b?)).flatten()
+    }
+
     /// Lowest common ancestor of two Parts in the Part tree, or `None` if they share none.
     pub(crate) fn lca(&self, a: &'a str, b: &'a str) -> Option<&'a str> {
         if a == b {
@@ -210,6 +215,19 @@ impl<'a> Layout<'a> {
     }
 }
 
+/// Only an explicit date puts a record on a page. A reveal must also wait
+/// until the reader can see its target.
+fn page_of(r: &Record, snap: &Snapshot) -> Option<i64> {
+    let page = r.own_dates().page?;
+    let Body::Reader(x) = &r.body else {
+        return Some(page);
+    };
+    let target = snap
+        .get(&x.target)
+        .and_then(|t| Floors::of(t, &snap.records).page);
+    Some(page).max(target)
+}
+
 /// The Parts of a snapshot, with what its other records put on their pages.
 pub(crate) struct Telling<'a> {
     pub(crate) snap: &'a Snapshot,
@@ -219,22 +237,21 @@ pub(crate) struct Telling<'a> {
     /// The first page to tell the reader each fact, link or hidden object.
     news: Vec<i64>,
     /// Unpaged records and the pages on which the reader, or a character, first gets each.
-    pub(crate) given: Vec<(&'a str, i64)>,
+    given: HashMap<&'a str, i64>,
     told_late: HashSet<&'a str>,
-    pub(crate) questions: Vec<Question<'a>>,
+    questions: Vec<Question>,
     pub(crate) deps: crate::refactor::DepIndex<'a>,
 }
 
-pub(crate) struct Question<'a> {
-    pub(crate) record: &'a Record,
-    pub(crate) opened: Option<(&'a str, i64)>,
+struct Question {
+    opened: Option<i64>,
     moves: Vec<i64>,
-    pub(crate) ending: Ending<'a>,
+    ending: Ending,
 }
 
-pub(crate) enum Ending<'a> {
+enum Ending {
     Open,
-    At(&'a str, i64),
+    At(i64),
     /// It ends, or is meant to, on a page that nobody has written down.
     Unplaced,
     SetAside,
@@ -262,7 +279,7 @@ impl<'a> Telling<'a> {
                 continue;
             };
             if x.revealed_at_page.is_some() && x.exposure != Exposure::Withheld {
-                if let Some(page) = first_page(r).max(first_page(target)) {
+                if let Some(page) = page_of(r, snap) {
                     let first = shown.entry(&target.id).or_insert(page);
                     *first = page.min(*first);
                 }
@@ -311,12 +328,16 @@ impl<'a> Telling<'a> {
         }
         let unpaged = |id: &str| snap.event(id).is_none_or(|e| e.t_page.is_none());
         let told = told.into_iter().filter_map(|((_, f), p)| Some((f, p?)));
-        let given = shown
+        let mut given = HashMap::new();
+        for (id, page) in shown
             .iter()
             .map(|(&id, &p)| (id, p))
             .chain(told)
             .filter(|&(id, _)| unpaged(id))
-            .collect();
+        {
+            let first = given.entry(id).or_insert(page);
+            *first = page.min(*first);
+        }
 
         let mut clocks: Vec<_> = snap
             .events()
@@ -348,7 +369,7 @@ impl<'a> Telling<'a> {
                     })
                     .max_by_key(|(_, page)| *page);
                 let ending = match (ended, thread.status) {
-                    (Some((id, page)), _) => Ending::At(id, page),
+                    (Some((_, page)), _) => Ending::At(page),
                     _ if thread.commitment == Commitment::Dropped => Ending::SetAside,
                     (_, ThreadStatus::Parked | ThreadStatus::Refuted) => Ending::SetAside,
                     (_, ThreadStatus::Resolved) => Ending::Unplaced,
@@ -367,8 +388,10 @@ impl<'a> Telling<'a> {
                     .filter_map(|id| on_page(id))
                     .collect();
                 Question {
-                    record,
-                    opened: thread.setup_event_id.as_deref().and_then(on_page),
+                    opened: thread
+                        .setup_event_id
+                        .as_deref()
+                        .and_then(|id| snap.event(id)?.t_page),
                     moves: moves.into_iter().map(|(_, page)| page).collect(),
                     ending,
                 }
@@ -394,6 +417,39 @@ impl<'a> Telling<'a> {
     /// Whether the Part's own pages are known. Without them, nothing in it can be counted.
     pub fn placed(&self, id: &str) -> bool {
         self.layout.stretches.contains_key(id)
+    }
+
+    /// A page inherited from a setup places a question for discussion.
+    /// Only a date on the record itself puts it in the cut.
+    pub fn location(&self, id: &str) -> Option<&'a str> {
+        let place = |r: &'a Record| {
+            if self.has(&r.id) {
+                return Some(r.id.as_str());
+            }
+            let page = Floors::of(r, &self.snap.records)
+                .page
+                .or_else(|| self.given.get(r.id.as_str()).copied())?;
+            self.layout.innermost_at(page).first().copied()
+        };
+        place(self.snap.get(id)?).or_else(|| {
+            let e = self.snap.edge(id)?;
+            self.snap
+                .get(&e.src)
+                .and_then(place)
+                .or_else(|| self.snap.get(&e.dst).and_then(place))
+        })
+    }
+
+    pub fn contents(&self, id: &'a str) -> HashSet<&'a str> {
+        let mut ids = self.layout.family(id);
+        if let Some(&stretch) = self.layout.stretches.get(id) {
+            for r in self.snap.records.values() {
+                if page_of(r, self.snap).is_some_and(|p| within(stretch, p)) {
+                    ids.insert(&r.id);
+                }
+            }
+        }
+        ids
     }
 
     /// How many Parts that start earlier, at any level but those around it, make the same kind of move.
@@ -465,24 +521,24 @@ impl<'a> Telling<'a> {
         let by_end = |page: i64| stretch.1.is_none_or(|until| page < until);
         let (mut opens, mut moves, mut closes, mut open_at_end, mut unplaced) = (0, 0, 0, 0, 0);
         for t in &self.questions {
-            if let Some((_, page)) = t.opened {
+            if let Some(page) = t.opened {
                 opens += usize::from(here(page));
                 if by_end(page) {
                     match t.ending {
                         Ending::Open => open_at_end += 1,
-                        Ending::At(_, end) if !by_end(end) => open_at_end += 1,
+                        Ending::At(end) if !by_end(end) => open_at_end += 1,
                         Ending::Unplaced => unplaced += 1,
                         _ => {}
                     }
                 }
             }
             moves += t.moves.iter().filter(|&&page| here(page)).count();
-            if let Ending::At(_, end) = t.ending {
+            if let Ending::At(end) = t.ending {
                 closes += usize::from(here(end));
             }
         }
         // An outline that stops here is not an empty stretch of story.
-        let used = crate::refactor::used_elsewhere(self, id);
+        let used = self.used_elsewhere(id);
         if turns + texture + news + opens + moves + closes == 0 {
             if used > 0 {
                 note.insert("used_elsewhere".into(), json!(used));

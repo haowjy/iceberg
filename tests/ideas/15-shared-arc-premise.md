@@ -32,7 +32,7 @@ When the midnight barge slipped past the breakwater, Nora named the wrong crate 
 ---
 
 **Question:** `ikb slice problems part:arc_pier` (and verify `ikb pov c:nora --page 60` leaks neither `Problem`).
-**Expected:** Both `prob:passive` (Chapter 4, flagged `repeated_fixes: true` for two `tried`) and `prob:lucky_guess` (Chapter 5) meet at `f:arc_premise`, whose `lowest_part` is `part:arc_pier` with `without` counts showing what falls (`part:arc_pier`, `e:stall`, `e:barge`). The enclosing book premise `f:book_premise` is listed with `no_problem_leads_to: true`, and `c:nora`'s POV shows no `Problem`.
+**Expected:** Both `prob:passive` (Chapter 4, flagged `repeated_fixes: true` for two `tried`) and `prob:lucky_guess` (Chapter 5) meet at `f:arc_premise`, whose `lowest_part` is `part:arc_pier` where `e:stall` and `e:barge` fall, three assertions fall with them, and `part:arc_pier` needs a new premise. The enclosing book premise `f:book_premise` is listed with `no_problem_leads_to: true`, and `c:nora`'s POV shows no `Problem`.
 
 <!-- expect
 {
@@ -49,11 +49,15 @@ When the midnight barge slipped past the breakwater, Nora named the wrong crate 
         {"path": "notes.f:arc_premise.explains", "contains": "prob:lucky_guess"},
         {"path": "notes.f:arc_premise.lowest_part", "eq": "part:arc_pier"},
         {"path": "notes.f:arc_premise.premise_of", "contains": "part:arc_pier"},
-        {"path": "notes.f:arc_premise.without.falls", "eq": 3},
+        {"path": "notes.f:arc_premise.without.falls", "eq": 2},
+        {"path": "notes.f:arc_premise.without.left_hanging", "eq": 1},
+        {"path": "notes.f:arc_premise.without.assertions", "eq": 3},
         {"path": "notes.f:book_premise.premise_of", "contains": "part:book"},
         {"path": "notes.f:book_premise.no_problem_leads_to", "eq": true},
         {"path": "notes.prob:passive.repeated_fixes", "eq": true},
-        {"path": "notes.prob:passive.tried_count", "eq": 2}
+        {"path": "notes.prob:passive.part", "eq": "part:ch4"},
+        {"path": "notes.prob:lucky_guess.part", "eq": "part:ch5"},
+        {"path": "order.1", "eq": "f:arc_premise"}
       ]
     },
     {

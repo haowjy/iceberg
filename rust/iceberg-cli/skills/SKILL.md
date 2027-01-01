@@ -257,7 +257,7 @@ To keep the old version on record, add a new line with a new ID and `"supersedes
 
 ## When to stop patching
 
-When fixes do not hold, stop patching locally and check how far up the problem goes. A premise is a `Fact` that a `Part` `depends_on`. Mark what the author will not give up with `"keep":true` (author only: a model may not set it, clear it, or remove or retire a `keep` record). Link counts only know what was written down, and neither `problems` nor `without` scores prose or tells the author to delete.
+When fixes do not hold, stop patching locally and check how far up the problem goes. A premise is a `Fact` that a `Part` `depends_on`. The author marks what must survive with `"keep":true`. Leave those records intact, including their wording and status. Ask the author before cutting a link that would make one fall or lose an end. Link counts only know what was written down, and neither `problems` nor `without` scores prose or tells the author to delete.
 
 1. **Notice the loop:** two fixes have failed on the same trouble (`tried` has two or more entries), or excuses (`rationalizes`) are piling up to defend a weak beat.
 2. **Write the `Problem`s down** (`text`, `on`, `tried`, and `because_of` once you have an idea) and link any excuse with `rationalizes`.
@@ -267,6 +267,12 @@ When fixes do not hold, stop patching locally and check how far up the problem g
 6. **Bring the author two or three different premises**, each with what `without` says falls and what happens to the `keep` records. The author picks.
 7. **Write the new version from the new premise and the `keep`s**, on a git branch, and bring old pieces back only if they fit.
 8. **Ask `ikb slice problems` again**, since a problem can move instead of going away.
+
+Read `order` for the IDs in priority order. After the requested Part, shared causes come first, sorted by how many complaints they explain, then by how deep their lowest common Part lies. A cycle counts once. Parallel explanations can both appear. `shared_causes: 0` means the complaints have no recorded cause in common.
+
+In `without`, read `lost` for the missing records grouped by what they did. Losing a required record or the last reason makes a record fall. With another reason it is shaken. Losing a setup, payoff, sole reveal or Part premise leaves a loose end. A record with several ends falls if it loses them all. Only falls propagate. Kept records come first after the target. `assertions` counts other fallen links, beliefs, reveals, deliveries, sayings and signals together.
+
+Removing a Part takes its nested Parts and records dated on its pages. An `unplaced` Part still has explicit links and children. A character forgetting a fact or the reader losing its reveal leaves the fact itself in the story.
 
 ```bash
 cat >> outline.ikb <<'IKB'
