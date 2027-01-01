@@ -42,6 +42,7 @@ You tried to do what only the author, or the text, may. Your records are `model_
 - `anachrony-unconfirmed`: remove `anachrony`, or fix the times.
 - `protected-record-removed`: the author or the text said this. Put the line back; to retire it, propose that to the author.
 - `visibility-lowered`: only the author may open a fact or thread to more people (`secret` to `local` or `common`, `local` to `common`). If one character learned it, record a delivery and a `knows_true` belief instead.
+- `keep-unauthored` means a model marked or changed a kept record, or took away its support. Restore the record and its links. Ask the author to make the change.
 - `cannot-suppress-error`: an `@allow` names an error, and only warnings can be suppressed. Delete it and repair the record.
 
 ```ikb
@@ -104,7 +105,7 @@ A warning, `thread-reopenable`: a `blocked` or `refuted` thread was closed by so
 
 ## `R7_UNRESOLVED_CONTRADICTION`
 
-A warning, `unresolved-refutation`: two live committed canon facts overlap in the same frame and one `refutes` the other. Supersede or demote one, separate their story-time spans, or mark one with a non-canon role (`claim`, `alibi`, `red_herring`, `evidence`, `hot_note`, `tombstone`).
+A warning, `unresolved-refutation`: two live committed canon facts overlap in the same frame and one `refutes` the other. Supersede or demote one, separate their story-time spans, or mark one with a non-canon role (`claim`, `alibi`, `red_herring`, `evidence`, `tombstone`).
 
 ```ikb
 :: f:clean_wine [Fact committed] {"text":"The wine was never poisoned","role":"alibi"}

@@ -101,6 +101,7 @@ const LABELS: &[&str] = &[
     "provenance",
     "disposition_reason",
     "scaffolding",
+    "keep",
     "content_rating",
 ];
 
@@ -115,12 +116,14 @@ fn same_content(a: &str, b: &str, also_ignored: &[&str]) -> bool {
     content(a) == content(b)
 }
 
-/// How firmly a record displaces its predecessor.
+/// Each step hides the predecessor in another view. A hypothetical
+/// replacement promoted to tentative now hides it in --include-tentative.
 fn displaces(r: &Record) -> u8 {
     match r.canon_status {
-        Status::Committed => 2,
-        s if s.retired().is_some() => 0,
-        _ => 1,
+        Status::Committed => 3,
+        Status::Tentative => 2,
+        Status::Hypothetical => 1,
+        Status::Rejected | Status::Shelved => 0,
     }
 }
 
@@ -166,14 +169,16 @@ fn envelope(
     records: &Records,
     ctx: &CommitContext,
     report: &mut Report,
-) -> Vec<String> {
+) -> (Vec<String>, bool) {
     let mut seeds = Vec::new();
+    let mut may_cut = false;
     let allowed = ctx.allow_trust_override;
     for ((map, previous), (_, entries)) in before.maps().into_iter().zip(after.maps()) {
         for (id, raw) in previous {
             if entries.contains_key(id) {
                 continue;
             }
+            may_cut = true;
             if let Ok(old) = Record::parse(map, id, raw) {
                 if old.provenance > ctx.max_provenance && !allowed {
                     report.emit(
@@ -183,6 +188,16 @@ fn envelope(
                         &[],
                         "Cannot remove protected record",
                         format!("Keep {id}, or have the author reject it"),
+                    );
+                }
+                if old.keep && !allowed {
+                    report.emit(
+                        KEEP_UNAUTHORED,
+                        id,
+                        "keep",
+                        &[],
+                        "Cannot remove a keep record without author permission",
+                        format!("Keep {id}, or have the author remove it"),
                     );
                 }
                 if old.invariant() {
@@ -230,6 +245,13 @@ fn envelope(
             }
             let Some(r) = records.get(id) else { continue };
             let prior = old.and_then(|raw| Record::parse(map, id, raw).ok());
+            // A fresh record cannot remove support unless it replaces another.
+            // Renaming a character or moving a scene changes no dependency.
+            may_cut |= r.supersedes.is_some()
+                || prior.as_ref().is_some_and(|p| {
+                    p.canon_status != r.canon_status
+                        || !matches!(p.body, Body::Char(_) | Body::Event(_) | Body::Fact(_))
+                });
             if r.provenance > ctx.max_provenance {
                 let advice = if prior.as_ref().is_some_and(|p| {
                     (p.provenance > ctx.max_provenance && !ctx.allow_trust_override)
@@ -272,6 +294,26 @@ fn envelope(
                     &[],
                     "Anachrony requires author confirmation",
                     format!("Remove props.anachrony from {id}, or have the author commit it"),
+                );
+            }
+            if !allowed
+                && (r.keep || prior.as_ref().is_some_and(|p| p.keep))
+                && prior.as_ref() != Some(r)
+            {
+                let field = match &prior {
+                    Some(p) if p.keep && r.keep && p.canon_status != r.canon_status => {
+                        "canon_status"
+                    }
+                    Some(p) if p.keep && r.keep => "content",
+                    _ => "keep",
+                };
+                report.emit(
+                    KEEP_UNAUTHORED,
+                    id,
+                    field,
+                    &[],
+                    "Only the author can mark or change a kept record",
+                    format!("Leave {id} as it was, or have the author change it"),
                 );
             }
             if let Some(old) = prior.as_ref() {
@@ -337,22 +379,99 @@ fn envelope(
                 .as_ref()
                 .filter(|p| p.supersedes == r.supersedes)
                 .map_or(0, displaces);
-            if displaces(r) > held
-                && previous
-                    .get(target)
-                    .and_then(|raw| Record::parse(map, target, raw).ok())
-                    .is_some_and(|old| old.invariant())
-            {
-                Retcon { allowed, report }.emit(
-                    target,
+            if displaces(r) > held {
+                if let Some(old_target) = before
+                    .maps()
+                    .into_iter()
+                    .find_map(|(kind, rows)| Record::parse(kind, target, rows.get(target)?).ok())
+                {
+                    if old_target.invariant() {
+                        Retcon { allowed, report }.emit(
+                            target,
+                            id,
+                            "supersedes",
+                            "Invariant fact is superseded",
+                        );
+                    }
+                    if old_target.keep && !allowed {
+                        report.emit(
+                            KEEP_UNAUTHORED,
+                            id,
+                            "supersedes",
+                            &[target],
+                            "Cannot supersede a keep record without author permission",
+                            format!(
+                                "Clear supersedes on {id}, or have the author replace {target}"
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    (seeds, may_cut)
+}
+
+/// A model could otherwise erase the only reason for a kept scene by
+/// taking out its depends_on edge along with the premise.
+fn protect_support(before: &RawKbMaps, after: &Records, seeds: &[String], report: &mut Report) {
+    if !after.values().any(|r| r.keep) {
+        return;
+    }
+    let old = ingest(before, None, &mut Report::default());
+    let edited = seeds.iter().map(String::as_str).collect();
+    let mut statuses = old.values().chain(after.values()).map(|r| r.canon_status);
+    let tentative = statuses.clone().any(|s| s == Status::Tentative);
+    let hypothetical = statuses.any(|s| s == Status::Hypothetical);
+    // Canon, the author's tentative view, and the full plan. Skip identical cuts.
+    let views = [
+        Some((false, false)),
+        tentative.then_some((true, false)),
+        hypothetical.then_some((true, true)),
+    ];
+    for (include_tentative, include_hypothetical) in views.into_iter().flatten() {
+        let q = QueryContext {
+            include_tentative,
+            include_hypothetical,
+            ..Default::default()
+        };
+        let prior = snapshot::cut(&old, &q).0;
+        let current = snapshot::cut(after, &q).0;
+        let removed = prior
+            .records
+            .values()
+            .filter(|r| match current.get(&r.id) {
+                None => true,
+                Some(now) => match (&r.body, &now.body) {
+                    (Body::Edge(a), Body::Edge(b)) => {
+                        (a.rel, &a.src, &a.dst) != (b.rel, &b.src, &b.dst)
+                    }
+                    (Body::Reader(a), Body::Reader(b)) => {
+                        a.target != b.target
+                            || b.exposure == schema::Exposure::Withheld && a.exposure != b.exposure
+                    }
+                    _ => false,
+                },
+            })
+            .map(|r| r.id.as_str())
+            .collect::<HashSet<_>>();
+        if removed.is_empty() && seeds.is_empty() {
+            continue;
+        }
+        for (id, loss) in refactor::DepIndex::before_edit(&prior, &current, &edited).sweep(&removed)
+        {
+            if prior.records[id].keep && loss.breaks_keep() {
+                report.emit(
+                    KEEP_UNAUTHORED,
                     id,
-                    "supersedes",
-                    "Invariant fact is superseded",
+                    "support",
+                    &[],
+                    "The change takes away the support for a kept record",
+                    format!("Restore the records supporting {id}, or ask the author to revise it"),
                 );
             }
         }
     }
-    seeds
 }
 
 pub fn validate_transaction(
@@ -366,7 +485,10 @@ pub fn validate_transaction(
 ) -> TransactionValidationResult {
     let mut report = Report::default();
     let records = ingest(after, source_texts, &mut report);
-    let seeds = envelope(before, after, &records, ctx, &mut report);
+    let (seeds, may_cut) = envelope(before, after, &records, ctx, &mut report);
+    if !ctx.allow_trust_override && may_cut {
+        protect_support(before, &records, &seeds, &mut report);
+    }
     check_graph(&records, pack, historical_status, &seeds, &mut report);
     let mut base = Report::default();
     if report.items.iter().any(|(_, d)| d.severity == "error") {

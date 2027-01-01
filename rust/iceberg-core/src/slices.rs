@@ -5,6 +5,7 @@ use super::*;
 use crate::dsl::nfc;
 use crate::parts::Telling;
 use crate::projections::*;
+use crate::refactor::{problems_slice, visit_dependencies, without_slice};
 use crate::schema::*;
 use crate::snapshot::{cut, load};
 use crate::telling::{image_slice, told_slice, voice_slice};
@@ -27,14 +28,15 @@ pub enum Slice {
     TraceForward,
     Relations,
     Shape,
-    LiftOut,
+    Without,
+    Problems,
     Voice,
     Image,
     Told,
 }
 
 impl Slice {
-    pub const ALL: [Slice; 14] = [
+    pub const ALL: [Slice; 15] = [
         Slice::WhatKnows,
         Slice::Sightlines,
         Slice::OpenSetups,
@@ -45,7 +47,8 @@ impl Slice {
         Slice::TraceForward,
         Slice::Relations,
         Slice::Shape,
-        Slice::LiftOut,
+        Slice::Without,
+        Slice::Problems,
         Slice::Voice,
         Slice::Image,
         Slice::Told,
@@ -56,7 +59,7 @@ impl Slice {
     /// It reads how the telling is planned, so it is the author's and takes no cutoff in story time.
     fn whole_plan(self) -> bool {
         use Slice::*;
-        matches!(self, NeedsPlant | Readiness | Shape | LiftOut)
+        matches!(self, NeedsPlant | Readiness | Shape | Without | Problems)
     }
     fn author_only(self) -> bool {
         use Slice::*;
@@ -69,7 +72,7 @@ impl Slice {
             Slice::Sightlines => Some("place_id"),
             Slice::TraceBack | Slice::TraceForward => Some("target_id"),
             Slice::Relations => Some("entity_id"),
-            Slice::LiftOut => Some("part_id"),
+            Slice::Without => Some("target_id"),
             Slice::Voice => Some("voice_id"),
             Slice::Image => Some("image_id"),
             Slice::Told => Some("target_id"),
@@ -154,6 +157,7 @@ pub(crate) type Notes = BTreeMap<String, Map<String, Value>>;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SliceResult {
     pub snapshot: Snapshot,
+    pub order: Vec<String>,
     pub truncated: bool,
     /// What the slice worked out about the records it returns, by record ID.
     pub notes: Notes,
@@ -175,6 +179,7 @@ impl SliceResult {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SliceReport {
     pub slice: Slice,
+    pub order: Vec<String>,
     pub truncated: bool,
     pub counts: BTreeMap<&'static str, usize>,
     pub totals: BTreeMap<&'static str, usize>,
@@ -210,13 +215,23 @@ pub fn run_slice(
         };
         *counts.get_mut(map).unwrap() += 1;
     }
+    let dsl = if matches!(slice, Slice::Problems | Slice::Without) {
+        res.order
+            .iter()
+            .map(|id| render_record(&res.snapshot.records[id], options.detail))
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        render_dsl(res.snapshot.records.values(), options.detail)
+    };
     Ok(SliceReport {
         slice,
+        order: res.order,
         truncated: res.truncated,
         counts,
         totals: res.totals,
         notes: res.notes,
-        dsl: render_dsl(res.snapshot.records.values(), options.detail),
+        dsl,
     })
 }
 
@@ -234,8 +249,8 @@ pub fn slice_records(
                 "slice '{name}' needs {arg}, the record to start from"
             ))
         }
-        // Without one, it starts from the top of the outline.
-        (None, Some(_)) if slice != Slice::Shape => {
+        // Without one, `shape` starts from the top of the outline and `problems` scans the whole book.
+        (None, Some(_)) if !matches!(slice, Slice::Shape | Slice::Problems) => {
             return invalid(format!("slice '{name}' takes no record to start from"))
         }
         (_, target) => target.map(nfc).unwrap_or_default(),
@@ -330,7 +345,7 @@ pub fn slice_records(
             trace(&snap, &target, &links, hops, limit)
         }
         Slice::Relations => relations(&snap, &target, options.kind.as_deref(), limit),
-        Slice::Shape | Slice::LiftOut => {
+        Slice::Shape | Slice::Problems => {
             let telling = Telling::new(&snap);
             if !target.is_empty() && !telling.has(&target) {
                 return invalid(format!(
@@ -340,8 +355,12 @@ pub fn slice_records(
             if slice == Slice::Shape {
                 shape(&snap, &telling, &target, limit)
             } else {
-                lift_out(&snap, &telling, &target, limit)
+                problems_slice(&snap, &telling, &target, limit)
             }
+        }
+        Slice::Without => {
+            let telling = Telling::new(&snap);
+            without_slice(&snap, &telling, &target, limit)?
         }
         Slice::Voice => voice_slice(&snap, &target, limit)?,
         Slice::Image => image_slice(&snap, &target, limit)?,
@@ -381,7 +400,8 @@ fn slice_view(
         Slice::NeedsPlant
         | Slice::Readiness
         | Slice::Shape
-        | Slice::LiftOut
+        | Slice::Without
+        | Slice::Problems
         | Slice::Voice
         | Slice::Image
         | Slice::Told => {
@@ -418,16 +438,11 @@ impl<'a> DependencyGraph<'a> {
         let mut queue = VecDeque::from([root.id.as_str()]);
         let mut out = Vec::new();
         while let Some(cur) = queue.pop_front() {
-            for &(to, edge) in self.forward.get(cur).into_iter().flatten() {
+            for &(to, _) in self.forward.get(cur).into_iter().flatten() {
                 if let Some(r) = self.snap.get(to) {
                     if seen.insert(r.id.as_str()) {
                         out.push(r);
                         queue.push_back(r.id.as_str());
-                    }
-                }
-                if let Some(edge) = edge {
-                    if seen.insert(edge.id.as_str()) {
-                        out.push(edge);
                     }
                 }
             }
@@ -451,6 +466,7 @@ pub(crate) fn bounded<'a>(
             result.truncated = true;
             break;
         }
+        result.order.push(r.id.clone());
         kept.insert(r.id.clone(), r.clone());
     }
     result
@@ -819,60 +835,22 @@ pub(crate) type Dependencies<'a> = HashMap<&'a str, Vec<(&'a str, Option<&'a Rec
 /// Each record's direct dependents (`forward`) or dependencies, with the edge that says so.
 pub(crate) fn dependency_links(snap: &Snapshot, forward: bool) -> Dependencies<'_> {
     let mut links = Dependencies::new();
-    let mut link = |parent: Option<&'_ String>, child, edge| {
-        // Borrowed again from the snapshot. A parent that is not in it leads nowhere.
-        if let Some(parent) = parent.and_then(|id| snap.get(id)) {
-            let parent = parent.id.as_str();
-            let (from, to) = if forward {
-                (parent, child)
-            } else {
-                (child, parent)
-            };
-            links.entry(from).or_default().push((to, edge));
+    visit_dependencies(snap, |link| {
+        if !link.explains() {
+            return;
         }
-    };
-    for (r, e) in snap.edges() {
-        let (parent, child) = match e.rel {
-            Rel::CausedBy | Rel::DependsOn | Rel::PayoffFor => (&e.dst, &e.src),
-            Rel::Enables | Rel::Foreshadows => (&e.src, &e.dst),
-            _ => continue,
+        let (parent, child, edge) = (link.from, link.to, link.edge);
+        let (from, to) = if forward {
+            (parent, child)
+        } else {
+            (child, parent)
         };
-        link(Some(parent), child.as_str(), Some(r));
-    }
-    for (r, b) in snap.beliefs() {
-        link(Some(&b.target), &r.id, None);
-        link(b.source_event.as_ref(), &r.id, None);
-        link(b.delivery_id.as_ref(), &r.id, None);
-    }
-    for (r, d) in snap.deliveries() {
-        link(d.event_id.as_ref(), &r.id, None);
-        link(d.fact_id.as_ref(), &r.id, None);
-    }
-    for (r, x) in snap.reader_assertions() {
-        link(Some(&x.target), &r.id, None);
-    }
-    for (r, s) in snap.signals() {
-        link(s.target.as_ref(), &r.id, None);
-    }
-    for (r, s) in snap.sayings() {
-        link(s.target.as_ref(), &r.id, None);
-        link(s.event_id.as_ref(), &r.id, None);
-        link(s.liken_as.as_ref(), &r.id, None);
-    }
-    for (r, img) in snap.images() {
-        link(img.parent_id.as_ref(), &r.id, None);
-    }
-    for (r, v) in snap.voices() {
-        link(v.char_id.as_ref(), &r.id, None);
-    }
-    for (r, t) in snap.threads() {
-        for id in [&t.setup_event_id, &t.payoff_event_id, &t.parent_id] {
-            link(id.as_ref(), &r.id, None);
-        }
-        for id in &t.closed_by {
-            link(Some(id), &r.id, None);
-        }
-    }
+        // Forward, the edge itself already appears as a dependent of each endpoint.
+        links
+            .entry(from)
+            .or_default()
+            .push((to, if forward { None } else { edge }));
+    });
     links
 }
 
@@ -922,32 +900,6 @@ fn shape(snap: &Snapshot, telling: &Telling, target: &str, limit: usize) -> Slic
     let ids = result.snapshot.records.keys();
     let notes = ids.map(|id| (id.clone(), telling.counts(id))).collect();
     result.with_notes(notes)
-}
-
-/// What outside a Part rests directly on something inside it: what has to be rebuilt elsewhere if the Part goes.
-fn lift_out(snap: &Snapshot, telling: &Telling, target: &str, limit: usize) -> SliceResult {
-    let mut notes = Notes::new();
-    if !telling.placed(target) {
-        notes.insert(target.into(), telling.counts(target));
-        return bounded(limit, snap.get(target)).with_notes(notes);
-    }
-    let mut totals = BTreeMap::from([("rests_on_it", 0), ("questions", 0)]);
-    let lifted = telling.lift(target);
-    for l in &lifted {
-        let kind = match l.record.body {
-            Body::Thread(_) => "questions",
-            _ => "rests_on_it",
-        };
-        *totals.get_mut(kind).unwrap() += 1;
-        let note = notes.entry(l.record.id.clone()).or_default();
-        note.insert("why".into(), json!(l.why));
-        note.insert("inside".into(), json!(l.inside));
-    }
-    let found = snap.get(target).into_iter();
-    SliceResult {
-        totals,
-        ..bounded(limit, found.chain(lifted.iter().map(|l| l.record))).with_notes(notes)
-    }
 }
 
 fn relations(snap: &Snapshot, entity_id: &str, kind: Option<&str>, limit: usize) -> SliceResult {

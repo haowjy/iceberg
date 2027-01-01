@@ -24,7 +24,8 @@ const HIDDEN: &str = r#"
 :: p:unseen_lair [Place committed] {"name":"UNSEEN lair"}
 :: g:unseen_cult [Group committed] {"name":"UNSEEN cult"}
 :: f:unseen_secret [Fact committed] {"text":"UNSEEN: Bo is the killer","visibility":"secret"}
-:: f:unseen_note [Fact tentative] {"text":"UNSEEN note for tomorrow","role":"hot_note"}
+:: prob:unseen [Problem committed] {"text":"UNSEEN note for tomorrow","on":["e:meet"],"tried":["UNSEEN fix"]}
+f:open -rationalizes-> e:meet ^unseen_rat [committed] {"valid_from_page":2}
 :: f:unseen_draft [Fact tentative] {"text":"UNSEEN draft"}
 :: f:unseen_shelved [Fact shelved] {"text":"UNSEEN shelved","disposition_reason":"UNSEEN reason"}
 :: t:unseen_plan [Thread committed] {"summary":"UNSEEN plan","visibility":"secret","commitment":"promised"}
@@ -226,7 +227,8 @@ fn calls() -> Vec<(&'static str, Value)> {
         "trace_forward",
         "relations",
         "shape",
-        "lift_out",
+        "without",
+        "problems",
         "nothing",
     ];
     for slice in slices {
@@ -265,6 +267,10 @@ fn a_locked_server_answers_as_if_the_hidden_records_did_not_exist() {
     // A later chapter quotes a scene that the view does hold.
     let later = r#""quote":"Ann met Bo."},{"doc_id":"UNSEEN-ch40.md","quote":"UNSEEN"}"#;
     let shown = SHOWN.replace(r#""quote":"Ann met Bo."}"#, later);
+    let shown = shown.replace(
+        r#""summary":"Ann meets Bo""#,
+        r#""keep":true,"summary":"Ann meets Bo""#,
+    );
     let allow = "@allow(stale-belief, target=f:unseen_secret, hash=00000000, by=author, reason=\"UNSEEN\")\n";
     let full = Dir::new(&[
         ("iceberg.toml", ""),

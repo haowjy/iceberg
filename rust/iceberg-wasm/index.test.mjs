@@ -270,3 +270,55 @@ reader_knows(o:lamp, 1, reliable) ^r_lamp [committed] {}
   assert.ok(!("v:nar" in reader.nodes));
   assert.ok(!("i:fire" in reader.nodes));
 });
+
+test("Problem, rationalizes, keep, problems and without work through wasm without leaking", () => {
+  const maps = iceberg.parseDslFiles([["story.ikb", `
+:: c:ann [Char committed] {"name":"Ann"}
+:: part:book [Part committed] {"summary":"Book","from_page":1}
+:: part:arc [Part committed] {"summary":"Arc","parent_id":"part:book","from_page":10}
+:: f:book_p [Fact committed] {"text":"Book premise","visibility":"common"}
+:: f:arc_p [Fact committed] {"text":"Arc premise"}
+part:book -depends_on-> f:book_p ^bp [committed] {}
+part:arc -depends_on-> f:arc_p ^ap [committed] {}
+:: e:scene1 [Event committed] {"summary":"Scene 1","t_page":11,"actors":["c:ann"],"keep":true}
+:: e:scene2 [Event committed] {"summary":"Scene 2","t_page":15,"actors":["c:ann"]}
+e:scene1 -depends_on-> f:arc_p ^d1 [committed] {}
+e:scene2 -depends_on-> f:arc_p ^d2 [committed] {}
+:: f:excuse [Fact committed] {"text":"Late excuse","visibility":"common"}
+f:excuse -rationalizes-> e:scene2 ^rat [committed] {"valid_from_page":15}
+:: prob:1 [Problem committed] {"text":"Stalled","on":["e:scene1"],"tried":["a","b"]}
+:: prob:2 [Problem committed] {"text":"Forced","on":["e:scene2"]}
+`]]).maps;
+
+  assert.equal(iceberg.validate(maps, { pack: "fiction" }).diagnostics.length, 0);
+
+  const probs = iceberg.runSlice(maps, "problems", "part:arc");
+  assert.equal(probs.totals.open_problems, 2);
+  assert.equal(probs.totals.workarounds, 1);
+  assert.equal(probs.totals.repeated_fixes, 1);
+  assert.equal(probs.notes["f:arc_p"].lowest_part, "part:arc");
+  assert.equal(probs.notes["f:book_p"].no_problem_leads_to, true);
+
+  const without = iceberg.runSlice(maps, "without", "f:arc_p");
+  assert.equal(without.totals.falls, 3); // e:scene1, e:scene2, f:excuse
+  assert.equal(without.totals.assertions, 4);
+  assert.deepEqual(without.notes["part:arc"].lost.premise, ["f:arc_p"]);
+  assert.equal(without.totals.keeps, 1);
+  assert.deepEqual(without.order.slice(0, 2), ["f:arc_p", "e:scene1"]);
+  assert.equal(without.notes["e:scene1"].status, "falls");
+  assert.equal(without.notes["e:scene1"].keep, true);
+
+  // Restricted views leak none of Problem, rationalizes, or keep.
+  const pov = iceberg.projectPov(maps, "c:ann", { as_of_page: 20 });
+  assert.ok(!("prob:1" in pov.nodes));
+  assert.ok(!("^rat" in pov.edges));
+  assert.ok(!JSON.stringify(pov).includes("\"keep\""));
+  const reader = iceberg.projectReader(maps, 20);
+  assert.ok(!("prob:1" in reader.nodes));
+  assert.ok(!("^rat" in reader.edges));
+  assert.ok(!JSON.stringify(reader).includes("\"keep\""));
+
+  // skillHelp exposes Problem and keep-unauthored.
+  assert.ok(iceberg.skillHelp("schema:Problem").includes("| `Problem` |"));
+  assert.ok(iceberg.skillHelp("errors:keep-unauthored").includes("keep-unauthored"));
+});

@@ -72,6 +72,7 @@ const ID_FIELDS: &[&str] = &[
     "actors",
     "as",
     "at_risk",
+    "because_of",
     "char_id",
     "closed_by",
     "colored_by",
@@ -90,6 +91,7 @@ const ID_FIELDS: &[&str] = &[
     "location_id",
     "mentions",
     "observers",
+    "on",
     "origin_event_id",
     "parent_id",
     "parent_place_id",
@@ -116,13 +118,13 @@ pub(crate) fn is_id_field(name: &str) -> bool {
 const RECORD_ADVICE: &str =
     "Write it in one of the forms that 'ikb skill show schema' lists, on one line";
 
-struct Problem {
+struct ParseProblem {
     code: Code,
     message: String,
     advice: String,
 }
 
-impl Problem {
+impl ParseProblem {
     fn invalid(message: impl Into<String>, advice: impl Into<String>) -> Self {
         Self {
             code: RECORD_INVALID,
@@ -310,11 +312,11 @@ fn normalize_ids(fields: &mut Map<String, Value>) {
     }
 }
 
-fn parse_record(line: &str) -> Result<(&'static str, String, Value), Problem> {
+fn parse_record(line: &str) -> Result<(&'static str, String, Value), ParseProblem> {
     let RecordLine { map, header, json } = record_line(line)
-        .ok_or_else(|| Problem::invalid("unrecognized DSL syntax", RECORD_ADVICE))?;
+        .ok_or_else(|| ParseProblem::invalid("unrecognized DSL syntax", RECORD_ADVICE))?;
     let mut fields: Map<String, Value> = serde_json::from_str(json).map_err(|e| {
-        Problem::invalid(
+        ParseProblem::invalid(
             format!("invalid JSON tail: {e}"),
             "Correct the JSON object at the end of the line",
         )
@@ -326,7 +328,7 @@ fn parse_record(line: &str) -> Result<(&'static str, String, Value), Problem> {
                 (a, b) => a == b,
             };
             if !same {
-                return Err(Problem::invalid(
+                return Err(ParseProblem::invalid(
                     format!("conflicting header/body field '{key}': header={value}, body={body}"),
                     format!("Remove {key} from the JSON, or make it {value}"),
                 ));
@@ -340,7 +342,7 @@ fn parse_record(line: &str) -> Result<(&'static str, String, Value), Problem> {
         let bound = |end: &str| fields.get(&format!("valid_{end}_{clock}"))?.as_i64();
         if let (Some(from), Some(until)) = (bound("from"), bound("until")) {
             if from >= until {
-                return Err(Problem {
+                return Err(ParseProblem {
                     code: INTERVAL_INVERTED,
                     message: format!("invalid {clock} interval [{from}, {until})"),
                     advice: format!(
@@ -360,7 +362,7 @@ struct Args<'a> {
 }
 
 impl<'a> Args<'a> {
-    fn read(form: &'static str, text: &'a str, known: &[&str]) -> Result<Self, Problem> {
+    fn read(form: &'static str, text: &'a str, known: &[&str]) -> Result<Self, ParseProblem> {
         let mut args = Args {
             form,
             values: BTreeMap::new(),
@@ -402,15 +404,15 @@ impl<'a> Args<'a> {
         (c.0.is_empty() || c.0.len() < end).then_some((key, value))
     }
 
-    fn bad(&self, message: impl Into<String>) -> Problem {
-        Problem::invalid(message, format!("Write it as {}", self.form))
+    fn bad(&self, message: impl Into<String>) -> ParseProblem {
+        ParseProblem::invalid(message, format!("Write it as {}", self.form))
     }
 
     fn list(&mut self, key: &str) -> Vec<String> {
         self.values.remove(key).unwrap_or_default()
     }
 
-    fn one(&mut self, key: &str) -> Result<Option<String>, Problem> {
+    fn one(&mut self, key: &str) -> Result<Option<String>, ParseProblem> {
         match self.values.remove(key).as_deref() {
             None => Ok(None),
             Some([value]) if !value.trim().is_empty() => Ok(Some(value.clone())),
@@ -418,12 +420,12 @@ impl<'a> Args<'a> {
         }
     }
 
-    fn need(&mut self, key: &str) -> Result<String, Problem> {
+    fn need(&mut self, key: &str) -> Result<String, ParseProblem> {
         self.one(key)?
             .ok_or_else(|| self.bad(format!("'{key}' is missing")))
     }
 
-    fn hash(&self, key: &str, value: &str) -> Result<String, Problem> {
+    fn hash(&self, key: &str, value: &str) -> Result<String, ParseProblem> {
         if value.len() == 8 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
             Ok(value.to_ascii_lowercase())
         } else {
@@ -432,13 +434,13 @@ impl<'a> Args<'a> {
     }
 }
 
-fn allow(text: &str, at: &SourceLocation) -> Result<AllowDirective, Problem> {
+fn allow(text: &str, at: &SourceLocation) -> Result<AllowDirective, ParseProblem> {
     const FORM: &str = "@allow(CODE, target=ID, refs=[ID, ID], hash=0a1b2c3d, by=author, reason=\"why\"); refs is optional";
     let (code, rest) = text
         .strip_suffix(')')
         .and_then(|inner| inner.split_once(','))
         .ok_or_else(|| {
-            Problem::invalid("unrecognized @allow syntax", format!("Write it as {FORM}"))
+            ParseProblem::invalid("unrecognized @allow syntax", format!("Write it as {FORM}"))
         })?;
     let mut args = Args::read(FORM, rest, &["target", "refs", "hash", "by", "reason"])?;
     let code = code.trim();
@@ -488,7 +490,7 @@ impl ParseResult {
             };
             if let Err(mut problem) = self.read(source, &at, attached) {
                 if close.is_some() && source.starts_with('>') {
-                    problem = Problem::invalid(
+                    problem = ParseProblem::invalid(
                         "Block quote prefix inside an inline record comment",
                         "Start the comment on its own line in the block quote",
                     );
@@ -512,21 +514,21 @@ impl ParseResult {
         line: &str,
         at: &SourceLocation,
         attached: Option<&Passage>,
-    ) -> Result<(), Problem> {
+    ) -> Result<(), ParseProblem> {
         if line.starts_with('@') {
             if let Some(text) = line.strip_prefix("@allow(") {
                 self.allows.push(allow(text, at)?);
                 return Ok(());
             }
             let name = line.split_whitespace().next().unwrap_or(line);
-            return Err(Problem::invalid(
+            return Err(ParseProblem::invalid(
                 format!("unknown directive {name:?}"),
                 "Use @allow(...)",
             ));
         }
         let (map, id, record) = parse_record(line)?;
         if let Some(first) = self.locations.get(&id) {
-            return Err(Problem {
+            return Err(ParseProblem {
                 code: ID_DUPLICATED,
                 message: format!(
                     "duplicate record ID {id:?}: {}:{} and {}:{}",

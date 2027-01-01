@@ -4479,6 +4479,276 @@
           "visibility"
         ]
       ]
+    },
+    {
+      "name": "keep_set_unauthored",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": [
+        [
+          "E1_TRUST_VIOLATION",
+          "keep-unauthored",
+          "error",
+          "f:1",
+          "keep"
+        ]
+      ]
+    },
+    {
+      "name": "keep_cleared_unauthored",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": [
+        [
+          "E1_TRUST_VIOLATION",
+          "keep-unauthored",
+          "error",
+          "f:1",
+          "keep"
+        ]
+      ]
+    },
+    {
+      "name": "keep_removed_unauthored",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {},
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": [
+        [
+          "E1_TRUST_VIOLATION",
+          "keep-unauthored",
+          "error",
+          "f:1",
+          "keep"
+        ]
+      ]
+    },
+    {
+      "name": "keep_retired_unauthored",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true, \"canon_status\": \"shelved\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": [
+        [
+          "E1_TRUST_VIOLATION",
+          "keep-unauthored",
+          "error",
+          "f:1",
+          "canon_status"
+        ]
+      ]
+    },
+    {
+      "name": "keep_superseded_unauthored",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}",
+          "f:2": "{\"id\": \"f:2\", \"kind\": \"Fact\", \"text\": \"Other\", \"supersedes\": \"f:1\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": [
+        [
+          "E1_TRUST_VIOLATION",
+          "keep-unauthored",
+          "error",
+          "f:2",
+          "supersedes"
+        ]
+      ]
+    },
+    {
+      "name": "keep_rewritten_unauthored",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}"
+        }
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Changed\", \"keep\": true}"
+        }
+      },
+      "expected": [["E1_TRUST_VIOLATION", "keep-unauthored", "error", "f:1", "content"]]
+    },
+    {
+      "name": "keep_support_cut_unauthored",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "e:a": "{\"id\":\"e:a\",\"kind\":\"Event\",\"summary\":\"A\",\"keep\":true}",
+          "f:p": "{\"id\":\"f:p\",\"kind\":\"Fact\",\"text\":\"Premise\"}"
+        },
+        "edges": {
+          "^d": "{\"id\":\"^d\",\"src\":\"e:a\",\"rel\":\"depends_on\",\"dst\":\"f:p\"}"
+        }
+      },
+      "after": {
+        "nodes": {
+          "e:a": "{\"id\":\"e:a\",\"kind\":\"Event\",\"summary\":\"A\",\"keep\":true}"
+        }
+      },
+      "expected": [["E1_TRUST_VIOLATION", "keep-unauthored", "error", "e:a", "support"]]
+    },
+    {
+      "name": "keep_successor_enters_tentative_view",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "f:a": "{\"id\":\"f:a\",\"kind\":\"Fact\",\"text\":\"A\",\"keep\":true}",
+          "f:b": "{\"id\":\"f:b\",\"kind\":\"Fact\",\"text\":\"B\",\"canon_status\":\"hypothetical\",\"supersedes\":\"f:a\"}"
+        }
+      },
+      "after": {
+        "nodes": {
+          "f:a": "{\"id\":\"f:a\",\"kind\":\"Fact\",\"text\":\"A\",\"keep\":true}",
+          "f:b": "{\"id\":\"f:b\",\"kind\":\"Fact\",\"text\":\"B\",\"canon_status\":\"tentative\",\"supersedes\":\"f:a\"}"
+        }
+      },
+      "expected": [["E1_TRUST_VIOLATION", "keep-unauthored", "error", "f:b", "supersedes"]]
+    },
+    {
+      "name": "keep_indirect_input_dropped",
+      "ctx": {},
+      "before": {
+        "nodes": {
+          "c:a": "{\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"A\"}",
+          "v:a": "{\"id\":\"v:a\",\"kind\":\"Voice\",\"name\":\"Voice\",\"char_id\":\"c:a\"}",
+          "e:a": "{\"id\":\"e:a\",\"kind\":\"Event\",\"summary\":\"A\",\"keep\":true}"
+        },
+        "edges": {
+          "^d": "{\"id\":\"^d\",\"src\":\"e:a\",\"rel\":\"depends_on\",\"dst\":\"v:a\"}"
+        }
+      },
+      "after": {
+        "nodes": {
+          "c:a": "{\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"A\"}",
+          "v:a": "{\"id\":\"v:a\",\"kind\":\"Voice\",\"name\":\"Voice\"}",
+          "e:a": "{\"id\":\"e:a\",\"kind\":\"Event\",\"summary\":\"A\",\"keep\":true}"
+        },
+        "edges": {
+          "^d": "{\"id\":\"^d\",\"src\":\"e:a\",\"rel\":\"depends_on\",\"dst\":\"v:a\"}"
+        }
+      },
+      "expected": [
+        ["E1_TRUST_VIOLATION", "keep-unauthored", "error", "e:a", "support"],
+        ["R7_STALE_DEPENDENCY", "stale-dependent", "warning", "e:a", "target"]
+      ]
+    },
+    {
+      "name": "keep_author_allowed",
+      "ctx": {
+        "allow_trust_override": true
+      },
+      "before": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "after": {
+        "nodes": {
+          "f:1": "{\"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected": []
     }
   ],
   "wire": [
@@ -4559,7 +4829,12 @@
     },
     {
       "map": "nodes",
-      "record": "{\"id\": \"x\", \"kind\": \"Fact\", \"text\": \"Fact\", \"role\": \"hot_note\"}",
+      "record": "{\"id\": \"x\", \"kind\": \"Problem\", \"text\": \"The motive is thin\", \"on\": [\"e:1\"], \"because_of\": [\"f:1\"], \"tried\": [\"added a line\"], \"status\": \"open\"}",
+      "valid": true
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Fact\", \"text\": \"Fact\", \"keep\": true}",
       "valid": true
     },
     {

@@ -228,12 +228,14 @@ fn author_tools() -> Vec<Tool> {
             "ikb_slice",
             "Answer one question about the story, with at most 15 records. Planning: open_setups (promises not yet \
              paid off; commitment for other tiers), needs_plant (before_page), readiness (planned scenes that are not \
-             ready; page is where the draft stands), reader_knows. About target_id: what_knows (a character), \
-             sightlines (a place), trace_back and trace_forward (what it rests on, what rests on it), relations (kind), \
-             shape (an outline Part and those in it: how much each holds; no target for the top), lift_out (what would \
-             be lost if a Part went), voice (a Voice or Char: lies, mistakes, withholdings, names and likenings), \
-             image (an Image: appearances in page order, real things, unlinked pairs), told (everything said about a \
-             record, naming delay, unlabelled mentions, recognition).",
+             ready; page is where the draft stands), reader_knows, problems (open Problems and workarounds in a Part \
+             or the whole book, what they lead back to, enclosing premises, and counts from without). About target_id: \
+             what_knows (a character), sightlines (a place), trace_back and trace_forward (what it rests on, what \
+             rests on it), relations (kind), shape (an outline Part and those in it: how much each holds; no target \
+             for the top), without (what falls, is shaken, is left hanging, and which keeps are among them without a \
+             record or Part), voice (a Voice or Char: lies, mistakes, withholdings, names and likenings), image (an \
+             Image: appearances in page order, real things, unlinked pairs), told (everything said about a record, \
+             naming delay, unlabelled mentions, recognition).",
             &["slice_name"],
             with(with(slice, slice_only), with(view.clone(), levels.clone())),
         ),

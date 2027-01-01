@@ -22,6 +22,7 @@ pub fn redact_for_rating(rec: &Record, ceiling: ContentRating) -> Record {
         canon_status: rec.canon_status,
         disposition_reason: String::new(),
         scaffolding: rec.scaffolding,
+        keep: rec.keep,
         content_rating: rec.content_rating,
         provenance: rec.provenance,
         variance: rec.variance,
@@ -173,6 +174,14 @@ fn body(body: Body) -> Body {
             tags: x.tags,
             name: x.name,
             parent_id: x.parent_id,
+            ..Default::default()
+        }),
+        Body::Problem(x) => Body::Problem(Problem {
+            tags: x.tags,
+            text: stub(&x.text),
+            on: x.on,
+            because_of: x.because_of,
+            status: x.status,
             ..Default::default()
         }),
         Body::Edge(x) => Body::Edge(Edge {

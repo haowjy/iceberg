@@ -755,12 +755,26 @@ fn sliced(result: &Value) -> String {
     let mut lines = vec![result["dsl"].as_str().unwrap_or_default().to_string()];
     let shown = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
     let object = |v: &Value| v.as_object().cloned().unwrap_or_default();
-    for (id, note) in object(&result["notes"]) {
-        let notes: Vec<_> = object(&note)
+    for id in result["order"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        let Some(note) = result["notes"][id].as_object() else {
+            continue;
+        };
+        let notes: Vec<_> = note
             .iter()
             .map(|(k, v)| format!("{k}={}", shown(v)))
             .collect();
         lines.push(format!("# {id}: {}", notes.join(", ")));
+    }
+    if result["slice"] == "problems" {
+        let count = |key: &str| result["totals"][key].as_u64().unwrap_or(0);
+        if count("open_problems") + count("workarounds") >= 2 && count("shared_causes") == 0 {
+            lines.push("# No recorded cause connects these complaints.".into());
+        }
     }
     let totals: Vec<_> = object(&result["totals"])
         .iter()
