@@ -164,11 +164,11 @@ ikb slice shape part:feast                   # it and the Parts right inside it
 ikb slice lift_out part:warning              # what would be lost without it
 ```
 
-`shape` counts turning points, `news` (what the reader first learns there), and questions opened, moved and closed, each also per 1,000 words where `words` is known. Compare Parts of one level in one book.
+`shape` counts turning points, `news` (facts, links and hidden objects the reader is first told of there), and questions opened, moved and closed, each also per 1,000 words where `words` is known. Compare Parts of one level in one book.
 
 - **A low count is a question for the author, never a fault.** A quiet stretch may be the point, and voice, comedy and dread are not counted.
-- **`used_elsewhere=0` means nothing recorded rests on it.** Check for a link nobody wrote down before you call a scene loose.
-- **`nothing_recorded` means the outline stops there,** not that the stretch is empty. `same_function_before` counts earlier Parts, at any level, whose `function` is the same word.
+- **`used_elsewhere` counts what rests on it directly:** events and Parts outside it, and questions that cross its edge. Follow one further with `trace_forward`. 0 means nothing recorded does. Check for a link nobody wrote down before you call a scene loose. Even then the events can go, not always the scene: mood, character and rest are not links.
+- **`nothing_recorded` means the outline stops there,** not that the stretch is empty. `unplaced` means its pages are missing or clash with another Part's, so nothing was counted. `same_function_before` counts earlier Parts, at any level, whose `function` is the same word.
 - **Read two levels together.** A chapter can be full of turning points and still come out where it went in: compare its own `before` and `after`.
 - Splitting one turn into three events makes a Part look denser. One event is one change that something later could rest on; mark the rest `"role":"texture"`.
 

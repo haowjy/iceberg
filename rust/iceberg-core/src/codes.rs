@@ -41,6 +41,7 @@ codes! {
     SETUP_AFTER_PAYOFF = "R3_TEMPORAL_PARADOX" "setup-after-payoff" "error";
     PAYOFF_TARGET_EARLY = "R3_TEMPORAL_PARADOX" "payoff-target-before-setup" "warning";
     ANACHRONY_CONFIRMED = "R3_TEMPORAL_PARADOX" "anachrony-confirmed" "warning";
+    PART_PAGES = "R3_TEMPORAL_PARADOX" "part-pages-clash" "warning";
     PLACE_CYCLE = "R4_SPATIAL_CYCLE_AND_MULTI_LOC" "place-cycle" "error";
     TWO_LOCATIONS = "R4_SPATIAL_CYCLE_AND_MULTI_LOC" "overlapping-locations" "error";
     DEAD_ACTOR = "R5_DEAD_ACTOR_ACTING" "dead-actor-acting" "error";

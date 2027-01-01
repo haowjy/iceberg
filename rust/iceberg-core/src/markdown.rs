@@ -508,8 +508,8 @@ impl Page<'_> {
     fn outline(&self) -> String {
         let telling = Telling::new(self.snap);
         let mut out = String::from("\n");
-        let tops = telling.tops().into_iter().rev();
-        let mut queue: Vec<_> = tops.map(|id| (id, 0)).collect();
+        let tops = telling.layout.children("").iter().rev();
+        let mut queue: Vec<_> = tops.map(|id| (*id, 0)).collect();
         if queue.is_empty() {
             return String::new();
         }
@@ -537,6 +537,23 @@ impl Page<'_> {
                     out += &format!("{indent}  - **{name}:** {}\n", one_line(text));
                 }
             }
+            let said = [
+                "summary",
+                "description",
+                "level",
+                "parent_id",
+                "words",
+                "before",
+                "change",
+                "after",
+            ];
+            let rows = self.rows(r, &said);
+            for row in rows.lines() {
+                out += &match row {
+                    "" => "\n".into(),
+                    row => format!("{indent}  {row}\n"),
+                };
+            }
             let counts = telling.counts(id);
             let n = |name: &str| counts.get(name).and_then(Value::as_u64);
             let mut said: Vec<_> = n("words")
@@ -557,6 +574,9 @@ impl Page<'_> {
                     },
                 ]);
             }
+            if counts.contains_key("unplaced") {
+                said.push("not counted: its pages are not known".into());
+            }
             if counts.contains_key("nothing_recorded") {
                 said.push("nothing recorded in it yet".into());
             }
@@ -566,7 +586,15 @@ impl Page<'_> {
             if !said.is_empty() {
                 out += &format!("{indent}  - *{}*\n", said.join(" · "));
             }
-            queue.extend(telling.children(id).iter().rev().map(|c| (*c, depth + 1)));
+            out += &self.sources(r, &format!("{indent}  "));
+            queue.extend(
+                telling
+                    .layout
+                    .children(id)
+                    .iter()
+                    .rev()
+                    .map(|c| (*c, depth + 1)),
+            );
         }
         out
     }
@@ -632,18 +660,7 @@ impl Page<'_> {
             out += &format!(" · {}", marks.join(" · "));
         }
         out += "\n";
-        let mut rows = String::new();
-        for (key, value) in r.tail(&[r.label_field(), "description"]) {
-            let name = capitalized(&field_name(&key));
-            rows += &format!("- **{name}:** {}\n", self.value(&key, &value));
-        }
-        for (r, e) in self.snap.edges().filter(|(_, e)| e.src == r.id) {
-            rows += &self.item(
-                r,
-                &format!("{} {}", spaced(&word(&e.rel)), self.name(&e.dst)),
-                &["src", "rel", "dst"],
-            );
-        }
+        let rows = self.rows(r, &[r.label_field(), "description"]);
         let description = match &r.body {
             Body::Char(x) => &x.description,
             Body::Place(x) => &x.description,
@@ -664,6 +681,23 @@ impl Page<'_> {
             out += &format!("\n{rows}");
         }
         out
+    }
+
+    /// What else a node says, then the edges that start from it.
+    fn rows(&self, r: &Record, said: &[&str]) -> String {
+        let mut rows = String::new();
+        for (key, value) in r.tail(said) {
+            let name = capitalized(&field_name(&key));
+            rows += &format!("- **{name}:** {}\n", self.value(&key, &value));
+        }
+        for (r, e) in self.snap.edges().filter(|(_, e)| e.src == r.id) {
+            rows += &self.item(
+                r,
+                &format!("{} {}", spaced(&word(&e.rel)), self.name(&e.dst)),
+                &["src", "rel", "dst"],
+            );
+        }
+        rows
     }
 
     /// An assertion as a bullet: `claim`, then what else the record says, then its passages.

@@ -279,7 +279,10 @@ pub fn slice_records(
         return slice_view(maps, slice, &target, options, &key);
     }
 
-    let records = load(maps)?;
+    let mut records = load(maps)?;
+    if slice == Slice::WhatKnows {
+        keep_story(&mut records);
+    }
     let mut q = options.query();
     if slice == Slice::Readiness {
         // The page says what counts as planned.
@@ -818,29 +821,34 @@ fn trace(
 /// A Part, then the Parts right inside it, in reading order, with what can be counted of each. With no target, the
 /// Parts at the top of the outline.
 fn shape(snap: &Snapshot, telling: &Telling, target: &str, limit: usize) -> SliceResult {
-    let ids = if target.is_empty() {
-        telling.tops()
+    let root = if target.is_empty() {
+        None
     } else {
-        let root = snap.get(target).map(|r| r.id.as_str());
-        let inside = telling.children(target).iter().copied();
-        root.into_iter().chain(inside).collect()
+        snap.get(target)
     };
-    let notes = ids
-        .iter()
-        .map(|id| (id.to_string(), telling.counts(id)))
-        .collect();
-    bounded(limit, ids.iter().filter_map(|id| snap.get(id))).with_notes(notes)
+    let inside = telling.layout.children(target).iter();
+    let result = bounded(
+        limit,
+        root.into_iter().chain(inside.filter_map(|id| snap.get(id))),
+    );
+    let ids = result.snapshot.records.keys();
+    let notes = ids.map(|id| (id.clone(), telling.counts(id))).collect();
+    result.with_notes(notes)
 }
 
-/// What outside a Part rests on something inside it: what has to be rebuilt elsewhere if the Part goes.
+/// What outside a Part rests directly on something inside it: what has to be rebuilt elsewhere if the Part goes.
 fn lift_out(snap: &Snapshot, telling: &Telling, target: &str, limit: usize) -> SliceResult {
     let mut notes = Notes::new();
-    let mut totals = BTreeMap::from([("later_events", 0), ("questions", 0)]);
+    if !telling.placed(target) {
+        notes.insert(target.into(), telling.counts(target));
+        return bounded(limit, snap.get(target)).with_notes(notes);
+    }
+    let mut totals = BTreeMap::from([("rests_on_it", 0), ("questions", 0)]);
     let lifted = telling.lift(target);
     for l in &lifted {
         let kind = match l.record.body {
-            Body::Event(_) => "later_events",
-            _ => "questions",
+            Body::Thread(_) => "questions",
+            _ => "rests_on_it",
         };
         *totals.get_mut(kind).unwrap() += 1;
         let note = notes.entry(l.record.id.clone()).or_default();

@@ -118,7 +118,11 @@ fn project(
 ) -> Result<Snapshot, ProjectionError> {
     key.check()?;
     let mut q = key.query();
-    let (snap, dates) = cut(&load(maps)?, &q);
+    let mut records = load(maps)?;
+    if key.mode != ProjectionMode::Author {
+        keep_story(&mut records);
+    }
+    let (snap, dates) = cut(&records, &q);
     match (key.mode, &key.pov_char_id, key.as_of_page) {
         (ProjectionMode::Pov, Some(pov), _) => {
             project_pov(&snap, &nfc(pov), scene, &undated_ids(&snap, &dates, &q))
@@ -150,6 +154,32 @@ pub(crate) fn author_only(rec: &Record) -> bool {
                 ..
             })
     )
+}
+
+/// Take out what is only for the author, and every claim about it. Done before anything else is worked out, so a
+/// restricted view comes out as if they had never been written.
+pub(crate) fn keep_story(records: &mut Records) {
+    let mut gone: Vec<String> = records
+        .values()
+        .filter(|r| author_only(r))
+        .map(|r| r.id.clone())
+        .collect();
+    while !gone.is_empty() {
+        let removed: HashSet<_> = gone.drain(..).collect();
+        records.retain(|id, _| !removed.contains(id));
+        let about = |r: &Record| {
+            let ids = match &r.body {
+                Body::Edge(e) => [Some(&e.src), Some(&e.dst)],
+                Body::Reader(x) => [Some(&x.target), None],
+                Body::Belief(b) => [Some(&b.target), None],
+                Body::Delivery(d) => [d.fact_id.as_ref(), None],
+                Body::Signal(s) => [s.target.as_ref(), None],
+                _ => [None; 2],
+            };
+            ids.into_iter().flatten().any(|id| removed.contains(id))
+        };
+        gone.extend(records.values().filter(|r| about(r)).map(|r| r.id.clone()));
+    }
 }
 
 /// What may lie ahead of a cutoff for all anyone wrote down. Something dated must vouch for it.
@@ -294,7 +324,6 @@ pub(crate) fn project_pov(
         _ => false,
     };
     let permitted = |r: &Record| match &r.body {
-        _ if author_only(r) => false,
         Body::Fact(f) => f.visibility == Visibility::Common || grasped(r, f.visibility),
         Body::Thread(t) => {
             let open_to_them = match t.visibility {
@@ -437,7 +466,6 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
     let permitted = |r: &Record| {
         let told = revealed.contains(r.id.as_str());
         match &r.body {
-            _ if author_only(r) => false,
             Body::Event(e) => shown(e.t_page),
             Body::Thread(t) => {
                 told || (t.visibility != Visibility::Secret
