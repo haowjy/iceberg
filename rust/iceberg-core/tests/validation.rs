@@ -147,6 +147,41 @@ fn trust_and_immutability() {
 }
 
 #[test]
+fn committed_delivery_isolation() {
+    let mut m = dsl(r#"
+:: c [Char committed] {"name":"C"}
+:: e [Event committed] {"summary":"E","t_story":4}
+delivery(c, visual_action) ^d [tentative] {"event_id":"e","summary":"E"}
+believes(c, e, knows_true) ^b [committed] {"source_event":"e","delivery_id":"^d","acquisition":"observed"}
+"#);
+    assert_eq!(rules(&m), ["R1_DANGLING_REF", "R6_EPISTEMIC_LEAK"]);
+    update(&mut m.deliveries, "^d", json!({"canon_status":"committed"}));
+    assert!(check(&m).is_empty());
+    let mut changed = m.clone();
+    update(&mut changed.deliveries, "^d", json!({"summary":"Changed"}));
+    assert_eq!(
+        tx(&m, &changed).new_errors[0].rule_id,
+        "E4_KIND_IMMUTABILITY"
+    );
+}
+
+#[test]
+fn warrants() {
+    let mut m = setup();
+    edge(&mut m, "^a", "e", "refutes", "f");
+    edge(&mut m, "^b", "f", "implies", "^a");
+    edge(&mut m, "^c", "f", "implies", "^b");
+    assert!(check(&m).is_empty());
+    edge(&mut m, "^z", "c", "located_at", "p");
+    update(&mut m.edges, "^z", json!({"supersedes":"^a"}));
+    assert_eq!(rules(&m), ["R7_STALE_DEPENDENCY"]);
+    edge(&mut m, "^b", "f", "implies", "^z");
+    assert_eq!(rules(&m), ["R1_DANGLING_REF"]);
+    edge(&mut m, "^b", "f", "implies", "^c");
+    assert_eq!(rules(&m), ["R2_CAUSAL_CYCLE"; 2]);
+}
+
+#[test]
 fn temporal_exemption_and_large_integers() {
     let mut m = setup();
     put(
@@ -217,6 +252,51 @@ fn fiction_conflicts_and_pack() {
     assert!(validate_raw_maps(&m, Pack::Core, None, None, None)
         .diagnostics
         .is_empty());
+}
+
+#[test]
+fn violations_exemptions_and_forbidden_tags() {
+    for kind in ["Char", "Group"] {
+        let mut m = dsl(&format!(
+            r#"
+:: a [{kind} committed] {{"name":"A"}}
+:: r [Constraint committed] {{"name":"R","statement":"No","layer":"contract","tags":["x"],"forbids_tags":["x"],"cost_or_consequence":"Fine"}}
+"#
+        ));
+        assert!(check(&m).is_empty());
+        edge(&mut m, "^v", "a", "violates", "r");
+        update(&mut m.edges, "^v", json!({"props":{"cost_paid":true}}));
+        assert_eq!(rules(&m), ["F1_HARD_CONSTRAINT_BREACH"]);
+        assert!(!check(&m)[0].message.contains("cost_paid"));
+        update(&mut m.nodes, "r", json!({"layer":"diegetic"}));
+        assert!(check(&m).is_empty());
+        edge(&mut m, "^v", "a", "violates", "r");
+        assert!(check(&m)[0].message.contains("cost_paid"));
+        edge(&mut m, "^x", "a", "bound_by", "r");
+        update(&mut m.edges, "^x", json!({"props":{"exempt":true}}));
+        assert!(check(&m).is_empty());
+    }
+}
+
+#[test]
+fn lineage_cycles_and_reopening() {
+    let mut m = dsl(r#"
+:: c [Char committed] {"name":"C"}
+:: f [Fact rejected] {"text":"X"}
+:: t [Thread committed] {"summary":"T","status":"refuted","closed_by":["f"]}
+"#);
+    assert_eq!(rules(&m), ["R7_REOPENABLE_BRANCH"]);
+    for id in ["a", "b"] {
+        put(
+            &mut m.nodes,
+            id,
+            json!({"kind":"Fact","text":"X","supersedes":"c"}),
+        );
+    }
+    assert_eq!(rules(&m)[1], "R9_DUPLICATE_SUCCESSOR");
+    update(&mut m.nodes, "a", json!({"supersedes":"b"}));
+    update(&mut m.nodes, "b", json!({"supersedes":"a"}));
+    assert_eq!(rules(&m)[1], "R9_SUPERSESSION_CYCLE");
 }
 
 #[test]
@@ -437,27 +517,36 @@ f:1 -refutes-> f:2 ^ref [committed] {}
         )
     );
 
-    let cleared = |patch: &dyn Fn(&mut RawKbMaps)| {
+    let cleared = |clean: bool, patch: &dyn Fn(&mut RawKbMaps)| {
         let mut m = base();
         patch(&mut m);
-        assert!(
-            !rules(&m).iter().any(|r| r == "R7_UNRESOLVED_CONTRADICTION"),
-            "resolution should clear warning"
-        );
+        if clean {
+            assert!(
+                check(&m).is_empty(),
+                "resolution should leave no diagnostics"
+            );
+        } else {
+            assert!(
+                !rules(&m).iter().any(|r| r == "R7_UNRESOLVED_CONTRADICTION"),
+                "resolution should clear warning"
+            );
+        }
     };
-    cleared(&|m| {
+    cleared(false, &|m| {
         put(
             &mut m.nodes,
             "f:3",
             json!({"kind":"Fact","text":"Door was ajar","supersedes":"f:2"}),
         )
     });
-    cleared(&|m| update(&mut m.nodes, "f:2", json!({"canon_status":"tentative"})));
-    cleared(&|m| {
+    cleared(false, &|m| {
+        update(&mut m.nodes, "f:2", json!({"canon_status":"tentative"}))
+    });
+    cleared(true, &|m| {
         update(&mut m.nodes, "f:1", json!({"valid_until_story":10}));
         update(&mut m.nodes, "f:2", json!({"valid_from_story":10}));
     });
-    cleared(&|m| {
+    cleared(true, &|m| {
         update(&mut m.nodes, "f:1", json!({"frame_id":"frame:a"}));
         update(&mut m.nodes, "f:2", json!({"frame_id":"frame:b"}));
     });
@@ -469,7 +558,9 @@ f:1 -refutes-> f:2 ^ref [committed] {}
         "hot_note",
         "tombstone",
     ] {
-        cleared(&|m| update(&mut m.nodes, "f:2", json!({"role": role})));
+        cleared(true, &|m| {
+            update(&mut m.nodes, "f:2", json!({"role": role}))
+        });
     }
 }
 
