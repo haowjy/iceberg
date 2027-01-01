@@ -108,7 +108,7 @@ impl<'a> Reading<'a> {
         let lines: Vec<_> = snap
             .sayings()
             .filter(|(_, s)| {
-                s.target.as_deref().is_some_and(&selected)
+                s.target.as_deref().is_some_and(selected)
                     && matches!(
                         s.how,
                         Some(SayingHow::Asserts | SayingHow::Denies | SayingHow::Hides)
