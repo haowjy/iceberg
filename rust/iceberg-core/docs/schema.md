@@ -40,7 +40,7 @@ With `refs`, `@allow` covers only a warning about those records; without, every 
 | `content_rating` | `general`, `teen`, `mature`, `explicit`. `--max-content-rating` blanks the prose of anything above it |
 | `valid_from_story`, `valid_until_story`, `valid_from_page`, `valid_until_page` | When it holds, in story time (fabula) or page order (syuzhet). The end is not included. A view cut at a page or story time leaves out undated edges, beliefs, threads and facts that are not `common` |
 | `supersedes` | The record this one replaces |
-| `spans` | Where the prose says it: `doc_id`, `quote`, and optional `uri`. Quotes match reader-visible text by words (any run of whitespace equals any other); a missing or duplicate quote warns in `ikb check` |
+| `spans` | Where the prose says it: `doc_id`, `quote`, and optional `uri`. Quotes match whole words outside comments and `ikb` fences. Any run of whitespace equals any other. Chinese and Japanese quotes can start and end within unspaced prose. `ikb check` warns on missing or duplicate quotes |
 | `frame_id` | The story within the story it belongs to |
 | `variance`, `attestation`, `meta` | `canonical` or `perspectival`; `attested`, `disputed`, `archival_silence`, `invented`, `deliberately_bent`; anything else |
 

@@ -389,7 +389,7 @@ const CONTEXT: usize = 160;
 /// folder the IDs are relative to.
 pub fn render_project_markdown(
     maps: &RawKbMaps,
-    source_texts: &Strings,
+    source_texts: &Documents,
     link_prefix: &str,
 ) -> Result<String, ProjectionError> {
     render_project_markdown_with_passages(maps, &BTreeMap::new(), source_texts, link_prefix)
@@ -399,7 +399,7 @@ pub fn render_project_markdown(
 pub fn render_project_markdown_with_passages(
     maps: &RawKbMaps,
     passages: &BTreeMap<String, Passage>,
-    source_texts: &Strings,
+    source_texts: &Documents,
     link_prefix: &str,
 ) -> Result<String, ProjectionError> {
     let q = QueryContext {
@@ -407,15 +407,10 @@ pub fn render_project_markdown_with_passages(
         ..Default::default()
     };
     let snap = snapshot(maps, &q)?;
-    let parsed: BTreeMap<String, ParsedMarkdown> = source_texts
-        .iter()
-        .map(|(k, v)| (k.clone(), crate::prose::parse_markdown(v)))
-        .collect();
     let page = Page {
         snap: &snap,
         passages,
         texts: source_texts,
-        parsed: &parsed,
         link_prefix,
     };
     Ok(page.render())
@@ -424,8 +419,7 @@ pub fn render_project_markdown_with_passages(
 struct Page<'a> {
     snap: &'a Snapshot,
     passages: &'a BTreeMap<String, Passage>,
-    texts: &'a Strings,
-    parsed: &'a BTreeMap<String, ParsedMarkdown>,
+    texts: &'a Documents,
     link_prefix: &'a str,
 }
 
@@ -773,39 +767,42 @@ impl Page<'_> {
     /// Each passage a record was found in, as a block quote with a link to its document.
     fn sources(&self, r: &Record, indent: &str) -> String {
         let mut out = String::new();
-        let implicit = r.spans.is_empty().then(|| {
-            self.passages.get(&r.id).map(|p| SourceSpan {
-                doc_id: p.file.clone(),
-                quote: Some(p.quote.clone()),
-                uri: None,
-            })
-        });
-        let implicit_slice = implicit.flatten();
-        let spans: Vec<&SourceSpan> = if !r.spans.is_empty() {
-            r.spans.iter().collect()
-        } else {
-            implicit_slice.iter().collect()
-        };
-        for span in spans {
-            let mut lines: Vec<String> = Vec::new();
-            match self.passage(span) {
-                Some(passage) => lines.extend(passage),
-                None => {
-                    if let Some(quote) = span.quote.as_deref().filter(|q| !q.trim().is_empty()) {
-                        lines.extend(quote.trim().lines().map(str::to_string));
-                        if self.texts.contains_key(&span.doc_id) {
-                            lines.extend([
-                                String::new(),
-                                "*(not in the document as it stands)*".into(),
-                            ]);
+        let implicit = self.passages.get(&r.id).filter(|_| r.spans.is_empty());
+        let sources = r
+            .spans
+            .iter()
+            .map(|s| (s.doc_id.as_str(), s.quote.as_deref(), Some(s)))
+            .chain(implicit.map(|p| (p.file.as_str(), Some(p.quote.as_str()), None)));
+        for (file, quote, span) in sources {
+            let Some(quote) = quote else {
+                continue;
+            };
+            let mut lines: Vec<_> = quote.trim().lines().map(str::to_string).collect();
+            if let Some(doc) = self.texts.get(file) {
+                if let Some(span) = span {
+                    match resolve_span(doc, span) {
+                        SpanResolution::Unique(hit) => {
+                            lines = Self::passage(&doc.visible, hit.visible_range)
                         }
+                        SpanResolution::Missing => lines
+                            .extend([String::new(), "*(not in the document as it stands)*".into()]),
+                        SpanResolution::Ambiguous { .. } => lines.extend([
+                            String::new(),
+                            "*(more than one match in the document)*".into(),
+                        ]),
                     }
+                } else if let Some(p) = doc
+                    .paragraphs
+                    .iter()
+                    .find(|p| Some(p.line) == implicit.map(|i| i.line) && p.text == quote)
+                {
+                    lines = Self::passage(&doc.visible, p.visible_range.clone());
                 }
             }
             if !lines.is_empty() {
                 lines.push(String::new());
             }
-            lines.push(format!("— {}", link_to(self.link_prefix, &span.doc_id)));
+            lines.push(format!("— {}", link_to(self.link_prefix, file)));
             out += "\n";
             for line in lines {
                 out += format!("{indent}> {}", line.trim_end()).trim_end();
@@ -816,10 +813,7 @@ impl Page<'_> {
     }
 
     /// The passage with the nearest line of text on each side of it, resolved via the single span resolver.
-    fn passage(&self, span: &SourceSpan) -> Option<Vec<String>> {
-        let doc = self.parsed.get(&span.doc_id)?;
-        let resolved = crate::prose::resolve_span_location(doc, span)?;
-        let (text, at) = (doc.visible.as_str(), resolved.visible_range);
+    fn passage(text: &str, at: std::ops::Range<usize>) -> Vec<String> {
         let start = text[..at.start].rfind('\n').map_or(0, |i| i + 1);
         let end = text[at.end..].find('\n').map_or(text.len(), |i| at.end + i);
         let shown = |line: &&str| !line.trim().is_empty();
@@ -838,7 +832,7 @@ impl Page<'_> {
         if let Some(after) = text[end..].lines().find(shown) {
             lines.extend([String::new(), clipped_end(after.trim())]);
         }
-        Some(lines)
+        lines
     }
 }
 

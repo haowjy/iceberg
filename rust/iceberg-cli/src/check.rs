@@ -1,6 +1,6 @@
 //! Everything wrong with a project, edit notes for changed paragraphs, and warnings an `@allow` can suppress.
 use crate::error::{Error, Result};
-use crate::project::{is_markdown, load_source_texts, parse_files, read_revision, Project};
+use crate::project::{read_revision, Project};
 use iceberg_core::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,7 +32,7 @@ pub struct Checked {
 }
 
 fn row(project: &Project, d: &Diagnostic) -> CheckRow {
-    let at = project.locations.get(&d.subject_id);
+    let at = project.parsed.locations.get(&d.subject_id);
     CheckRow {
         file: at.map(|at| at.file.clone()),
         line: at.map(|at| at.line),
@@ -72,195 +72,85 @@ fn same_record(before: &RawKbMaps, after: &RawKbMaps, id: &str) -> bool {
     matches!((get(before), get(after)), (Some(a), Some(b)) if a == b)
 }
 
-struct ResolvedPara {
-    file: String,
-    line: usize,
-    hash: String,
-    preview: String,
-}
-
-fn preview(text: &str) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut chars = flat.chars();
-    let head: String = chars.by_ref().take(80).collect();
-    if chars.next().is_some() {
-        format!("{head}…")
-    } else {
-        head
+/// Compare each unchanged record's attachments in span order. A move with
+/// identical paragraph text is harmless. Ambiguity has its own diagnostic.
+fn edit_notes(after: &ParseResult, before: &ParseResult) -> Result<Vec<EditNote>> {
+    if before.documents == after.documents && before.passages == after.passages {
+        return Ok(vec![]);
     }
-}
-
-fn ensure_parsed<'a>(
-    raw_by_doc: &BTreeMap<&str, &[u8]>,
-    cache: &'a mut BTreeMap<String, ParsedMarkdown>,
-    doc_id: &str,
-) -> Option<&'a ParsedMarkdown> {
-    if !cache.contains_key(doc_id) {
-        let bytes = raw_by_doc.get(doc_id)?;
-        let text = std::str::from_utf8(bytes).ok()?;
-        cache.insert(doc_id.to_string(), parse_markdown(text));
-    }
-    cache.get(doc_id)
-}
-
-/// Resolve a record's attached paragraph (implicit `<!-- ikb` attachment or explicit span).
-fn resolved_paragraph(
-    rec: &schema::Record,
-    passages: &BTreeMap<String, Passage>,
-    raw_by_doc: &BTreeMap<&str, &[u8]>,
-    cache: &mut BTreeMap<String, ParsedMarkdown>,
-) -> Option<ResolvedPara> {
-    if let Some(p) = passages.get(&rec.id) {
-        return Some(ResolvedPara {
-            file: p.file.clone(),
-            line: p.line,
-            hash: p.hash.clone(),
-            preview: preview(&p.quote),
-        });
-    }
-    let span = rec.spans.first()?;
-    let doc = ensure_parsed(raw_by_doc, cache, &span.doc_id)?;
-    let resolved = resolve_span_location(doc, span)?;
-    if let Some(pi) = resolved.paragraph {
-        let p = &doc.paragraphs[pi];
-        Some(ResolvedPara {
-            file: span.doc_id.clone(),
-            line: p.line,
-            hash: p.hash.clone(),
-            preview: preview(&p.text),
-        })
-    } else {
-        let text = &doc.visible[resolved.visible_range];
-        Some(ResolvedPara {
-            file: span.doc_id.clone(),
-            line: resolved.line,
-            hash: short_sha256(text),
-            preview: preview(text),
-        })
-    }
-}
-
-/// Compare each unchanged record's attached paragraph (implicit or explicit span) before and after,
-/// whatever the file is called. Same paragraph text in another file: no note. Gone: `removed: true`
-/// with `line: None`. Build the dependency graph once and list every affected passage elsewhere.
-fn edit_notes(
-    project: &Project,
-    before: &ParseResult,
-    before_files: &[(String, Vec<u8>)],
-) -> Vec<EditNote> {
-    let before_md: BTreeMap<&str, &[u8]> = before_files
-        .iter()
-        .filter(|(doc, _)| is_markdown(doc))
-        .map(|(doc, raw)| (doc.as_str(), raw.as_slice()))
-        .collect();
-    let after_md: BTreeMap<&str, &[u8]> = project
-        .file_bytes
-        .iter()
-        .filter(|(doc, _)| is_markdown(doc))
-        .map(|(doc, raw)| (doc.as_str(), raw.as_slice()))
-        .collect();
-    if before_md == after_md {
-        return vec![];
-    }
-
-    let q = QueryContext {
-        include_tentative: true,
-        ..Default::default()
-    };
-    let (Ok(before_snap), Ok(after_snap)) =
-        (snapshot(&before.maps, &q), snapshot(&project.maps, &q))
-    else {
-        return vec![];
-    };
-
-    let mut before_docs: BTreeMap<String, ParsedMarkdown> = BTreeMap::new();
-    let mut after_docs: BTreeMap<String, ParsedMarkdown> = BTreeMap::new();
-
-    type EditGroupKey = (String, Option<usize>, bool);
-    type EditGroupVal = (Option<String>, BTreeSet<String>);
-    let mut groups: BTreeMap<EditGroupKey, EditGroupVal> = BTreeMap::new();
-
-    for (id, old_rec) in &before_snap.records {
-        let Some(new_rec) = after_snap.get(id) else {
+    let old_snap = passage_snapshot(&before.maps)?;
+    let snap = passage_snapshot(&after.maps)?;
+    let old = before.attachments(&old_snap);
+    let current = after.attachments(&snap);
+    type Group = (Option<String>, BTreeSet<String>);
+    let mut groups: BTreeMap<(&str, Option<usize>), Group> = BTreeMap::new();
+    for (id, entries) in old {
+        let Some(new) = current.get(id) else {
             continue;
         };
-        if !same_record(&before.maps, &project.maps, id) {
+        if entries.is_empty() || !same_record(&before.maps, &after.maps, id) {
             continue;
         }
-        let Some(old_p) =
-            resolved_paragraph(old_rec, &before.passages, &before_md, &mut before_docs)
-        else {
-            continue;
-        };
-        match resolved_paragraph(new_rec, &project.passages, &after_md, &mut after_docs) {
-            // Same paragraph text (even moved or in a renamed file): no note.
-            Some(new_p) if new_p.hash == old_p.hash => {}
-            Some(new_p) => {
-                let entry = groups
-                    .entry((new_p.file, Some(new_p.line), false))
-                    .or_insert_with(|| (Some(new_p.preview), BTreeSet::new()));
-                entry.1.insert(id.clone());
+        for (i, entry) in entries.iter().enumerate() {
+            let Some(first) = entry.sites.first() else {
+                continue;
+            };
+            let next = new.get(i);
+            if next.is_some_and(|a| a.ambiguous) {
+                continue;
             }
-            None => {
-                let entry = groups
-                    .entry((old_p.file, None, true))
-                    .or_insert_with(|| (None, BTreeSet::new()));
-                entry.1.insert(id.clone());
+            let sites = next.map_or(&[][..], |a| a.sites.as_slice());
+            if sites.is_empty() {
+                groups
+                    .entry((first.file, None))
+                    .or_default()
+                    .1
+                    .insert(id.into());
+            }
+            for (j, site) in sites.iter().enumerate() {
+                if entry.sites.get(j).is_none_or(|p| p.text != site.text) {
+                    groups
+                        .entry((site.file, Some(site.line)))
+                        .or_insert_with(|| (Some(preview(site.text)), BTreeSet::new()))
+                        .1
+                        .insert(id.into());
+                }
             }
         }
     }
-
     if groups.is_empty() {
-        return vec![];
+        return Ok(vec![]);
     }
-
-    // Build the unbounded forward dependency graph ONCE for the entire check.
-    let deps = DependencyGraph::build(&after_snap);
-
-    let mut notes = Vec::with_capacity(groups.len());
-    for ((file, line, removed), (preview, record_set)) in groups {
-        let records: Vec<String> = record_set.iter().cloned().collect();
-        let mut affected: BTreeSet<(String, usize, String)> = BTreeSet::new();
+    let deps = DependencyGraph::build(&snap);
+    let mut notes = Vec::new();
+    for ((file, line), (preview, records)) in groups {
+        let mut affected = BTreeSet::new();
         for id in &records {
             for dep in deps.all_dependents(id) {
-                if record_set.contains(&dep.id) {
-                    continue;
-                }
-                if let Some(span) = dep.spans.first() {
-                    let _ = ensure_parsed(&after_md, &mut after_docs, &span.doc_id);
-                }
-                let (loc, has_passage) = passage_location_with_docs(
-                    dep,
-                    &project.locations,
-                    &project.passages,
-                    &after_docs,
-                );
-                if has_passage {
-                    if let Some(loc) = loc {
-                        if Some(loc.line) != line || loc.file != file {
-                            affected.insert((loc.file, loc.line, dep.id.clone()));
-                        }
+                for site in current[dep.id.as_str()].iter().flat_map(|a| &a.sites) {
+                    if site.file != file || Some(site.line) != line {
+                        affected.insert((site.file, site.line, dep.id.clone()));
                     }
                 }
             }
         }
         notes.push(EditNote {
-            file,
+            file: file.into(),
             line,
-            removed,
+            removed: line.is_none(),
             preview,
-            records,
+            records: records.into_iter().collect(),
             rests_on_passages: affected
                 .into_iter()
                 .map(|(file, line, record_id)| AffectedPassage {
                     record_id,
-                    file,
+                    file: file.into(),
                     line,
                 })
                 .collect(),
         });
     }
-    notes
+    Ok(notes)
 }
 
 /// Check the records, and compare them with git. What it finds is no error.
@@ -272,17 +162,20 @@ pub fn check(project: &Project, options: &Options) -> Result<Checked> {
         Base::Named(reference) => read_revision(project, Some(reference))?,
         Base::None => None,
     };
-    let source_texts = load_source_texts(project, false);
+    let source_texts = &project.parsed.documents;
     let found = match revision {
-        None => validate_raw_maps(&project.maps, pack, Some(&source_texts), None, None).diagnostics,
+        None => {
+            validate_raw_maps(&project.parsed.maps, pack, Some(source_texts), None, None)
+                .diagnostics
+        }
         Some(revision) => {
-            let (before, unread) = parse_files(&revision.files);
+            let before = revision.parsed;
             report.base = Some(CheckBase {
                 reference: revision.reference,
                 commit: revision.commit,
-                unread_lines: before.errors.len() + unread.len(),
+                unread_lines: before.errors.len(),
             });
-            report.edit_notes = edit_notes(project, &before, &revision.files);
+            report.edit_notes = edit_notes(&project.parsed, &before)?;
             let context = CommitContext {
                 max_provenance: if options.author {
                     Provenance::AuthorStated
@@ -294,17 +187,17 @@ pub fn check(project: &Project, options: &Options) -> Result<Checked> {
             };
             validate_transaction(
                 &before.maps,
-                &project.maps,
+                &project.parsed.maps,
                 &context,
                 pack,
-                Some(&source_texts),
+                Some(source_texts),
                 None,
                 None,
             )
             .all_diagnostics
         }
     };
-    let allowed = apply_allows(found, &project.maps, &project.allows);
+    let allowed = apply_allows(found, &project.parsed.maps, &project.parsed.allows);
     let refused = |d: &&Diagnostic| allowed.refused.iter().any(|r| r.diagnostic == **d);
     let mut rows = allowed
         .active
@@ -322,11 +215,18 @@ pub fn check(project: &Project, options: &Options) -> Result<Checked> {
         let key = |r: &CheckRow| (r.severity != "error", r.file.is_none());
         (key(a), &a.file, a.line).cmp(&(key(b), &b.file, b.line))
     });
-    report.diagnostics = project.errors.iter().map(unread).chain(rows).collect();
+    report.diagnostics = project
+        .parsed
+        .errors
+        .iter()
+        .map(unread)
+        .chain(rows)
+        .collect();
     Ok(Checked {
         pack,
         files: project.files.len(),
         records: project
+            .parsed
             .maps
             .maps()
             .iter()
@@ -404,8 +304,8 @@ impl Checked {
 
 /// The warnings in force, each with the `@allow` that would suppress it, or those already suppressed.
 pub fn warnings(project: &Project, options: &Options, suppressed: bool) -> Result<(Value, String)> {
-    if !project.errors.is_empty() {
-        return Err(Error::unread(&project.errors));
+    if !project.parsed.errors.is_empty() {
+        return Err(Error::unread(&project.parsed.errors));
     }
     let checked = check(project, options)?;
     let report = &checked.report;
@@ -428,10 +328,10 @@ pub fn warnings(project: &Project, options: &Options, suppressed: bool) -> Resul
             lines.push(r.to_string());
             let mut shown = json!(r);
             let target = r.subject_id.as_deref().unwrap_or_default();
-            let named = |w: &&String| *w != target && project.locations.contains_key(*w);
+            let named = |w: &&String| *w != target && project.parsed.locations.contains_key(*w);
             let refs: Vec<_> = r.witness_ids.iter().filter(named).cloned().collect();
-            let hash =
-                allow_hash(&project.maps, target, &refs).filter(|_| r.code != "suppression-stale");
+            let hash = allow_hash(&project.parsed.maps, target, &refs)
+                .filter(|_| r.code != "suppression-stale");
             if let Some(hash) = hash {
                 let refs = match refs.is_empty() {
                     true => String::new(),

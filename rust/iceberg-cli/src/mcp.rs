@@ -334,7 +334,7 @@ pub fn serve(root: PathBuf, lock: Option<ProjectionKey>) -> Result<()> {
     let project = Project::open(&server.root)?;
     if let Some(key) = &server.lock {
         let project = project.readable()?;
-        project_snapshot(&project.maps, key).map_err(|e| match (e, &key.pov_char_id) {
+        project_snapshot(&project.parsed.maps, key).map_err(|e| match (e, &key.pov_char_id) {
             (ProjectionError::NotFoundOrHidden, Some(who)) => Error::new(
                 format!("No committed character {who}"),
                 "Correct --lock-pov",
@@ -460,7 +460,8 @@ impl Server {
         };
         let project = Project::open(&self.root).and_then(Project::readable).ok();
         // A record that cannot be read may be a hidden one, which its error would name.
-        let project = project.filter(|p| snapshot(&p.maps, &QueryContext::default()).is_ok());
+        let project =
+            project.filter(|p| snapshot(&p.parsed.maps, &QueryContext::default()).is_ok());
         let project = project
             .ok_or_else(|| Error::new("The story cannot be read right now", "Try again later"))?;
         read(&project, tool.name, key, args, true)

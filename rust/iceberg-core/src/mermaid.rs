@@ -286,9 +286,8 @@ fn by_place(snap: &Snapshot, kept: &[&Record], pack: Pack) -> Vec<String> {
 /// Only what is visible is validated, so an error cannot point to a hidden record.
 fn graph_errors(records: &Records, pack: Pack) -> Vec<Diagnostic> {
     let mut report = Report::default();
-    let mut parsed = HashMap::new();
     for r in records.values() {
-        check_record(r, None, &mut parsed, &mut report);
+        check_record(r, None, &mut report);
     }
     check_graph(records, pack, None, &[], &mut report);
     let mut found = dedup(report.items.into_iter().map(|(_, d)| d).collect());

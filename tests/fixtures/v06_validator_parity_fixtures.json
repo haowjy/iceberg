@@ -2856,6 +2856,8 @@
       "pack": "core",
       "maps": {
         "nodes": {
+          "f:partial": "{\"id\":\"f:partial\",\"kind\":\"Fact\",\"text\":\"Ann is absent\",\"spans\":[{\"doc_id\":\"doc:1\",\"quote\":\"Ann\"}]}",
+          "f:cjk": "{\"id\":\"f:cjk\",\"kind\":\"Fact\",\"text\":\"No spaces\",\"spans\":[{\"doc_id\":\"doc:1\",\"quote\":\"回家\"},{\"doc_id\":\"doc:1\",\"quote\":\"たし\"},{\"doc_id\":\"doc:1\",\"quote\":\"コー\"}]}",
           "f:ok_ws": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ok_ws\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"quote\":\"river cup\\nlamp smoke\"}],\"tags\":[],\"text\":\"Whitespace-normalized quote\"}",
           "f:ok_qonly": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ok_qonly\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"quote\":\"😀b\"}],\"tags\":[],\"text\":\"Matching quote-only\"}",
           "f:ambig": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:ambig\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:1\",\"quote\":\"cup\"}],\"tags\":[],\"text\":\"Ambiguous quote\"}",
@@ -2883,11 +2885,16 @@
           "R11_SPAN_QUOTE",
           "warning",
           "f:no_doc"
+        ],
+        [
+          "R11_SPAN_QUOTE",
+          "warning",
+          "f:partial"
         ]
       ],
       "notes": "When source_texts are supplied, quotes match reader-visible text by words; missing or duplicate quotes fire R11_SPAN_QUOTE warnings.",
       "source_texts": {
-        "doc:1": "a😀b river  cup\r\n<!-- note --> lamp smoke cup"
+        "doc:1": "Annexed. 她回家了。わたしはコーヒー。 a😀b river  cup\r\n<!-- note --> lamp smoke cup"
       }
     },
     {

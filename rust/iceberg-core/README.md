@@ -6,9 +6,9 @@ contradict each other.
 
 - `validate_raw_maps` checks a whole knowledge base.
 - `validate_transaction` compares two versions and says which errors the change introduced.
-- `parse_dsl_files` reads records from `*.ikb` text, hidden `<!-- ikb` blocks, and visible fenced `ikb` blocks in Markdown, with real line numbers and implicit paragraph attachments (`passages`).
+- `parse_dsl_files` reads records from `*.ikb` text, hidden `<!-- ikb` blocks, and visible fenced `ikb` blocks in Markdown, with real line numbers and implicit paragraph attachments (`passages`). The result also holds `documents`, a `Documents` map that validation and rendering can reuse. Each document builds its quote index on the first lookup.
 - `strip_comments` and `paragraphs` own what a reader sees in Markdown (HTML comments removed, paragraphs numbered by real lines).
-- `query_passage` answers author-side queries for the records on a passage (`file` or `file:line`) and those one step away.
+- `query_passage` takes the parse result and lists records attached to a file or paragraph, then records one step away. Each record appears once. `at` gives the matching location and `also_at` lists other matching passages.
 - `apply_allows` sets aside the warnings an `@allow` line suppresses, until a record it names changes.
 - `project_snapshot` keeps only the records that an author, one character or a reader may see. `build_world_packet`,
   `find_records` and `to_mermaid` read such a view, so none of them shows that a record is hidden.

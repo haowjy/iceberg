@@ -57,6 +57,8 @@ pub struct ParseDiagnostic {
 /// says which paragraph a hidden `<!-- ikb` record without explicit `spans` belongs to.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ParseResult {
+    #[serde(skip)]
+    pub documents: Documents,
     pub maps: RawKbMaps,
     pub locations: BTreeMap<String, SourceLocation>,
     pub passages: BTreeMap<String, Passage>,
@@ -454,6 +456,43 @@ fn has_explicit_spans(record: &Value) -> bool {
 }
 
 impl ParseResult {
+    fn lines(
+        &mut self,
+        file: &str,
+        text: &str,
+        first: usize,
+        attached: Option<&Passage>,
+        close: Option<usize>,
+    ) {
+        for (line, source) in (first..).zip(text.lines().map(str::trim)) {
+            if source.is_empty() || source.starts_with('#') {
+                continue;
+            }
+            let at = SourceLocation {
+                file: file.into(),
+                line,
+            };
+            if let Err(mut problem) = self.read(source, &at, attached) {
+                if close.is_some() && source.starts_with('>') {
+                    problem = Problem::invalid(
+                        "Block quote prefix inside an inline record comment",
+                        "Start the comment on its own line in the block quote",
+                    );
+                } else if close == Some(line) && problem.code == RECORD_INVALID {
+                    problem.advice.push_str(r"; if your text contained '-->', write '--\u003e' inside JSON strings so it does not close the HTML comment early");
+                }
+                self.errors.push(ParseDiagnostic {
+                    file: at.file,
+                    line,
+                    rule_id: problem.code.rule.into(),
+                    code: problem.code.code.into(),
+                    message: problem.message,
+                    advice: problem.advice,
+                });
+            }
+        }
+    }
+
     fn read(
         &mut self,
         line: &str,
@@ -510,6 +549,16 @@ pub fn parse_dsl_files(files: &[(String, String)]) -> ParseResult {
     for (file, text) in files {
         if is_markdown_path(file) {
             let doc = parse_markdown(text);
+            for &line in &doc.swallowed {
+                result.errors.push(ParseDiagnostic {
+                    file: file.clone(),
+                    line,
+                    rule_id: RECORD_INVALID.rule.into(),
+                    code: RECORD_INVALID.code.into(),
+                    message: "HTML comment hides a nested '<!-- ikb' block".into(),
+                    advice: "Close the earlier comment with '-->' before the record block".into(),
+                });
+            }
             for region in &doc.record_regions {
                 if region.hidden && !region.closed {
                     result.errors.push(ParseDiagnostic {
@@ -523,73 +572,30 @@ pub fn parse_dsl_files(files: &[(String, String)]) -> ParseResult {
                     continue;
                 }
                 let attached = if region.hidden {
-                    doc.next_paragraph_after(region.comment_end)
-                        .map(|p| Passage {
-                            file: file.clone(),
-                            line: p.line,
-                            end_line: p.end_line,
-                            paragraph: p.label.clone(),
-                            hash: p.hash.clone(),
-                            quote: p.text.clone(),
-                        })
+                    doc.next_paragraph_after(region.range.end).map(|p| Passage {
+                        file: file.clone(),
+                        line: p.line,
+                        end_line: p.end_line,
+                        paragraph: p.label.clone(),
+                        hash: p.hash.clone(),
+                        quote: p.text.clone(),
+                    })
                 } else {
                     None
                 };
                 for slice in &region.slices {
-                    let chunk = &text[slice.clone()];
-                    let mut byte_off = slice.start;
-                    for raw_line in chunk.split_inclusive('\n') {
-                        let line_num = doc.line_of_byte(byte_off);
-                        let trimmed = raw_line.trim();
-                        if !trimmed.is_empty() && !trimmed.starts_with('#') {
-                            let at = SourceLocation {
-                                file: file.clone(),
-                                line: line_num,
-                            };
-                            if let Err(mut problem) = result.read(trimmed, &at, attached.as_ref()) {
-                                if region.hidden
-                                    && line_num == region.close_line
-                                    && problem.code == RECORD_INVALID
-                                {
-                                    problem.advice = format!(
-                                        "{}; if your text contained '-->', write '--\\u003e' inside JSON strings so it does not close the HTML comment early",
-                                        problem.advice
-                                    );
-                                }
-                                result.errors.push(ParseDiagnostic {
-                                    file: at.file,
-                                    line: at.line,
-                                    rule_id: problem.code.rule.into(),
-                                    code: problem.code.code.into(),
-                                    message: problem.message,
-                                    advice: problem.advice,
-                                });
-                            }
-                        }
-                        byte_off += raw_line.len();
-                    }
+                    result.lines(
+                        file,
+                        &text[slice.clone()],
+                        doc.line_of_byte(slice.start),
+                        attached.as_ref(),
+                        region.hidden.then_some(region.close_line),
+                    );
                 }
             }
+            result.documents.insert(file.clone(), doc);
         } else {
-            for (number, line) in (1..).zip(text.split('\n').map(str::trim)) {
-                if line.is_empty() || line.starts_with('#') {
-                    continue;
-                }
-                let at = SourceLocation {
-                    file: file.clone(),
-                    line: number,
-                };
-                if let Err(problem) = result.read(line, &at, None) {
-                    result.errors.push(ParseDiagnostic {
-                        file: at.file,
-                        line: at.line,
-                        rule_id: problem.code.rule.into(),
-                        code: problem.code.code.into(),
-                        message: problem.message,
-                        advice: problem.advice,
-                    });
-                }
-            }
+            result.lines(file, text, 1, None, None);
         }
     }
     result

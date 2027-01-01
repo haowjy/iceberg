@@ -1,7 +1,7 @@
 //! The reads that the command line and the MCP server share. Each answers with the JSON both print.
 use crate::error::{Error, Result};
-use crate::project::{find_markdown, is_markdown, load_source_texts, Project};
-use iceberg_core::schema::{Body, Record, Rel, SourceSpan, Status};
+use crate::project::{find_markdown, Project};
+use iceberg_core::schema::{Body, Record, Rel, Status};
 use iceberg_core::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -40,7 +40,7 @@ pub fn pov(
 ) -> Result<Value> {
     let names = detail == Detail::NamesOnly;
     if scene.place.is_none() && scene.chars.is_empty() {
-        let snap = project_snapshot(&project.maps, key)?;
+        let snap = project_snapshot(&project.parsed.maps, key)?;
         let records = snap.records.values();
         let mut payload = json!({"mode": "snapshot", "rendered": match markdown {
             true => render_pov_markdown(key, records, &[], names),
@@ -56,7 +56,7 @@ pub fn pov(
         None => {
             let who = nfc(key.pov_char_id.as_deref().unwrap_or_default());
             // Their own view: a place it leaves out must be neither used nor hinted at.
-            let snap = project_snapshot(&project.maps, key)?;
+            let snap = project_snapshot(&project.parsed.maps, key)?;
             let mut at = snap
                 .edges()
                 .filter(|(_, e)| e.rel == Rel::LocatedAt && e.src == who);
@@ -69,7 +69,7 @@ pub fn pov(
         }
     };
     let packet = build_world_packet(
-        &project.maps,
+        &project.parsed.maps,
         key,
         &place,
         scene.chars,
@@ -95,7 +95,7 @@ pub fn find(
     offset: usize,
 ) -> Result<Value> {
     Ok(json!(find_records(
-        &project.maps,
+        &project.parsed.maps,
         key,
         query,
         kinds,
@@ -110,7 +110,7 @@ pub fn slice(
     target: Option<&str>,
     options: &SliceOptions,
 ) -> Result<Value> {
-    let report = run_slice(&project.maps, slice, target, options)?;
+    let report = run_slice(&project.parsed.maps, slice, target, options)?;
     Ok(with_budget(
         json!(report),
         report.counts.values().sum(),
@@ -124,7 +124,7 @@ pub fn mermaid(
     mut options: MermaidOptions,
 ) -> Result<Value> {
     options.pack = project.config.pack;
-    Ok(json!({"ok": true, "mermaid": to_mermaid(&project.maps, key, &options)?}))
+    Ok(json!({"ok": true, "mermaid": to_mermaid(&project.parsed.maps, key, &options)?}))
 }
 
 /// What sets a record up: a Thread's setup, and whatever foreshadows it or its payoff.
@@ -194,59 +194,37 @@ pub fn recall(project: &Project, key: &ProjectionKey, id: &str, detail: Detail) 
             include_shelved: true,
             include_rejected: true,
         };
-        snapshot(&project.maps, &every)?
+        snapshot(&project.parsed.maps, &every)?
     } else {
-        project_snapshot(&project.maps, key)?
+        project_snapshot(&project.parsed.maps, key)?
     };
     let rec = snap
         .get(&nfc(id))
         .ok_or(ProjectionError::NotFoundOrHidden)?;
-    let author_docs: BTreeMap<String, ParsedMarkdown> = if author {
-        load_source_texts(project, false)
-            .into_iter()
-            .map(|(k, v)| (k, parse_markdown(&v)))
-            .collect()
-    } else {
-        BTreeMap::new()
-    };
     let label = |r: &Record| match r.label() {
         Some(label) => label.to_string(),
         None => render_record(r, Detail::NamesOnly, !author),
     };
     let quotes = |r: &Record| -> Vec<Value> {
-        let reader_quotes = key.mode == ProjectionMode::Reader && key.include_quotes;
-        let implicit = if r.spans.is_empty() {
-            project.passages.get(&r.id).filter(|_| {
-                author
-                    || (reader_quotes
-                        && key
-                            .as_of_page
-                            .is_some_and(|page| is_quotable_for_reader(r, page)))
-            })
-        } else {
-            None
-        };
-        if let Some(p) = implicit {
-            let span = SourceSpan {
-                doc_id: p.file.clone(),
-                quote: Some(p.quote.clone()),
-                uri: None,
-            };
-            let mut out = json!(span);
-            if author {
-                out["line"] = json!(p.line);
-                out["end_line"] = json!(p.end_line);
+        // Restricted snapshots already hold exactly the explicit quotes allowed.
+        // A live paragraph would reveal where an invisible comment splits it.
+        if author {
+            if let Some(p) = project.parsed.passages.get(&r.id) {
+                return vec![
+                    json!({"doc_id":p.file,"quote":p.quote,"line":p.line,"end_line":p.end_line}),
+                ];
             }
-            return vec![out];
         }
         r.spans
             .iter()
             .map(|span| {
                 let mut out = json!(span);
                 if author {
-                    if let Some(res) = author_docs
+                    if let Some(SpanResolution::Unique(res)) = project
+                        .parsed
+                        .documents
                         .get(&span.doc_id)
-                        .and_then(|doc| resolve_span_location(doc, span))
+                        .map(|doc| resolve_span(doc, span))
                     {
                         out["line"] = json!(res.line);
                         out["end_line"] = json!(res.end_line);
@@ -296,22 +274,7 @@ fn parse_passage_target(target: &str) -> Result<(&str, Option<usize>)> {
 pub fn passage(project: &Project, target: &str, detail: Detail, limit: usize) -> Result<Value> {
     let (file, line) = parse_passage_target(target)?;
     let doc = find_markdown(project, Path::new(file))?;
-    let source_texts: Strings = project
-        .file_bytes
-        .iter()
-        .filter(|(k, _)| is_markdown(k))
-        .filter_map(|(k, raw)| Some((k.clone(), std::str::from_utf8(raw).ok()?.to_string())))
-        .collect();
-    let report = query_passage(
-        &project.maps,
-        &project.locations,
-        &project.passages,
-        &source_texts,
-        &doc,
-        line,
-        detail,
-        limit,
-    )?;
+    let report = query_passage(&project.parsed, &doc, line, detail, limit)?;
     let returned = report.records.len() + report.connected.len();
     Ok(with_budget(json!(report), returned, report.truncated))
 }

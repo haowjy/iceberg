@@ -571,7 +571,9 @@ fn hidden_secret_beside_visible_passage_never_leaks_over_mcp() {
         let quoted = seen
             .iter()
             .any(|(_, answer)| answer.contains("Ann met Bo."));
-        assert_eq!(quoted, lock.contains(&"reader"));
+        // Only the explicit quotes exercised above can appear in a reader view.
+        // An implicit paragraph is live manuscript text.
+        assert!(!quoted, "{lock:?}");
     }
 
     // Author-side ikb_passage works on the chapter and finds one-step connections with file:line.

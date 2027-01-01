@@ -1,6 +1,6 @@
 use core_lib::{
-    AllowDirective, CommitContext, ContentRating, Detail, Historical, MermaidOptions, Pack,
-    Passage, ProjectionKey, RawKbMaps, Slice, SliceOptions, Strings, ABI_VERSION, CODES, MAX_LIMIT,
+    AllowDirective, CommitContext, ContentRating, Detail, Documents, Historical, MermaidOptions,
+    Pack, Passage, ProjectionKey, RawKbMaps, Slice, SliceOptions, ABI_VERSION, CODES, MAX_LIMIT,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -13,7 +13,7 @@ const TYPES: &str = include_str!("types.d.ts");
 #[serde(default, deny_unknown_fields)]
 struct ValidateOptions {
     pack: Pack,
-    source_texts: Option<Strings>,
+    source_texts: Option<Documents>,
     historical_status: Option<BTreeMap<String, Historical>>,
     changed_seeds: Option<Vec<String>>,
 }
@@ -23,7 +23,7 @@ struct ValidateOptions {
 struct TransactionOptions {
     context: CommitContext,
     pack: Pack,
-    source_texts: Option<Strings>,
+    source_texts: Option<Documents>,
     op_indices: Option<BTreeMap<String, usize>>,
     historical_status: Option<BTreeMap<String, Historical>>,
 }
@@ -33,7 +33,7 @@ struct TransactionOptions {
 struct MergeOptions {
     context: CommitContext,
     pack: Pack,
-    source_texts: Option<Strings>,
+    source_texts: Option<Documents>,
 }
 
 #[derive(Default, Deserialize)]
@@ -206,12 +206,8 @@ pub fn query_passage(
     if !parsed.errors.is_empty() {
         return Err(error("files", &parsed.errors[0].message));
     }
-    let source_texts: Strings = files.into_iter().collect();
     write(&core_lib::query_passage(
-        &parsed.maps,
-        &parsed.locations,
-        &parsed.passages,
-        &source_texts,
+        &parsed,
         file,
         line,
         o.detail.unwrap_or(Detail::Compact),
@@ -335,7 +331,7 @@ pub fn render_project_markdown(
     Ok(core_lib::render_project_markdown_with_passages(
         &read("kb", kb)?,
         &optional::<BTreeMap<String, Passage>>("passages", passages)?,
-        &optional::<Strings>("sourceTexts", source_texts)?,
+        &optional::<Documents>("sourceTexts", source_texts)?,
         "",
     )?)
 }

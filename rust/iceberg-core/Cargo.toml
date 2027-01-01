@@ -21,6 +21,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = { version = "0.10", default-features = false }
 unicode-normalization = "0.1"
+unicode-segmentation = "1.13"
 
 [dev-dependencies]
 proptest = "1"

@@ -1139,7 +1139,7 @@ c:bo -located_at-> p:hall ^at [committed] {"spans":[{"doc_id":"story/ch03.md","q
 believes(c:bo, f:late, suspects) ^b [committed] {"acquisition":"inferred"}
 :: f:cut [Fact rejected] {"text":"Set aside"}
 "#);
-    let texts = [("story/ch03.md".to_string(), chapter.to_string())].into();
+    let texts = [("story/ch03.md".to_string(), chapter.into())].into();
     let page = render_project_markdown(&maps, &texts, "").unwrap();
     let headings: Vec<_> = page.lines().filter(|l| l.starts_with("## ")).collect();
     assert_eq!(

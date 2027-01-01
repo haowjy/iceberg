@@ -677,6 +677,13 @@ fn passaged(result: &Value) -> String {
         let line = v["line"].as_u64()?;
         Some(format!("{file}:{line}"))
     };
+    let locations = |r: &Value| {
+        let coords = std::iter::once(&r["at"])
+            .chain(r["also_at"].as_array().into_iter().flatten())
+            .filter_map(format_loc)
+            .collect::<Vec<_>>();
+        format!(" — {}", coords.join(", "))
+    };
     let file = text(&result["file"]);
     let mut header = match result["line"].as_u64() {
         Some(line) => format!("{file}:{line}"),
@@ -697,10 +704,7 @@ fn passaged(result: &Value) -> String {
         for r in &records {
             let rendered = text(&r["rendered"]);
             let loc = if result["line"].is_null() {
-                format_loc(&r["at"])
-                    .or_else(|| format_loc(&r["defined_at"]))
-                    .map(|l| format!(" — {l}"))
-                    .unwrap_or_default()
+                locations(r)
             } else {
                 String::new()
             };
@@ -713,9 +717,7 @@ fn passaged(result: &Value) -> String {
         for c in &connected {
             let rendered = text(&c["rendered"]);
             let via = strings(&c["via"]).join("; ");
-            let at = format_loc(&c["at"])
-                .map(|l| format!(" — {l}"))
-                .unwrap_or_default();
+            let at = locations(c);
             lines.push(format!("  {rendered} — {via}{at}"));
         }
     }

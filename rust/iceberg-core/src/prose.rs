@@ -1,14 +1,17 @@
-//! Single CommonMark-backed reading of a Markdown file:
-//! HTML comments, hidden `<!-- ikb` blocks, visible fenced `ikb` blocks,
-//! reader-visible text with a byte/line map back to raw source, paragraphs,
-//! and whitespace-normalized quote resolution.
+//! CommonMark block structure, reader copy and source positions for one revision.
 use crate::schema::SourceSpan;
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::ops::Range;
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::BTreeMap,
+    ops::Range,
+};
+use unicode_segmentation::UnicodeSegmentation;
 
-/// One reader-visible paragraph with its real 1-based line range in the source file and hash.
+pub type Documents = BTreeMap<String, ParsedMarkdown>;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Paragraph {
     pub label: String,
@@ -19,62 +22,40 @@ pub struct Paragraph {
     #[serde(skip)]
     pub visible_range: Range<usize>,
     #[serde(skip)]
-    pub raw_range: Range<usize>,
+    content_end: usize,
 }
 
-/// One HTML comment in a Markdown file, outside literal code.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommentBlock {
-    pub range: Range<usize>,
-    pub closed: bool,
-    pub is_ikb: bool,
-    pub body_range: Range<usize>,
-    pub open_line: usize,
-    pub close_line: usize,
-}
-
-/// A region of a Markdown file that holds Iceberg Line-DSL record lines:
-/// either a hidden `<!-- ikb ... -->` comment or a visible fenced `ikb` block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordRegion {
     pub hidden: bool,
     pub closed: bool,
     pub open_line: usize,
     pub close_line: usize,
-    pub start: usize,
+    pub range: Range<usize>,
     pub slices: Vec<Range<usize>>,
-    pub comment_end: usize,
 }
 
-/// A contiguous slice of `raw` copied verbatim into `visible` starting at `visible_start`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VisibleSlice {
-    pub visible_start: usize,
-    pub raw: Range<usize>,
-}
-
-/// Complete single-pass reading of one Markdown document.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+#[serde(from = "String")]
 pub struct ParsedMarkdown {
     pub visible: String,
-    pub segments: Vec<VisibleSlice>,
     pub line_starts: Vec<usize>,
-    pub comments: Vec<CommentBlock>,
     pub record_regions: Vec<RecordRegion>,
     pub paragraphs: Vec<Paragraph>,
+    pub swallowed: Vec<usize>,
+    // (visible start, source range) of each verbatim segment.
+    segments: Vec<(usize, Range<usize>)>,
+    search: OnceCell<Search>,
 }
 
-/// A quote resolved uniquely in reader-visible text and mapped back to raw bytes, lines, and paragraph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedSpan {
     pub visible_range: Range<usize>,
-    pub raw_range: Range<usize>,
     pub line: usize,
     pub end_line: usize,
-    pub paragraph: Option<usize>,
+    pub paragraphs: Range<usize>,
 }
 
-/// Outcome of resolving a `SourceSpan`'s quote against reader-visible text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpanResolution {
     Unique(ResolvedSpan),
@@ -82,555 +63,430 @@ pub enum SpanResolution {
     Ambiguous { count: usize },
 }
 
-/// First 8 hex chars of SHA-256 over UTF-8 text.
 pub fn short_sha256(text: &str) -> String {
-    let digest = Sha256::digest(text.as_bytes());
-    let mut out = String::with_capacity(8);
-    for b in &digest[..4] {
-        use std::fmt::Write;
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    out
+    format!("{:x}", Sha256::digest(text.as_bytes()))[..8].into()
 }
 
-/// Collapse every run of whitespace in `text` to a single ASCII space and trim edges.
 pub fn normalize_whitespace(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for word in text.split_whitespace() {
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(word);
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+impl From<String> for ParsedMarkdown {
+    fn from(text: String) -> Self {
+        parse_markdown(&text)
     }
-    out
 }
-
-/// Precompute byte offsets where each 1-based line begins (LF and CRLF safe).
-pub fn compute_line_starts(text: &str) -> Vec<usize> {
-    let mut starts = vec![0usize];
-    for (i, b) in text.bytes().enumerate() {
-        if b == b'\n' && i + 1 < text.len() {
-            starts.push(i + 1);
-        }
+impl From<&str> for ParsedMarkdown {
+    fn from(text: &str) -> Self {
+        parse_markdown(text)
     }
-    starts
-}
-
-/// 1-based line number of `byte` using precomputed `line_starts`.
-pub fn line_at(line_starts: &[usize], byte: usize) -> usize {
-    line_starts.partition_point(|&s| s <= byte).max(1)
-}
-
-/// 1-based line number of `byte` in `text` (CRLF-safe).
-pub fn line_at_byte(text: &str, byte: usize) -> usize {
-    text.as_bytes()[..byte.min(text.len())]
-        .iter()
-        .filter(|&&b| b == b'\n')
-        .count()
-        + 1
 }
 
 impl ParsedMarkdown {
-    pub fn line_of_byte(&self, raw_byte: usize) -> usize {
-        line_at(&self.line_starts, raw_byte)
+    pub fn line_of_byte(&self, byte: usize) -> usize {
+        self.line_starts.partition_point(|&s| s <= byte)
     }
 
-    pub fn visible_to_raw_byte(&self, v: usize) -> usize {
-        if self.segments.is_empty() {
-            return 0;
-        }
-        let idx = self
-            .segments
-            .partition_point(|s| s.visible_start <= v)
-            .saturating_sub(1);
-        let seg = &self.segments[idx];
-        seg.raw.start + (v - seg.visible_start).min(seg.raw.len())
+    pub(crate) fn visible_line(&self, v: usize) -> usize {
+        self.line_of_byte(self.raw(v))
+    }
+    fn raw(&self, v: usize) -> usize {
+        let (start, range) = &self.segments[self.segments.partition_point(|(s, _)| *s <= v) - 1];
+        range.start + (v - start)
     }
 
-    pub fn visible_to_raw_range(&self, r: Range<usize>) -> Range<usize> {
-        if self.segments.is_empty() {
-            return 0..0;
-        }
-        if r.is_empty() {
-            let p = self.visible_to_raw_byte(r.start);
-            return p..p;
-        }
-        let start = self.visible_to_raw_byte(r.start);
-        let last = r.end - 1;
-        let idx = self
-            .segments
-            .partition_point(|s| s.visible_start <= last)
-            .saturating_sub(1);
-        let seg = &self.segments[idx];
-        let end = seg.raw.start + (r.end - seg.visible_start).min(seg.raw.len());
-        start..end.max(start)
+    fn shown(&self, raw: usize) -> usize {
+        let i = self.segments.partition_point(|(_, r)| r.end <= raw);
+        self.segments
+            .get(i)
+            .map_or(self.visible.len(), |(v, r)| v + raw.saturating_sub(r.start))
     }
 
-    pub fn paragraph_for_visible(&self, visible_range: &Range<usize>) -> Option<usize> {
-        self.paragraphs.iter().position(|p| {
-            if visible_range.is_empty() {
-                p.visible_range.start <= visible_range.start
-                    && visible_range.start <= p.visible_range.end
-            } else {
-                p.visible_range.start < visible_range.end
-                    && visible_range.start < p.visible_range.end
-            }
-        })
-    }
-
-    /// Next paragraph whose raw text ends after `comment_end` (blank lines or not).
-    pub fn next_paragraph_after(&self, comment_end: usize) -> Option<&Paragraph> {
+    pub fn next_paragraph_after(&self, end: usize) -> Option<&Paragraph> {
         self.paragraphs
-            .iter()
-            .find(|p| p.raw_range.end > comment_end)
+            .get(self.paragraphs.partition_point(|p| p.content_end <= end))
+    }
+
+    fn paragraph(&mut self, range: Range<usize>, text_ends: &[usize]) {
+        let mut start = self.shown(range.start);
+        let mut end = self.shown(range.end);
+        let text = &self.visible[start..end];
+        if text.trim().is_empty() {
+            return;
+        }
+        start += text.len() - text.trim_start().len();
+        end = start + text.trim().len();
+        let last = self.raw(end - 1) + 1;
+        // A closing emphasis marker or link destination after an inline
+        // comment is not prose. HTML block tails have no Text event.
+        let content_end = text_ends[..text_ends.partition_point(|&n| n <= last)]
+            .last()
+            .copied()
+            .filter(|&n| n > range.start)
+            .unwrap_or(last);
+        let text = normalize_whitespace(&self.visible[start..end]);
+        self.paragraphs.push(Paragraph {
+            label: format!("p{}", self.paragraphs.len() + 1),
+            line: self.visible_line(start),
+            end_line: self.visible_line(end - 1),
+            hash: short_sha256(&text),
+            text,
+            visible_range: start..end,
+            content_end,
+        });
+    }
+
+    fn region(
+        &self,
+        range: Range<usize>,
+        hidden: bool,
+        closed: bool,
+        slices: Vec<Range<usize>>,
+    ) -> RecordRegion {
+        RecordRegion {
+            open_line: self.line_of_byte(range.start),
+            close_line: self.line_of_byte(range.end - 1),
+            range,
+            hidden,
+            closed,
+            slices,
+        }
+    }
+
+    fn copy(&mut self, raw: &str, range: Range<usize>) {
+        if !range.is_empty() {
+            self.segments.push((self.visible.len(), range.clone()));
+            self.visible.push_str(&raw[range]);
+        }
+    }
+
+    // A whole-line comment between blocks leaves a blank line. Adjacent
+    // comments and blanks need no additional separator.
+    fn reader_copy(&mut self, raw: &str, comments: Vec<Range<usize>>) {
+        let mut cursor = 0;
+        for range in comments {
+            let start = self.line_starts[self.line_of_byte(range.start) - 1];
+            let end = self
+                .line_starts
+                .get(self.line_of_byte(range.end - 1))
+                .copied()
+                .unwrap_or(raw.len());
+            let before = &raw[start..range.start];
+            let after = &raw[range.end..end];
+            let alone = before.trim().is_empty() && after.trim().is_empty();
+            self.copy(raw, cursor..if alone { start } else { range.start });
+            cursor = if alone {
+                if self
+                    .visible
+                    .lines()
+                    .next_back()
+                    .is_some_and(|s| !s.trim().is_empty())
+                    && raw[end..]
+                        .lines()
+                        .next()
+                        .is_some_and(|s| !s.trim().is_empty())
+                {
+                    end - (after.len() - after.trim_end_matches(['\r', '\n']).len())
+                } else {
+                    end
+                }
+            } else if before.trim().is_empty() {
+                range.end + after.len() - after.trim_start_matches([' ', '\t']).len()
+            } else {
+                range.end + usize::from(before.ends_with(' ') && after.starts_with(' '))
+            };
+        }
+        self.copy(raw, cursor..raw.len());
     }
 }
 
-fn ikb_body_offset(comment_body: &str) -> Option<usize> {
-    let trimmed_len = comment_body.len() - comment_body.trim_start_matches([' ', '\t']).len();
-    let after = &comment_body[trimmed_len..];
-    if after.len() < 3 || !after.as_bytes()[..3].eq_ignore_ascii_case(b"ikb") {
+fn ikb_body(body: &str) -> Option<usize> {
+    let text = body.trim_start();
+    if !text.get(..3)?.eq_ignore_ascii_case("ikb") {
         return None;
     }
-    let rest = &after[3..];
-    (rest.is_empty() || rest.starts_with([' ', '\t', '\r', '\n'])).then_some(trimmed_len + 3)
+    let rest = &text[3..];
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some(body.len() - rest.len())
 }
 
-fn is_escaped(raw: &str, pos: usize) -> bool {
-    let bytes = raw.as_bytes();
-    let mut count = 0usize;
-    let mut i = pos;
-    while i > 0 && bytes[i - 1] == b'\\' {
-        count += 1;
-        i -= 1;
-    }
-    count % 2 == 1
-}
-
-fn scan_code_and_fences(
-    raw: &str,
-    line_starts: &[usize],
-) -> (Vec<Range<usize>>, Vec<RecordRegion>) {
-    let mut code_ranges: Vec<Range<usize>> = Vec::new();
-    let mut fences: Vec<RecordRegion> = Vec::new();
-    let mut active_ikb: Option<(usize, usize, Vec<Range<usize>>)> = None;
-
-    for (event, range) in Parser::new_ext(raw, Options::empty()).into_offset_iter() {
-        match event {
-            Event::Start(Tag::CodeBlock(kind)) => {
-                code_ranges.push(range.clone());
-                if let CodeBlockKind::Fenced(info) = kind {
-                    if info
-                        .split_whitespace()
-                        .next()
-                        .is_some_and(|l| l.eq_ignore_ascii_case("ikb"))
-                    {
-                        active_ikb = Some((range.start, range.end, Vec::new()));
-                    }
-                }
+/// Scan outside literal code too for *unfinished* comments, which CommonMark
+/// may treat as ordinary text. HTML event ranges omit block quote prefixes.
+fn comments(doc: &mut ParsedMarkdown, raw: &str, code: &[Range<usize>], html: &[Range<usize>]) {
+    let mut drops: Vec<Range<usize>> = Vec::new();
+    let mut cursor = 0;
+    while let Some(i) = raw[cursor..].find("<!--") {
+        let open = cursor + i;
+        if let Some(r) = code
+            .get(code.partition_point(|r| r.end <= open))
+            .filter(|r| r.start <= open)
+        {
+            cursor = r.end;
+            continue;
+        }
+        cursor = open + 4;
+        if raw[..open]
+            .bytes()
+            .rev()
+            .take_while(|&b| b == b'\\')
+            .count()
+            % 2
+            == 1
+        {
+            continue;
+        }
+        let short = raw[cursor..].starts_with('>') || raw[cursor..].starts_with("->");
+        let close = if short {
+            Some(cursor)
+        } else {
+            raw[cursor..].find("-->").map(|i| cursor + i)
+        };
+        let end = if short {
+            cursor + 1 + usize::from(raw[cursor..].starts_with('-'))
+        } else {
+            close.map_or(raw.len(), |c| c + 3)
+        };
+        let body = cursor..close.unwrap_or(raw.len());
+        let mut slices: Vec<_> = html[html.partition_point(|r| r.end <= body.start)..]
+            .iter()
+            .take_while(|r| r.start < body.end)
+            .map(|r| r.start.max(body.start)..r.end.min(body.end))
+            .collect();
+        // Inline comments can be a single event, or plain text when incomplete.
+        if slices.is_empty() {
+            slices.push(body.clone());
+        }
+        if raw[body.clone()]
+            .match_indices("<!--")
+            .any(|(i, _)| ikb_body(&raw[body.start + i + 4..body.end]).is_some())
+        {
+            doc.swallowed.push(doc.line_of_byte(open));
+        } else if let Some(first) = slices
+            .iter()
+            .position(|r| !raw[r.clone()].trim().is_empty())
+        {
+            if let Some(skip) = ikb_body(&raw[slices[first].clone()]) {
+                slices.drain(..first);
+                slices[0].start += skip;
+                doc.record_regions
+                    .push(doc.region(open..end, true, close.is_some(), slices));
             }
-            Event::Text(_) if active_ikb.is_some() => {
-                if let Some((_, _, slices)) = active_ikb.as_mut() {
-                    slices.push(range);
+        }
+        if let Some(last) = drops
+            .last_mut()
+            .filter(|r| raw[r.end..open].trim_matches([' ', '\t']).is_empty())
+        {
+            last.end = end;
+        } else {
+            drops.push(open..end);
+        }
+        cursor = end;
+    }
+    doc.record_regions.retain(|r| {
+        r.hidden
+            || !drops
+                .get(drops.partition_point(|d| d.end <= r.range.start))
+                .is_some_and(|d| d.contains(&r.range.start))
+    });
+    doc.record_regions.sort_by_key(|r| r.range.start);
+    doc.reader_copy(raw, drops);
+}
+
+/// Read block boundaries before removing comments. In a tight list CommonMark
+/// omits paragraph tags. HTML blocks may also have prose after a closing '-->'.
+pub fn parse_markdown(raw: &str) -> ParsedMarkdown {
+    let mut doc = ParsedMarkdown::default();
+    doc.line_starts.push(0);
+    doc.line_starts.extend(
+        raw.match_indices('\n')
+            .map(|(i, _)| i + 1)
+            .filter(|i| *i < raw.len()),
+    );
+    let mut code = Vec::new();
+    let mut html = Vec::new();
+    let mut text_ends = Vec::new();
+    let mut blocks = Vec::new();
+    let mut fence = None;
+    let mut tight: Option<Range<usize>> = None;
+    let mut items = 0;
+    let mut inside = false;
+    for (event, r) in Parser::new(raw).into_offset_iter() {
+        if matches!(
+            event,
+            Event::Start(
+                Tag::Paragraph
+                    | Tag::Heading { .. }
+                    | Tag::CodeBlock(_)
+                    | Tag::HtmlBlock
+                    | Tag::List(_)
+                    | Tag::BlockQuote(_)
+            ) | Event::End(TagEnd::Item)
+        ) {
+            if let Some(range) = tight.take() {
+                blocks.push(range);
+            }
+        }
+        match event {
+            Event::Start(Tag::Item) => items += 1,
+            Event::End(TagEnd::Item) => items -= 1,
+            Event::Start(Tag::Paragraph) => {
+                blocks.push(r);
+                inside = true;
+            }
+            Event::Start(Tag::Heading { .. }) => inside = true,
+            Event::Start(Tag::HtmlBlock) => {
+                if raw[r.clone()].starts_with("<!--") {
+                    blocks.push(r);
+                }
+                inside = true;
+            }
+            Event::Start(Tag::CodeBlock(kind)) => {
+                inside = true;
+                code.push(r.clone());
+                if matches!(kind, CodeBlockKind::Fenced(info) if info.split_whitespace().next().is_some_and(|s| s.eq_ignore_ascii_case("ikb")))
+                {
+                    fence = Some(doc.region(r, false, true, vec![]));
                 }
             }
             Event::End(TagEnd::CodeBlock) => {
-                if let Some((start, end, slices)) = active_ikb.take() {
-                    fences.push(RecordRegion {
-                        hidden: false,
-                        closed: true,
-                        open_line: line_at(line_starts, start),
-                        close_line: line_at(line_starts, end.saturating_sub(1)),
-                        start,
-                        slices,
-                        comment_end: end,
-                    });
+                if let Some(region) = fence.take() {
+                    doc.record_regions.push(region);
+                }
+                inside = false;
+            }
+            Event::End(TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::HtmlBlock) => {
+                inside = false
+            }
+            Event::Html(_) => html.push(r),
+            Event::Text(_) if fence.is_some() => {
+                if let Some(f) = &mut fence {
+                    f.slices.push(r);
                 }
             }
-            Event::Code(_) => code_ranges.push(range),
-            _ => {}
-        }
-    }
-
-    code_ranges.sort_by_key(|r| (r.start, r.end));
-    let mut merged: Vec<Range<usize>> = Vec::with_capacity(code_ranges.len());
-    for r in code_ranges {
-        if let Some(last) = merged.last_mut() {
-            if r.start <= last.end {
-                last.end = last.end.max(r.end);
-                continue;
-            }
-        }
-        merged.push(r);
-    }
-    (merged, fences)
-}
-
-fn scan_comments(
-    raw: &str,
-    code_ranges: &[Range<usize>],
-    line_starts: &[usize],
-) -> Vec<CommentBlock> {
-    let mut comments = Vec::new();
-    let (mut pos, mut ci) = (0usize, 0usize);
-
-    while pos < raw.len() {
-        while ci < code_ranges.len() && code_ranges[ci].end <= pos {
-            ci += 1;
-        }
-        if ci < code_ranges.len() && pos >= code_ranges[ci].start {
-            pos = code_ranges[ci].end;
-            continue;
-        }
-        let limit = code_ranges.get(ci).map_or(raw.len(), |r| r.start);
-        let Some(rel) = raw[pos..limit].find("<!--") else {
-            pos = limit;
-            continue;
-        };
-        let open = pos + rel;
-        if is_escaped(raw, open) {
-            pos = open + 4;
-            continue;
-        }
-        let after_open = open + 4;
-        let (end, closed, content_end) = if raw[open..].starts_with("<!-->") {
-            (open + 5, true, after_open)
-        } else if raw[open..].starts_with("<!--->") {
-            (open + 6, true, after_open)
-        } else if let Some(rel_close) = raw[after_open..].find("-->") {
-            let close_start = after_open + rel_close;
-            (close_start + 3, true, close_start)
-        } else {
-            (raw.len(), false, raw.len())
-        };
-
-        let comment_body = &raw[after_open..content_end];
-        let (is_ikb, body_range) = match ikb_body_offset(comment_body) {
-            Some(off) => (true, (after_open + off)..content_end),
-            None => (false, after_open..content_end),
-        };
-        comments.push(CommentBlock {
-            range: open..end,
-            closed,
-            is_ikb,
-            body_range,
-            open_line: line_at(line_starts, open),
-            close_line: line_at(line_starts, end.saturating_sub(1)),
-        });
-        pos = end;
-        if !closed {
-            break;
-        }
-    }
-    comments
-}
-
-fn line_start_of(raw: &str, byte: usize) -> usize {
-    raw.as_bytes()[..byte.min(raw.len())]
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .map_or(0, |i| i + 1)
-}
-
-fn line_end_with_newline(raw: &str, byte: usize) -> usize {
-    let at = byte.min(raw.len());
-    raw.as_bytes()[at..]
-        .iter()
-        .position(|&b| b == b'\n')
-        .map_or(raw.len(), |i| at + i + 1)
-}
-
-fn is_hspace(slice: &str) -> bool {
-    slice.bytes().all(|b| matches!(b, b' ' | b'\t' | b'\r'))
-}
-
-/// Build reader-visible Markdown and `VisibleSlice` byte mappings by dropping comments.
-/// Whole-line comments drop their physical line(s); inline comments drop only their own bytes
-/// (plus one duplicate space or leading line-start spaces after the comment).
-fn build_visible(raw: &str, comments: &[CommentBlock]) -> (String, Vec<VisibleSlice>) {
-    if comments.is_empty() {
-        return if raw.is_empty() {
-            (String::new(), Vec::new())
-        } else {
-            (
-                raw.to_string(),
-                vec![VisibleSlice {
-                    visible_start: 0,
-                    raw: 0..raw.len(),
-                }],
-            )
-        };
-    }
-
-    let mut groups: Vec<Range<usize>> = Vec::with_capacity(comments.len());
-    for c in comments {
-        if let Some(last) = groups.last_mut() {
-            let between = &raw[last.end..c.range.start];
-            if !between.contains('\n') && is_hspace(between) {
-                last.end = c.range.end;
-                continue;
-            }
-        }
-        groups.push(c.range.clone());
-    }
-
-    let mut drops: Vec<Range<usize>> = Vec::with_capacity(groups.len());
-    for g in groups {
-        let open_line_start = line_start_of(raw, g.start);
-        let close_line_end = line_end_with_newline(raw, g.end);
-        let before = &raw[open_line_start..g.start];
-        let after = raw[g.end..close_line_end].trim_end_matches('\n');
-        let drop = if is_hspace(before) && is_hspace(after) {
-            open_line_start..close_line_end
-        } else {
-            let mut end = g.end;
-            if is_hspace(before) {
-                while end < raw.len() && matches!(raw.as_bytes()[end], b' ' | b'\t') {
-                    end += 1;
+            Event::Text(_) | Event::Code(_) | Event::InlineHtml(_) => {
+                if !matches!(event, Event::InlineHtml(_)) && !raw[r.clone()].trim().is_empty() {
+                    text_ends.push(r.end);
                 }
-            } else if g.start > open_line_start
-                && raw.as_bytes()[g.start - 1] == b' '
-                && end < raw.len()
-                && raw.as_bytes()[end] == b' '
-            {
-                end += 1;
-            }
-            g.start..end
-        };
-        if let Some(last) = drops.last_mut() {
-            if drop.start <= last.end {
-                last.end = last.end.max(drop.end);
-                continue;
-            }
-        }
-        drops.push(drop);
-    }
-
-    let mut visible = String::with_capacity(raw.len());
-    let mut segments = Vec::with_capacity(drops.len() + 1);
-    let mut cursor = 0usize;
-    for d in drops {
-        if d.start > cursor {
-            segments.push(VisibleSlice {
-                visible_start: visible.len(),
-                raw: cursor..d.start,
-            });
-            visible.push_str(&raw[cursor..d.start]);
-        }
-        cursor = d.end;
-    }
-    if cursor < raw.len() {
-        segments.push(VisibleSlice {
-            visible_start: visible.len(),
-            raw: cursor..raw.len(),
-        });
-        visible.push_str(&raw[cursor..]);
-    }
-    (visible, segments)
-}
-
-fn extract_paragraphs(doc: &ParsedMarkdown) -> Vec<Paragraph> {
-    let mut ranges: Vec<Range<usize>> = Vec::new();
-    let mut in_paragraph = false;
-    let mut in_non_para = 0usize;
-    let mut item_stack: Vec<Option<Range<usize>>> = Vec::new();
-
-    for (event, range) in Parser::new_ext(&doc.visible, Options::empty()).into_offset_iter() {
-        match event {
-            Event::Start(Tag::Paragraph) => {
-                if let Some(Some(tight)) = item_stack.last_mut().map(Option::take) {
-                    ranges.push(tight);
+                if matches!(event, Event::Code(_)) {
+                    code.push(r.clone());
                 }
-                in_paragraph = true;
-                ranges.push(range);
-            }
-            Event::End(TagEnd::Paragraph) => in_paragraph = false,
-            Event::Start(Tag::Heading { .. } | Tag::CodeBlock(_)) => {
-                if let Some(Some(tight)) = item_stack.last_mut().map(Option::take) {
-                    ranges.push(tight);
-                }
-                in_non_para += 1;
-            }
-            Event::End(TagEnd::Heading(_) | TagEnd::CodeBlock) => {
-                in_non_para = in_non_para.saturating_sub(1);
-            }
-            Event::Start(Tag::List(_) | Tag::BlockQuote(_)) => {
-                if let Some(Some(tight)) = item_stack.last_mut().map(Option::take) {
-                    ranges.push(tight);
-                }
-            }
-            Event::Start(Tag::Item) => item_stack.push(None),
-            Event::End(TagEnd::Item) => {
-                if let Some(Some(tight)) = item_stack.pop() {
-                    ranges.push(tight);
-                }
-            }
-            Event::Text(_)
-            | Event::Code(_)
-            | Event::SoftBreak
-            | Event::HardBreak
-            | Event::InlineHtml(_)
-            | Event::Html(_)
-                if !in_paragraph && in_non_para == 0 =>
-            {
-                if let Some(slot) = item_stack.last_mut() {
-                    match slot {
-                        Some(r) => {
-                            r.start = r.start.min(range.start);
-                            r.end = r.end.max(range.end);
-                        }
-                        None => *slot = Some(range),
-                    }
+                if items > 0 && !inside {
+                    tight.get_or_insert(r.clone()).end = r.end;
                 }
             }
             _ => {}
         }
     }
-
-    let mut out = Vec::with_capacity(ranges.len());
-    for visible_range in ranges {
-        let normalized = normalize_whitespace(&doc.visible[visible_range.clone()]);
-        if normalized.is_empty() {
-            continue;
-        }
-        let raw_range = doc.visible_to_raw_range(visible_range.clone());
-        out.push(Paragraph {
-            label: format!("p{}", out.len() + 1),
-            line: doc.line_of_byte(raw_range.start),
-            end_line: doc.line_of_byte(raw_range.end.saturating_sub(1)),
-            hash: short_sha256(&normalized),
-            text: normalized,
-            visible_range,
-            raw_range,
-        });
+    comments(&mut doc, raw, &code, &html);
+    for block in blocks {
+        doc.paragraph(block, &text_ends);
     }
-    out
-}
-
-/// Parse a Markdown document once into comments, record regions, reader-visible text, byte/line map, and paragraphs.
-pub fn parse_markdown(raw: &str) -> ParsedMarkdown {
-    let line_starts = compute_line_starts(raw);
-    let (code_ranges, mut fences) = scan_code_and_fences(raw, &line_starts);
-    let comments = scan_comments(raw, &code_ranges, &line_starts);
-
-    fences.retain(|f| {
-        !comments
-            .iter()
-            .any(|c| f.start >= c.range.start && f.start < c.range.end)
-    });
-
-    let mut record_regions: Vec<RecordRegion> = fences;
-    for c in &comments {
-        if c.is_ikb {
-            record_regions.push(RecordRegion {
-                hidden: true,
-                closed: c.closed,
-                open_line: c.open_line,
-                close_line: c.close_line,
-                start: c.range.start,
-                slices: vec![c.body_range.clone()],
-                comment_end: c.range.end,
-            });
-        }
-    }
-    record_regions.sort_by_key(|r| (r.start, r.comment_end));
-
-    let (visible, segments) = build_visible(raw, &comments);
-    let mut doc = ParsedMarkdown {
-        visible,
-        segments,
-        line_starts,
-        comments,
-        record_regions,
-        paragraphs: Vec::new(),
-    };
-    doc.paragraphs = extract_paragraphs(&doc);
     doc
 }
 
-/// Return Markdown with all HTML comments removed (preserving literal code blocks and inline code spans).
 pub fn strip_comments(raw: &str) -> String {
     parse_markdown(raw).visible
 }
-
-/// Reader-visible paragraphs with their real 1-based line numbers and hashes.
 pub fn paragraphs(raw: &str) -> Vec<Paragraph> {
     parse_markdown(raw).paragraphs
 }
 
-/// Match `quote` against `visible`, treating any run of whitespace as equal to any other.
-fn find_quote_matches(visible: &str, quote: &str) -> Vec<Range<usize>> {
-    let needle = normalize_whitespace(quote);
-    if needle.is_empty() {
-        return Vec::new();
-    }
-    let mut hay = String::with_capacity(visible.len());
-    let mut vis_start = Vec::with_capacity(visible.len());
-    let mut vis_end = Vec::with_capacity(visible.len());
-    let mut pending_ws: Option<(usize, usize)> = None;
-    for (i, ch) in visible.char_indices() {
-        let end = i + ch.len_utf8();
-        if ch.is_whitespace() {
-            if !hay.is_empty() {
-                pending_ws = Some(match pending_ws {
-                    Some((s, _)) => (s, end),
-                    None => (i, end),
-                });
-            }
-        } else {
-            if let Some((s, e)) = pending_ws.take() {
-                hay.push(' ');
-                vis_start.push(s);
-                vis_end.push(e);
-            }
-            hay.push(ch);
-            for _ in 0..ch.len_utf8() {
-                vis_start.push(i);
-                vis_end.push(end);
-            }
-        }
-    }
-    let mut hits = Vec::new();
-    let mut from = 0usize;
-    while let Some(rel) = hay[from..].find(&needle) {
-        let start = from + rel;
-        let end = start + needle.len();
-        hits.push(vis_start[start]..vis_end[end - 1]);
-        from = start + hay[start..].chars().next().map_or(1, char::len_utf8);
-    }
-    hits
+/// Only explicit quotes need this index. Map a normalized byte to a visible
+/// one by the cumulative shift at the last whitespace or omitted fence.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Search {
+    text: String,
+    shifts: Vec<(usize, usize)>,
+    boundaries: Vec<bool>,
+    // Validation and edit comparison share each result in this revision.
+    quotes: RefCell<BTreeMap<String, SpanResolution>>,
 }
 
-/// Resolve a `SourceSpan`'s quote against a parsed Markdown document's reader-visible text,
-/// mapping a unique match back to raw bytes, real lines, and paragraph index.
+impl Search {
+    fn new(doc: &ParsedMarkdown) -> Self {
+        let mut index = Search::default();
+        let mut start = 0;
+        for end in doc
+            .record_regions
+            .iter()
+            .filter(|r| !r.hidden)
+            .map(|r| doc.shown(r.range.start)..doc.shown(r.range.end))
+            .chain(std::iter::once(doc.visible.len()..doc.visible.len()))
+        {
+            let mut cursor = start;
+            for word in doc.visible[start..end.start].split_whitespace() {
+                cursor += doc.visible[cursor..].len() - doc.visible[cursor..].trim_start().len();
+                if !index.text.is_empty() {
+                    index.text.push(' ');
+                }
+                let shift = cursor - index.text.len();
+                if index.shifts.last().is_none_or(|&(_, s)| s != shift) {
+                    index.shifts.push((index.text.len(), shift));
+                }
+                index.text.push_str(word);
+                cursor += word.len();
+            }
+            start = end.end;
+        }
+        index.boundaries = vec![false; index.text.len() + 1];
+        for (i, word) in index.text.split_word_bound_indices() {
+            index.boundaries[i] = true;
+            // UAX #29 breaks between Han and Hiragana but groups Katakana.
+            if word.starts_with(|c| matches!(c, 'ァ'..='ヿ' | 'ㇰ'..='ㇿ' | 'ｦ'..='ﾟ')) {
+                for (j, _) in word.grapheme_indices(true) {
+                    index.boundaries[i + j] = true;
+                }
+            }
+        }
+        index.boundaries[index.text.len()] = true;
+        index
+    }
+    fn visible(&self, pos: usize) -> usize {
+        pos + self.shifts[self.shifts.partition_point(|&(start, _)| start <= pos) - 1].1
+    }
+}
+
 pub fn resolve_span(doc: &ParsedMarkdown, span: &SourceSpan) -> SpanResolution {
-    let Some(quote) = span.quote.as_deref() else {
+    let needle = normalize_whitespace(span.quote.as_deref().unwrap_or_default());
+    if needle.is_empty() {
         return SpanResolution::Missing;
-    };
-    let hits = find_quote_matches(&doc.visible, quote);
-    match hits.len() {
+    }
+    let index = doc.search.get_or_init(|| Search::new(doc));
+    if let Some(hit) = index.quotes.borrow().get(&needle) {
+        return hit.clone();
+    }
+    let mut count = 0;
+    let mut cursor = 0;
+    let mut hit = 0;
+    while let Some(i) = index.text[cursor..].find(&needle) {
+        let start = cursor + i;
+        if index.boundaries[start] && index.boundaries[start + needle.len()] {
+            count += 1;
+            hit = start;
+        }
+        // Count overlapping matches too.
+        cursor = start + needle.chars().next().unwrap().len_utf8();
+    }
+    let result = match count {
         0 => SpanResolution::Missing,
         1 => {
-            let visible_range = hits.into_iter().next().unwrap();
-            let raw_range = doc.visible_to_raw_range(visible_range.clone());
+            let start = index.visible(hit);
+            let end = index.visible(hit + needle.len() - 1) + 1;
             SpanResolution::Unique(ResolvedSpan {
-                line: doc.line_of_byte(raw_range.start),
-                end_line: doc.line_of_byte(raw_range.end.saturating_sub(1)),
-                paragraph: doc.paragraph_for_visible(&visible_range),
-                visible_range,
-                raw_range,
+                line: doc.visible_line(start),
+                end_line: doc.visible_line(end - 1),
+                paragraphs: doc
+                    .paragraphs
+                    .partition_point(|p| p.visible_range.end <= start)
+                    ..doc
+                        .paragraphs
+                        .partition_point(|p| p.visible_range.start < end),
+                visible_range: start..end,
             })
         }
         count => SpanResolution::Ambiguous { count },
-    }
-}
-
-/// Unique resolved location of a span in `doc`, or `None` if missing or ambiguous.
-pub fn resolve_span_location(doc: &ParsedMarkdown, span: &SourceSpan) -> Option<ResolvedSpan> {
-    match resolve_span(doc, span) {
-        SpanResolution::Unique(resolved) => Some(resolved),
-        _ => None,
-    }
+    };
+    index.quotes.borrow_mut().insert(needle, result.clone());
+    result
 }
 
 #[cfg(test)]
@@ -641,7 +497,6 @@ mod tests {
     fn literal_code_is_never_a_record_and_never_stripped() {
         let raw = "- ```md\n  <!-- ikb\n  :: c:a [Char committed] {\"name\":\"Ann\"}\n  -->\n  ```\n\nIntro paragraph.\n\n    <!-- indented literal -->\n\n`<!--\nmultiline inline literal\n-->`\n";
         let doc = parse_markdown(raw);
-        assert!(doc.comments.is_empty());
         assert!(doc.record_regions.is_empty());
         assert_eq!(doc.visible, raw);
     }
@@ -670,7 +525,7 @@ mod tests {
         };
         assert_eq!(res.line, 4);
         assert_eq!(res.end_line, 5);
-        assert_eq!(res.paragraph, Some(0));
+        assert_eq!(res.paragraphs, 0..2);
     }
 
     #[test]

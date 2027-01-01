@@ -1087,3 +1087,148 @@ fn hidden_records_and_comments_never_leak_into_pov_or_reader() {
     let prose = secret.ikb(&["prose", "story/ch01.md"]).exits(0).stdout;
     assert_eq!(prose, "# One\n\nAnn set down the cup.\n");
 }
+
+#[test]
+fn comments_bind_forward_and_only_changed_paragraphs_get_notes() {
+    let chapter = concat!(
+        "<!-- ikb :: c:a [Char committed] {\"name\":\"Ann\"} -->\nAnn died.\n",
+        "<!-- ikb :: c:b [Char committed] {\"name\":\"Bob\"} -->\nBob lived.\n\n",
+        "First. <!-- ikb :: c:c [Char committed] {\"name\":\"Cy\"} -->\n\n",
+        "Second <!-- ikb :: c:d [Char hypothetical] {\"name\":\"Dee\"} --> half.\n",
+    );
+    let dir = Dir::new(&[
+        ("iceberg.toml", ""),
+        ("a.md", chapter),
+        ("bad.ikb", ":: c:x [Char committed] {\"name\":42}\n"),
+    ]);
+    dir.commit();
+    dir.write("bad.ikb", "");
+    dir.edit("a.md", "Ann died.", "Ann survived.");
+    dir.ikb(&["prose", "a.md"])
+        .exits(0)
+        .has("Ann survived.\n\nBob lived.");
+    let bob = dir.ikb(&["passage", "a.md:4", "--json"]).exits(0).json();
+    assert_eq!(bob["preview"], "Bob lived.");
+    assert_eq!(bob["total_records"], 1);
+    assert_eq!(bob["records"][0]["id"], "c:b");
+    dir.ikb(&["recall", "c:c"])
+        .exits(0)
+        .has("a.md:8")
+        .has("Second half.");
+    dir.ikb(&["passage", "a.md:8"])
+        .exits(0)
+        .has("c:c")
+        .has("c:d [Char hypothetical]");
+    let checked = dir.ikb(&["check", "--json"]).exits(0).json();
+    assert_eq!(checked["base"]["unread_lines"], 1);
+    assert_eq!(checked["edit_notes"].as_array().unwrap().len(), 1);
+    assert_eq!(checked["edit_notes"][0]["line"], 2);
+    assert_eq!(checked["edit_notes"][0]["records"], json!(["c:a"]));
+    dir.ikb(&["check"])
+        .exits(0)
+        .has("1 line(s) there that cannot be read");
+}
+
+#[test]
+fn each_span_and_each_crossed_paragraph_has_its_own_live_location() {
+    let dir=Dir::new(&[
+        ("iceberg.toml",""), ("a.md","One.\n\nTwo.\n"), ("b.md","Then.\n\nLater.\n"),
+        ("r.ikb",concat!(
+            ":: e:a [Event committed] {\"summary\":\"Ann\",\"t_page\":1,\"spans\":[{\"doc_id\":\"a.md\",\"quote\":\"One.\"},{\"doc_id\":\"a.md\",\"quote\":\"Two.\"}]}\n",
+            ":: e:b [Event committed] {\"summary\":\"Bob\",\"t_page\":1,\"spans\":[{\"doc_id\":\"a.md\",\"quote\":\"One. Two.\"}]}\n",
+            ":: e:c [Event committed] {\"summary\":\"Cy\",\"t_page\":2,\"spans\":[{\"doc_id\":\"b.md\",\"quote\":\"Then. Later.\"}]}\n",
+            "e:c -caused_by-> e:a ^why [committed] {}\n",
+        )),
+    ]);
+    dir.commit();
+    dir.append("a.md", "\nOne.\n");
+    let dup = dir.ikb(&["check", "--json"]).exits(0).json();
+    assert_eq!(dup["diagnostics"][0]["code"], "span-quote-ambiguous");
+    assert_eq!(dup["edit_notes"], json!([]));
+    dir.write("a.md", "One.\n\nTwo. He died.\n");
+    dir.ikb(&["passage", "a.md"])
+        .exits(0)
+        .has("a.md:1, a.md:3")
+        .has("b.md:1, b.md:3");
+    for n in [1, 3] {
+        let p = dir
+            .ikb(&["passage", &format!("a.md:{n}"), "--json"])
+            .exits(0)
+            .json();
+        assert_eq!(p["total_records"], 2);
+        for r in p["records"].as_array().unwrap() {
+            assert_eq!(r["at"], json!({"file":"a.md","line":n}));
+            assert_eq!(r["defined_at"]["file"], "r.ikb");
+        }
+    }
+    let checked = dir.ikb(&["check", "--json"]).exits(0).json();
+    let notes = checked["edit_notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0]["line"], 3);
+    assert_eq!(notes[0]["records"], json!(["e:a", "e:b"]));
+    let affected: Vec<_> = notes[0]["rests_on_passages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["record_id"] == "e:c")
+        .map(|s| s["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(affected, [1, 3]);
+}
+
+#[test]
+fn only_live_quotes_count_even_inside_their_declaring_file() {
+    let dir=Dir::new(&[("iceberg.toml",""),("a.md",concat!(
+        "```ikb\n:: c:a [Char committed] {\"name\":\"Ann\",\"spans\":[{\"doc_id\":\"a.md\",\"quote\":\"Gone.\"}]}\n```\n",
+        "Alive.\n",
+    ))]);
+    dir.ikb(&["check"]).exits(0).has("span-quote-missing");
+    dir.ikb(&["passage", "a.md"]).exits(0).has("No records");
+    dir.edit("a.md", "Alive.", "Gone.");
+    dir.ikb(&["check"]).exits(0).has("0 warning(s)");
+    dir.ikb(&["passage", "a.md:4"]).exits(0).has("c:a");
+    dir.write("a.md", "# Title\n\nAlive.\n");
+    dir.write("r.ikb",":: c:a [Char committed] {\"name\":\"Ann\",\"spans\":[{\"doc_id\":\"a.md\",\"quote\":\"Title\"}]}\n");
+    for target in ["a.md", "a.md:1"] {
+        dir.ikb(&["passage", target])
+            .exits(0)
+            .has("c:a")
+            .has("a.md:1");
+    }
+    dir.edit("r.ikb", "Title", "Title Alive.");
+    dir.ikb(&["passage", "a.md"]).exits(0).has("a.md:1, a.md:3");
+    dir.edit("r.ikb", "Title Alive.", "Ann");
+    dir.write("a.md", "Annexed.\n");
+    dir.ikb(&["check"]).exits(0).has("span-quote-missing");
+    dir.append("a.md", "\nAnn.\n");
+    dir.ikb(&["check"]).exits(0).has("0 warning(s)");
+    dir.ikb(&["passage", "a.md"]).exits(0).has("a.md:3");
+    dir.edit("r.ikb", "Ann", "Gone.");
+    for target in ["a.md", "a.md:1"] {
+        dir.ikb(&["passage", target]).exits(0).has("No records");
+    }
+}
+
+#[test]
+fn comment_openers_and_block_quote_prefixes_have_real_source_lines() {
+    let dir = Dir::new(&[
+        ("iceberg.toml", ""),
+        (
+            "a.md",
+            concat!(
+        "<!--\nikb\n:: c:a [Char committed] {\"name\":\"Ann\"}\n-->\nOnce.\n\n",
+        "> <!-- ikb\r\n> :: c:b [Char committed] {\"name\":\"Bob\"}\r\n> -->\r\n> Twice.\r\n",
+    ),
+        ),
+    ]);
+    dir.ikb(&["check"]).exits(0).has("2 record(s)");
+    dir.ikb(&["recall", "c:a"]).exits(0).has("a.md:5");
+    let p = dir.ikb(&["passage", "a.md:10", "--json"]).exits(0).json();
+    assert_eq!(p["records"][0]["id"], "c:b");
+    assert_eq!(p["records"][0]["defined_at"]["line"], 8);
+    dir.edit("a.md", "<!--\nikb", "<!-- TODO\n<!-- ikb");
+    dir.ikb(&["check"])
+        .exits(2)
+        .has("a.md:1: error [record-invalid]")
+        .has("nested");
+}

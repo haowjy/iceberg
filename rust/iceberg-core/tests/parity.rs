@@ -16,7 +16,7 @@ struct Case {
     name: String,
     pack: Pack,
     maps: RawKbMaps,
-    source_texts: Option<Strings>,
+    source_texts: Option<Documents>,
     historical_status: Option<BTreeMap<String, Historical>>,
     expected_rule_ids: Vec<(String, String, String)>,
 }

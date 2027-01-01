@@ -20,10 +20,11 @@ The author and the agent edit the text; Iceberg checks it. The CLI and the MCP s
     reader-visible text with exact byte/line maps, paragraphs, and whitespace-normalized quote resolution. Literal code is
     never a record and is never stripped; an unclosed comment hides the rest.
   - `dsl.rs` — the only Line-DSL parser, for `*.ikb` text, hidden `<!-- ikb ... -->` comments, and visible fenced `ikb` blocks of `.md` files.
-    Reads `prose::parse_markdown`, attaches hidden records without explicit `spans` to the next paragraph below their comment
-    (blank lines or not; unattached only with no paragraph after), and checks syntax, header/body conflicts, intervals and duplicate IDs.
+    Reads `prose::parse_markdown`, keeps its index in `ParseResult.documents`, attaches hidden records without explicit `spans`
+    to the first paragraph with text after their comment, and checks syntax, header/body conflicts, intervals and duplicate IDs.
     A new field that holds a record ID goes in `ID_FIELDS`, or an NFD spelling of it dangles and `passage` won't walk it.
-  - `passage.rs` — author-side passage query (`query_passage` and `passage_location_with_docs`): records on `file` or `file:line`,
+  - `passage.rs` — `ParseResult::attachments` resolves all spans and crossed paragraphs for edit notes and `query_passage`.
+    The author sees records on `file` or `file:line`,
     then records one step away (walking record JSON with `ID_FIELDS`) and each record's own `file:line`, capped at `MAX_LIMIT`.
   - `allow.rs` — `@allow` hashes and suppression. The hash covers records as written, so reading and formatting must not fill in
     defaults, and a new warning must list what it rests on in `witness_ids`, which `refs` is matched against.

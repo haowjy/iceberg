@@ -127,8 +127,10 @@ export interface PassageRecord {
   id: string;
   kind: string;
   rendered: string;
-  at: SourceLocation | null;
-  defined_at: SourceLocation | null;
+  canon_status: KbRecord["canon_status"];
+  at: SourceLocation;
+  also_at: SourceLocation[];
+  defined_at: SourceLocation;
 }
 
 export interface ConnectedRecord {
@@ -136,7 +138,9 @@ export interface ConnectedRecord {
   kind: string;
   rendered: string;
   via: string[];
-  at: SourceLocation | null;
+  canon_status: KbRecord["canon_status"];
+  at: SourceLocation;
+  also_at: SourceLocation[];
   has_passage: boolean;
 }
 

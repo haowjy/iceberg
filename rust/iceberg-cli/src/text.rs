@@ -3,8 +3,7 @@
 use crate::error::{at, Error, Result};
 use crate::files::{lock, write_all, Edit};
 use crate::project::{
-    canonical, entries, extension, find_markdown, find_root, is_symlink, load_source_texts,
-    parse_files, Project,
+    canonical, entries, extension, find_markdown, find_root, is_symlink, parse_files, Project,
 };
 use iceberg_core::*;
 use serde_json::{json, Value};
@@ -100,14 +99,13 @@ pub fn format(paths: &[PathBuf], root: Option<&Path>, check: bool) -> Result<Val
 }
 
 fn canonical_ikb(name: &str, old: &[u8]) -> Result<String> {
-    let parse = |raw: &[u8]| parse_files(&[(format!("{name}.ikb"), raw.to_vec())]);
-    let (parsed, mut unread) = parse(old);
-    unread.extend(parsed.errors.iter().cloned());
-    if !unread.is_empty() {
-        for e in &mut unread {
+    let parse = |raw: &[u8]| parse_files(&[(format!("{name}.ikb"), raw.to_vec())], |_| None);
+    let mut parsed = parse(old);
+    if !parsed.errors.is_empty() {
+        for e in &mut parsed.errors {
             e.file = name.into();
         }
-        return Err(Error::unread(&unread));
+        return Err(Error::unread(&parsed.errors));
     }
     let text = String::from_utf8_lossy(old);
     let mut lines: Vec<_> = text
@@ -124,7 +122,7 @@ fn canonical_ikb(name: &str, old: &[u8]) -> Result<String> {
     if !new.is_empty() {
         new.push('\n');
     }
-    let (back, _) = parse(new.as_bytes());
+    let back = parse(new.as_bytes());
     let same = back.errors.is_empty() && back.maps == parsed.maps && back.allows == parsed.allows;
     same.then_some(new).ok_or_else(|| {
         Error::new(
@@ -142,28 +140,22 @@ pub fn prose(file: &Path, root: Option<&Path>) -> Result<Value> {
             "Name the file it leads to",
         ));
     }
-    let (doc_label, path) = if let Some(root) = root {
-        let project = Project::open(&find_root(Some(root))?)?;
+    let find = || -> Result<Value> {
+        let project = Project::open(&find_root(root)?)?;
         let doc = find_markdown(&project, file)?;
-        let path = project.root.join(&doc);
-        (doc, path)
-    } else if let Ok(project_root) = find_root(None) {
-        if let Ok(project) = Project::open(&project_root) {
-            if let Ok(doc) = find_markdown(&project, file) {
-                let path = project.root.join(&doc);
-                (doc, path)
-            } else {
-                let path = at(file, canonical(file))?;
-                (file.display().to_string(), path)
-            }
-        } else {
-            let path = at(file, canonical(file))?;
-            (file.display().to_string(), path)
-        }
-    } else {
-        let path = at(file, canonical(file))?;
-        (file.display().to_string(), path)
+        let text = project.parsed.documents.get(&doc).ok_or_else(|| {
+            Error::new(
+                format!("No readable text for {doc}"),
+                "Name a UTF-8 Markdown file inside the project",
+            )
+        })?;
+        Ok(json!({"ok":true,"doc_id":doc,"markdown":text.visible}))
     };
+    match find() {
+        Err(_) if root.is_none() => {}
+        result => return result,
+    }
+    let path = at(file, canonical(file))?;
     if !path.is_file() {
         return Err(Error::new(
             format!("Not a file: {}", file.display()),
@@ -174,7 +166,7 @@ pub fn prose(file: &Path, root: Option<&Path>) -> Result<Value> {
     let clean = strip_comments(&text);
     Ok(json!({
         "ok": true,
-        "doc_id": doc_label,
+        "doc_id": file.display().to_string(),
         "markdown": clean,
     }))
 }
@@ -202,11 +194,11 @@ fn generated_page(bytes: &[u8]) -> bool {
 
 /// The whole project as a page, which `out` names the file of.
 pub fn render(project: &Project, out: Option<&Path>) -> Result<Value> {
-    let texts = load_source_texts(project, true);
+    let parsed = &project.parsed;
     let Some(out) = out else {
         return Ok(json!({
             "ok": true,
-            "markdown": render_project_markdown_with_passages(&project.maps, &project.passages, &texts, "")?,
+            "markdown": render_project_markdown_with_passages(&parsed.maps, &parsed.passages, &parsed.documents, "")?,
         }));
     };
     let folder = match out.parent() {
@@ -215,8 +207,12 @@ pub fn render(project: &Project, out: Option<&Path>) -> Result<Value> {
     };
     let folder = at(folder, canonical(folder))?;
     let prefix = link_prefix(&folder, &project.root);
-    let page =
-        render_project_markdown_with_passages(&project.maps, &project.passages, &texts, &prefix)?;
+    let page = render_project_markdown_with_passages(
+        &parsed.maps,
+        &parsed.passages,
+        &parsed.documents,
+        &prefix,
+    )?;
     let old = match std::fs::read(out) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         read => Some(at(out, read)?),

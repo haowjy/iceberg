@@ -164,12 +164,7 @@ fn dedup(mut items: Vec<Diagnostic>) -> Vec<Diagnostic> {
 }
 
 /// What is wrong with a record by itself: a span without doc_id/quote, a quote missing or ambiguous in source texts, or an interval that ends before it starts.
-fn check_record<'a>(
-    r: &Record,
-    texts: Option<&'a Strings>,
-    parsed: &mut HashMap<&'a str, ParsedMarkdown>,
-    report: &mut Report,
-) {
+fn check_record(r: &Record, texts: Option<&Documents>, report: &mut Report) {
     let id = r.id.as_str();
     for (i, s) in r.spans.iter().enumerate() {
         let field = format!("spans[{i}]");
@@ -191,7 +186,7 @@ fn check_record<'a>(
             continue;
         }
         if let Some(texts) = texts {
-            let Some((doc_key, raw)) = texts.get_key_value(&s.doc_id) else {
+            let Some(doc) = texts.get(&s.doc_id) else {
                 report.emit(
                     SPAN_QUOTE_MISSING,
                     id,
@@ -202,9 +197,6 @@ fn check_record<'a>(
                 );
                 continue;
             };
-            let doc = parsed
-                .entry(doc_key.as_str())
-                .or_insert_with(|| parse_markdown(raw));
             match resolve_span(doc, s) {
                 SpanResolution::Unique(_) => {}
                 SpanResolution::Missing => {
@@ -265,10 +257,9 @@ fn check_record<'a>(
     }
 }
 
-fn ingest(maps: &RawKbMaps, texts: Option<&Strings>, report: &mut Report) -> Records {
+fn ingest(maps: &RawKbMaps, texts: Option<&Documents>, report: &mut Report) -> Records {
     let mut records = Records::new();
     let mut seen = HashMap::new();
-    let mut parsed: HashMap<&str, ParsedMarkdown> = HashMap::new();
     for (map, entries) in maps.maps() {
         for (id, json) in entries {
             if let Some(previous) = seen.insert(id, map) {
@@ -307,7 +298,7 @@ fn ingest(maps: &RawKbMaps, texts: Option<&Strings>, report: &mut Report) -> Rec
                     continue;
                 }
             };
-            check_record(&r, texts, &mut parsed, report);
+            check_record(&r, texts, report);
             records.insert(id.clone(), r);
         }
     }
@@ -430,7 +421,7 @@ fn check_graph(
 pub fn validate_raw_maps(
     maps: &RawKbMaps,
     pack: Pack,
-    source_texts: Option<&Strings>,
+    source_texts: Option<&Documents>,
     historical_status: Option<&History>,
     changed_seeds: Option<&[String]>,
 ) -> ValidationResponse {

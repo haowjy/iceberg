@@ -2,8 +2,7 @@
 use crate::error::{at, Error, Result};
 use iceberg_core::schema::Record;
 use iceberg_core::{
-    parse_dsl_files, AllowDirective, Pack, ParseDiagnostic, ParseResult, Passage, RawKbMaps,
-    SourceLocation, Strings,
+    parse_dsl_files, parse_markdown, Pack, ParseDiagnostic, ParseResult, SourceLocation,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -46,10 +45,6 @@ pub fn extension(doc: &str) -> String {
     }
 }
 
-pub fn is_markdown(doc: &str) -> bool {
-    matches!(extension(doc).as_str(), "md" | "markdown")
-}
-
 /// Resolve a root-relative `doc_id` safely inside `root` (rejecting absolute, `..`, hidden, or symlink-escaping paths).
 fn resolve_doc(root: &Path, doc: &str) -> Option<PathBuf> {
     if doc.is_empty() || doc.contains('\\') {
@@ -71,45 +66,6 @@ fn resolve_doc(root: &Path, doc: &str) -> Option<PathBuf> {
         return None;
     }
     Some(target_canon)
-}
-
-/// Load readable UTF-8 text for documents referenced by explicit spans (and optionally implicit passages).
-pub fn load_source_texts(project: &Project, include_passages: bool) -> Strings {
-    let mut needed = std::collections::BTreeSet::new();
-    for (map, records) in project.maps.maps() {
-        for (id, json) in records {
-            if !json.contains("\"spans\"") {
-                continue;
-            }
-            if let Ok(rec) = Record::parse(map, id, json) {
-                for span in rec.spans {
-                    if !span.doc_id.is_empty() {
-                        needed.insert(span.doc_id);
-                    }
-                }
-            }
-        }
-    }
-    if include_passages {
-        for p in project.passages.values() {
-            needed.insert(p.file.clone());
-        }
-    }
-    let mut texts = Strings::new();
-    for doc_id in needed {
-        if let Some(raw) = project.file_bytes.get(&doc_id) {
-            if let Ok(text) = std::str::from_utf8(raw) {
-                texts.insert(doc_id, text.to_string());
-            }
-            continue;
-        }
-        if let Some(path) = resolve_doc(&project.root, &doc_id) {
-            if let Ok(text) = std::fs::read_to_string(path) {
-                texts.insert(doc_id, text);
-            }
-        }
-    }
-    texts
 }
 
 pub fn is_symlink(path: &Path) -> bool {
@@ -217,14 +173,8 @@ impl Config {
 pub struct Project {
     pub root: PathBuf,
     pub config: Config,
-    pub maps: RawKbMaps,
     pub files: Vec<String>,
-    pub file_bytes: BTreeMap<String, Vec<u8>>,
-    pub locations: BTreeMap<String, SourceLocation>,
-    pub passages: BTreeMap<String, Passage>,
-    pub allows: Vec<AllowDirective>,
-    /// Lines that cannot be read. They are nowhere else.
-    pub errors: Vec<ParseDiagnostic>,
+    pub parsed: ParseResult,
 }
 
 impl Project {
@@ -232,32 +182,20 @@ impl Project {
         let config = load_config(root)?;
         let mut found = Vec::new();
         walk(root, "", &config, &mut found)?;
-        let (mut parsed, mut errors) = parse_files(&found);
-        errors.append(&mut parsed.errors);
-        errors.append(&mut drop_invalid(&mut parsed));
-        errors.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
-        let mut file_bytes = BTreeMap::new();
-        let mut files = Vec::with_capacity(found.len());
-        for (doc, raw) in found {
-            files.push(doc.clone());
-            file_bytes.insert(doc, raw);
-        }
+        let parsed = parse_files(&found, |doc| {
+            std::fs::read_to_string(resolve_doc(root, doc)?).ok()
+        });
         Ok(Self {
             root: root.into(),
             config,
-            maps: parsed.maps,
-            files,
-            file_bytes,
-            locations: parsed.locations,
-            passages: parsed.passages,
-            allows: parsed.allows,
-            errors,
+            files: found.into_iter().map(|(doc, _)| doc).collect(),
+            parsed,
         })
     }
 
     /// Refuse a line that cannot be read.
     pub fn readable(self) -> Result<Self> {
-        match self.errors.as_slice() {
+        match self.parsed.errors.as_slice() {
             [] => Ok(self),
             errors => Err(Error::unread(errors)),
         }
@@ -387,13 +325,13 @@ fn record_invalid(at: SourceLocation, message: String, advice: String) -> ParseD
 }
 
 /// Parse files as they are on disk, and say which ones are not text.
-pub fn parse_files(files: &[(String, Vec<u8>)]) -> (ParseResult, Vec<ParseDiagnostic>) {
+pub fn parse_files(
+    files: &[(String, Vec<u8>)],
+    extra: impl Fn(&str) -> Option<String>,
+) -> ParseResult {
     let mut texts = Vec::new();
     let mut errors = Vec::new();
     for (doc, raw) in files {
-        if extension(doc) != "ikb" && !raw.windows(3).any(|w| w.eq_ignore_ascii_case(b"ikb")) {
-            continue;
-        }
         match std::str::from_utf8(raw) {
             Ok(text) => texts.push((doc.clone(), text.to_string())),
             Err(e) => {
@@ -407,38 +345,49 @@ pub fn parse_files(files: &[(String, Vec<u8>)]) -> (ParseResult, Vec<ParseDiagno
             }
         }
     }
-    (parse_dsl_files(&texts), errors)
-}
-
-/// Take out the records that do not match the schema, which no read could load.
-fn drop_invalid(parsed: &mut ParseResult) -> Vec<ParseDiagnostic> {
+    let mut parsed = parse_dsl_files(&texts);
+    parsed.errors.extend(errors);
+    let mut extra_docs = std::collections::BTreeSet::new();
     let mut bad = Vec::new();
     for (map, records) in parsed.maps.maps() {
         for (id, json) in records {
-            if let Err(e) = Record::parse(map, id, json) {
-                bad.push((map, id.clone(), e));
+            match Record::parse(map, id, json) {
+                Err(e) => bad.push((map, id.clone(), e)),
+                Ok(record) => extra_docs.extend(record.spans.into_iter().map(|s| s.doc_id)),
             }
         }
     }
-    bad.into_iter()
-        .map(|(map, id, problem)| {
-            parsed.maps.map_mut(map).remove(&id);
-            parsed.passages.remove(&id);
-            let at = parsed.locations.remove(&id).expect("it was just parsed");
-            record_invalid(
-                at,
-                format!("invalid record {id}: {problem}"),
-                format!("Correct {id}; 'ikb skill show schema' lists what each record may hold"),
-            )
-        })
-        .collect()
+    for (map, id, problem) in bad {
+        parsed.maps.map_mut(map).remove(&id);
+        parsed.passages.remove(&id);
+        let at = parsed.locations.remove(&id).expect("it was just parsed");
+        parsed.errors.push(record_invalid(
+            at,
+            format!("invalid record {id}: {problem}"),
+            format!("Correct {id}; 'ikb skill show schema' lists what each record may hold"),
+        ));
+    }
+    for doc in extra_docs {
+        if !matches!(extension(&doc).as_str(), "ikb" | "md" | "markdown")
+            && !doc.contains('\\')
+            && !doc.split('/').any(|s| s.is_empty() || s.starts_with('.'))
+        {
+            if let Some(text) = extra(&doc) {
+                parsed.documents.insert(doc, parse_markdown(&text));
+            }
+        }
+    }
+    parsed
+        .errors
+        .sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+    parsed
 }
 
 /// The project's files as git holds them at one commit.
 pub struct Revision {
     pub reference: String,
     pub commit: String,
-    pub files: Vec<(String, Vec<u8>)>,
+    pub parsed: ParseResult,
 }
 
 /// `None` if git is missing or fails.
@@ -508,6 +457,7 @@ pub fn read_revision(project: &Project, reference: Option<&str>) -> Result<Optio
         git(root, &["ls-tree", "-r", "-z", &commit], b"").ok_or_else(|| fail("cannot list"))?;
     let mut found = Vec::new();
     let mut others = Vec::new();
+    let mut blobs_by_path = BTreeMap::new();
     for entry in String::from_utf8_lossy(&listing).split('\0') {
         let Some((info, doc)) = entry.split_once('\t') else {
             continue;
@@ -523,6 +473,7 @@ pub fn read_revision(project: &Project, reference: Option<&str>) -> Result<Optio
         if let Some(folder) = doc.strip_suffix(CONFIG).and_then(|d| d.strip_suffix('/')) {
             others.push(folder.to_string());
         }
+        blobs_by_path.insert(doc.to_string(), id.to_string());
         if project.config.is_kb_file(doc) {
             found.push((doc.to_string(), id.to_string()));
         }
@@ -548,6 +499,13 @@ pub fn read_revision(project: &Project, reference: Option<&str>) -> Result<Optio
     Ok(Some(Revision {
         reference: name.into(),
         commit,
-        files,
+        parsed: parse_files(&files, |doc| {
+            String::from_utf8(git(
+                root,
+                &["cat-file", "blob", blobs_by_path.get(doc)?],
+                b"",
+            )?)
+            .ok()
+        }),
     }))
 }
