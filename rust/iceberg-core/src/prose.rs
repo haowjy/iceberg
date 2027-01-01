@@ -45,6 +45,8 @@ pub struct ParsedMarkdown {
     pub swallowed: Vec<usize>,
     // (visible start, source range) of each verbatim segment.
     segments: Vec<(usize, Range<usize>)>,
+    // Emphasis marks, link brackets and targets: in the copy, not in a quote.
+    markup: Vec<Range<usize>>,
     search: OnceCell<Search>,
 }
 
@@ -309,7 +311,27 @@ pub fn parse_markdown(raw: &str) -> ParsedMarkdown {
     let mut tight: Option<Range<usize>> = None;
     let mut items = 0;
     let mut inside = false;
+    // Markup runs from a tag's start to its first content, and from its last
+    // content to its end.
+    let mut mark = None;
+    let mut content = 0;
     for (event, r) in Parser::new(raw).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Link { .. } | Tag::Image { .. }) => {
+                mark.get_or_insert(r.start);
+            }
+            Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Link | TagEnd::Image) => {
+                doc.markup.push(mark.take().unwrap_or(content)..r.end);
+                content = r.end;
+            }
+            Event::Start(_) | Event::End(_) => {}
+            _ => {
+                if let Some(start) = mark.take() {
+                    doc.markup.push(start..r.start);
+                }
+                content = r.end;
+            }
+        }
         if matches!(
             event,
             Event::Start(
@@ -391,7 +413,7 @@ pub fn paragraphs(raw: &str) -> Vec<Paragraph> {
 }
 
 /// Only explicit quotes need this index. Map a normalized byte to a visible
-/// one by the cumulative shift at the last whitespace or omitted fence.
+/// one by the cumulative shift at the last whitespace, markup or record fence.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Search {
     text: String,
@@ -404,28 +426,36 @@ struct Search {
 impl Search {
     fn new(doc: &ParsedMarkdown) -> Self {
         let mut index = Search::default();
-        let mut start = 0;
-        for end in doc
+        let mut skips: Vec<_> = doc
             .record_regions
             .iter()
             .filter(|r| !r.hidden)
-            .map(|r| doc.shown(r.range.start)..doc.shown(r.range.end))
-            .chain(std::iter::once(doc.visible.len()..doc.visible.len()))
-        {
-            let mut cursor = start;
-            for word in doc.visible[start..end.start].split_whitespace() {
-                cursor += doc.visible[cursor..].len() - doc.visible[cursor..].trim_start().len();
-                if !index.text.is_empty() {
+            .map(|r| (&r.range, true))
+            .chain(doc.markup.iter().map(|r| (r, false)))
+            .map(|(r, parts)| (doc.shown(r.start), doc.shown(r.end), parts))
+            .collect();
+        skips.sort_unstable();
+        skips.push((doc.visible.len(), doc.visible.len(), false));
+        let mut start = 0;
+        let mut space = false;
+        for (from, to, parts) in skips {
+            for (i, c) in doc.visible[start..from].char_indices() {
+                if c.is_whitespace() {
+                    space = true;
+                    continue;
+                }
+                if space && !index.text.is_empty() {
                     index.text.push(' ');
                 }
-                let shift = cursor - index.text.len();
+                space = false;
+                let shift = start + i - index.text.len();
                 if index.shifts.last().is_none_or(|&(_, s)| s != shift) {
                     index.shifts.push((index.text.len(), shift));
                 }
-                index.text.push_str(word);
-                cursor += word.len();
+                index.text.push(c);
             }
-            start = end.end;
+            space |= parts;
+            start = to;
         }
         index.boundaries = vec![false; index.text.len() + 1];
         for (i, word) in index.text.split_word_bound_indices() {
@@ -446,13 +476,15 @@ impl Search {
 }
 
 pub fn resolve_span(doc: &ParsedMarkdown, span: &SourceSpan) -> SpanResolution {
-    let needle = normalize_whitespace(span.quote.as_deref().unwrap_or_default());
+    let quote = normalize_whitespace(span.quote.as_deref().unwrap_or_default());
+    let index = doc.search.get_or_init(|| Search::new(doc));
+    if let Some(hit) = index.quotes.borrow().get(&quote) {
+        return hit.clone();
+    }
+    // Copied from the source, a quote carries the same markup.
+    let needle = Search::new(&parse_markdown(&quote)).text;
     if needle.is_empty() {
         return SpanResolution::Missing;
-    }
-    let index = doc.search.get_or_init(|| Search::new(doc));
-    if let Some(hit) = index.quotes.borrow().get(&needle) {
-        return hit.clone();
     }
     let mut count = 0;
     let mut cursor = 0;
@@ -485,13 +517,45 @@ pub fn resolve_span(doc: &ParsedMarkdown, span: &SourceSpan) -> SpanResolution {
         }
         count => SpanResolution::Ambiguous { count },
     };
-    index.quotes.borrow_mut().insert(needle, result.clone());
+    index.quotes.borrow_mut().insert(quote, result.clone());
     result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quotes_ignore_emphasis_and_links() {
+        let doc = parse_markdown(concat!(
+            "\"Ever heard of the [Heavenly *Doctor*](../kb/a_(b).md)?\" he ***really*** asked.\n\n",
+            "**Un**likely, [<!-- x -->she said][ref]. 2 * 3 * 4. snake_case_name\n\n[ref]: b.md\n",
+        ));
+        let line = |quote: &str| {
+            let span = SourceSpan {
+                doc_id: "a.md".into(),
+                quote: Some(quote.into()),
+                uri: None,
+            };
+            match resolve_span(&doc, &span) {
+                SpanResolution::Unique(hit) => hit.line,
+                _ => 0,
+            }
+        };
+        for quote in [
+            "heard of the Heavenly Doctor?\" he really asked.",
+            "the [Heavenly *Doctor*](../kb/a_(b).md)?\" he ***really***",
+            "Doctor",
+        ] {
+            assert_eq!(line(quote), 1, "{quote}");
+        }
+        for quote in ["Unlikely, she said.", "2 * 3 * 4.", "snake_case_name"] {
+            assert_eq!(line(quote), 3, "{quote}");
+        }
+        for quote in ["kb", "Un", "the Heavenly asked"] {
+            assert_eq!(line(quote), 0, "{quote}");
+        }
+    }
 
     #[test]
     fn literal_code_is_never_a_record_and_never_stripped() {
