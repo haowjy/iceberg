@@ -9,7 +9,7 @@ const WORLD: &str = r#"# People
 :: f:poison [Fact committed] {"text":"Bo poisoned the wine","visibility":"secret"}
 :: f:fear [Fact committed] {"text":"The guests fear the wine","visibility":"common"}
 f:fear -depends_on-> f:poison ^rests [committed] {}
-delivery(c:ann, private_speech) ^told [committed] {"fact_id":"f:poison","speech":"Do not drink.","summary":"A warning"}
+says(c:bo, f:poison, asserts) ^told [committed] {"private":true,"to":["c:ann"],"words":"Do not drink."}
 believes(c:ann, f:poison, knows_true) ^knows [committed] {"acquisition":"told_by","delivery_id":"^told"}
 "#;
 const HALL: &str = "# The hall\n\n```ikb\n:: p:hall [Place committed] {\"name\":\"Hall\"}\n\

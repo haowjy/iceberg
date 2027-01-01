@@ -110,6 +110,9 @@ pub fn project_snapshot(
     project(maps, key, &[])
 }
 
+/// Placeholder speaker in a reader view when a narrator Voice speaks, so no Voice ID leaks.
+pub const NARRATOR_SPEAKER: &str = "narrator";
+
 /// `scene` holds the entities that a caller places in front of a character.
 fn project(
     maps: &RawKbMaps,
@@ -120,7 +123,7 @@ fn project(
     let mut q = key.query();
     let mut records = load(maps)?;
     if key.mode != ProjectionMode::Author {
-        keep_story(&mut records);
+        keep_story_for(&mut records, key.mode);
     }
     let (snap, dates) = cut(&records, &q);
     match (key.mode, &key.pov_char_id, key.as_of_page) {
@@ -149,6 +152,8 @@ pub(crate) fn author_only(rec: &Record) -> bool {
     matches!(
         rec.body,
         Body::Part(_)
+            | Body::Voice(_)
+            | Body::Image(_)
             | Body::Fact(Fact {
                 role: Some(FactRole::HotNote),
                 ..
@@ -169,6 +174,7 @@ pub(crate) fn author_ids(records: &Records) -> HashSet<String> {
                 Body::Belief(b) => [Some(&b.target), None],
                 Body::Delivery(d) => [d.fact_id.as_ref(), None],
                 Body::Signal(s) => [s.target.as_ref(), None],
+                Body::Saying(s) => [Some(&s.target), None],
                 _ => [None; 2],
             };
             about.into_iter().flatten().any(|id| ids.contains(id))
@@ -181,10 +187,57 @@ pub(crate) fn author_ids(records: &Records) -> HashSet<String> {
     ids
 }
 
-/// Take that out before anything else is worked out, so a restricted view comes out as if it had never been written.
+/// Take author-only records out before anything else is worked out, so a restricted view comes out as if they had
+/// never been written. Non-narrator character Voices on Sayings resolve to their `char_id`; narrator Voices are
+/// dropped in POV mode and anonymized to `NARRATOR_SPEAKER` in Reader mode.
 pub(crate) fn keep_story(records: &mut Records) {
+    keep_story_for(records, ProjectionMode::Pov);
+}
+
+fn keep_story_for(records: &mut Records, mode: ProjectionMode) {
+    let pvoices: HashSet<String> = part_voices(records.values())
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let pv_refs: HashSet<&str> = pvoices.iter().map(String::as_str).collect();
+    // Map each Voice ID to `None` (narrator) or `Some(char_id)` (character speaking voice).
+    let voice_map: HashMap<String, Option<String>> = records
+        .values()
+        .filter_map(|r| match &r.body {
+            Body::Voice(v) => {
+                let char_speaker = (!is_narrator_voice(&r.id, v, &pv_refs))
+                    .then(|| v.char_id.clone())
+                    .flatten();
+                Some((r.id.clone(), char_speaker))
+            }
+            _ => None,
+        })
+        .collect();
     let author = author_ids(records);
-    records.retain(|id, _| !author.contains(id));
+    records.retain(|id, r| {
+        if author.contains(id) {
+            return false;
+        }
+        if let Body::Saying(s) = &r.body {
+            if s.how == SayingHow::Hides {
+                return false;
+            }
+            if mode == ProjectionMode::Pov && matches!(voice_map.get(&s.speaker), Some(None)) {
+                return false;
+            }
+        }
+        true
+    });
+    for r in records.values_mut() {
+        if let Body::Saying(s) = &mut r.body {
+            if let Some(mapped) = voice_map.get(&s.speaker) {
+                s.speaker = match mapped {
+                    Some(char_id) => char_id.clone(),
+                    None => NARRATOR_SPEAKER.into(),
+                };
+            }
+        }
+    }
 }
 
 /// What may lie ahead of a cutoff for all anyone wrote down. Something dated must vouch for it.
@@ -273,7 +326,21 @@ pub(crate) fn project_pov(
         .deliveries()
         .filter(|(r, d)| d.recipient_id == pov && dated(r))
         .collect();
-    let received: Ids = deliveries.iter().map(|(r, _)| r.id.as_str()).collect();
+    let empty_pv = HashSet::new();
+    // Narrator sayings and `hides` were already removed by `keep_story_for`.
+    let sayings: Vec<_> = snap
+        .sayings()
+        .filter(|(r, s)| {
+            dated(r)
+                && s.how != SayingHow::Hides
+                && (s.speaker == pov || can_hear_saying(s, pov, |id| snap.get(id), &empty_pv))
+        })
+        .collect();
+    let received: Ids = deliveries
+        .iter()
+        .map(|(r, _)| r.id.as_str())
+        .chain(sayings.iter().map(|(r, _)| r.id.as_str()))
+        .collect();
     let observed = || factual().filter(|b| b.acquisition == Acquisition::Observed);
     let disclosed: Ids = observed()
         .filter(|b| b.epistemic_state == KnowsTrue)
@@ -402,6 +469,11 @@ pub(crate) fn project_pov(
             _ => {}
         }
     }
+    for (_, s) in &sayings {
+        if allowed.contains(s.target.as_str()) && allowed.contains(s.speaker.as_str()) {
+            link(&mut links, pov, &s.speaker);
+        }
+    }
     let reached = distances(roots.into_iter().filter(|id| allowed.contains(id)), &links);
     let visible = allowed
         .iter()
@@ -412,6 +484,7 @@ pub(crate) fn project_pov(
     view.add_nodes(snap, &visible);
     view.add_edges(&edges);
     view.add_deliveries(&deliveries);
+    view.add_sayings(&sayings);
     view.add_beliefs(&beliefs);
     Ok(view.snap)
 }
@@ -484,6 +557,11 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
         .reader_assertions()
         .map(|(r, x)| (r, Some(x.target.as_str())));
     view.add_claims(&signals.chain(readers).collect::<Vec<_>>());
+    let sayings: Vec<_> = snap
+        .sayings()
+        .filter(|(_, s)| s.how != SayingHow::Hides)
+        .collect();
+    view.add_sayings(&sayings);
     view.snap
 }
 
@@ -501,6 +579,7 @@ pub fn is_quotable_for_reader(rec: &Record, page: i64) -> bool {
         Body::Event(e) => e.t_page,
         Body::Signal(s) => s.t_page,
         Body::Reader(r) => r.revealed_at_page,
+        Body::Saying(s) => s.t_page,
         _ => None,
     };
     matches!(at, Some(at) if at <= page)
@@ -553,6 +632,22 @@ impl<'a> View<'a> {
         let kept: Vec<_> = deliveries
             .iter()
             .filter(|(_, d)| d.fact_id.as_deref().is_none_or(|f| self.ids.contains(f)))
+            .map(|(r, _)| *r)
+            .collect();
+        for r in &kept {
+            self.keep(r);
+        }
+        self.ids.extend(kept.iter().map(|r| r.id.as_str()));
+    }
+
+    /// A saying's words can quote its target, so it stays only when its target (and non-narrator speaker) are visible.
+    fn add_sayings(&mut self, sayings: &[(&'a Record, &'a Saying)]) {
+        let kept: Vec<_> = sayings
+            .iter()
+            .filter(|(_, s)| {
+                self.ids.contains(s.target.as_str())
+                    && (s.speaker == NARRATOR_SPEAKER || self.ids.contains(s.speaker.as_str()))
+            })
             .map(|(r, _)| *r)
             .collect();
         for r in &kept {
@@ -677,7 +772,6 @@ impl<'a> View<'a> {
                         blind_spots: x.blind_spots,
                         skills_and_limits: x.skills_and_limits,
                         boundaries: x.boundaries,
-                        voice_notes: x.voice_notes,
                         ..shown
                     }
                 } else {
@@ -721,7 +815,6 @@ impl<'a> View<'a> {
                 mentions: self.references(&x.mentions),
                 staging_pos: x.staging_pos,
                 staging_mode: x.staging_mode,
-                referenced_event_id: self.reference(&x.referenced_event_id),
                 temporal_rel: x.temporal_rel,
                 duration_mode: x.duration_mode,
                 external_id: x.external_id,
@@ -772,7 +865,9 @@ impl<'a> View<'a> {
                 exception_or_dissent: x.exception_or_dissent,
                 ..Default::default()
             }),
-            Body::Part(_) => unreachable!("only the author sees a Part"),
+            Body::Part(_) | Body::Voice(_) | Body::Image(_) => {
+                unreachable!("only the author sees a Part, Voice or Image")
+            }
             Body::Edge(x) => {
                 let waiver_shown = x
                     .props
@@ -797,10 +892,8 @@ impl<'a> View<'a> {
                 fact_id: x.fact_id,
                 channel: x.channel,
                 summary: x.summary,
-                speech: x.speech,
                 t_story: x.t_story,
                 seq: x.seq,
-                addressed_to: self.references(&x.addressed_to),
             }),
             Body::Belief(x) => Body::Belief(Belief {
                 holder: x.holder,
@@ -818,9 +911,6 @@ impl<'a> View<'a> {
                 revealed_at_page: x.revealed_at_page,
                 reliability: x.reliability,
                 exposure: x.exposure,
-                framing: x.framing,
-                omitted_by_narrator: x.omitted_by_narrator,
-                narrator_id: self.reference(&x.narrator_id),
             }),
             // Named one by one, so that a new field has to be decided on here.
             Body::Signal(x) => Body::Signal(Signal {
@@ -835,6 +925,26 @@ impl<'a> View<'a> {
                 note: x.note,
                 secret: x.secret,
             }),
+            Body::Saying(x) => {
+                let liken_as = self.reference(&x.liken_as);
+                Body::Saying(Saying {
+                    speaker: x.speaker,
+                    target: x.target,
+                    how: x.how,
+                    words: x.words,
+                    to: self.references(&x.to),
+                    private: x.private,
+                    event_id: self.reference(&x.event_id),
+                    t_page: x.t_page,
+                    t_story: x.t_story,
+                    form: x.form.filter(|_| liken_as.is_some()),
+                    liken_as,
+                    ground: String::new(),
+                    colored_by: None,
+                    angle: None,
+                    recognized_at: None,
+                })
+            }
         }
     }
 }
@@ -862,6 +972,8 @@ pub(crate) fn node_links(snap: &Snapshot) -> Links<'_> {
             Body::Group(g) => vec![&g.leader_id, &g.home_place_id],
             Body::Constraint(c) => vec![&c.enforced_by],
             Body::Part(p) => vec![&p.parent_id],
+            Body::Voice(v) => vec![&v.char_id, &v.to],
+            Body::Image(i) => vec![&i.parent_id],
             Body::Place(p) => vec![&p.parent_place_id],
             _ => vec![],
         };
@@ -998,6 +1110,14 @@ pub fn build_world_packet(
                     hop(&d.recipient_id).max(hop(about.unwrap_or(&d.recipient_id))),
                 )
             }
+            Body::Saying(s) => (
+                3,
+                if s.speaker == NARRATOR_SPEAKER {
+                    hop(&s.target)
+                } else {
+                    hop(&s.speaker).max(hop(&s.target))
+                },
+            ),
             Body::Belief(b) => (4, hop(&b.holder).max(hop(&b.target))),
             Body::Reader(x) if x.exposure == Exposure::Withheld => continue,
             Body::Reader(x) => (5, hop(&x.target)),
@@ -1050,7 +1170,7 @@ pub struct FoundNodes {
 }
 
 /// For matching whatever the case. Character by character, so a final sigma matches any other.
-fn folded(text: &str) -> String {
+pub(crate) fn folded(text: &str) -> String {
     nfc(text)
         .chars()
         .flat_map(char::to_uppercase)
@@ -1110,10 +1230,15 @@ pub fn find_records(
 }
 
 fn searchable(r: &Record) -> String {
+    let traits_joined;
     let more = match &r.body {
         Body::Char(x) => x.public_name.as_str(),
         Body::Constraint(x) => &x.statement,
         Body::Part(x) => &x.change,
+        Body::Voice(x) => {
+            traits_joined = x.traits.join("\n");
+            traits_joined.as_str()
+        }
         _ => "",
     };
     let parts: Vec<_> = [

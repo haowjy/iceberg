@@ -87,7 +87,6 @@ fn body(body: Body) -> Body {
             mentions: x.mentions,
             staging_pos: x.staging_pos,
             staging_mode: x.staging_mode,
-            referenced_event_id: x.referenced_event_id,
             external_id: x.external_id,
             ..Default::default()
         }),
@@ -154,6 +153,26 @@ fn body(body: Body) -> Body {
             parent_id: x.parent_id,
             from_page: x.from_page,
             words: x.words,
+            voice: x.voice,
+            seen_by: x.seen_by,
+            distance: x.distance,
+            dominant: x.dominant,
+            ..Default::default()
+        }),
+        Body::Voice(x) => Body::Voice(Voice {
+            tags: x.tags,
+            name: x.name,
+            char_id: x.char_id,
+            person: x.person,
+            tense: x.tense,
+            knows: x.knows,
+            to: x.to,
+            ..Default::default()
+        }),
+        Body::Image(x) => Body::Image(Image {
+            tags: x.tags,
+            name: x.name,
+            parent_id: x.parent_id,
             ..Default::default()
         }),
         Body::Edge(x) => Body::Edge(Edge {
@@ -172,14 +191,8 @@ fn body(body: Body) -> Body {
             fact_id: x.fact_id,
             channel: x.channel,
             summary: stub(&x.summary),
-            // Blank speech authorizes nothing, so it must not become a stub that does.
-            speech: x
-                .speech
-                .filter(|s| !s.trim().is_empty())
-                .map(|_| REDACTED.into()),
             t_story: x.t_story,
             seq: x.seq,
-            addressed_to: x.addressed_to,
         }),
         Body::Belief(x) => Body::Belief(Belief {
             holder: x.holder,
@@ -201,9 +214,6 @@ fn body(body: Body) -> Body {
             revealed_at_page: x.revealed_at_page,
             reliability: x.reliability,
             exposure: x.exposure,
-            omitted_by_narrator: x.omitted_by_narrator,
-            narrator_id: x.narrator_id,
-            ..Default::default()
         }),
         Body::Signal(x) => Body::Signal(Signal {
             concept: x.concept,
@@ -215,6 +225,28 @@ fn body(body: Body) -> Body {
             cycle: x.cycle,
             secret: x.secret,
             ..Default::default()
+        }),
+        Body::Saying(x) => Body::Saying(Saying {
+            speaker: x.speaker,
+            target: x.target,
+            how: x.how,
+            // Blank words authorize nothing, so they must not become a stub that does.
+            words: if x.words.trim().is_empty() {
+                String::new()
+            } else {
+                REDACTED.into()
+            },
+            to: x.to,
+            private: x.private,
+            event_id: x.event_id,
+            t_page: x.t_page,
+            t_story: x.t_story,
+            liken_as: x.liken_as,
+            form: x.form,
+            ground: String::new(),
+            colored_by: x.colored_by,
+            angle: x.angle,
+            recognized_at: x.recognized_at,
         }),
     }
 }

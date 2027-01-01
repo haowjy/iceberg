@@ -38,6 +38,7 @@ codes! {
     CAUSAL_CYCLE = "R2_CAUSAL_CYCLE" "causal-cycle" "error";
     THREAD_CYCLE = "R2_CAUSAL_CYCLE" "thread-parent-cycle" "error";
     PART_CYCLE = "R2_CAUSAL_CYCLE" "part-parent-cycle" "error";
+    IMAGE_CYCLE = "R2_CAUSAL_CYCLE" "image-parent-cycle" "error";
     WARRANT_CYCLE = "R2_CAUSAL_CYCLE" "warrant-cycle" "error";
     CAUSE_AFTER_EFFECT = "R3_TEMPORAL_PARADOX" "cause-after-effect" "error";
     SETUP_AFTER_PAYOFF = "R3_TEMPORAL_PARADOX" "setup-after-payoff" "error";
@@ -70,4 +71,6 @@ codes! {
     LEADER_DEAD = "F3_DEAD_LEADER_OR_DISSOLVED_GROUP" "leader-dead" "error";
     GROUP_DISSOLVED = "F3_DEAD_LEADER_OR_DISSOLVED_GROUP" "group-dissolved" "error";
     WAIVER_UNFORESHADOWED = "F4_UNFORESHADOWED_WAIVER" "waiver-unforeshadowed" "warning";
+    VOICE_OUT_OF_KNOWLEDGE = "R12_VOICE_KNOWLEDGE" "voice-out-of-knowledge" "warning";
+    PART_SEEN_BY_ABSENT = "R13_PART_PERSPECTIVE" "part-seen-by-absent" "warning";
 }

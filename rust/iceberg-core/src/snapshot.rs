@@ -53,7 +53,7 @@ pub struct Snapshot {
 
 impl Serialize for Snapshot {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut out = s.serialize_map(Some(6))?;
+        let mut out = s.serialize_map(Some(7))?;
         for (name, map) in [
             ("nodes", "nodes"),
             ("edges", "edges"),
@@ -61,6 +61,7 @@ impl Serialize for Snapshot {
             ("beliefs", "beliefs"),
             ("reader_assertions", "reader"),
             ("signals", "signals"),
+            ("sayings", "sayings"),
         ] {
             let group: BTreeMap<_, _> = self
                 .records
@@ -87,7 +88,7 @@ macro_rules! bodies {
 /// Each iterator is in ID order.
 impl Snapshot {
     bodies!(edges: Edge, deliveries: Delivery, beliefs: Belief, reader_assertions: Reader, signals: Signal,
-        events: Event, threads: Thread, parts: Part);
+        sayings: Saying, events: Event, threads: Thread, parts: Part, voices: Voice, images: Image);
 
     pub fn nodes(&self) -> impl Iterator<Item = &Record> {
         self.records.values().filter(|r| r.is_node())
@@ -118,6 +119,7 @@ impl Record {
         let refs = match &self.body {
             Body::Thread(t) => [t.setup_event_id.as_deref(), None, None],
             Body::Delivery(d) => [d.event_id.as_deref(), None, None],
+            Body::Saying(s) => [s.event_id.as_deref(), None, None],
             Body::Belief(b) => [
                 b.source_event.as_deref(),
                 b.delivery_id.as_deref(),
@@ -131,6 +133,7 @@ impl Record {
         let (page, story) = match &self.body {
             Body::Event(e) => (e.t_page, e.t_story),
             Body::Signal(s) => (s.t_page, s.t_story),
+            Body::Saying(s) => (s.t_page, s.t_story),
             Body::Delivery(d) => (None, d.t_story),
             Body::Reader(r) => (r.revealed_at_page, None),
             _ => (None, None),
@@ -224,8 +227,10 @@ impl<'a> Cut<'a> {
 
     /// A page cutoff cannot tell whether something with no page has happened yet.
     fn unplaced(&self, r: &Record) -> bool {
-        matches!(r.body, Body::Event(_) | Body::Reader(_) | Body::Signal(_))
-            && self.q.as_of_page.is_some()
+        matches!(
+            r.body,
+            Body::Event(_) | Body::Reader(_) | Body::Signal(_) | Body::Saying(_)
+        ) && self.q.as_of_page.is_some()
             && !self.q.include_undated_reveals
             && Floors::of(r, self.records).page.is_none()
     }
@@ -267,7 +272,7 @@ impl<'a> Cut<'a> {
             if q.as_of_story.is_some() || q.as_of_page.is_some() {
                 self.records
                     .get(id)
-                    .filter(|d| matches!(d.body, Body::Delivery(_)))
+                    .filter(|d| matches!(d.body, Body::Delivery(_) | Body::Saying(_)))
                     .and_then(|d| self.visible(d))?;
             }
         }

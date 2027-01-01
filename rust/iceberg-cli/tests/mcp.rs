@@ -336,7 +336,8 @@ fn a_rating_ceiling_holds_on_every_tool() {
     let rated = r#"
 :: e:rated [Event committed] {"summary":"GRAPHIC scene","content_rating":"explicit","t_page":3,"t_story":3,"location_id":"p:hall","actors":["c:ann"],"spans":[{"doc_id":"ch1.md","quote":"GRAPHIC quote"}]}
 :: f:rated [Fact committed] {"text":"GRAPHIC fact","visibility":"common","observable_sign":"GRAPHIC sign","content_rating":"mature"}
-reader_knows(f:rated, 3, reliable) ^r_rated [committed] {"framing":"GRAPHIC framing","content_rating":"mature"}
+reader_knows(f:rated, 3, reliable) ^r_rated [committed] {"content_rating":"mature"}
+says(c:bo, f:rated, asserts) ^s_rated [committed] {"event_id":"e:rated","words":"GRAPHIC speech","content_rating":"mature"}
 "#;
     let dir = Dir::new(&[
         ("iceberg.toml", ""),

@@ -391,15 +391,16 @@ fn perception_blocker_and_secret_delivery() {
     update(&mut m.edges, "^door", json!({"props":{"door":"closed"}}));
     assert_eq!(rules(&m), ["R6_EPISTEMIC_LEAK"]);
     update(&mut m.nodes, "f", json!({"visibility":"secret"}));
+    put(&mut m.nodes, "c2", json!({"kind":"Char","name":"B"}));
     update(
         &mut m.beliefs,
         "^b",
         json!({"target":"f","delivery_id":"^d","valid_from_story":3}),
     );
     put(
-        &mut m.deliveries,
+        &mut m.sayings,
         "^d",
-        json!({"recipient_id":"c","fact_id":"f","channel":"private_speech","summary":"X","speech":"secret","t_story":4}),
+        json!({"speaker":"c2","target":"f","how":"asserts","to":["c"],"private":true,"words":"secret","t_story":4}),
     );
     assert_eq!(rules(&m), ["R6_EPISTEMIC_LEAK"]);
     update(&mut m.beliefs, "^b", json!({"valid_from_story":4}));
@@ -667,4 +668,143 @@ d -holds-> o ^hold_a [committed] {"valid_from_story":5}
             Some("Set valid_until_story on ^hold_a no later than ^hold_b begins, or reject one of them")
         );
     }
+}
+
+#[test]
+fn saying_secret_boundary_and_schema_guards() {
+    // Public saying at an event Alice attends authorizes secret knowledge.
+    let public_ok = dsl(r#"
+:: c:alice [Char committed] {"name":"Alice"}
+:: c:bob [Char committed] {"name":"Bob"}
+:: f:s [Fact committed] {"text":"Secret","visibility":"secret"}
+:: e:room [Event committed] {"summary":"Talk","t_story":5,"actors":["c:bob"],"observers":["c:alice"]}
+says(c:bob, f:s, asserts) ^say [committed] {"event_id":"e:room","words":"The key is under the stair."}
+believes(c:alice, f:s, knows_true) ^b [committed] {"acquisition":"told_by","delivery_id":"^say","valid_from_story":5}
+"#);
+    assert!(check(&public_ok).is_empty(), "{:?}", check(&public_ok));
+
+    // Each boundary bypass must fail with R6_EPISTEMIC_LEAK.
+    let bypasses: &[(&str, &str)] = &[
+        (
+            "private_blocks_bystander",
+            r#"
+:: c:alice [Char committed] {"name":"Alice"}
+:: c:bob [Char committed] {"name":"Bob"}
+:: c:cat [Char committed] {"name":"Cat"}
+:: f:s [Fact committed] {"text":"Secret","visibility":"secret"}
+:: e:room [Event committed] {"summary":"Whisper","t_story":5,"actors":["c:bob","c:cat"],"observers":["c:alice"]}
+says(c:bob, f:s, asserts) ^say [committed] {"event_id":"e:room","to":["c:cat"],"private":true,"words":"Under the stair."}
+believes(c:alice, f:s, knows_true) ^b [committed] {"acquisition":"told_by","delivery_id":"^say","valid_from_story":5}
+"#,
+        ),
+        (
+            "blank_words",
+            r#"
+:: c:alice [Char committed] {"name":"Alice"}
+:: c:bob [Char committed] {"name":"Bob"}
+:: f:s [Fact committed] {"text":"Secret","visibility":"secret"}
+says(c:bob, f:s, asserts) ^say [committed] {"to":["c:alice"],"private":true,"words":"   "}
+believes(c:alice, f:s, knows_true) ^b [committed] {"acquisition":"told_by","delivery_id":"^say"}
+"#,
+        ),
+        (
+            "hides_cannot_authorize",
+            r#"
+:: c:alice [Char committed] {"name":"Alice"}
+:: c:bob [Char committed] {"name":"Bob"}
+:: f:s [Fact committed] {"text":"Secret","visibility":"secret"}
+says(c:bob, f:s, hides) ^say [committed] {"to":["c:alice"],"private":true,"words":"Nothing happened."}
+believes(c:alice, f:s, knows_true) ^b [committed] {"acquisition":"told_by","delivery_id":"^say"}
+"#,
+        ),
+        (
+            "narrator_voice_cannot_authorize",
+            r#"
+:: c:alice [Char committed] {"name":"Alice"}
+:: v:nar [Voice committed] {"name":"Narrator","person":"third","tense":"past"}
+:: f:s [Fact committed] {"text":"Secret","visibility":"secret"}
+says(v:nar, f:s, asserts) ^say [committed] {"to":["c:alice"],"words":"Under the stair."}
+believes(c:alice, f:s, knows_true) ^b [committed] {"acquisition":"told_by","delivery_id":"^say"}
+"#,
+        ),
+        (
+            "self_spoken_cannot_authorize",
+            r#"
+:: c:alice [Char committed] {"name":"Alice"}
+:: f:s [Fact committed] {"text":"Secret","visibility":"secret"}
+says(c:alice, f:s, asserts) ^say [committed] {"to":["c:alice"],"private":true,"words":"Under the stair."}
+believes(c:alice, f:s, knows_true) ^b [committed] {"acquisition":"told_by","delivery_id":"^say"}
+"#,
+        ),
+        (
+            "wrong_target_fact",
+            r#"
+:: c:alice [Char committed] {"name":"Alice"}
+:: c:bob [Char committed] {"name":"Bob"}
+:: f:s [Fact committed] {"text":"Secret","visibility":"secret"}
+:: f:other [Fact committed] {"text":"Weather","visibility":"common"}
+says(c:bob, f:other, asserts) ^say [committed] {"to":["c:alice"],"private":true,"words":"It rained."}
+believes(c:alice, f:s, knows_true) ^b [committed] {"acquisition":"told_by","delivery_id":"^say"}
+"#,
+        ),
+    ];
+    for (name, text) in bypasses {
+        assert_eq!(rules(&dsl(text)), ["R6_EPISTEMIC_LEAK"], "{name}");
+    }
+
+    // Schema guards on Saying and Part.distance.
+    for (line, needle) in [
+        (
+            r#"says(c:a, f:s, likens) ^s [committed] {"words":"Like fire"}"#,
+            "likens requires 'as'",
+        ),
+        (
+            r#"says(c:a, f:s, asserts) ^s [committed] {"as":"i:fire","words":"Fire"}"#,
+            "only for how='likens'",
+        ),
+        (
+            r#":: part:a [Part committed] {"summary":"Ch 1","distance":6}"#,
+            "must be 1..=5",
+        ),
+        (
+            r#":: part:a [Part committed] {"summary":"Ch 1","distance":0}"#,
+            "must be 1..=5",
+        ),
+    ] {
+        let diags = check(&dsl(line));
+        assert!(
+            diags.iter().any(|d| d.message.contains(needle)),
+            "{line}: got {diags:?}"
+        );
+    }
+}
+
+#[test]
+fn voice_knowledge_and_part_perspective_warnings() {
+    // Voice with char_id defaults to knows=own: speaking about an unknown secret warns.
+    let mut m = dsl(r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: c:bo [Char committed] {"name":"Bo"}
+:: v:ann [Voice committed] {"name":"Ann narrating","char_id":"c:ann","person":"first","tense":"past"}
+:: f:secret [Fact committed] {"text":"Bo took the ring","visibility":"secret"}
+says(v:ann, f:secret, asserts) ^s [committed] {"t_page":2,"words":"Bo took the ring."}
+"#);
+    assert_eq!(rules(&m), ["R12_VOICE_KNOWLEDGE"]);
+    update(&mut m.nodes, "v:ann", json!({"knows":"everything"}));
+    assert!(check(&m).is_empty());
+
+    // Part.seen_by inherited down to child Part; grandchild override clears warning for its pages.
+    let inherited = dsl(r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: c:bo [Char committed] {"name":"Bo"}
+:: part:act [Part committed] {"summary":"Act 1","from_page":1,"seen_by":"c:ann"}
+:: part:sc1 [Part committed] {"summary":"Scene 1","parent_id":"part:act","from_page":2}
+:: part:sc2 [Part committed] {"summary":"Scene 2","parent_id":"part:act","from_page":5,"seen_by":"c:bo"}
+:: e:missing [Event committed] {"summary":"Bo alone","t_page":3,"actors":["c:bo"]}
+:: e:overridden [Event committed] {"summary":"Bo alone in sc2","t_page":6,"actors":["c:bo"]}
+"#);
+    let diags = check(&inherited);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].rule_id, "R13_PART_PERSPECTIVE");
+    assert_eq!(diags[0].subject_id, "e:missing");
 }

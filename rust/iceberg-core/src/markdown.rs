@@ -26,17 +26,18 @@ fn capitalized(text: &str) -> String {
     }
 }
 
-const BRIEF_SECTIONS: [(&str, &[&str]); 11] = [
+const BRIEF_SECTIONS: [(&str, &[&str]); 12] = [
     ("Outline", &["Part"]),
     (
         "People, places and things",
-        &["Char", "Group", "Place", "Object"],
+        &["Char", "Group", "Place", "Object", "Voice", "Image"],
     ),
     ("Events", &["Event"]),
     ("Facts", &["Fact"]),
     ("Threads", &["Thread"]),
     ("Rules", &["Constraint"]),
     ("How they relate", &["Edge"]),
+    ("What was said", &["Saying"]),
     ("What was told", &["Delivery"]),
     ("Beliefs", &["Belief"]),
     ("What the reader knows", &["Reader"]),
@@ -89,6 +90,25 @@ fn bullet(r: &Record, labels: &HashMap<&str, String>, names_only: bool) -> Strin
             match &s.target {
                 Some(t) => format!("{} {} for {}", s.concept, Value::from(s.value), name(t)),
                 None => format!("{} {}", s.concept, Value::from(s.value)),
+            },
+        ),
+        Body::Saying(s) => (
+            &["speaker", "target", "how", "words"],
+            if s.words.is_empty() {
+                format!(
+                    "{} {} {}",
+                    name(&s.speaker),
+                    spaced(&word(&s.how)),
+                    name(&s.target)
+                )
+            } else {
+                format!(
+                    "{} {} {}: “{}”",
+                    name(&s.speaker),
+                    spaced(&word(&s.how)),
+                    name(&s.target),
+                    one_line(&s.words)
+                )
             },
         ),
         _ => (&label_only[..], format!("**{}**", name(&r.id))),
@@ -449,6 +469,7 @@ impl Page<'_> {
         for (heading, body) in [
             ("Outline", self.outline()),
             ("Characters", all(nodes(&["Char"]))),
+            ("Voices & Images", all(nodes(&["Voice", "Image"]))),
             ("Places & Objects", all(nodes(&["Place", "Object"]))),
             ("Groups & Rules", all(nodes(&["Group", "Constraint"]))),
             (
@@ -456,6 +477,7 @@ impl Page<'_> {
                 events.into_iter().map(|(r, _)| self.node(r)).collect(),
             ),
             ("Facts & Secrets", all(nodes(&["Fact"]))),
+            ("Sayings", self.sayings()),
             ("Who Knows What", self.knowledge()),
             ("Open Threads", only(open)),
             ("Closed Threads", only(closed)),
@@ -574,6 +596,18 @@ impl Page<'_> {
                     self.node_name(&e.dst)
                 ),
                 Body::Delivery(d) => format!("“{}”", one_line(&d.summary)),
+                Body::Saying(s) => {
+                    if s.words.is_empty() {
+                        format!(
+                            "“{} {} {}”",
+                            self.node_name(&s.speaker),
+                            spaced(&word(&s.how)),
+                            self.node_name(&s.target)
+                        )
+                    } else {
+                        format!("“{}”", one_line(&s.words))
+                    }
+                }
                 _ => self.node_name(id),
             },
             None => format!("`{id}`"),
@@ -720,6 +754,40 @@ impl Page<'_> {
             out += &self.item(r, &claim, &["target", "revealed_at_page"]);
         }
         out
+    }
+
+    fn sayings(&self) -> String {
+        let mut items: Vec<_> = self.snap.sayings().collect();
+        items.sort_by_key(|(r, _)| {
+            let at = Floors::of(r, &self.snap.records);
+            (
+                at.page.is_none(),
+                at.page,
+                at.story.is_none(),
+                at.story,
+                &r.id,
+            )
+        });
+        let rows: String = items
+            .into_iter()
+            .map(|(r, s)| {
+                let mut claim = format!(
+                    "{} {} {}",
+                    self.name(&s.speaker),
+                    spaced(&word(&s.how)),
+                    self.name(&s.target)
+                );
+                if !s.words.is_empty() {
+                    claim += &format!(": “{}”", one_line(&s.words));
+                }
+                self.item(r, &claim, &["speaker", "target", "how", "words"])
+            })
+            .collect();
+        if rows.is_empty() {
+            rows
+        } else {
+            format!("\n{rows}")
+        }
     }
 
     fn signals(&self) -> String {

@@ -14,7 +14,8 @@
           "e:题诗": "{\"actors\":[\"c:林黛玉\"],\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:题诗\",\"kind\":\"Event\",\"location_id\":\"p:大观园\",\"provenance\":\"author_stated\",\"summary\":\"葬花吟\",\"t_page\":2000,\"t_story\":9007199254740993,\"tags\":[]}",
           "t:木石前盟": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"t:木石前盟\",\"kind\":\"Thread\",\"payoff_event_id\":\"e:题诗\",\"provenance\":\"author_stated\",\"setup_event_id\":\"e:初见\",\"status\":\"open\",\"summary\":\"情感主线\",\"tags\":[]}",
           "g:海棠诗社": "{\"canon_status\":\"committed\",\"description\":\"吟诗社团\",\"home_place_id\":\"p:大观园\",\"id\":\"g:海棠诗社\",\"kind\":\"Group\",\"leader_id\":\"c:林黛玉\",\"name\":\"海棠诗社\",\"provenance\":\"author_stated\",\"tags\":[]}",
-          "k:礼法": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"k:礼法\",\"kind\":\"Constraint\",\"layer\":\"norm\",\"name\":\"家族礼法\",\"provenance\":\"author_stated\",\"rigor\":\"soft\",\"statement\":\"须守礼法\",\"tags\":[\"礼法\"]}"
+          "k:礼法": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"k:礼法\",\"kind\":\"Constraint\",\"layer\":\"norm\",\"name\":\"家族礼法\",\"provenance\":\"author_stated\",\"rigor\":\"soft\",\"statement\":\"须守礼法\",\"tags\":[\"礼法\"]}",
+          "c:贾宝玉": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:贾宝玉\",\"kind\":\"Char\",\"name\":\"贾宝玉\",\"provenance\":\"author_stated\",\"tags\":[]}"
         },
         "edges": {
           "^loc1": "{\"canon_status\":\"committed\",\"dst\":\"p:大观园\",\"id\":\"^loc1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:林黛玉\",\"valid_from_story\":1000000000000}",
@@ -24,17 +25,18 @@
           "^h1": "{\"canon_status\":\"committed\",\"dst\":\"t:木石前盟\",\"id\":\"^h1\",\"props\":{\"severity\":\"partial\"},\"provenance\":\"author_stated\",\"rel\":\"hinders\",\"src\":\"k:礼法\"}",
           "^ctrl1": "{\"canon_status\":\"committed\",\"dst\":\"p:大观园\",\"id\":\"^ctrl1\",\"props\":{\"exclusive\":true},\"provenance\":\"author_stated\",\"rel\":\"controls\",\"src\":\"g:海棠诗社\"}"
         },
-        "deliveries": {
-          "^d1": "{\"canon_status\":\"committed\",\"channel\":\"private_speech\",\"event_id\":\"e:初见\",\"fact_id\":\"f:藏玉\",\"id\":\"^d1\",\"provenance\":\"author_stated\",\"recipient_id\":\"c:林黛玉\",\"speech\":\"此玉非凡物\",\"summary\":\"告知来历\",\"t_story\":1000000000000}"
-        },
+        "deliveries": {},
         "beliefs": {
           "^b1": "{\"acquisition\":\"observed\",\"canon_status\":\"committed\",\"delivery_id\":\"^d1\",\"epistemic_state\":\"knows_true\",\"holder\":\"c:林黛玉\",\"id\":\"^b1\",\"modality\":\"factual\",\"provenance\":\"author_stated\",\"source_event\":\"e:初见\",\"target\":\"f:藏玉\",\"valid_from_story\":1000000000000}"
         },
         "reader": {
-          "^r1": "{\"canon_status\":\"committed\",\"exposure\":\"prominent\",\"id\":\"^r1\",\"narrator_id\":\"c:林黛玉\",\"provenance\":\"author_stated\",\"reliability\":\"reliable\",\"revealed_at_page\":null,\"target\":\"e:初见\"}"
+          "^r1": "{\"canon_status\":\"committed\",\"exposure\":\"prominent\",\"id\":\"^r1\",\"provenance\":\"author_stated\",\"reliability\":\"reliable\",\"revealed_at_page\":null,\"target\":\"e:初见\"}"
         },
         "signals": {
           "^s1": "{\"canon_status\":\"committed\",\"concept\":\"tension\",\"cycle\":0,\"id\":\"^s1\",\"phase\":0.25,\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:hlm\",\"quote\":\"黛玉初入贾府\"}],\"t_page\":1000,\"t_story\":1000000000000,\"target\":\"t:木石前盟\",\"value\":0.75}"
+        },
+        "sayings": {
+          "^d1": "{\"canon_status\":\"committed\",\"event_id\":\"e:初见\",\"how\":\"asserts\",\"id\":\"^d1\",\"private\":true,\"provenance\":\"author_stated\",\"speaker\":\"c:贾宝玉\",\"t_story\":1000000000000,\"target\":\"f:藏玉\",\"to\":[\"c:林黛玉\"],\"words\":\"此玉非凡物\"}"
         }
       },
       "expected_rule_ids": [],
@@ -165,9 +167,12 @@
           "^b1": "{\"acquisition\":\"observed\",\"canon_status\":\"committed\",\"delivery_id\":\"^d_gone\",\"epistemic_state\":\"knows_true\",\"holder\":\"c:a\",\"id\":\"^b1\",\"modality\":\"factual\",\"provenance\":\"author_stated\",\"target\":\"f:1\"}"
         },
         "reader": {
-          "^r1": "{\"canon_status\":\"committed\",\"exposure\":\"prominent\",\"id\":\"^r1\",\"narrator_id\":\"c:narr_gone\",\"provenance\":\"author_stated\",\"reliability\":\"reliable\",\"revealed_at_page\":null,\"target\":\"f:1\"}"
+          "^r1": "{\"canon_status\":\"committed\",\"exposure\":\"prominent\",\"id\":\"^r1\",\"provenance\":\"author_stated\",\"reliability\":\"reliable\",\"revealed_at_page\":null,\"target\":\"f:1\"}"
         },
-        "signals": {}
+        "signals": {},
+        "sayings": {
+          "^s1": "{\"canon_status\":\"committed\",\"how\":\"asserts\",\"id\":\"^s1\",\"provenance\":\"author_stated\",\"speaker\":\"v:gone\",\"target\":\"f:1\",\"words\":\"Hi\"}"
+        }
       },
       "expected_rule_ids": [
         [
@@ -178,7 +183,7 @@
         [
           "R1_DANGLING_REF",
           "error",
-          "^r1"
+          "^s1"
         ],
         [
           "R1_DANGLING_REF",
@@ -206,7 +211,7 @@
           "^b1"
         ]
       ],
-      "notes": "Dangling parent_place_id, leader_id, delivery_id, narrator_id, and Thread.stakes refs all fire R1."
+      "notes": "Dangling parent_place_id, leader_id, delivery_id, saying speaker, and Thread.stakes refs all fire R1."
     },
     {
       "name": "r2_causal_cycle_caused_by_and_enables",
@@ -564,7 +569,7 @@
         },
         "edges": {},
         "deliveries": {
-          "^d1": "{\"canon_status\":\"committed\",\"channel\":\"sensory_clue\",\"event_id\":\"e:wh\",\"id\":\"^d1\",\"provenance\":\"author_stated\",\"recipient_id\":\"c:b\",\"speech\":null,\"summary\":\"Muffled voice\",\"t_story\":1}"
+          "^d1": "{\"canon_status\":\"committed\",\"channel\":\"sensory_clue\",\"event_id\":\"e:wh\",\"id\":\"^d1\",\"provenance\":\"author_stated\",\"recipient_id\":\"c:b\",\"summary\":\"Muffled voice\",\"t_story\":1}"
         },
         "beliefs": {
           "^b1": "{\"acquisition\":\"observed\",\"canon_status\":\"committed\",\"delivery_id\":\"^d1\",\"epistemic_state\":\"knows_true\",\"holder\":\"c:b\",\"id\":\"^b1\",\"modality\":\"factual\",\"provenance\":\"author_stated\",\"source_event\":\"e:wh\",\"target\":\"f:secret\"}"
@@ -582,26 +587,28 @@
       "notes": "sensory_clue without speech cannot authorize knows_true on a secret Fact."
     },
     {
-      "name": "r6_valid_audible_speech_delivery_with_speech",
+      "name": "r6_valid_public_saying_with_words",
       "pack": "fiction",
       "maps": {
         "nodes": {
           "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
           "f:secret": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"visibility\":\"secret\",\"tags\":[],\"text\":\"Code is 42\"}",
-          "e:say": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:say\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Says code\",\"t_story\":1,\"tags\":[]}"
+          "e:say": "{\"actors\":[\"c:b\"],\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:say\",\"kind\":\"Event\",\"observers\":[\"c:a\"],\"provenance\":\"author_stated\",\"summary\":\"Says code\",\"t_story\":1,\"tags\":[]}",
+          "c:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"provenance\":\"author_stated\",\"tags\":[]}"
         },
         "edges": {},
-        "deliveries": {
-          "^d1": "{\"canon_status\":\"committed\",\"channel\":\"audible_speech\",\"event_id\":\"e:say\",\"fact_id\":\"f:secret\",\"id\":\"^d1\",\"provenance\":\"author_stated\",\"recipient_id\":\"c:a\",\"speech\":\"Code is 42\",\"summary\":\"Alice hears code\",\"t_story\":1}"
-        },
+        "deliveries": {},
         "beliefs": {
           "^b1": "{\"acquisition\":\"observed\",\"canon_status\":\"committed\",\"delivery_id\":\"^d1\",\"epistemic_state\":\"knows_true\",\"holder\":\"c:a\",\"id\":\"^b1\",\"modality\":\"factual\",\"provenance\":\"author_stated\",\"source_event\":\"e:say\",\"target\":\"f:secret\",\"valid_from_story\":1}"
         },
         "reader": {},
-        "signals": {}
+        "signals": {},
+        "sayings": {
+          "^d1": "{\"canon_status\":\"committed\",\"event_id\":\"e:say\",\"how\":\"asserts\",\"id\":\"^d1\",\"provenance\":\"author_stated\",\"speaker\":\"c:b\",\"t_story\":1,\"target\":\"f:secret\",\"words\":\"Code is 42\"}"
+        }
       },
       "expected_rule_ids": [],
-      "notes": "audible_speech DeliveryRecord with non-empty speech authorizes knows_true on secret Fact."
+      "notes": "Public Saying with non-empty words in an event Alice attends authorizes knows_true on secret Fact."
     },
     {
       "name": "r6_tentative_delivery_cannot_authorize_committed_belief",
@@ -610,17 +617,19 @@
         "nodes": {
           "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
           "f:secret": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"provenance\":\"author_stated\",\"visibility\":\"secret\",\"tags\":[],\"text\":\"Code is 42\"}",
-          "e:say": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:say\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Says code\",\"t_story\":1,\"tags\":[]}"
+          "e:say": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"e:say\",\"kind\":\"Event\",\"provenance\":\"author_stated\",\"summary\":\"Says code\",\"t_story\":1,\"tags\":[]}",
+          "c:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"provenance\":\"author_stated\",\"tags\":[]}"
         },
         "edges": {},
-        "deliveries": {
-          "^d_draft": "{\"canon_status\":\"tentative\",\"channel\":\"private_speech\",\"event_id\":\"e:say\",\"fact_id\":\"f:secret\",\"id\":\"^d_draft\",\"provenance\":\"author_stated\",\"recipient_id\":\"c:a\",\"speech\":\"Code is 42\",\"summary\":\"Draft whisper\",\"t_story\":1}"
-        },
+        "deliveries": {},
         "beliefs": {
           "^b1": "{\"acquisition\":\"observed\",\"canon_status\":\"committed\",\"delivery_id\":\"^d_draft\",\"epistemic_state\":\"knows_true\",\"holder\":\"c:a\",\"id\":\"^b1\",\"modality\":\"factual\",\"provenance\":\"author_stated\",\"source_event\":\"e:say\",\"target\":\"f:secret\",\"valid_from_story\":1}"
         },
         "reader": {},
-        "signals": {}
+        "signals": {},
+        "sayings": {
+          "^d_draft": "{\"canon_status\":\"tentative\",\"event_id\":\"e:say\",\"how\":\"asserts\",\"id\":\"^d_draft\",\"private\":true,\"provenance\":\"author_stated\",\"speaker\":\"c:b\",\"t_story\":1,\"target\":\"f:secret\",\"to\":[\"c:a\"],\"words\":\"Code is 42\"}"
+        }
       },
       "expected_rule_ids": [
         [
@@ -634,7 +643,7 @@
           "^b1"
         ]
       ],
-      "notes": "Two-pass committed isolation: tentative DeliveryRecord cannot authorize a committed BeliefAssertion."
+      "notes": "Two-pass committed isolation: tentative Saying cannot authorize a committed BeliefAssertion."
     },
     {
       "name": "r6_closed_door_blocks_direct_observation",
@@ -2125,7 +2134,7 @@
         "deliveries": {},
         "beliefs": {},
         "reader": {
-          "^r": "{\"id\": \"^r\", \"omitted_by_narrator\": true, \"revealed_at_page\": 3, \"target\": \"f:w\"}"
+          "^r": "{\"exposure\":\"withheld\",\"id\":\"^r\",\"revealed_at_page\":3,\"target\":\"f:w\"}"
         },
         "signals": {}
       },
@@ -2973,6 +2982,186 @@
           "^bob"
         ]
       ]
+    },
+    {
+      "name": "r6_saying_blank_words_cannot_authorize_secret",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"canon_status\":\"committed\"}",
+          "c:b": "{\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"canon_status\":\"committed\"}",
+          "f:s": "{\"id\":\"f:s\",\"kind\":\"Fact\",\"text\":\"Secret\",\"visibility\":\"secret\",\"canon_status\":\"committed\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {
+          "^b1": "{\"id\":\"^b1\",\"holder\":\"c:a\",\"target\":\"f:s\",\"epistemic_state\":\"knows_true\",\"acquisition\":\"told_by\",\"delivery_id\":\"^s1\",\"canon_status\":\"committed\"}"
+        },
+        "reader": {},
+        "signals": {},
+        "sayings": {
+          "^s1": "{\"id\":\"^s1\",\"speaker\":\"c:b\",\"target\":\"f:s\",\"how\":\"asserts\",\"to\":[\"c:a\"],\"private\":true,\"words\":\"   \",\"canon_status\":\"committed\"}"
+        }
+      },
+      "expected_rule_ids": [
+        [
+          "R6_EPISTEMIC_LEAK",
+          "error",
+          "^b1"
+        ]
+      ],
+      "notes": "Saying without non-empty words cannot authorize knows_true on a secret Fact."
+    },
+    {
+      "name": "r6_saying_private_blocks_bystander",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"canon_status\":\"committed\"}",
+          "c:b": "{\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"canon_status\":\"committed\"}",
+          "c:c": "{\"id\":\"c:c\",\"kind\":\"Char\",\"name\":\"Cat\",\"canon_status\":\"committed\"}",
+          "e:say": "{\"id\":\"e:say\",\"kind\":\"Event\",\"summary\":\"Whisper\",\"t_story\":1,\"actors\":[\"c:b\",\"c:c\"],\"observers\":[\"c:a\"],\"canon_status\":\"committed\"}",
+          "f:s": "{\"id\":\"f:s\",\"kind\":\"Fact\",\"text\":\"Secret\",\"visibility\":\"secret\",\"canon_status\":\"committed\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {
+          "^b1": "{\"id\":\"^b1\",\"holder\":\"c:a\",\"target\":\"f:s\",\"epistemic_state\":\"knows_true\",\"acquisition\":\"told_by\",\"delivery_id\":\"^s1\",\"canon_status\":\"committed\"}"
+        },
+        "reader": {},
+        "signals": {},
+        "sayings": {
+          "^s1": "{\"id\":\"^s1\",\"speaker\":\"c:b\",\"target\":\"f:s\",\"how\":\"asserts\",\"event_id\":\"e:say\",\"to\":[\"c:c\"],\"private\":true,\"words\":\"Secret code\",\"canon_status\":\"committed\"}"
+        }
+      },
+      "expected_rule_ids": [
+        [
+          "R6_EPISTEMIC_LEAK",
+          "error",
+          "^b1"
+        ]
+      ],
+      "notes": "Private Saying to Cat does not authorize bystander Alice present at the same event."
+    },
+    {
+      "name": "r6_saying_narrator_and_hides_cannot_authorize_secret",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"canon_status\":\"committed\"}",
+          "c:b": "{\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"canon_status\":\"committed\"}",
+          "v:nar": "{\"id\":\"v:nar\",\"kind\":\"Voice\",\"name\":\"Narrator\",\"person\":\"third\",\"tense\":\"past\",\"canon_status\":\"committed\"}",
+          "f:s": "{\"id\":\"f:s\",\"kind\":\"Fact\",\"text\":\"Secret\",\"visibility\":\"secret\",\"canon_status\":\"committed\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {
+          "^b1": "{\"id\":\"^b1\",\"holder\":\"c:a\",\"target\":\"f:s\",\"epistemic_state\":\"knows_true\",\"acquisition\":\"told_by\",\"delivery_id\":\"^s1\",\"canon_status\":\"committed\"}",
+          "^b2": "{\"id\":\"^b2\",\"holder\":\"c:a\",\"target\":\"f:s\",\"epistemic_state\":\"knows_true\",\"acquisition\":\"told_by\",\"delivery_id\":\"^s2\",\"canon_status\":\"committed\"}"
+        },
+        "reader": {},
+        "signals": {},
+        "sayings": {
+          "^s1": "{\"id\":\"^s1\",\"speaker\":\"v:nar\",\"target\":\"f:s\",\"how\":\"asserts\",\"to\":[\"c:a\"],\"words\":\"Secret code\",\"canon_status\":\"committed\"}",
+          "^s2": "{\"id\":\"^s2\",\"speaker\":\"c:b\",\"target\":\"f:s\",\"how\":\"hides\",\"to\":[\"c:a\"],\"private\":true,\"words\":\"Nothing here\",\"canon_status\":\"committed\"}"
+        }
+      },
+      "expected_rule_ids": [
+        [
+          "R6_EPISTEMIC_LEAK",
+          "error",
+          "^b1"
+        ],
+        [
+          "R6_EPISTEMIC_LEAK",
+          "error",
+          "^b2"
+        ]
+      ],
+      "notes": "Neither a narrator Saying nor a hides Saying can authorize a character secret belief."
+    },
+    {
+      "name": "r2_image_parent_cycle",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "i:a": "{\"id\":\"i:a\",\"kind\":\"Image\",\"name\":\"Fire\",\"parent_id\":\"i:b\",\"canon_status\":\"committed\"}",
+          "i:b": "{\"id\":\"i:b\",\"kind\":\"Image\",\"name\":\"Ember\",\"parent_id\":\"i:a\",\"canon_status\":\"committed\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {},
+        "sayings": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R2_CAUSAL_CYCLE",
+          "error",
+          "i:a"
+        ],
+        [
+          "R2_CAUSAL_CYCLE",
+          "error",
+          "i:b"
+        ]
+      ],
+      "notes": "Image.parent_id cycle emits R2_CAUSAL_CYCLE."
+    },
+    {
+      "name": "r12_voice_out_of_knowledge",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"canon_status\":\"committed\"}",
+          "v:a": "{\"id\":\"v:a\",\"kind\":\"Voice\",\"name\":\"Alice narrating\",\"char_id\":\"c:a\",\"person\":\"first\",\"tense\":\"past\",\"canon_status\":\"committed\"}",
+          "f:s": "{\"id\":\"f:s\",\"kind\":\"Fact\",\"text\":\"Secret\",\"visibility\":\"secret\",\"canon_status\":\"committed\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {},
+        "sayings": {
+          "^s1": "{\"id\":\"^s1\",\"speaker\":\"v:a\",\"target\":\"f:s\",\"how\":\"asserts\",\"words\":\"He did it.\",\"canon_status\":\"committed\"}"
+        }
+      },
+      "expected_rule_ids": [
+        [
+          "R12_VOICE_KNOWLEDGE",
+          "warning",
+          "^s1"
+        ]
+      ],
+      "notes": "Voice with knows=own speaking about an unknown secret warns R12_VOICE_KNOWLEDGE."
+    },
+    {
+      "name": "r13_part_seen_by_absent_inherited",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c:a": "{\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"canon_status\":\"committed\"}",
+          "c:b": "{\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"canon_status\":\"committed\"}",
+          "part:act": "{\"id\":\"part:act\",\"kind\":\"Part\",\"summary\":\"Act 1\",\"from_page\":1,\"seen_by\":\"c:a\",\"canon_status\":\"committed\"}",
+          "part:sc": "{\"id\":\"part:sc\",\"kind\":\"Part\",\"summary\":\"Scene 1\",\"parent_id\":\"part:act\",\"from_page\":2,\"canon_status\":\"committed\"}",
+          "e:solo": "{\"id\":\"e:solo\",\"kind\":\"Event\",\"summary\":\"Bob alone\",\"t_page\":3,\"actors\":[\"c:b\"],\"canon_status\":\"committed\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {},
+        "sayings": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R13_PART_PERSPECTIVE",
+          "warning",
+          "e:solo"
+        ]
+      ],
+      "notes": "Inherited Part.seen_by warns R13_PART_PERSPECTIVE when the character is absent from an event in that part."
     }
   ],
   "transactions": [
@@ -4908,6 +5097,57 @@
           "record-invalid"
         ]
       ]
+    },
+    {
+      "name": "voices_images_sayings_form",
+      "files": [
+        [
+          "world.ikb",
+          ":: c:ann [Char committed] {\"name\":\"Ann\"}\n:: v:nar [Voice committed] {\"char_id\":\"c:ann\",\"name\":\"Ann\",\"person\":\"first\",\"tense\":\"past\"}\n:: i:fire [Image committed] {\"name\":\"Fire\"}\n:: part:ch1 [Part committed] {\"distance\":4,\"from_page\":1,\"seen_by\":\"c:ann\",\"summary\":\"Ch 1\",\"voice\":\"v:nar\"}\nc:ann -evokes-> i:fire ^ev [committed] {}\nsays(v:nar, c:ann, likens) ^s [committed] {\"as\":\"i:fire\",\"form\":\"metaphor\",\"ground\":\"anger\",\"t_page\":1,\"words\":\"She was a flame.\"}\n"
+        ]
+      ],
+      "maps": {
+        "nodes": {
+          "c:ann": "{\"canon_status\":\"committed\",\"id\":\"c:ann\",\"kind\":\"Char\",\"name\":\"Ann\"}",
+          "i:fire": "{\"canon_status\":\"committed\",\"id\":\"i:fire\",\"kind\":\"Image\",\"name\":\"Fire\"}",
+          "part:ch1": "{\"canon_status\":\"committed\",\"distance\":4,\"from_page\":1,\"id\":\"part:ch1\",\"kind\":\"Part\",\"seen_by\":\"c:ann\",\"summary\":\"Ch 1\",\"voice\":\"v:nar\"}",
+          "v:nar": "{\"canon_status\":\"committed\",\"char_id\":\"c:ann\",\"id\":\"v:nar\",\"kind\":\"Voice\",\"name\":\"Ann\",\"person\":\"first\",\"tense\":\"past\"}"
+        },
+        "edges": {
+          "^ev": "{\"canon_status\":\"committed\",\"dst\":\"i:fire\",\"id\":\"^ev\",\"rel\":\"evokes\",\"src\":\"c:ann\"}"
+        },
+        "sayings": {
+          "^s": "{\"as\":\"i:fire\",\"canon_status\":\"committed\",\"form\":\"metaphor\",\"ground\":\"anger\",\"how\":\"likens\",\"id\":\"^s\",\"speaker\":\"v:nar\",\"t_page\":1,\"target\":\"c:ann\",\"words\":\"She was a flame.\"}"
+        }
+      },
+      "locations": {
+        "c:ann": [
+          "world.ikb",
+          1
+        ],
+        "v:nar": [
+          "world.ikb",
+          2
+        ],
+        "i:fire": [
+          "world.ikb",
+          3
+        ],
+        "part:ch1": [
+          "world.ikb",
+          4
+        ],
+        "^ev": [
+          "world.ikb",
+          5
+        ],
+        "^s": [
+          "world.ikb",
+          6
+        ]
+      },
+      "allows": [],
+      "errors": []
     }
   ],
   "allows": [

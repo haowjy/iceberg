@@ -70,10 +70,13 @@ pub struct ParseResult {
 const ID_FIELDS: &[&str] = &[
     "id",
     "actors",
-    "addressed_to",
+    "as",
     "at_risk",
+    "char_id",
     "closed_by",
+    "colored_by",
     "delivery_id",
+    "dominant",
     "dst",
     "enforced_by",
     "event_id",
@@ -86,7 +89,6 @@ const ID_FIELDS: &[&str] = &[
     "leader_id",
     "location_id",
     "mentions",
-    "narrator_id",
     "observers",
     "origin_event_id",
     "parent_id",
@@ -95,12 +97,15 @@ const ID_FIELDS: &[&str] = &[
     "payoff_event_id",
     "posthumous_actors",
     "recipient_id",
-    "referenced_event_id",
+    "seen_by",
     "setup_event_id",
     "source_event",
+    "speaker",
     "src",
     "supersedes",
     "target",
+    "to",
+    "voice",
     "waiver_ref",
 ];
 
@@ -244,6 +249,15 @@ fn record_line(line: &str) -> Option<RecordLine<'_>> {
                     ("concept", concept.into()),
                     ("target", target),
                     ("value", value),
+                ],
+            )
+        } else if c.eat("says(").is_some() {
+            (
+                "sayings",
+                vec![
+                    ("speaker", c.argument(',')?.into()),
+                    ("target", c.argument(',')?.into()),
+                    ("how", c.argument(')')?.into()),
                 ],
             )
         } else {

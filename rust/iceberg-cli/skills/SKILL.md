@@ -10,11 +10,11 @@ description: |
 
 Iceberg keeps a story's continuity facts as linked records, one per line, in `.ikb` files and hidden `<!-- ikb ... -->` comments inside `.md` chapters. `ikb check` finds what contradicts what.
 
-- **Nodes**: `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Group`, `Constraint`, `Part` (IDs like `c:ann`, `f:poison`).
-- **Assertions**: edges, deliveries, beliefs, reader knowledge, signals; IDs start with `^`.
+- **Nodes**: `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Group`, `Constraint`, `Part`, `Voice`, `Image` (IDs like `c:ann`, `v:nar`, `i:fire`, `f:poison`).
+- **Assertions**: edges, deliveries, beliefs, reader knowledge, signals, sayings (`says(...)`); IDs start with `^`.
 - **Two clocks**: integer `t_story` (in-world, fabula) and `t_page` (reader order, syuzhet). Leave either out until known (`caused_by` checks order once numbered); use one `t_page` unit for the whole project (e.g. chapter number or `chapter * 100 + scene`).
 - **Status**: `committed` is canon; `tentative` and `hypothetical` are ideas (omitted from most views without `--include-tentative`).
-- **Record only what connects**: do not annotate every paragraph. Put records only on beats that something else in the book rests on, contradicts, conceals, promises, or connects to — key events, secrets, disclosures, unique items, hard rules, and setups/payoffs.
+- **Record only what connects**: do not annotate every paragraph or line of dialogue. Put records only on beats that something else in the book rests on, contradicts, conceals, promises, or connects to — key events, secrets, disclosures, unique items, hard rules, setups/payoffs, and sayings that matter (see below).
 
 ## Start
 
@@ -82,11 +82,12 @@ A reader using `--include-quotes` can see an eligible record's first explicit qu
 
 Edit the files: one record per line, one line per ID, anywhere in the project. Change a record by editing its line. Then run `ikb fmt` and `ikb check`.
 
-Secrets take two steps — delivery, then the belief citing it:
+Secrets learned from speech take two steps — a `Saying` with its words that the listener can hear, then the belief citing it (`delivery_id`). Use `delivery(..., initial_fact)` for secrets known from the start, or `visual_action`/`sensory_clue` for non-speech perception:
 
 ```bash
 cat >> world.ikb <<'IKB'
-delivery(c:ann, private_speech) ^warning [committed] {"fact_id":"f:poison","event_id":"e:toast","t_story":3,"speech":"Do not drink.","summary":"The cook warns Ann"}
+:: c:cook [Char committed] {"name":"The Cook"}
+says(c:cook, f:poison, asserts) ^warning [committed] {"event_id":"e:toast","to":["c:ann"],"private":true,"words":"Do not drink."}
 believes(c:ann, f:poison, knows_true) ^ann_knows [committed] {"acquisition":"told_by","delivery_id":"^warning"}
 reader_knows(f:poison, 12, reliable) ^reader_poison [committed] {}
 IKB
@@ -101,13 +102,40 @@ ikb check
 |---|---|
 | `common` | Everyone |
 | `local` (default) | Holders of `knows_true`, `suspects` or `uncertain` on it; for a thread, also anyone at its `setup_event_id` |
-| `secret` | Holders of `knows_true` only. For a secret fact, record a delivery or direct observation (below). |
+| `secret` | Holders of `knows_true` only. For a secret fact, record an `initial_fact` delivery, a hearable `Saying` with its words, or direct observation (below). |
 
 - `believes_false`, `misremembers` and `unaware` never show a character the record. When someone suspects or has a secret wrong, write what they think as its own `local` fact and point the belief there; aiming it at the secret warns `belief-on-hidden-secret`.
-- Others see a character's `name`, `aliases` and `public_role`, never `social_role`, `voice_notes`, `boundaries` or `skills_and_limits`. If `name` gives something away ("Amber (clone)"), set `public_name`: views then show it instead and drop the aliases.
+- Others see a character's `name`, `aliases` and `public_role`, never `social_role`, `boundaries` or `skills_and_limits`. If `name` gives something away ("Amber (clone)"), set `public_name`: views then show it instead and drop the aliases.
+- A character's view shows a `Saying` they could hear and their own; it never shows that it was a lie, `hides`, `angle`, `ground`, `colored_by`, or any narrator's `Saying`. `Voice`, `Image` and `evokes` are author only. A `Saying` does not by itself add to what the reader knows or what a listener believes.
 - `ikb pov` takes a `Char` ID (not `Group`). Pass `--page N` so later chapters don't leak, or `--story N` for what they knew at that in-world time (use it for a flashback).
-- With `--page` or `--story`, a record waits for its latest date and that of the event or delivery it cites. Put `valid_from_page` and `valid_from_story` on edges and beliefs, or cite a dated `event_id`, `source_event` or `delivery_id`. A dated belief can show its holder an undated fact or thread under the rules above. A dated `reader_knows` can show one to the reader, even if it is secret. Otherwise only `common` facts, rules and named people, places, things and groups may stay undated.
+- With `--page` or `--story`, a record waits for its latest date and that of the event, delivery or saying it cites. Put `valid_from_page` and `valid_from_story` on edges and beliefs, or cite a dated `event_id`, `source_event` or `delivery_id`. A dated belief can show its holder an undated fact or thread under the rules above. A dated `reader_knows` can show one to the reader, even if it is secret. Otherwise only `common` facts, rules and named people, places, things and groups may stay undated.
 - Silent secret acts can use `"acquisition":"observed"` with `source_event` when the character is in the non-dream event's `actors`, `participants`, or `observers`, the secret fact has an `about` edge to that event, and the belief does not predate the event.
+
+## Voices, sayings and images
+
+Record a `Voice` only when there is something to say about how someone narrates or talks (`traits`, `person`, `tense`, `knows`, `to`); characters can speak directly in `says(c:ann, ...)` without a `Voice`.
+
+**When to record a `Saying`:**
+- Something rests on it (a secret learned from speech, a promise, a witness account of an event).
+- It is a lie, an honest mistake, or a narrator hiding what they know (`hides`).
+- It names or addresses someone or something in a way that shifts or is delayed (`names`, or `angle` / `recognized_at` for making a thing strange).
+- It likens a thing to an `Image` (or another record) that returns elsewhere (`likens`), or borrows another voice (`colored_by`, free indirect style).
+
+**When NOT to record a `Saying`:**
+- Ordinary banter, pleasantries, or transitional dialogue that nothing rests on or contradicts.
+- One-off dead metaphors or worn-out similes ("ran like the wind") that do not recur or link two things.
+
+```bash
+cat >> world.ikb <<'IKB'
+:: v:nar [Voice committed] {"name":"Narrator","person":"third","tense":"past"}
+:: i:fire [Image committed] {"name":"Fire"}
+says(v:nar, f:poison, hides) ^nar_hides [committed] {"t_page":3}
+says(v:nar, c:bo, likens) ^bo_fire [committed] {"t_page":3,"as":"i:fire","form":"simile","ground":"warmth masking danger","words":"Bo smiled like a banked fire."}
+IKB
+ikb slice voice v:nar
+ikb slice image i:fire
+ikb slice told c:bo
+```
 
 ## Chapter loop: write, edit, check, fix, ask what connects
 
@@ -230,6 +258,7 @@ To keep the old version on record, add a new line with a new ID and `"supersedes
 | Instead of | Do |
 |---|---|
 | Recording every paragraph of a chapter | Record only beats something else rests on or connects to |
+| Recording every line of dialogue as a `Saying` | Record a `Saying` only when something rests on it, or it is a lie, mistake, withholding, shifting/delayed name, or returning image |
 | Writing literal `-->` inside a JSON string in `<!-- ikb` | Write `--\u003e` so it does not close the HTML comment early |
 | A second line for an ID, to add a field | Edit the first line |
 | `{"door":"locked"}` as an edge's JSON | `{"props":{"door":"locked"}}` |

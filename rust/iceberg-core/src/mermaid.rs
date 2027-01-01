@@ -137,11 +137,6 @@ fn near(snap: &Snapshot, center: &str, hops: usize) -> Result<BTreeSet<String>, 
             link(&mut links, &r.id, id);
         }
     }
-    for (r, e) in snap.events() {
-        if let Some(id) = &e.referenced_event_id {
-            link(&mut links, &r.id, id);
-        }
-    }
     for (r, e) in snap.edges() {
         // A warrant concerns whatever the edge it backs connects.
         let mut seen = HashSet::from([r.id.as_str()]);

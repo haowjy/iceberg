@@ -16,6 +16,7 @@ mod redaction;
 pub mod schema;
 mod slices;
 mod snapshot;
+mod telling;
 mod transaction;
 
 pub use allow::*;

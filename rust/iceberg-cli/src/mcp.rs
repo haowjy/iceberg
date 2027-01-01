@@ -231,7 +231,9 @@ fn author_tools() -> Vec<Tool> {
              ready; page is where the draft stands), reader_knows. About target_id: what_knows (a character), \
              sightlines (a place), trace_back and trace_forward (what it rests on, what rests on it), relations (kind), \
              shape (an outline Part and those in it: how much each holds; no target for the top), lift_out (what would \
-             be lost if a Part went).",
+             be lost if a Part went), voice (a Voice or Char: lies, mistakes, withholdings, names and likenings), \
+             image (an Image: appearances in page order, real things, unlinked pairs), told (everything said about a \
+             record, naming delay, unlabelled mentions, recognition).",
             &["slice_name"],
             with(with(slice, slice_only), with(view.clone(), levels.clone())),
         ),

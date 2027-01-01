@@ -129,8 +129,8 @@ e:brew -caused_by-> e:toast ^back [committed] {}"#,
         ),
         (
             "E4_KIND_IMMUTABILITY",
-            r#"delivery(c:ann, private_speech) ^told [committed] {"fact_id":"f:poison","speech":"Do not drink.","summary":"A warning"}"#,
-            r#"delivery(c:ann, private_speech) ^told [committed] {"fact_id":"f:poison","speech":"Drink up.","summary":"A warning"}"#,
+            r#"delivery(c:ann, initial_fact) ^told [committed] {"fact_id":"f:poison","summary":"Ann knew beforehand"}"#,
+            r#"delivery(c:ann, initial_fact) ^told [committed] {"fact_id":"f:poison","summary":"Ann knew from the start"}"#,
         ),
         (
             "E3_INVALID_INTERVAL",
@@ -183,6 +183,16 @@ f:drunk -about-> c:bo ^of_bo [committed] {}"#,
             r#":: f:first [Fact committed] {"text":"Early draft"}
 :: f:second [Fact committed] {"text":"Later draft","supersedes":"f:first"}"#,
             r#":: f:first [Fact committed] {"text":"Early draft","supersedes":"f:second"}"#,
+        ),
+        (
+            "R12_VOICE_KNOWLEDGE",
+            r#":: v:nar [Voice committed] {"name":"Ann's telling","char_id":"c:ann"}"#,
+            r#"says(v:nar, f:poison, asserts) ^nar_says [committed] {"words":"He poisoned the wine."}"#,
+        ),
+        (
+            "R13_PART_PERSPECTIVE",
+            r#":: part:ch1 [Part committed] {"summary":"The toast","from_page":3,"seen_by":"c:ann"}"#,
+            r#":: e:alone [Event committed] {"summary":"Bo pours the wine","t_page":4,"actors":["c:bo"]}"#,
         ),
     ];
     let mut breaks: Vec<_> = given

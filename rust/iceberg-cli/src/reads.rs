@@ -171,6 +171,7 @@ fn page(r: &Record) -> Option<i64> {
     match &r.body {
         Body::Event(e) => e.t_page,
         Body::Signal(s) => s.t_page,
+        Body::Saying(s) => s.t_page,
         _ => None,
     }
 }

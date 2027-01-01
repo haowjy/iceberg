@@ -218,3 +218,45 @@ Ann set down the cup.
   assert.deepEqual(explicitReport.records[0].at, { file: "a.md", line: 4 });
   assert.deepEqual(explicitReport.records[0].defined_at, { file: "a.md", line: 2 });
 });
+
+test("voices, sayings, images, and author-only slices work through wasm without leaking", () => {
+  const maps = iceberg.parseDslFiles([["story.ikb", `
+:: c:ann [Char committed] {"name":"Ann"}
+:: c:bo [Char committed] {"name":"Bo"}
+:: v:nar [Voice committed] {"char_id":"c:ann","name":"Ann's account","person":"first","tense":"past"}
+:: i:fire [Image committed] {"name":"Fire"}
+:: o:lamp [Object committed] {"name":"Brass lamp"}
+:: f:real [Fact committed] {"text":"Bo broke the lock"}
+believes(c:ann, f:real, knows_true) ^b [committed] {"acquisition":"initial"}
+says(v:nar, f:real, denies) ^lie [committed] {"t_page":1,"words":"Bo never touched the lock."}
+says(v:nar, o:lamp, likens) ^lik [committed] {"as":"i:fire","form":"simile","ground":"warmth","t_page":2,"words":"Like a small fire."}
+says(v:nar, o:lamp, asserts) ^unlab [committed] {"angle":"unknowing","recognized_at":5,"t_page":1,"words":"A dented tin cylinder."}
+reader_knows(o:lamp, 1, reliable) ^r_lamp [committed] {}
+`]]).maps;
+
+  assert.equal(iceberg.validate(maps, { pack: "fiction" }).diagnostics.length, 0);
+
+  const v = iceberg.runSlice(maps, "voice", "v:nar");
+  assert.equal(v.totals.lies, 1);
+  assert.equal(v.notes["^lie"].verdict, "lie");
+
+  const img = iceberg.runSlice(maps, "image", "i:fire");
+  assert.equal(img.totals.appearances, 1);
+  assert.equal(img.notes["i:fire"].is_real_thing, false);
+
+  const told = iceberg.runSlice(maps, "told", "o:lamp");
+  assert.equal(told.totals.unlabelled, 2);
+  assert.equal(told.notes["^unlab"].pages_until_recognized, 4);
+
+  const pov = iceberg.projectPov(maps, "c:bo", { as_of_page: 5 });
+  assert.ok(!("v:nar" in pov.nodes));
+  assert.ok(!("i:fire" in pov.nodes));
+  assert.equal(Object.keys(pov.sayings).length, 0);
+
+  const reader = iceberg.projectReader(maps, 2);
+  assert.equal(reader.sayings["^unlab"].speaker, "narrator");
+  assert.equal(reader.sayings["^unlab"].angle, null);
+  assert.equal(reader.sayings["^unlab"].recognized_at, null);
+  assert.ok(!("v:nar" in reader.nodes));
+  assert.ok(!("i:fire" in reader.nodes));
+});
