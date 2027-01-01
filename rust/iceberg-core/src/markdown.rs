@@ -237,10 +237,33 @@ pub struct StampCounts {
     pub misplaced: Vec<String>,
 }
 
+/// A passage elsewhere whose record rests on a record of an edited paragraph.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AffectedPassage {
+    pub record_id: String,
+    pub file: String,
+    pub line: usize,
+}
+
+/// A paragraph that changed since the base commit while one or more records on it did not.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct EditNote {
+    pub file: String,
+    pub line: usize,
+    #[serde(default)]
+    pub removed: bool,
+    pub preview: Option<String>,
+    pub records: Vec<String>,
+    #[serde(default)]
+    pub rests_on_passages: Vec<AffectedPassage>,
+}
+
 /// What a check of a project found.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CheckReport {
     pub diagnostics: Vec<CheckRow>,
+    #[serde(default)]
+    pub edit_notes: Vec<EditNote>,
     pub base: Option<CheckBase>,
     #[serde(default)]
     pub suppressed: Vec<AllowedDiagnostic>,
@@ -357,6 +380,31 @@ impl ChapterCheck {
     }
 }
 
+impl EditNote {
+    pub fn lines(&self) -> Vec<String> {
+        let what = if self.removed {
+            "paragraph removed"
+        } else {
+            "paragraph changed"
+        };
+        let mut lines = vec![format!(
+            "{}:{}: note: {what}, records unchanged: {}",
+            self.file,
+            self.line,
+            self.records.join(", ")
+        )];
+        if !self.rests_on_passages.is_empty() {
+            let elsewhere: Vec<_> = self
+                .rests_on_passages
+                .iter()
+                .map(|p| format!("{}:{} ({})", p.file, p.line, p.record_id))
+                .collect();
+            lines.push(format!("  rests on them: {}", elsewhere.join(", ")));
+        }
+        lines
+    }
+}
+
 /// The Markdown form of a check.
 pub fn render_check_markdown(report: &CheckReport) -> String {
     let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
@@ -395,6 +443,33 @@ pub fn render_check_markdown(report: &CheckReport) -> String {
     }
     let suppressed = report.suppressed.iter().map(|s| format!("- {}", s.line()));
     push_section(&mut lines, "Suppressed warnings", suppressed.collect());
+    let edited: Vec<_> = report
+        .edit_notes
+        .iter()
+        .map(|n| {
+            let what = if n.removed {
+                "paragraph removed"
+            } else {
+                "paragraph changed"
+            };
+            let mut row = format!(
+                "- `{}:{}` {what}; records unchanged: {}",
+                n.file,
+                n.line,
+                n.records.join(", ")
+            );
+            if !n.rests_on_passages.is_empty() {
+                let elsewhere: Vec<_> = n
+                    .rests_on_passages
+                    .iter()
+                    .map(|p| format!("`{}:{}` ({})", p.file, p.line, p.record_id))
+                    .collect();
+                row += &format!(" — rests on them: {}", elsewhere.join(", "));
+            }
+            row
+        })
+        .collect();
+    push_section(&mut lines, "Edited paragraphs: check these records", edited);
     if let Some(chapter) = &report.chapter {
         let mut rows: Vec<_> = chapter.lines().iter().map(|l| format!("- {l}")).collect();
         if chapter.status == "current" && chapter.unanchored.is_empty() {
@@ -425,14 +500,29 @@ pub fn render_project_markdown(
     source_texts: &Strings,
     link_prefix: &str,
 ) -> Result<String, ProjectionError> {
+    render_project_markdown_with_passages(maps, &BTreeMap::new(), source_texts, link_prefix)
+}
+
+/// Like `render_project_markdown`, also quoting paragraphs attached via hidden `<!-- ikb` blocks.
+pub fn render_project_markdown_with_passages(
+    maps: &RawKbMaps,
+    passages: &BTreeMap<String, Passage>,
+    source_texts: &Strings,
+    link_prefix: &str,
+) -> Result<String, ProjectionError> {
     let q = QueryContext {
         include_tentative: true,
         ..Default::default()
     };
     let snap = snapshot(maps, &q)?;
+    let cleaned: Strings = source_texts
+        .iter()
+        .map(|(k, v)| (k.clone(), crate::prose::strip_comments(v)))
+        .collect();
     let page = Page {
         snap: &snap,
-        texts: source_texts,
+        passages,
+        texts: &cleaned,
         link_prefix,
     };
     Ok(page.render())
@@ -440,6 +530,7 @@ pub fn render_project_markdown(
 
 struct Page<'a> {
     snap: &'a Snapshot,
+    passages: &'a BTreeMap<String, Passage>,
     texts: &'a Strings,
     link_prefix: &'a str,
 }
@@ -788,7 +879,26 @@ impl Page<'_> {
     /// Each passage a record was found in, as a block quote with a link to its document.
     fn sources(&self, r: &Record, indent: &str) -> String {
         let mut out = String::new();
-        for span in &r.spans {
+        let implicit = r.spans.is_empty().then(|| {
+            self.passages.get(&r.id).map(|p| SourceSpan {
+                doc_id: p.file.clone(),
+                block_id: None,
+                start: None,
+                end: None,
+                cursor_start: None,
+                cursor_end: None,
+                quote: Some(p.quote.clone()),
+                sha256: None,
+                uri: None,
+            })
+        });
+        let implicit_slice = implicit.flatten();
+        let spans: Vec<&SourceSpan> = if !r.spans.is_empty() {
+            r.spans.iter().collect()
+        } else {
+            implicit_slice.iter().collect()
+        };
+        for span in spans {
             let mut lines: Vec<String> = Vec::new();
             match self.passage(span) {
                 Some(passage) => lines.extend(passage),
@@ -820,7 +930,7 @@ impl Page<'_> {
     /// The passage with the nearest line of text on each side of it.
     fn passage(&self, span: &SourceSpan) -> Option<Vec<String>> {
         let text = span.text(self.texts)?;
-        let at = span.find(text)?;
+        let at = span.find_in(text)?;
         let start = text[..at.start].rfind('\n').map_or(0, |i| i + 1);
         let end = text[at.end..].find('\n').map_or(text.len(), |i| at.end + i);
         let shown = |line: &&str| !line.trim().is_empty();
@@ -889,7 +999,7 @@ fn link_to(prefix: &str, doc: &str) -> String {
 impl SourceSpan {
     /// Where the span's text is in the document: at its offsets if they still hold its quote, else the copy of the
     /// quote nearest to them.
-    fn find(&self, text: &str) -> Option<Range<usize>> {
+    pub(crate) fn find_in(&self, text: &str) -> Option<Range<usize>> {
         let quote = self.quote.as_deref().filter(|q| !q.is_empty());
         let at = self.byte_range(text);
         let Some(quote) = quote else { return at };

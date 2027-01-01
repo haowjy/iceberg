@@ -2,9 +2,10 @@
 use crate::drift::{chapter_state, find_chapter, freshness};
 use crate::error::{Error, Result};
 use crate::project::{parse_files, read_revision, Project};
-use crate::spans::{verify, ProseSource};
+use crate::spans::{is_markdown, preview, verify, ProseSource};
 use iceberg_core::*;
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The commit to compare the records with.
@@ -88,6 +89,175 @@ fn chapter(project: &Project, prose: &ProseSource, doc: &str) -> Result<ChapterC
     })
 }
 
+fn same_record(before: &RawKbMaps, after: &RawKbMaps, id: &str) -> bool {
+    let get = |maps: &RawKbMaps| -> Option<Value> {
+        let json = maps.maps().iter().find_map(|(_, m)| m.get(id))?;
+        let mut v: Value = serde_json::from_str(json).ok()?;
+        v.sort_all_objects();
+        Some(v)
+    };
+    matches!((get(before), get(after)), (Some(a), Some(b)) if a == b)
+}
+
+/// Paragraphs that changed since `base` while records attached to them did not, and the passages elsewhere resting on them.
+fn edit_notes(
+    project: &Project,
+    before: &ParseResult,
+    before_files: &[(String, Vec<u8>)],
+) -> Vec<EditNote> {
+    let mut changed_docs: BTreeMap<&str, (&[u8], &[u8])> = BTreeMap::new();
+    for (doc, old_bytes) in before_files {
+        if !is_markdown(doc) {
+            continue;
+        }
+        if let Some(new_bytes) = project.file_bytes.get(doc) {
+            if old_bytes.as_slice() != new_bytes.as_slice() {
+                changed_docs.insert(doc.as_str(), (old_bytes.as_slice(), new_bytes.as_slice()));
+            }
+        }
+    }
+    if changed_docs.is_empty() {
+        return vec![];
+    }
+
+    // Group unchanged records by `(file, line, removed)` so multiple records on one edited paragraph share one note.
+    type EditGroupKey = (String, usize, bool);
+    type EditGroupVal = (Option<String>, BTreeSet<String>);
+    let mut groups: BTreeMap<EditGroupKey, EditGroupVal> = BTreeMap::new();
+
+    for (id, old_p) in &before.passages {
+        if !changed_docs.contains_key(old_p.file.as_str()) {
+            continue;
+        }
+        if !same_record(&before.maps, &project.maps, id) {
+            continue;
+        }
+        match project.passages.get(id) {
+            Some(new_p) if new_p.file == old_p.file && new_p.hash == old_p.hash => {}
+            Some(new_p) => {
+                let entry = groups
+                    .entry((new_p.file.clone(), new_p.line, false))
+                    .or_insert_with(|| (Some(preview(&new_p.quote)), BTreeSet::new()));
+                entry.1.insert(id.clone());
+            }
+            None => {
+                let line = project
+                    .locations
+                    .get(id)
+                    .map(|l| l.line)
+                    .unwrap_or(old_p.line);
+                let entry = groups
+                    .entry((old_p.file.clone(), line, true))
+                    .or_insert_with(|| (None, BTreeSet::new()));
+                entry.1.insert(id.clone());
+            }
+        }
+    }
+
+    // Also check explicit spans pointing into a changed `.md` file when the record itself did not change.
+    let mut stripped_cache: BTreeMap<&str, (String, String)> = BTreeMap::new();
+    let q = QueryContext {
+        include_tentative: true,
+        ..Default::default()
+    };
+    let snap = snapshot(&project.maps, &q).ok();
+    if let Some(snap) = &snap {
+        for r in snap.records.values() {
+            if before.passages.contains_key(&r.id) || r.spans.is_empty() {
+                continue;
+            }
+            if !same_record(&before.maps, &project.maps, &r.id) {
+                continue;
+            }
+            for span in &r.spans {
+                let Some(&(old_b, new_b)) = changed_docs.get(span.doc_id.as_str()) else {
+                    continue;
+                };
+                let Some(quote) = span.quote.as_deref().filter(|q| !q.is_empty()) else {
+                    continue;
+                };
+                let (old_s, new_s) =
+                    stripped_cache
+                        .entry(span.doc_id.as_str())
+                        .or_insert_with(|| {
+                            let o = std::str::from_utf8(old_b)
+                                .map(strip_comments)
+                                .unwrap_or_default();
+                            let n = std::str::from_utf8(new_b)
+                                .map(strip_comments)
+                                .unwrap_or_default();
+                            (o, n)
+                        });
+                let clean_q = strip_comments(quote);
+                let clean_q = clean_q.trim_end_matches('\n');
+                if old_s.contains(clean_q) && !new_s.contains(clean_q) {
+                    let line = project.locations.get(&r.id).map(|l| l.line).unwrap_or(1);
+                    let entry = groups
+                        .entry((span.doc_id.clone(), line, false))
+                        .or_insert_with(|| (None, BTreeSet::new()));
+                    entry.1.insert(r.id.clone());
+                }
+            }
+        }
+    }
+
+    if groups.is_empty() {
+        return vec![];
+    }
+
+    let source_texts: Strings = project
+        .file_bytes
+        .iter()
+        .filter(|(doc, _)| is_markdown(doc))
+        .filter_map(|(doc, raw)| Some((doc.clone(), std::str::from_utf8(raw).ok()?.to_string())))
+        .collect();
+
+    let mut notes = Vec::with_capacity(groups.len());
+    for ((file, line, removed), (preview, record_set)) in groups {
+        let records: Vec<String> = record_set.iter().cloned().collect();
+        let mut affected: BTreeSet<(String, usize, String)> = BTreeSet::new();
+        if let Some(snap) = &snap {
+            for id in &records {
+                let rests = dependents(snap, id);
+                for dep in rests.snapshot.records.values() {
+                    if dep.id == *id || record_set.contains(&dep.id) {
+                        continue;
+                    }
+                    let (loc, has_passage) = passage_location_of(
+                        dep,
+                        &project.locations,
+                        &project.passages,
+                        &source_texts,
+                    );
+                    if has_passage {
+                        if let Some(loc) = loc {
+                            if loc.file != file || loc.line != line {
+                                affected.insert((loc.file, loc.line, dep.id.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        notes.push(EditNote {
+            file,
+            line,
+            removed,
+            preview,
+            records,
+            rests_on_passages: affected
+                .into_iter()
+                .map(|(file, line, record_id)| AffectedPassage {
+                    record_id,
+                    file,
+                    line,
+                })
+                .collect(),
+        });
+    }
+    notes
+}
+
 /// Check the records, and compare them with git and with the project's chapters. What it finds is no error.
 pub fn check(project: &Project, options: &Options) -> Result<Checked> {
     let pack = options.pack.unwrap_or(project.config.pack);
@@ -110,6 +280,7 @@ pub fn check(project: &Project, options: &Options) -> Result<Checked> {
                 commit: revision.commit,
                 unread_lines: before.errors.len() + unread.len(),
             });
+            report.edit_notes = edit_notes(project, &before, &revision.files);
             let context = CommitContext {
                 max_provenance: if options.author {
                     Provenance::AuthorStated
@@ -146,7 +317,7 @@ pub fn check(project: &Project, options: &Options) -> Result<Checked> {
         ..row(project, &r.diagnostic)
     }));
     report.suppressed = allowed.suppressed;
-    let prose = ProseSource::folder(&project.root)?;
+    let prose = ProseSource::folder_with_cache(&project.root, &project.file_bytes)?;
     report.stamps = freshness(project, &prose)?;
     report.chapter = doc.map(|doc| chapter(project, &prose, &doc)).transpose()?;
     rows.sort_by(|a, b| {
@@ -194,6 +365,7 @@ impl Checked {
             "error_count": errors,
             "warning_count": report.diagnostics.len() - errors,
             "diagnostics": report.diagnostics,
+            "edit_notes": report.edit_notes,
             "base": report.base,
             "stamps": report.stamps,
             "suppressed_count": report.suppressed.len(),
@@ -216,6 +388,9 @@ impl Checked {
         if include_suppressed {
             lines.extend(report.suppressed.iter().map(AllowedDiagnostic::line));
         }
+        for note in &report.edit_notes {
+            lines.extend(note.lines());
+        }
         if let Some(c) = &report.chapter {
             lines.push(format!(
                 "{}: {}, {} paragraph(s)",
@@ -228,7 +403,7 @@ impl Checked {
             lines.push(stamps.line());
             let misplaced = stamps.misplaced.iter();
             lines.extend(misplaced.map(|at| {
-                format!("{at}: this stamp counts for nothing; only one in CHAPTER.md.ikb does")
+                format!("{at}: this stamp counts for nothing; only one in a chapter .md file does")
             }));
         }
         let errors = self.errors();

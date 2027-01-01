@@ -1,4 +1,4 @@
-//! The command line: 13 commands that print text, or with `--json` what they found as data.
+//! The command line: 15 commands that print text, or with `--json` what they found as data.
 use crate::check::{check, warnings, Base, Options};
 use crate::error::{Error, Result};
 use crate::project::{find_root, Project};
@@ -18,7 +18,7 @@ use std::process::ExitCode;
 
 /// Check a story's facts for contradictions.
 ///
-/// It reads the .ikb files, and the fenced ikb blocks of .md files, in the project around the current folder.
+/// It reads .ikb files, hidden `<!-- ikb` blocks, and visible fenced `ikb` blocks in .md files in the project around the current folder.
 #[derive(Parser)]
 #[command(
     name = "ikb",
@@ -182,7 +182,7 @@ enum Cmd {
         #[arg(long)]
         unchanged: bool,
     },
-    /// Put .ikb files in canonical form
+    /// Put record lines in .ikb and .md files in canonical form
     Fmt {
         /// Files or folders (default: the whole project)
         #[arg(value_name = "PATH")]
@@ -190,6 +190,23 @@ enum Cmd {
         /// Change nothing; exit 2 if a file would change
         #[arg(long)]
         check: bool,
+    },
+    /// Records on a passage (FILE.md or FILE.md:LINE) and those one step away
+    Passage {
+        /// Markdown file or FILE.md:LINE
+        #[arg(value_name = "FILE.md[:LINE]")]
+        target: String,
+        /// Most records in total, at most 15
+        #[arg(long, default_value_t = MAX_LIMIT)]
+        limit: usize,
+        /// compact drops spans and bookkeeping; names_only keeps one short line per record
+        #[arg(long, default_value = "compact", value_parser = one_of::<Detail>(DETAILS))]
+        detail: Detail,
+    },
+    /// Print a Markdown file without its comments, for blind readers and publishing
+    Prose {
+        #[arg(value_name = "FILE.md")]
+        file: PathBuf,
     },
     /// What one character may know, or with a scene what is nearest to it
     Pov {
@@ -475,9 +492,9 @@ fn run_command(cli: &Cli) -> Result<Answer> {
                 true => "first stamp".into(),
                 false => format!("{} change(s) since the last stamp", lines.len()),
             };
-            let sidecar = result["sidecar"].as_str().unwrap_or_default();
+            let doc = result["doc_id"].as_str().unwrap_or_default();
             lines.push(format!(
-                "Stamped {} paragraph(s) in {sidecar} ({since})",
+                "Stamped {} paragraph(s) in {doc} ({since})",
                 result["paragraphs"]
             ));
             answer(result, lines.join("\n"))
@@ -493,6 +510,24 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             let rest = result["files"].as_u64().unwrap_or_default() - changed.len() as u64;
             lines.push(format!("{rest} file(s) already formatted"));
             answer(result, lines.join("\n"))
+        }
+        Cmd::Passage {
+            target,
+            limit,
+            detail,
+        } => {
+            let result = reads::passage(&reader()?, target, *detail, *limit)?;
+            let text = passaged(&result);
+            answer(result, text)
+        }
+        Cmd::Prose { file } => {
+            let result = text::prose(file, common.root.as_deref())?;
+            let text = result["markdown"]
+                .as_str()
+                .unwrap_or_default()
+                .trim_end_matches('\n')
+                .to_string();
+            answer(result, text)
         }
         Cmd::Pov {
             char_id,
@@ -546,7 +581,7 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             detail,
         } => {
             let project = reader()?;
-            let prose = ProseSource::folder(&project.root)?;
+            let prose = ProseSource::folder_with_cache(&project.root, &project.file_bytes)?;
             let key = ProjectionKey {
                 include_quotes: *include_quotes,
                 ..view.key()
@@ -584,7 +619,7 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             report_untracked,
         } => {
             let project = reader()?;
-            let prose = ProseSource::folder(&project.root)?;
+            let prose = ProseSource::folder_with_cache(&project.root, &project.file_bytes)?;
             let docs = (!doc.is_empty()).then_some(&doc[..]);
             let result = json!(verify(&project, &prose, docs, *report_untracked)?);
             let text = verified(&result);
@@ -684,6 +719,8 @@ fn recalled(result: &Value) -> String {
             let at = s["live"]["found_at"].get(0).unwrap_or(s);
             if let (Some(start), Some(end)) = (at["start"].as_i64(), at["end"].as_i64()) {
                 line += &format!(":{start}-{end}");
+            } else if let Some(ln) = s["line"].as_u64() {
+                line += &format!(":{ln}");
             }
             if let Some(status) = s["live"]["status"].as_str() {
                 line += &format!(" [{status}]");
@@ -708,6 +745,62 @@ fn recalled(result: &Value) -> String {
             text(&plant["label"])
         ));
         lines.extend(quotes(&plant["spans"], "  "));
+    }
+    lines.join("\n")
+}
+
+fn passaged(result: &Value) -> String {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let format_loc = |v: &Value| -> Option<String> {
+        let file = v["file"].as_str()?;
+        let line = v["line"].as_u64()?;
+        Some(format!("{file}:{line}"))
+    };
+    let file = text(&result["file"]);
+    let mut header = match result["line"].as_u64() {
+        Some(line) => format!("{file}:{line}"),
+        None => file,
+    };
+    if let Some(para) = result["paragraph"].as_str() {
+        header += &format!(" ({para})");
+    }
+    if let Some(preview) = result["preview"].as_str() {
+        header += &format!(": {preview}");
+    }
+    let mut lines = vec![header];
+    let records = result["records"].as_array().cloned().unwrap_or_default();
+    if records.is_empty() {
+        lines.push("No records on this passage.".into());
+    } else {
+        lines.push("On this passage:".into());
+        for r in &records {
+            let rendered = text(&r["rendered"]);
+            let loc = if result["line"].is_null() {
+                format_loc(&r["at"])
+                    .or_else(|| format_loc(&r["defined_at"]))
+                    .map(|l| format!(" — {l}"))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            lines.push(format!("  {rendered}{loc}"));
+        }
+    }
+    let connected = result["connected"].as_array().cloned().unwrap_or_default();
+    if !connected.is_empty() {
+        lines.push("One step away:".into());
+        for c in &connected {
+            let rendered = text(&c["rendered"]);
+            let via = strings(&c["via"]).join("; ");
+            let at = format_loc(&c["at"])
+                .map(|l| format!(" — {l}"))
+                .unwrap_or_default();
+            lines.push(format!("  {rendered} — {via}{at}"));
+        }
+    }
+    if result["truncated"] == true {
+        let omitted = result["omitted"].as_u64().unwrap_or_default();
+        lines.push(format!("# more than --limit; {omitted} record(s) omitted"));
     }
     lines.join("\n")
 }

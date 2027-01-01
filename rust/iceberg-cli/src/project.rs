@@ -2,11 +2,11 @@
 use crate::error::{at, Error, Result};
 use iceberg_core::schema::Record;
 use iceberg_core::{
-    parse_dsl_files, AllowDirective, Pack, ParseDiagnostic, ParseResult, RawKbMaps,
-    ReviewedAtDirective, SourceLocation,
+    parse_dsl_files, scan_markdown, AllowDirective, Pack, ParseDiagnostic, ParseResult, Passage,
+    RawKbMaps, ReviewedAtDirective, SourceLocation,
 };
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -142,7 +142,7 @@ impl Config {
 
     /// Whether a file can hold records, on disk and in git alike.
     pub fn is_kb_file(&self, doc: &str) -> bool {
-        matches!(extension(doc).as_str(), "ikb" | "md")
+        matches!(extension(doc).as_str(), "ikb" | "md" | "markdown")
             && !doc.split('/').any(|part| part.starts_with('.'))
             && !self.excludes(doc)
     }
@@ -155,7 +155,10 @@ pub struct Project {
     pub config: Config,
     pub maps: RawKbMaps,
     pub files: Vec<String>,
+    pub file_bytes: BTreeMap<String, Vec<u8>>,
+    pub hidden_files: BTreeSet<String>,
     pub locations: BTreeMap<String, SourceLocation>,
+    pub passages: BTreeMap<String, Passage>,
     pub stamps: Vec<ReviewedAtDirective>,
     pub allows: Vec<AllowDirective>,
     /// Lines that cannot be read. They are nowhere else.
@@ -171,12 +174,44 @@ impl Project {
         errors.append(&mut parsed.errors);
         errors.append(&mut drop_invalid(&mut parsed));
         errors.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+        let mut hidden_files: BTreeSet<String> = parsed
+            .passages
+            .values()
+            .map(|p| p.file.clone())
+            .chain(
+                parsed
+                    .stamps
+                    .iter()
+                    .filter(|s| matches!(extension(&s.file).as_str(), "md" | "markdown"))
+                    .map(|s| s.file.clone()),
+            )
+            .collect();
+        let mut file_bytes = BTreeMap::new();
+        let mut files = Vec::with_capacity(found.len());
+        for (doc, raw) in found {
+            if !hidden_files.contains(&doc)
+                && matches!(extension(&doc).as_str(), "md" | "markdown")
+                && raw.windows(4).any(|w| w == b"<!--")
+                && raw.windows(3).any(|w| w == b"ikb")
+            {
+                if let Ok(text) = std::str::from_utf8(&raw) {
+                    if !scan_markdown(&doc, text).hidden_blocks.is_empty() {
+                        hidden_files.insert(doc.clone());
+                    }
+                }
+            }
+            files.push(doc.clone());
+            file_bytes.insert(doc, raw);
+        }
         Ok(Self {
             root: root.into(),
             config,
             maps: parsed.maps,
-            files: found.into_iter().map(|(doc, _)| doc).collect(),
+            files,
+            file_bytes,
+            hidden_files,
             locations: parsed.locations,
+            passages: parsed.passages,
             stamps: parsed.stamps,
             allows: parsed.allows,
             errors,
@@ -311,6 +346,7 @@ fn drop_invalid(parsed: &mut ParseResult) -> Vec<ParseDiagnostic> {
     bad.into_iter()
         .map(|(map, id, problem)| {
             parsed.maps.map_mut(map).remove(&id);
+            parsed.passages.remove(&id);
             let at = parsed.locations.remove(&id).expect("it was just parsed");
             record_invalid(
                 at,

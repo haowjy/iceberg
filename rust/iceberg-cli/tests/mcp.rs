@@ -174,6 +174,7 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("ikb_mermaid", json!({"view": "causal"})),
         ("ikb_check", json!({})),
         ("ikb_verify_spans", json!({})),
+        ("ikb_passage", json!({"target": "ch1.md"})),
         ("ikb_help", json!({"topic": "schema:Event"})),
         (
             "ikb_slice",
@@ -325,7 +326,7 @@ fn a_locked_server_offers_no_choice_of_view() {
                 );
             }
         }
-        for name in ["ikb_check", "ikb_verify_spans", "ikb_help"] {
+        for name in ["ikb_check", "ikb_verify_spans", "ikb_passage", "ikb_help"] {
             assert_eq!(server.call(name, json!({}))["code"], -32602);
         }
     }
@@ -433,6 +434,7 @@ fn the_read_profile_answers_every_tool_and_changes_nothing() {
         ("ikb_find", json!({"query": "killer"})),
         ("ikb_help", json!({"topic": "errors:epistemic-leak-secret"})),
         ("ikb_mermaid", json!({"mode": "pov", "pov": "c:ann"})),
+        ("ikb_passage", json!({"target": "ch1.md:1"})),
         ("ikb_pov", json!({"char_id": "c:ann", "page": 5})),
         ("ikb_recall", json!({"record_id": "f:unseen_shelved"})),
         (
@@ -535,4 +537,64 @@ fn it_speaks_json_rpc() {
         json!({"name": "ikb_recall", "arguments": {"record_id": "c:none"}}),
     );
     assert_eq!(failed["result"]["isError"], true);
+}
+
+#[test]
+fn hidden_secret_beside_visible_passage_never_leaks_over_mcp() {
+    let base_ch1 = "# One\n\n<!-- ikb\n:: e:meet [Event committed] {\"summary\":\"Ann meets Bo\",\"t_page\":2,\"t_story\":2,\"location_id\":\"p:hall\",\"actors\":[\"c:ann\",\"c:bo\"]}\n-->\nAnn met Bo.\n";
+    let secret_ch1 = "# One\n\n<!-- ikb\n:: f:inline_secret [Fact committed] {\"text\":\"UNSEEN INLINE SECRET\",\"visibility\":\"secret\"}\n-->\n<!-- ikb\n:: e:meet [Event committed] {\"summary\":\"Ann meets Bo\",\"t_page\":2,\"t_story\":2,\"location_id\":\"p:hall\",\"actors\":[\"c:ann\",\"c:bo\"]}\n-->\n<!-- UNSEEN PLAIN COMMENT -->\nAnn <!-- UNSEEN INSIDE --> met Bo.\n";
+    let world_without_meet: String = SHOWN
+        .lines()
+        .filter(|l| !l.contains(":: e:meet "))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+
+    let bare = Dir::new(&[
+        ("iceberg.toml", ""),
+        ("world.ikb", &world_without_meet),
+        ("ch1.md", base_ch1),
+    ]);
+    let full = Dir::new(&[
+        ("iceberg.toml", ""),
+        ("world.ikb", &world_without_meet),
+        ("ch1.md", secret_ch1),
+    ]);
+
+    for lock in LOCKS {
+        let seen = everything(&mut Server::locked(&full, lock));
+        let without = everything(&mut Server::locked(&bare, lock));
+        for (a, b) in seen.iter().zip(&without) {
+            assert_eq!(a, b, "{lock:?}");
+        }
+        for (call, answer) in &seen {
+            let lower = answer.to_lowercase();
+            let refused = lower.contains("\"ok\":false") || lower.contains("\"code\":");
+            assert!(refused || !lower.contains("unseen"), "{call}: {answer}");
+        }
+        let quoted = seen
+            .iter()
+            .any(|(_, answer)| answer.contains("Ann met Bo."));
+        assert_eq!(quoted, lock.contains(&"reader"));
+    }
+
+    // Author-side ikb_passage works on the chapter and finds one-step connections with file:line.
+    let mut author = Server::start(&full, &[]);
+    let passage = author.call("ikb_passage", json!({"target": "ch1.md:10"}));
+    assert!(
+        passage["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == "e:meet"),
+        "{passage}"
+    );
+    assert!(
+        passage["connected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == "t:cold" && c["at"]["file"] == "world.ikb"),
+        "{passage}"
+    );
 }

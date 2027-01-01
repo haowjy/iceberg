@@ -1,23 +1,24 @@
 ---
 name: ikb
 description: |
-  CLI reference for Iceberg (`ikb`): story facts as lines in `.ikb` files, data model, commands, POV/secret limits, errors, and common mistakes. Served by `ikb skill show`.
+  CLI reference for Iceberg (`ikb`): story facts as inline hidden `<!-- ikb` blocks in `.md` chapters and `.ikb` files, data model, commands, POV/secret limits, errors, and common mistakes. Served by `ikb skill show`.
 ---
 
 # Iceberg CLI Mechanics (`ikb`)
 
 > **Pre-1.0:** Commit or back up your files before upgrading `ikb`; newer versions may read them differently.
 
-Iceberg keeps a story's continuity facts as linked records, one per line, in text files you edit. `ikb check` finds what contradicts what.
+Iceberg keeps a story's continuity facts as linked records, one per line, in `.ikb` files and hidden `<!-- ikb ... -->` comments inside `.md` chapters. `ikb check` finds what contradicts what.
 
 - **Nodes**: `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Group`, `Constraint`, `Part` (IDs like `c:ann`, `f:poison`).
 - **Assertions**: edges, deliveries, beliefs, reader knowledge, signals; IDs start with `^`.
 - **Two clocks**: integer `t_story` (in-world, fabula) and `t_page` (reader order, syuzhet). Leave either out until known (`caused_by` checks order once numbered); use one `t_page` unit for the whole project (e.g. chapter number or `chapter * 100 + scene`).
 - **Status**: `committed` is canon; `tentative` and `hypothetical` are ideas (omitted from most views without `--include-tentative`).
+- **Record only what connects**: do not annotate every paragraph. Put records only on beats that something else in the book rests on, contradicts, conceals, promises, or connects to — key events, secrets, disclosures, unique items, hard rules, and setups/payoffs.
 
 ## Start
 
-The project is the nearest folder, from where you are up, with an `iceberg.toml` or `.git` (or name it with `--root DIR`). Every `*.ikb` file in it, and every fenced `ikb` block in its `.md` notes, is read as one knowledge base. Keep `ikb` blocks out of manuscript chapters.
+The project is the nearest folder, from where you are up, with an `iceberg.toml` or `.git` (or name it with `--root DIR`). Every `*.ikb` file, every hidden `<!-- ikb` comment in `.md` chapters, and every visible fenced `ikb` block in `.md` notes is read as one knowledge base.
 
 ```bash
 printf 'pack = "fiction"\n' > iceberg.toml
@@ -41,6 +42,22 @@ ikb check
 
 Every field and relation, and the form of every line: `ikb skill show schema` (or `ikb skill show schema <Kind>` for one kind/section). Add `--json` to any command for structured output.
 
+## Write records inside chapters
+
+Put a chapter's records in hidden `<!-- ikb ... -->` comments right above the paragraph they describe, with no blank line between the comment and the paragraph:
+
+```markdown
+<!-- ikb
+:: e:cup [Event committed] {"summary":"Ann sets down the cup","actors":["c:ann"]}
+-->
+Ann set down the cup.
+```
+
+- **Paragraph attachment is automatic**: a record in `<!-- ikb ... -->` belongs to the paragraph right below it (two comments stacked right above a paragraph both belong to it). Nothing is stored, so it moves with the paragraph. Leave a blank line below the comment (or put it at the end of the file) for chapter-level records that belong to no single paragraph. A record with its own `spans` keeps them.
+- **Hidden from readers**: any other HTML comment is ignored (including one containing a code fence). Run `ikb prose CHAPTER.md` to print a Markdown file without comments for blind readers or publishing.
+- **Escaping `-->`**: a literal `-->` inside a hidden record closes the HTML comment early. Write `--\u003e` inside JSON strings instead.
+- **Formatting**: `ikb fmt` formats record lines in `.ikb` and `.md` files and never changes any other byte of a `.md` file.
+
 ## Look before you write
 
 ```bash
@@ -57,11 +74,11 @@ ikb mermaid --center p:hall --hops 1         # a diagram of what surrounds the h
 ikb render --out notes.md                    # everything as a page for the author, secrets included
 ```
 
-`--detail compact` drops spans/bookkeeping; `names_only` is shorter. Slices cap at 15 records and note truncation. While any line cannot be read, these commands refuse to answer: run `ikb check` and fix it first.
+`--detail compact` drops spans/bookkeeping; `names_only` is shorter. Slices and `passage` cap at 15 records and note truncation. While any line cannot be read, these commands refuse to answer: run `ikb check` and fix it first.
 
-## Write
+## Secrets and disclosures
 
-Edit the files: one record per line, one line per ID, anywhere in the project. Change a record by editing its line. Then run `ikb check`; `ikb fmt` tidies spacing and field order.
+Edit the files: one record per line, one line per ID, anywhere in the project. Change a record by editing its line. Then run `ikb fmt` and `ikb check`.
 
 Secrets take two steps — delivery, then the belief citing it:
 
@@ -90,17 +107,60 @@ ikb check
 - With `--page` or `--story`, a record waits for its latest date and that of the event or delivery it cites. Put `valid_from_page` and `valid_from_story` on edges and beliefs, or cite a dated `event_id`, `source_event` or `delivery_id`. A dated belief can show its holder an undated fact or thread under the rules above. A dated `reader_knows` can show one to the reader, even if it is secret. Otherwise only `common` facts, rules and named people, places, things and groups may stay undated.
 - Silent secret acts can use `"acquisition":"observed"` with `source_event` when the character is in the non-dream event's `actors`, `participants`, or `observers`, the secret fact has an `about` edge to that event, and the belief does not predate the event.
 
+## Chapter loop: write, edit, check, fix, ask what connects
+
+Write hidden `<!-- ikb` blocks only on paragraphs that matter to later scenes. Stamp the chapter when reviewed (writes `@reviewed-at` in a hidden block at the end of the chapter). After editing prose, `ikb check` notes every changed paragraph whose records did not change — and lists the passages elsewhere in the book whose records rest on them. Ask `ikb passage FILE.md[:LINE]` to see what sits on a passage and what connects one step away.
+
+```bash
+mkdir -p story
+cat > story/ch01.md <<'MD'
+# One
+
+<!-- ikb
+:: e:flinch [Event committed] {"summary":"The cook flinches at the toast","t_page":3,"t_story":3,"location_id":"p:hall","observers":["c:ann"]}
+:: t:cook [Thread committed] {"summary":"Why did the cook flinch?","setup_event_id":"e:flinch"}
+-->
+Ann saw the cook flinch as Bo raised the cup.
+
+Rain tapped the tall windows.
+MD
+cat > story/ch02.md <<'MD'
+# Two
+
+<!-- ikb
+:: e:confront [Event committed] {"summary":"Ann questions the cook","t_page":8,"t_story":4,"location_id":"p:cellar","actors":["c:ann"]}
+e:confront -caused_by-> e:flinch ^because_flinch [committed] {}
+-->
+Down in the cellar, Ann asked why he had flinched.
+MD
+ikb fmt
+ikb stamp story/ch01.md --page 3             # writes @reviewed-at at the end of story/ch01.md
+ikb stamp story/ch02.md --page 8
+ikb passage story/ch01.md:7                  # records on that paragraph + one step away with file:line
+ikb prose story/ch01.md                      # reader-clean Markdown with all comments stripped
+git init -q && git config user.email test@example.com && git config user.name Test
+git add . && git commit -qm "Chapters 1 and 2"
+sed -i.bak 's/Ann saw the cook flinch/Ann saw the steward flinch/' story/ch01.md && rm story/ch01.md.bak
+ikb check                                    # notes the changed paragraph, unchanged records, and story/ch02.md:7 resting on them
+sed -i.bak 's/The cook flinches at the toast/The steward flinches at the toast/' story/ch01.md && rm story/ch01.md.bak
+ikb check story/ch01.md                      # chapter drift + continuity check
+ikb stamp story/ch01.md                      # renew stamp now that records match prose
+```
+
+If prose paragraphs changed and no record in the chapter did, `ikb stamp` refuses until you pass `--unchanged`, which says you read them and nothing needs recording. A stamp shows that records were reviewed against the text, not that every fact was recorded. HTML comments and line wrapping do not count as changes.
+
 ## Check
 
 `ikb check` prints `file:line: severity [code]: problem — what to do`. Look a code up with `ikb skill show errors <code|rule>` (or `ikb skill show errors` for all rules).
 
 In a git repo it also compares your edit with the last commit (`--base REF` for another, `--no-base` to skip), which adds:
-- **Ripple**: `stale-belief` and `stale-dependent` name records that rest on something you changed. They go quiet once you commit, so settle them first.
+- **Edit notes**: when a paragraph changed and the records on it did not, `ikb check` notes those records and the passages elsewhere whose records rest on them. These are notes, not errors.
+- **Ripple**: `stale-belief` and `stale-dependent` name records that rest on a record you changed. They go quiet once you commit, so settle them first.
 - **Trust**: an agent may not open a `secret`, remove or downgrade what the author or the text stated, or claim `author_stated`. The author checks their own edits with `--as author`; never use it for yours.
 
 | Exit | Meaning |
 |---|---|
-| 0 | No errors (warnings may remain) |
+| 0 | No errors (warnings and edit notes may remain) |
 | 1 | Bad usage, unknown ID, or file problem (`valid options` lists allowed values) |
 | 2 | An error in the story, a line that cannot be read, or a failed check |
 
@@ -111,25 +171,7 @@ Triage every error against accepted prose:
 
 Never bypass a rule by distorting truth: don't lower `visibility`, soften `Constraint.rigor`, claim `author_stated`/`text_explicit` for inferences, or pass `--as author`.
 
-**Suppressing a warning.** `ikb warnings` prints an `@allow(...)` line under each warning. Give it a real `reason` and put it in any `.ikb` file. It lapses when a record it names changes. Errors cannot be suppressed. `ikb warnings --suppressed` lists what was suppressed and why.
-
-## Chapters
-
-Keep a chapter's records beside it: the notes of `story/ch01.md` go in `story/ch01.md.ikb`. Quote the prose in `spans`; `doc_id` is the path from the project folder. Leave loose details `ambient` (default) so they don't nag.
-
-```bash
-mkdir -p story && printf '# One\n\nBo raised the cup.\n\nAnn saw the cook flinch.\n' > story/ch01.md
-cat > story/ch01.md.ikb <<'IKB'
-:: t:cook [Thread committed] {"summary":"Why did the cook flinch?","spans":[{"doc_id":"story/ch01.md","quote":"Ann saw the cook flinch."}]}
-IKB
-ikb stamp story/ch01.md --page 3             # the notes were reviewed against this text
-ikb check story/ch01.md                      # paragraphs changed since, and quotes that no longer match
-ikb verify-spans                             # exit 2 if any quote in the project is gone
-```
-
-After an edit to the prose, run `ikb check CHAPTER.md`, read the paragraphs it lists, correct the records, and stamp again. If the paragraphs changed and no record did, `ikb stamp` refuses until you pass `--unchanged`, which says you read them and nothing needs recording. A stamp shows that notes were reviewed against the text, not that every fact was recorded. HTML comments and line wrapping do not count as changes.
-
-A quote may move in the text; `ikb verify-spans` reports one that changed or is gone.
+**Suppressing a warning.** `ikb warnings` prints an `@allow(...)` line under each warning. Give it a real `reason` and put it in any `.ikb` file or hidden `<!-- ikb` block. It lapses when a record it names changes. Errors cannot be suppressed. `ikb warnings --suppressed` lists what was suppressed and why.
 
 ## Planning and payoffs
 
@@ -177,7 +219,7 @@ ikb slice lift_out part:warning              # what would be lost without it
 Trace dependents, edit, and read the ripple before you commit. Try a what-if on a git branch.
 
 ```bash
-git init -q && git add . && git commit -qm "Chapter one"
+git add . && git commit -qm "Outline and plan"
 ikb slice trace_forward f:custom
 sed -i.bak 's/The host always drinks first/The guest always drinks first/' world.ikb && rm world.ikb.bak
 ikb check --format md                        # a Markdown brief of what to reread
@@ -189,6 +231,9 @@ To keep the old version on record, add a new line with a new ID and `"supersedes
 
 | Instead of | Do |
 |---|---|
+| Recording every paragraph of a chapter | Record only beats something else rests on or connects to |
+| Leaving a blank line between `<!-- ikb ... -->` and its paragraph | Put `-->` on the line right above the paragraph (blank line makes it chapter-level) |
+| Writing literal `-->` inside a JSON string in `<!-- ikb` | Write `--\u003e` so it does not close the HTML comment early |
 | A second line for an ID, to add a field | Edit the first line |
 | `{"door":"locked"}` as an edge's JSON | `{"props":{"door":"locked"}}` |
 | Putting someone only talked about in `actors` | `mentions` |

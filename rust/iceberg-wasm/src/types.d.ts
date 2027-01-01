@@ -70,6 +70,25 @@ export interface SourceLocation {
   line: number;
 }
 
+/** One reader-visible paragraph, numbered by its real lines in the file. */
+export interface Paragraph {
+  label: string;
+  line: number;
+  end_line: number;
+  hash: string;
+  text: string;
+}
+
+/** The paragraph a hidden `<!-- ikb` record without explicit `spans` belongs to. */
+export interface Passage {
+  file: string;
+  line: number;
+  end_line: number;
+  paragraph: string;
+  hash: string;
+  quote: string;
+}
+
 /** `@reviewed-at`: what a chapter's notes were last checked against. */
 export interface ReviewedAtDirective extends SourceLocation {
   page: number | null;
@@ -100,9 +119,47 @@ export interface ParseResult {
   maps: Required<KbMaps>;
   /** Where each record was written, by ID. */
   locations: Record<string, SourceLocation>;
+  /** Paragraph attachments for hidden `<!-- ikb` records without explicit `spans`, by ID. */
+  passages: Record<string, Passage>;
   stamps: ReviewedAtDirective[];
   allows: AllowDirective[];
   errors: ParseDiagnostic[];
+}
+
+export interface PassageOptions {
+  detail?: Detail;
+  /** 1 to 15, the default. */
+  limit?: number;
+}
+
+export interface PassageRecord {
+  id: string;
+  kind: string;
+  rendered: string;
+  at: SourceLocation | null;
+  defined_at: SourceLocation | null;
+}
+
+export interface ConnectedRecord {
+  id: string;
+  kind: string;
+  rendered: string;
+  via: string[];
+  at: SourceLocation | null;
+  has_passage: boolean;
+}
+
+export interface PassageReport {
+  file: string;
+  line: number | null;
+  paragraph: string | null;
+  preview: string | null;
+  records: PassageRecord[];
+  connected: ConnectedRecord[];
+  total_records: number;
+  total_connected: number;
+  truncated: boolean;
+  omitted: number;
 }
 
 export interface AllowedDiagnostic {

@@ -1,6 +1,6 @@
 use core_lib::{
-    AllowDirective, CommitContext, ContentRating, Historical, MermaidOptions, Pack, ProjectionKey,
-    RawKbMaps, Slice, SliceOptions, Strings, ABI_VERSION, CODES, MAX_LIMIT,
+    AllowDirective, CommitContext, ContentRating, Detail, Historical, MermaidOptions, Pack,
+    Passage, ProjectionKey, RawKbMaps, Slice, SliceOptions, Strings, ABI_VERSION, CODES, MAX_LIMIT,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -62,6 +62,13 @@ struct FindOptions {
     kinds: Option<Vec<String>>,
     limit: Option<usize>,
     offset: usize,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct PassageOptions {
+    detail: Option<Detail>,
+    limit: Option<usize>,
 }
 
 fn error(name: &str, e: impl std::fmt::Display) -> JsError {
@@ -164,12 +171,52 @@ pub fn plan_merge(
     ))
 }
 
-/// Parse `[path, text]` files as one knowledge base. A `.md` file is read for its fenced `ikb` blocks.
+/// Parse `[path, text]` files as one knowledge base. A `.md` file is read for its hidden `<!-- ikb` blocks and visible fenced `ikb` blocks.
 #[wasm_bindgen(js_name = parseDslFiles, unchecked_return_type = "ParseResult")]
 pub fn parse_dsl_files(
     #[wasm_bindgen(unchecked_param_type = "[path: string, text: string][]")] files: &JsValue,
 ) -> Result<JsValue, JsError> {
     write(&core_lib::parse_dsl_files(&read::<Vec<_>>("files", files)?))
+}
+
+/// Remove HTML comments from a Markdown document, leaving what a blind reader or publisher sees.
+#[wasm_bindgen(js_name = stripComments)]
+pub fn strip_comments(text: &str) -> String {
+    core_lib::strip_comments(text)
+}
+
+/// The reader-visible paragraphs of a Markdown document, with real 1-based line numbers and hashes.
+#[wasm_bindgen(unchecked_return_type = "Paragraph[]")]
+pub fn paragraphs(text: &str) -> Result<JsValue, JsError> {
+    write(&core_lib::paragraphs(text))
+}
+
+/// Author-side query for the records on `file` (or `file:line`) and those one step away.
+#[wasm_bindgen(js_name = queryPassage, unchecked_return_type = "PassageReport")]
+pub fn query_passage(
+    #[wasm_bindgen(unchecked_param_type = "[path: string, text: string][]")] files: &JsValue,
+    file: &str,
+    line: Option<usize>,
+    #[wasm_bindgen(js_name = options, unchecked_optional_param_type = "PassageOptions")]
+    opts: &JsValue,
+) -> Result<JsValue, JsError> {
+    let files: Vec<(String, String)> = read("files", files)?;
+    let o: PassageOptions = options(opts)?;
+    let parsed = core_lib::parse_dsl_files(&files);
+    if !parsed.errors.is_empty() {
+        return Err(error("files", &parsed.errors[0].message));
+    }
+    let source_texts: Strings = files.into_iter().collect();
+    write(&core_lib::query_passage(
+        &parsed.maps,
+        &parsed.locations,
+        &parsed.passages,
+        &source_texts,
+        file,
+        line,
+        o.detail.unwrap_or(Detail::Compact),
+        o.limit.unwrap_or(MAX_LIMIT),
+    )?)
 }
 
 /// Set aside the warnings that a current `@allow` covers.
@@ -283,9 +330,11 @@ pub fn render_project_markdown(
     #[wasm_bindgen(unchecked_param_type = "KbMaps")] kb: &JsValue,
     #[wasm_bindgen(js_name = sourceTexts, unchecked_optional_param_type = "Record<string, string>")]
     source_texts: &JsValue,
+    #[wasm_bindgen(unchecked_optional_param_type = "Record<string, Passage>")] passages: &JsValue,
 ) -> Result<String, JsError> {
-    Ok(core_lib::render_project_markdown(
+    Ok(core_lib::render_project_markdown_with_passages(
         &read("kb", kb)?,
+        &optional::<BTreeMap<String, Passage>>("passages", passages)?,
         &optional::<Strings>("sourceTexts", source_texts)?,
         "",
     )?)

@@ -265,7 +265,10 @@ fn the_schema_examples_check() {
     };
     let dir = Dir::new(&[("iceberg.toml", ""), ("story.ikb", records)]);
     dir.ikb(&["check"]).exits(0);
-    let parsed = iceberg_core::parse_dsl_files(&[("story/ch03.md.ikb".into(), directives.into())]);
+    let parsed = iceberg_core::parse_dsl_files(&[(
+        "story/ch03.md".into(),
+        format!("<!-- ikb\n{directives}\n-->\n"),
+    )]);
     assert!(
         parsed.errors.is_empty() && parsed.stamps.len() == 1 && parsed.allows.len() == 1,
         "{:?}",

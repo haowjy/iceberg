@@ -1,11 +1,13 @@
 //! The reads that the command line and the MCP server share. Each answers with the JSON both print.
+use crate::drift::find_chapter;
 use crate::error::{Error, Result};
 use crate::project::Project;
-use crate::spans::{locate, ProseSource};
-use iceberg_core::schema::{Body, Record, Rel, Status};
+use crate::spans::{is_markdown, locate, locate_clean, ProseSource};
+use iceberg_core::schema::{Body, Record, Rel, SourceSpan, Status};
 use iceberg_core::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 
 /// Add what the answer costs to read.
 fn with_budget(mut payload: Value, returned: usize, truncated: bool) -> Value {
@@ -211,10 +213,52 @@ pub fn recall(
         None => render_record(r, Detail::NamesOnly, !author),
     };
     let quotes = |r: &Record| -> Vec<Value> {
+        let reader_quotes = key.mode == ProjectionMode::Reader && key.include_quotes;
+        let implicit = if r.spans.is_empty() {
+            project.passages.get(&r.id).filter(|_| {
+                author
+                    || (reader_quotes
+                        && key
+                            .as_of_page
+                            .is_some_and(|page| is_quotable_for_reader(r, page)))
+            })
+        } else {
+            None
+        };
+        if let Some(p) = implicit {
+            let span = SourceSpan {
+                doc_id: p.file.clone(),
+                block_id: None,
+                start: None,
+                end: None,
+                cursor_start: None,
+                cursor_end: None,
+                quote: Some(p.quote.clone()),
+                sha256: None,
+                uri: None,
+            };
+            let mut out = json!(span);
+            if author {
+                out["line"] = json!(p.line);
+                out["end_line"] = json!(p.end_line);
+            }
+            if let Some(prose) = prose {
+                out["live"] = if author {
+                    locate(prose, &span)
+                } else {
+                    locate_clean(prose, &span)
+                };
+            }
+            return vec![out];
+        }
         let shown = r.spans.iter().map(|span| {
             let mut out = json!(span);
             if let Some(prose) = prose {
-                out["live"] = locate(prose, span);
+                out["live"] = if author {
+                    locate(prose, span)
+                } else {
+                    locate_clean(prose, span)
+                };
             }
             out
         });
@@ -233,4 +277,49 @@ pub fn recall(
         "rendered": render_record(rec, detail, !author), "spans": quotes(rec),
         "plants": plants.collect::<Vec<_>>(),
     }))
+}
+
+fn parse_passage_target(target: &str) -> Result<(&str, Option<usize>)> {
+    if let Some((file, suffix)) = target.rsplit_once(':') {
+        if !file.is_empty() && !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
+            let line: usize = suffix.parse().map_err(|_| {
+                Error::new(
+                    format!("Invalid line number in {target:?}"),
+                    "Pass FILE.md or FILE.md:LINE (counted from 1)",
+                )
+            })?;
+            if line == 0 {
+                return Err(Error::new(
+                    format!("Line numbers start at 1, not 0 ({target})"),
+                    "Pass FILE.md or FILE.md:LINE (counted from 1)",
+                ));
+            }
+            return Ok((file, Some(line)));
+        }
+    }
+    Ok((target, None))
+}
+
+/// Author-only query: the records on `FILE.md` or `FILE.md:LINE`, and the records one step away.
+pub fn passage(project: &Project, target: &str, detail: Detail, limit: usize) -> Result<Value> {
+    let (file, line) = parse_passage_target(target)?;
+    let doc = find_chapter(project, Path::new(file))?;
+    let source_texts: Strings = project
+        .file_bytes
+        .iter()
+        .filter(|(k, _)| is_markdown(k))
+        .filter_map(|(k, raw)| Some((k.clone(), std::str::from_utf8(raw).ok()?.to_string())))
+        .collect();
+    let report = query_passage(
+        &project.maps,
+        &project.locations,
+        &project.passages,
+        &source_texts,
+        &doc,
+        line,
+        detail,
+        limit,
+    )?;
+    let returned = report.records.len() + report.connected.len();
+    Ok(with_budget(json!(report), returned, report.truncated))
 }

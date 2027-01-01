@@ -4,7 +4,9 @@
 use crate::error::{Error, Result};
 use crate::project::{canonical, doc_id, entries, extension, Project};
 use iceberg_core::schema::{Record, SourceSpan, Status};
-use iceberg_core::{dependents, snapshot, QueryContext, Snapshot, Strings};
+use iceberg_core::{
+    dependents, paragraphs_with_ranges, snapshot, strip_comments, QueryContext, Snapshot, Strings,
+};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -77,6 +79,22 @@ impl ProseSource {
             canonical(root),
         )?)))
     }
+    /// Folder source pre-populated with files already read by `Project::open`.
+    pub fn folder_with_cache(root: &Path, cached: &BTreeMap<String, Vec<u8>>) -> Result<Self> {
+        let source = Self::folder(root)?;
+        let mut loaded = source.loaded.borrow_mut();
+        for (doc, raw) in cached {
+            if is_markdown(doc) {
+                let entry: Prose = match std::str::from_utf8(raw) {
+                    Ok(text) => Ok(text.into()),
+                    Err(_) => Err("unreadable"),
+                };
+                loaded.insert(doc.clone(), entry);
+            }
+        }
+        drop(loaded);
+        Ok(source)
+    }
     pub fn texts(texts: Strings) -> Self {
         Self::new(From::Texts(texts))
     }
@@ -111,10 +129,22 @@ impl ProseSource {
         loaded.entry(key).or_insert_with(read).clone()
     }
 
-    /// The document or Flow block a span points into.
+    /// Reader-visible prose for a document (HTML comments stripped via `iceberg_core::strip_comments`).
+    pub fn load_clean(&self, doc: &str) -> Prose {
+        self.load(doc).map(|text| {
+            if text.contains("<!--") {
+                Rc::<str>::from(strip_comments(&text))
+            } else {
+                text
+            }
+        })
+    }
+
+    /// The document or Flow block a span points into. Whole-file Markdown spans are checked against
+    /// reader-visible prose (HTML comments stripped) so a hidden `<!-- ikb` block never matches its own quote.
     fn load_span(&self, span: &SourceSpan) -> Prose {
         let Some(block) = &span.block_id else {
-            return self.load(&span.doc_id);
+            return self.load_clean(&span.doc_id);
         };
         match &self.from {
             From::Folder(_) => self.load(&span.doc_id).and(Err("block_missing")),
@@ -171,23 +201,12 @@ impl ProseSource {
     }
 }
 
-/// A paragraph per run of lines that are not blank.
-fn paragraphs(text: &str) -> Vec<Range<usize>> {
-    let mut found: Vec<Range<usize>> = Vec::new();
-    let (mut at, mut open) = (0, false);
-    for line in text.split('\n') {
-        let end = at + line.trim_end().len();
-        match (line.trim().is_empty(), open) {
-            (true, _) => open = false,
-            (false, true) => found.last_mut().unwrap().end = end,
-            (false, false) => {
-                found.push(at..end);
-                open = true;
-            }
-        }
-        at += line.len() + 1;
-    }
-    found
+/// The paragraph byte ranges as a reader sees them (single owner in `iceberg_core`).
+fn paragraph_ranges(text: &str) -> Vec<Range<usize>> {
+    paragraphs_with_ranges(text)
+        .into_iter()
+        .map(|(_, range)| range)
+        .collect()
 }
 
 /// Written without spaces between words, so each character counts as one.
@@ -231,13 +250,13 @@ fn counted(words: &[String]) -> HashMap<&str, usize> {
 /// The passage that looks like an edited version of `quote`.
 fn nearest(text: &str, quote: &str) -> Option<Range<usize>> {
     let want = words(quote);
-    let width = paragraphs(quote).len();
+    let width = paragraph_ranges(quote).len();
     if want.is_empty() || width == 0 {
         return None;
     }
     let counts = counted(&want);
     let need = SAME_PASSAGE * want.len() as f64;
-    let mut likely: Vec<(usize, Range<usize>, Vec<String>)> = paragraphs(text)
+    let mut likely: Vec<(usize, Range<usize>, Vec<String>)> = paragraph_ranges(text)
         .windows(width)
         .filter_map(|window| {
             let at = window[0].start..window[width - 1].end;
@@ -488,7 +507,19 @@ fn check_span(prose: &Prose, span: &SourceSpan) -> Check {
 /// Where a span's text is in the live prose, and whether it still reads as recorded.
 pub fn locate(source: &ProseSource, span: &SourceSpan) -> Value {
     let prose = source.load_span(span);
-    let check = check_span(&prose, span);
+    locate_in(&prose, span)
+}
+
+/// Like `locate`, over comment-stripped reader prose (so hidden comments never change offsets or status).
+pub fn locate_clean(source: &ProseSource, span: &SourceSpan) -> Value {
+    let prose = source
+        .load_span(span)
+        .map(|text| Rc::<str>::from(strip_comments(&text)));
+    locate_in(&prose, span)
+}
+
+fn locate_in(prose: &Prose, span: &SourceSpan) -> Value {
+    let check = check_span(prose, span);
     let found: Vec<_> = check
         .ranges
         .iter()
@@ -637,29 +668,45 @@ pub fn verify(
     }
     result.ok = result.findings.is_empty();
     if report_untracked {
-        let rows = documents.iter().flat_map(|doc| match source.load(doc) {
-            Ok(text) => untracked(doc, &text, ranges.get(doc).map_or(&[], Vec::as_slice)),
-            Err(_) => vec![],
-        });
+        // Paragraphs attached via hidden `<!-- ikb` blocks count as tracked too.
+        for (id, passage) in &project.passages {
+            if snap.get(id).is_some() {
+                let key = source.key(&passage.file);
+                if let (Ok(raw), Ok(clean)) = (source.load(&key), source.load_clean(&key)) {
+                    let raw_paras = paragraphs_with_ranges(&raw);
+                    if let Some(idx) = raw_paras.iter().position(|(p, _)| p.line == passage.line) {
+                        if let Some((_, at)) = paragraphs_with_ranges(&clean).into_iter().nth(idx) {
+                            ranges.entry(key).or_default().push(at);
+                        }
+                    }
+                }
+            }
+        }
+        let rows = documents
+            .iter()
+            .flat_map(|doc| match source.load_clean(doc) {
+                Ok(text) => untracked(doc, &text, ranges.get(doc).map_or(&[], Vec::as_slice)),
+                Err(_) => vec![],
+            });
         result.untracked = Some(rows.collect());
     }
     Ok(result)
 }
 
-/// The paragraphs that no span touches.
+/// The paragraphs that no span or attached hidden record touches.
 fn untracked(doc: &str, text: &str, linked: &[Range<usize>]) -> Vec<Value> {
-    paragraphs(text)
+    paragraphs_with_ranges(text)
         .into_iter()
-        .filter(|at| {
+        .filter(|(p, at)| {
             let shown = &text[at.clone()];
             let headings = shown.split('\n').all(|line| line.trim_start().starts_with('#'));
             !headings
-                && !words(shown).is_empty()
+                && !words(&p.text).is_empty()
                 && !linked.iter().any(|l| l.start < at.end && l.end > at.start)
         })
-        .map(|at| {
+        .map(|(p, at)| {
             let place = anchor(text, &at, false);
-            let preview = preview(&text[at]);
+            let preview = preview(&p.text);
             json!({"doc_id": doc, "status": "untracked", "start": place.start, "end": place.end, "preview": preview})
         })
         .collect()

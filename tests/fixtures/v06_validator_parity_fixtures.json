@@ -4677,11 +4677,20 @@
     {
       "name": "indented_examples_tilde_info_and_adjacent_comments",
       "files": [
-        ["notes.md", "    ```ikb\n    ignored\n    ```\n~~~ use `x`\n```ikb\nignored\n```\n~~~\n<!-- a --><!-- b\n```ikb\nignored\n```\n-->\n   ```ikb\nbad\n   ```"]
+        [
+          "notes.md",
+          "    ```ikb\n    ignored\n    ```\n~~~ use `x`\n```ikb\nignored\n```\n~~~\n<!-- a --><!-- b\n```ikb\nignored\n```\n-->\n   ```ikb\nbad\n   ```"
+        ]
       ],
       "maps": {},
       "locations": {},
-      "errors": [["notes.md", 15, "record-invalid"]],
+      "errors": [
+        [
+          "notes.md",
+          15,
+          "record-invalid"
+        ]
+      ],
       "stamps": [],
       "allows": []
     },
@@ -4864,6 +4873,79 @@
         [
           "bad.ikb",
           11,
+          "record-invalid"
+        ]
+      ]
+    },
+    {
+      "name": "hidden_ikb_blocks_and_attachments",
+      "files": [
+        [
+          "story/ch01.md",
+          "# One\r\n\r\n<!-- ikb\r\n:: e:cup [Event committed] {\"summary\":\"Ann sets down the cup\"}\r\n-->\r\n<!-- plain note\r\n```ikb\r\n:: c:ignored [Char committed] {\"name\":\"Ignored\"}\r\n```\r\n-->\r\n<!-- ikb\r\n:: f:secret [Fact committed] {\"text\":\"Poisoned --\\u003e deadly\",\"visibility\":\"secret\"}\r\n-->\r\nAnn set down the cup.\r\n\r\n<!-- ikb\r\n:: f:explicit [Fact committed] {\"text\":\"Explicit\",\"spans\":[{\"doc_id\":\"story/ch02.md\",\"quote\":\"Later.\"}]}\r\n-->\r\nAnother line.\r\n\r\n<!-- ikb\r\n:: f:tail [Fact committed] {\"text\":\"Chapter note\"}\r\n-->\r\n"
+        ]
+      ],
+      "maps": {
+        "nodes": {
+          "e:cup": "{\"canon_status\":\"committed\",\"id\":\"e:cup\",\"kind\":\"Event\",\"summary\":\"Ann sets down the cup\"}",
+          "f:explicit": "{\"canon_status\":\"committed\",\"id\":\"f:explicit\",\"kind\":\"Fact\",\"spans\":[{\"doc_id\":\"story/ch02.md\",\"quote\":\"Later.\"}],\"text\":\"Explicit\"}",
+          "f:secret": "{\"canon_status\":\"committed\",\"id\":\"f:secret\",\"kind\":\"Fact\",\"text\":\"Poisoned --> deadly\",\"visibility\":\"secret\"}",
+          "f:tail": "{\"canon_status\":\"committed\",\"id\":\"f:tail\",\"kind\":\"Fact\",\"text\":\"Chapter note\"}"
+        }
+      },
+      "locations": {
+        "e:cup": [
+          "story/ch01.md",
+          4
+        ],
+        "f:explicit": [
+          "story/ch01.md",
+          17
+        ],
+        "f:secret": [
+          "story/ch01.md",
+          12
+        ],
+        "f:tail": [
+          "story/ch01.md",
+          22
+        ]
+      },
+      "passages": {
+        "e:cup": [
+          "story/ch01.md",
+          14,
+          "p2",
+          "Ann set down the cup."
+        ],
+        "f:secret": [
+          "story/ch01.md",
+          14,
+          "p2",
+          "Ann set down the cup."
+        ]
+      },
+      "stamps": [],
+      "allows": [],
+      "errors": []
+    },
+    {
+      "name": "comment_close_inside_hidden_record",
+      "files": [
+        [
+          "story/bad.md",
+          "<!-- ikb\n:: f:arrow [Fact committed] {\"text\":\"A --> B\"}\n-->\nText.\n"
+        ]
+      ],
+      "maps": {},
+      "locations": {},
+      "passages": {},
+      "stamps": [],
+      "allows": [],
+      "errors": [
+        [
+          "story/bad.md",
+          2,
           "record-invalid"
         ]
       ]

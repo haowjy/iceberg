@@ -9,7 +9,9 @@ mod markdown;
 mod merge;
 mod mermaid;
 mod parts;
+mod passage;
 mod projections;
+mod prose;
 mod redaction;
 pub mod schema;
 mod slices;
@@ -23,14 +25,16 @@ pub use docs::{
     error_rules, lookup_error, lookup_schema, skill_help, ERRORS_MD, SCHEMA_MD, SCHEMA_TOPICS,
 };
 pub use dsl::{
-    nfc, parse_dsl_files, AllowDirective, AllowedBy, ParseDiagnostic, ParseResult,
-    ReviewedAtDirective, SourceLocation,
+    nfc, parse_dsl_files, scan_markdown, AllowDirective, AllowedBy, HiddenBlock, MdRecordLine,
+    MdScan, ParseDiagnostic, ParseResult, Passage, ReviewedAtDirective, SourceLocation,
 };
 pub use dsl_render::*;
 pub use markdown::*;
 pub use merge::*;
 pub use mermaid::*;
+pub use passage::*;
 pub use projections::*;
+pub use prose::*;
 pub use redaction::*;
 use schema::{Body, Record, Status};
 pub use schema::{ContentRating, Provenance, RawKbMaps};

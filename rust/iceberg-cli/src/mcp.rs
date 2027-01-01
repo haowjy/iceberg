@@ -51,6 +51,7 @@ struct Args {
     texts: Option<Strings>,
     doc_ids: Option<Vec<String>>,
     report_untracked: bool,
+    target: Option<String>,
     topic: String,
 }
 
@@ -191,6 +192,7 @@ fn author_tools() -> Vec<Tool> {
         }),
     );
     let levels = detail(&["compact", "names_only", "full"]);
+    let few = json!({"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": MAX_LIMIT});
     let slices: Vec<_> = Slice::ALL.map(Slice::name).into();
     let slice_only = json!({
         "slice_name": {"type": "string", "enum": slices}, "before_page": number,
@@ -235,7 +237,14 @@ fn author_tools() -> Vec<Tool> {
              shape (an outline Part and those in it: how much each holds; no target for the top), lift_out (what would \
              be lost if a Part went).",
             &["slice_name"],
-            with(with(slice, slice_only), with(view.clone(), levels)),
+            with(with(slice, slice_only), with(view.clone(), levels.clone())),
+        ),
+        Tool::new(
+            "ikb_passage",
+            "Records on a passage (FILE.md or FILE.md:LINE) and the records one step away, each with the relation \
+             linking them and the file:line of its own passage.",
+            &["target"],
+            with(json!({"target": text, "limit": few}), levels),
         ),
         Tool::new(
             "ikb_verify_spans",
@@ -427,8 +436,9 @@ impl Server {
     fn instructions(&self) -> &'static str {
         match &self.lock {
             None => {
-                "A story knowledge base in .ikb files and the ikb blocks of .md files. Edit those files to change it, \
-                 and run ikb_check when you finish. Never weaken a rule or a secret to get past an error."
+                "A story knowledge base in .ikb files, hidden <!-- ikb blocks, and visible ikb fences in .md files. \
+                 Edit those files to change it, and run ikb_check when you finish. Never weaken a rule or a secret to \
+                 get past an error."
             }
             Some(_) => "A story knowledge base. These tools only read it.",
         }
@@ -454,6 +464,12 @@ impl Server {
             return match tool.name {
                 "ikb_check" => check_all(&project, args.pack),
                 "ikb_verify_spans" => verify_all(&project.readable()?, args),
+                "ikb_passage" => {
+                    let target = args.target.as_deref().unwrap_or_default();
+                    let limit = args.limit.unwrap_or(MAX_LIMIT);
+                    let detail = args.detail.unwrap_or(Detail::Compact);
+                    reads::passage(&project.readable()?, target, detail, limit)
+                }
                 _ => read(&project.readable()?, tool.name, &key, args, false),
             };
         };

@@ -1,68 +1,21 @@
 //! Whether a chapter's notes were last reviewed against the prose as it stands.
 //!
-//! The notes of `story/ch03.md` are in `story/ch03.md.ikb`, and so is their `@reviewed-at` stamp. It says that someone
-//! looked at those paragraphs, never that every fact in them was recorded: word no output as if it did.
-use crate::error::{at, Error, Result};
+//! Each chapter's `@reviewed-at` stamp lives in a hidden `<!-- ikb` block at the end of that `.md` file.
+//! It says that someone looked at those paragraphs, never that every fact in them was recorded:
+//! word no output as if it did.
+use crate::error::{Error, Result};
 use crate::files::{lock, write_all, Edit};
 use crate::project::{canonical, doc_id, in_folder, is_symlink, Project};
 use crate::spans::{is_markdown, preview, ProseSource};
 use iceberg_core::{
-    allow_hash, normalize_paragraph_hash, ParagraphChange, ReviewedAtDirective, StampCounts,
+    allow_hash, normalize_paragraph_hash, paragraphs, scan_markdown, Paragraph, ParagraphChange,
+    ReviewedAtDirective, StampCounts,
 };
 use serde_json::{json, Value};
 use similar::{capture_diff_slices, Algorithm};
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::path::Path;
-
-#[derive(Debug, PartialEq)]
-pub struct Paragraph {
-    pub label: String,
-    pub line: usize,
-    pub hash: String,
-    pub text: String,
-}
-
-/// The paragraphs a reader sees. A comment changes nothing, wherever it is put.
-pub fn paragraphs(text: &str) -> Vec<Paragraph> {
-    // A removed comment leaves \0, so a line that held nothing else is dropped and does not split its paragraph, and
-    // \x01 for each of its line breaks, which keeps the line numbers right.
-    let text = text.replace("\r\n", "\n");
-    let mut shown = String::new();
-    let mut rest = text.as_str();
-    while let Some((before, comment)) = rest.split_once("<!--") {
-        let Some((comment, after)) = comment.split_once("-->") else {
-            break;
-        };
-        shown += before;
-        shown += "\0";
-        shown += &"\x01".repeat(comment.matches('\n').count());
-        rest = after;
-    }
-    shown += rest;
-
-    let mut found = Vec::new();
-    let mut lines: Vec<String> = Vec::new();
-    let (mut start, mut number) = (0, 1);
-    for raw in shown.split('\n').chain([""]) {
-        let line = raw.replace(['\0', '\x01'], "");
-        if !line.trim().is_empty() {
-            if lines.is_empty() {
-                start = number;
-            }
-            lines.push(line);
-        } else if !raw.contains('\0') && !lines.is_empty() {
-            let body = std::mem::take(&mut lines).join("\n");
-            found.push(Paragraph {
-                label: format!("p{}", found.len() + 1),
-                line: start,
-                hash: normalize_paragraph_hash(&body),
-                text: body.split_whitespace().collect::<Vec<_>>().join(" "),
-            });
-        }
-        number += 1 + raw.matches('\x01').count();
-    }
-    found
-}
 
 /// What was edited, added and removed since a stamp, which holds labels and hashes but no text.
 fn changes(old: &[(String, String)], new: &[Paragraph]) -> Vec<ParagraphChange> {
@@ -95,27 +48,16 @@ fn changes(old: &[(String, String)], new: &[Paragraph]) -> Vec<ParagraphChange> 
     changes
 }
 
-fn sidecar_of(chapter: &str) -> String {
-    format!("{chapter}.ikb")
-}
-
-/// The chapter a file holds the notes of, if it is named as one that does.
-fn chapter_of(sidecar: &str) -> Option<&str> {
-    sidecar.strip_suffix(".ikb").filter(|c| is_markdown(c))
-}
-
 fn stamp_of<'a>(project: &'a Project, chapter: &str) -> Option<&'a ReviewedAtDirective> {
-    let sidecar = sidecar_of(chapter);
-    project.stamps.iter().rev().find(|s| s.file == sidecar)
+    project.stamps.iter().rev().find(|s| s.file == chapter)
 }
 
-/// A hash of what the chapter's notes say, whatever their order or spacing.
+/// A hash of what the chapter's records say, whatever their order or spacing.
 fn records_digest(project: &Project, chapter: &str) -> String {
-    let sidecar = sidecar_of(chapter);
     let here = project
         .locations
         .iter()
-        .filter(|(_, at)| at.file == sidecar);
+        .filter(|(_, at)| at.file == chapter);
     let ids: Vec<_> = here.map(|(id, _)| id.clone()).collect();
     ids.split_first()
         .and_then(|(first, rest)| allow_hash(&project.maps, first, rest))
@@ -151,20 +93,22 @@ pub fn chapter_state(project: &Project, prose: &ProseSource, chapter: &str) -> C
     }
 }
 
-/// The status of every chapter that has notes of its own or is in `story_dirs`, or `None` if there is none.
+/// The status of every chapter that has hidden `<!-- ikb` blocks, a `@reviewed-at` stamp, or is in `story_dirs`,
+/// or `None` if there is none.
 pub fn freshness(project: &Project, prose: &ProseSource) -> Result<Option<StampCounts>> {
-    let sidecars = project.files.iter().filter_map(|doc| chapter_of(doc));
-    let mut chapters: BTreeSet<String> = sidecars.map(str::to_string).collect();
+    let mut chapters: BTreeSet<String> = project.hidden_files.iter().cloned().collect();
+    for stamp in &project.stamps {
+        if is_markdown(&stamp.file) {
+            chapters.insert(stamp.file.clone());
+        }
+    }
     let folders = &project.config.story_dirs;
     if !folders.is_empty() {
         let documents = prose.documents(&[])?;
         chapters.extend(documents.into_iter().filter(|d| in_folder(d, folders)));
     }
     chapters.retain(|doc| project.owns(doc));
-    let misplaced = project
-        .stamps
-        .iter()
-        .filter(|s| chapter_of(&s.file).is_none());
+    let misplaced = project.stamps.iter().filter(|s| !is_markdown(&s.file));
     let mut counts = StampCounts {
         total: chapters.len(),
         current: vec![],
@@ -193,6 +137,12 @@ pub fn freshness(project: &Project, prose: &ProseSource) -> Result<Option<StampC
 /// The root-relative name of a chapter given by a path from here or from the project folder.
 pub fn find_chapter(project: &Project, target: &Path) -> Result<String> {
     let root = &project.root;
+    if is_symlink(target) || is_symlink(&root.join(target)) {
+        return Err(Error::new(
+            format!("{} is a link", target.display()),
+            "Name the file it leads to",
+        ));
+    }
     let file = |path: &Path| canonical(path).ok().filter(|p| p.is_file());
     let path = file(target).or_else(|| file(&root.join(target)));
     let doc = path
@@ -218,63 +168,179 @@ pub fn find_chapter(project: &Project, target: &Path) -> Result<String> {
     if !is_markdown(&doc) {
         return Err(Error::new(
             format!("{doc} is not a chapter"),
-            "Name the Markdown file, not its .ikb file",
+            "Name a Markdown file",
         ));
     }
     Ok(doc)
 }
 
-/// The sidecar with `stamp` as its first line and no other.
-fn with_stamp(text: &str, stamp: &str) -> String {
-    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let is_stamp = |line: &str| {
-        let rest = line.trim_start().strip_prefix("@reviewed-at");
-        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-    };
-    // Like the DSL parser, split only at LF: U+2028 can be part of a JSON string.
-    let kept: Vec<_> = text.split('\n').filter(|line| !is_stamp(line)).collect();
-    format!("{stamp}{newline}{}", kept.join("\n"))
+fn is_stamp_line(line: &str) -> bool {
+    let rest = line.trim_start().strip_prefix("@reviewed-at");
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
 }
 
-/// Record in the chapter's `.ikb` file that its notes were reviewed against the prose as it is now.
+fn line_byte_range(text: &str, line_num: usize) -> Range<usize> {
+    let mut start = 0usize;
+    for (idx, chunk) in text.split_inclusive('\n').enumerate() {
+        let end = start + chunk.len();
+        if idx + 1 == line_num {
+            return start..end;
+        }
+        start = end;
+    }
+    text.len()..text.len()
+}
+
+/// Update or append `@reviewed-at` inside a hidden `<!-- ikb` block at the end of a Markdown chapter,
+/// leaving every other byte untouched.
+pub(crate) fn with_stamp_in_md(doc: &str, text: &str, stamp: &str) -> String {
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let scan = scan_markdown(doc, text);
+    let mut stamp_positions: Vec<(usize, usize)> = Vec::new();
+    for (bi, block) in scan.hidden_blocks.iter().enumerate() {
+        for (li, line) in block.lines.iter().enumerate() {
+            if is_stamp_line(&text[line.range.clone()]) {
+                stamp_positions.push((bi, li));
+            }
+        }
+    }
+
+    // Fast path: already a dedicated stamp-only hidden block at the end of the file -> replace only that line in place.
+    if let [(bi, 0)] = stamp_positions.as_slice() {
+        let block = &scan.hidden_blocks[*bi];
+        if *bi + 1 == scan.hidden_blocks.len()
+            && block.lines.len() == 1
+            && text[block.byte_range.end..].trim().is_empty()
+        {
+            let range = &block.lines[0].range;
+            return format!("{}{stamp}{}", &text[..range.start], &text[range.end..]);
+        }
+    }
+
+    // Remove any existing @reviewed-at lines (and stamp-only blocks that held nothing else), preserving all other bytes.
+    let mut removals: Vec<Range<usize>> = Vec::new();
+    if !stamp_positions.is_empty() {
+        for (bi, block) in scan.hidden_blocks.iter().enumerate() {
+            let block_stamps: Vec<_> = stamp_positions
+                .iter()
+                .filter(|(b, _)| *b == bi)
+                .map(|(_, l)| *l)
+                .collect();
+            if block_stamps.is_empty() {
+                continue;
+            }
+            let only_stamps = block_stamps.len() == block.lines.len();
+            if only_stamps {
+                let first_line = line_byte_range(text, block.open_line);
+                let last_line = line_byte_range(text, block.close_line);
+                let whole_line_block = text[first_line.start..block.byte_range.start]
+                    .trim()
+                    .is_empty()
+                    && text[block.byte_range.end..last_line.end].trim().is_empty();
+                if whole_line_block {
+                    let mut start = first_line.start;
+                    let end = last_line.end;
+                    // Drop a single blank separator line right before the removed block only if doing so won't merge paragraphs.
+                    if block.open_line > 1 {
+                        let prev = line_byte_range(text, block.open_line - 1);
+                        let next_blank_or_eof = text[end..].trim().is_empty()
+                            || text[end..]
+                                .split_inclusive('\n')
+                                .next()
+                                .is_some_and(|l| l.trim().is_empty());
+                        if text[prev.clone()].trim().is_empty() && next_blank_or_eof {
+                            start = prev.start;
+                        }
+                    }
+                    removals.push(start..end);
+                } else {
+                    removals.push(block.byte_range.clone());
+                }
+            } else {
+                for li in block_stamps {
+                    let line = &block.lines[li];
+                    removals.push(line_byte_range(text, line.line));
+                }
+            }
+        }
+    }
+
+    let cleaned = if removals.is_empty() {
+        text.to_string()
+    } else {
+        removals.sort_by_key(|r| (r.start, r.end));
+        let mut out = String::with_capacity(text.len());
+        let mut cursor = 0usize;
+        for r in removals {
+            if r.start >= cursor {
+                out.push_str(&text[cursor..r.start]);
+                cursor = r.end;
+            }
+        }
+        out.push_str(&text[cursor..]);
+        out
+    };
+
+    let block = format!("<!-- ikb{newline}{stamp}{newline}-->{newline}");
+    let double = format!("{newline}{newline}");
+    if cleaned.is_empty() {
+        block
+    } else if cleaned.ends_with(&double) {
+        format!("{cleaned}{block}")
+    } else if cleaned.ends_with('\n') {
+        format!("{cleaned}{newline}{block}")
+    } else {
+        format!("{cleaned}{newline}{newline}{block}")
+    }
+}
+
+/// Record in a hidden `<!-- ikb` block at the end of the chapter that its notes were reviewed against the prose as it is now.
 ///
-/// Prose that changed while the notes did not is refused unless the caller says, with `unchanged`, that they read it
-/// and nothing needs recording: otherwise a stamp could be renewed without anyone looking.
+/// Prose that changed while the chapter's records did not is refused unless the caller says, with `unchanged`,
+/// that they read it and nothing needs recording: otherwise a stamp could be renewed without anyone looking.
 pub fn stamp(root: &Path, chapter: &Path, page: Option<i64>, unchanged: bool) -> Result<Value> {
     let _lock = lock(root)?;
     let project = Project::open(root)?.readable()?;
     let doc = find_chapter(&project, chapter)?;
-    let name = sidecar_of(&doc);
-    let path = root.join(&name);
-    if is_symlink(&path) || !project.config.is_kb_file(&name) {
+    let path = root.join(&doc);
+    if is_symlink(&path) || !project.config.is_kb_file(&doc) {
         return Err(Error::new(
-            format!("{name} would not be read as part of the project"),
+            format!("{doc} would not be read as part of the project"),
             "Use a regular file outside hidden folders and exclude in iceberg.toml",
         ));
     }
-    let state = chapter_state(&project, &ProseSource::folder(root)?, &doc);
-    if state.status == "missing" {
-        return Err(Error::new(
+    let old = project.file_bytes.get(&doc).cloned().ok_or_else(|| {
+        Error::new(
+            format!("Cannot read {doc}"),
+            "Check the path and permissions",
+        )
+    })?;
+    let text = std::str::from_utf8(&old).map_err(|_| {
+        Error::new(
             format!("{doc} is not UTF-8 text"),
             format!("Save {doc} as UTF-8"),
-        ));
-    }
+        )
+    })?;
+    let live = paragraphs(text);
     let last = stamp_of(&project, &doc);
+    let diff = match last {
+        Some(prev) => changes(&prev.paragraphs, &live),
+        None => vec![],
+    };
     let records = records_digest(&project, &doc);
     let reviewed = last.is_some_and(|l| l.records.as_ref().is_some_and(|r| *r != records));
-    if last.is_some() && !state.changes.is_empty() && !reviewed && !unchanged {
+    if last.is_some() && !diff.is_empty() && !reviewed && !unchanged {
         return Err(Error::failed(
-            format!("{doc} changed since its last stamp, and no record in {name} did"),
+            format!("{doc} changed since its last stamp, and no record in {doc} did"),
             format!(
-                "Read the changed paragraphs and record what they change in {name}, then stamp again; if they change \
+                "Read the changed paragraphs and record what they change in {doc}, then stamp again; if they change \
                  nothing, pass --unchanged"
             ),
-            json!({"doc_id": doc, "changes": state.changes}),
+            json!({"doc_id": doc, "changes": diff}),
         ));
     }
     let page = page.or(last.and_then(|l| l.page));
-    let labels: Vec<_> = state
-        .live
+    let labels: Vec<_> = live
         .iter()
         .map(|p| format!("{}:{}", p.label, p.hash))
         .collect();
@@ -283,17 +349,16 @@ pub fn stamp(root: &Path, chapter: &Path, page: Option<i64>, unchanged: bool) ->
         stamp += &format!(" page={page}");
     }
     stamp += &format!(" records={records} paragraphs=[{}]", labels.join(", "));
-    let old = path
-        .exists()
-        .then(|| at(&path, std::fs::read(&path)))
-        .transpose()?;
-    let text = String::from_utf8_lossy(old.as_deref().unwrap_or_default());
-    let new = with_stamp(&text, &stamp).into_bytes();
-    if old.as_ref() != Some(&new) {
-        write_all(&[Edit { path, old, new }])?;
+    let new = with_stamp_in_md(&doc, text, &stamp).into_bytes();
+    if old != new {
+        write_all(&[Edit {
+            path,
+            old: Some(old),
+            new,
+        }])?;
     }
     Ok(json!({
-        "ok": true, "doc_id": doc, "sidecar": name, "first": last.is_none(), "page": page, "records": records,
-        "paragraphs": state.live.len(), "changes": state.changes,
+        "ok": true, "doc_id": doc, "first": last.is_none(), "page": page, "records": records,
+        "paragraphs": live.len(), "changes": diff,
     }))
 }

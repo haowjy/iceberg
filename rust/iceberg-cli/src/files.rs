@@ -139,3 +139,29 @@ pub fn lock(root: &Path) -> Result<File> {
     at(root, file.lock())?;
     Ok(file)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn write_all_refuses_when_file_changed_underneath() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("ch01.md");
+        std::fs::write(&path, b"original\n").unwrap();
+        let edit = Edit {
+            path: path.clone(),
+            old: Some(b"original\n".to_vec()),
+            new: b"stamped\n".to_vec(),
+        };
+        // Simulate another writer saving the file before write_all commits.
+        std::fs::write(&path, b"concurrent edit\n").unwrap();
+        let err = write_all(&[edit]).unwrap_err();
+        assert!(err.payload["error"]
+            .as_str()
+            .unwrap()
+            .contains("saved by something else meanwhile"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"concurrent edit\n");
+    }
+}
