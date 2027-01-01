@@ -18,7 +18,7 @@ You must believe me when I set this down, for my memory is clearer than any serv
 
 <!-- ikb
 says(v:edgar, f:took_locket, denies) ^edgar_lie [committed] {"t_page":1,"words":"I never so much as touched the silver locket."}
-says(v:edgar, f:burned_letter, hides) ^edgar_hide [committed] {"t_page":2,"words":"Omits the ashes in the grate."}
+says(v:edgar, f:burned_letter, hides) ^edgar_hide [committed] {"t_page":2,"words":"The hearth was cold, and nothing else of note happened before supper."}
 says(v:edgar, f:wind_locked, asserts) ^edgar_mistake [committed] {"t_page":3,"words":"It was only the autumn wind that caught the study latch."}
 -->
 I never so much as touched the silver locket. The hearth was cold, and nothing else of note happened before supper. As for the study door, it was only the autumn wind that caught the study latch.

@@ -155,24 +155,24 @@ pub(crate) type Links<'a> = HashMap<&'a str, BTreeSet<&'a str>>;
 
 /// The author's reminder about the next session, or how the telling is built. Neither is part of the story.
 pub(crate) fn author_only(rec: &Record) -> bool {
-    matches!(
-        rec.body,
-        Body::Part(_)
-            | Body::Voice(_)
-            | Body::Image(_)
-            | Body::Saying(Saying {
-                how: Some(SayingHow::Hides),
-                ..
-            })
-            | Body::Edge(Edge {
-                rel: Rel::Evokes,
-                ..
-            })
-            | Body::Fact(Fact {
-                role: Some(FactRole::HotNote),
-                ..
-            })
-    )
+    match &rec.body {
+        // Something passed over in silence. With words, it is a line like any other.
+        Body::Saying(s) => s.how == Some(SayingHow::Hides) && s.words.trim().is_empty(),
+        body => matches!(
+            body,
+            Body::Part(_)
+                | Body::Voice(_)
+                | Body::Image(_)
+                | Body::Edge(Edge {
+                    rel: Rel::Evokes,
+                    ..
+                })
+                | Body::Fact(Fact {
+                    role: Some(FactRole::HotNote),
+                    ..
+                })
+        ),
+    }
 }
 
 /// What is only for the author, and every claim about it.
@@ -955,7 +955,7 @@ impl<'a> View<'a> {
                 secret: x.secret,
             }),
             Body::Saying(x) => {
-                let target = self.reference(&x.target);
+                let target = self.reference(&x.open_target().cloned());
                 let how = x.how.filter(|_| target.is_some());
                 let liken_as = target.as_ref().and_then(|_| self.reference(&x.liken_as));
                 Body::Saying(Saying {

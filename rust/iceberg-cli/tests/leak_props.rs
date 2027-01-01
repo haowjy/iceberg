@@ -344,8 +344,8 @@ proptest! {
         let mut extras = String::new();
         if add_hides {
             extras.push_str(
-                "says(c:bo, f:zz_secret, hides) ^hide_bo [committed] {\"event_id\":\"e:talk\",\"words\":\"ZZSECRET hidden\"}\n\
-                 says(v:nar, f:zz_secret, hides) ^hide_nar [committed] {\"t_page\":3,\"words\":\"ZZSECRET omitted\"}\n",
+                "says(c:bo, f:zz_secret, hides) ^hide_bo [committed] {\"event_id\":\"e:talk\"}\n\
+                 says(v:nar, f:zz_secret, hides) ^hide_nar [committed] {\"t_page\":3}\n",
             );
         }
         if add_truth_change {
@@ -415,8 +415,8 @@ fn saying_non_interference_holds_on_cli_and_locked_mcp() {
         ",\"angle\":\"unknowing\",\"recognized_at\":7,\"colored_by\":\"c:ann\"",
         "delivery(c:bo, initial_fact) ^d_bo [committed] {\"fact_id\":\"f:zz_secret\",\"summary\":\"ZZSECRET\"}\n\
          believes(c:bo, f:zz_secret, knows_true) ^b_bo [committed] {\"acquisition\":\"initial\",\"delivery_id\":\"^d_bo\"}\n\
-         says(c:bo, f:zz_secret, hides) ^hide_bo [committed] {\"event_id\":\"e:talk\",\"words\":\"ZZSECRET hidden\"}\n\
-         says(v:nar, f:zz_secret, hides) ^hide_nar [committed] {\"t_page\":3,\"words\":\"ZZSECRET omitted\"}\n\
+         says(c:bo, f:zz_secret, hides) ^hide_bo [committed] {\"event_id\":\"e:talk\"}\n\
+         says(v:nar, f:zz_secret, hides) ^hide_nar [committed] {\"t_page\":3}\n\
          says(v:bo, f:zz_secret, asserts) ^bo_nar [committed] {\"event_id\":\"e:talk\",\"words\":\"ZZSECRET bo narration\"}\n",
     );
     let story_b = saying_story(
