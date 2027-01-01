@@ -92,7 +92,7 @@ macro_rules! bodies {
 impl Snapshot {
     bodies!(edges: Edge, deliveries: Delivery, beliefs: Belief, reader_assertions: Reader, signals: Signal,
         sayings: Saying, events: Event, threads: Thread, parts: Part, voices: Voice, images: Image,
-        problems: Problem, plays: Play, schemes: Scheme);
+        problems: Problem, plays: Play, schemes: Scheme, wants: Want, expectations: Expectation);
 
     pub fn nodes(&self) -> impl Iterator<Item = &Record> {
         self.records.values().filter(|r| r.is_node())
@@ -133,7 +133,14 @@ impl Record {
                 Some(p.scheme.as_str()),
                 p.storyline.as_deref(),
             ],
-            Body::Edge(e) if e.rel == Rel::Evokes => [Some(e.src.as_str()), None, None],
+            Body::Edge(e)
+                if matches!(
+                    e.rel,
+                    Rel::Evokes | Rel::Needs | Rel::Advances | Rel::Grants | Rel::Costs | Rel::Ends
+                ) =>
+            {
+                [Some(e.src.as_str()), None, None]
+            }
             Body::Belief(b) => [
                 b.source_event.as_deref(),
                 b.delivery_id.as_deref(),
@@ -141,19 +148,27 @@ impl Record {
             ],
             _ => [None; 3],
         };
+        let causes: &[String] = match &self.body {
+            Body::Expectation(x) => &x.because_of,
+            _ => &[],
+        };
         let step = match &self.body {
             Body::Edge(e) if e.annotated() => Some(e),
             _ => None,
         };
-        refs.into_iter().flatten().chain(
-            step.into_iter()
-                .flat_map(|e| std::iter::once(e.src.as_str()).chain(e.dst.iter())),
-        )
+        refs.into_iter()
+            .flatten()
+            .chain(causes.iter().map(String::as_str))
+            .chain(
+                step.into_iter()
+                    .flat_map(|e| std::iter::once(e.src.as_str()).chain(e.dst.iter())),
+            )
     }
 
     pub(crate) fn own_dates(&self) -> Floors {
         let (page, story) = match &self.body {
             Body::Event(e) => (e.t_page, e.t_story),
+            Body::Part(p) => (p.from_page, None),
             Body::Signal(s) => (s.t_page, s.t_story),
             Body::Saying(s) => (s.t_page, s.t_story),
             Body::Delivery(d) => (None, d.t_story),

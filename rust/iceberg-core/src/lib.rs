@@ -13,6 +13,7 @@ mod parts;
 mod passage;
 mod projections;
 mod prose;
+mod reading;
 mod redaction;
 mod refactor;
 pub mod schema;

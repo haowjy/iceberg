@@ -5,7 +5,8 @@
 One record per line; `#` starts a comment line. The JSON at the end holds every field the front of the line does not. Write `-` for an unknown reader page or a signal with no target. A line replaces the whole record.
 
 ```dsl
-:: c:ann [Char committed] {"name":"Ann","wants":["the truth"]}
+:: c:ann [Char committed] {"name":"Ann"}
+:: w:truth [Want committed] {"owner":"c:ann","text":"The truth"}
 :: c:cook [Char committed] {"name":"The Cook"}
 :: v:nar [Voice committed] {"name":"Narrator","person":"third","tense":"past"}
 :: i:fire [Image committed] {"name":"Fire"}
@@ -16,6 +17,9 @@ plays(c:cook, plot, host) ^host [committed] {}
 plays(part:feast, plot, welcome) ^welcome [committed] {}
 :: e:toast [Event committed] {"summary":"A toast","t_page":3,"t_story":3,"location_id":"p:hall","actors":["c:ann","c:cook"]}
 :: f:poison [Fact committed] {"text":"The wine is poisoned","visibility":"secret","spans":[{"doc_id":"ch01.md","quote":"It smelled of almonds."}]}
+:: x:wine [Expectation committed] {"target":"f:poison","text":"It is safe to drink","outcome":"overturned","because_of":["e:toast"]}
+e:toast -advances-> w:truth ^closer [committed] {}
+e:toast -needs-> f:poison ^need [committed] {}
 :: prob:motive [Problem committed] {"text":"Bo has no reason to risk the toast","on":["e:toast"],"tried":["added a grudge line"]}
 c:ann -located_at-> p:hall ^at1 [committed] {"valid_from_story":1}
 p:hall -connected_to-> p:hall ^door [tentative] {"props":{"door":"locked"}}
@@ -70,12 +74,14 @@ All also take `description` and `tags`. **Bold** is required.
 
 | Kind | Fields |
 |---|---|
-| `Char` | **`name`**, `aliases`, `lang`, `lifecycle` (`alive`, `dead`, `incapacitated`, `absent`, `unborn`), `wants`, `motive`, `wound`, `boundaries`, `blind_spots`, `skills_and_limits`, `social_role`, `public_name` (what other views show in place of `name`), `public_role` (the role anyone can see; `social_role` is author only), `external_id` |
+| `Char` | **`name`**, `aliases`, `lang`, `lifecycle` (`alive`, `dead`, `incapacitated`, `absent`, `unborn`), `motive`, `wound`, `boundaries`, `blind_spots`, `skills_and_limits`, `social_role`, `public_name` (what other views show in place of `name`), `public_role` (the role anyone can see; `social_role` is author only), `external_id` |
+| `Want` | **`owner`** (`Char` or `Group`), **`text`** (what they want), `aim` (`get` by default, `keep`, `escape`), `for` (`Char` or `Group` it is for), `from` (an earlier `Want` this one turned from), `visibility` (`local`, `common`, `secret` when hidden from others; use `believes(owner, want, unaware)` when they cannot see it themselves). Use the ordinary validity dates. Author only |
+| `Expectation` | **`target`** (any node it is about), `text` (what the reader expects; omit only when `target` is a `Fact`, `Event` or `Want` they expect as stated), `outcome` (`confirmed`, `overturned`; omit when unsettled — a `Fact`, `Event` or `Want` with no `text` confirms when revealed), `because_of` (record IDs that led them there). Starts on the latest of those pages and `valid_from_page`. Author only |
 | `Place` | **`name`**, `aliases`, `lang`, `parent_place_id`, `external_id` |
 | `Object` | **`name`**, `aliases`, `lang`, `unique` (one holder at a time), `concealed`, `condition` (`intact`, `damaged`, `consumed`, `lost`), `quantity`, `external_id` |
 | `Event` | **`summary`**, `t_story`, `t_page`, `location_id`, `actors` (they act), `participants`, `observers`, `kills`, `posthumous_actors`, `mentions` (talked about, not there), `role` (`turning_point`, `texture`), `turn_type` (`conflict`, `juxtaposition`, `revelation`, `decision`), `track`, `staging_mode` (`diegetic`, `flashback`, `dream`, `montage`, `frame`), `staging_pos`, `temporal_rel`, `duration_mode`, `external_id` |
 | `Fact` | **`text`**, `visibility` (`local` shown only to a character with a reason to know, `common` everyone, `secret` only on `knows_true`), `role` (`background`, `clue`, `red_herring`, `secret`, `alibi`, `anomaly`, `claim`, `evidence`, `tombstone` something that is not so), `truth_mode`, `observable_sign`, `mutability` (`invariant`, `evolving`, `conditional`), `decay_after_story` (how long after `valid_from_story` an `evolving` fact stays good) |
-| `Thread` | **`summary`**, `commitment` (`promised` nags until paid, `ambient`, `dropped`), `status` (`planted`, `open`, `advanced`, `resolved`, `blocked`, `refuted`, `parked`), `setup_event_id`, `payoff_event_id`, `target_payoff_page`, `needs_plant_before_page`, `last_touched_page`, `closed_by`, `closure_note`, `parent_id`, `visibility` (as on `Fact`), `stakes` (`at_risk`, `for_char`, `cost_if_fail`, `gain_if_succeed`), `deadline`, `projected_outcome`, `visible_sign`, `truth_mode`, `track`, `affect_type` (`suspense`, `curiosity`, `surprise`, `promise`, `yearning`, `anticipation`, `comfort`), `mode` (`linear`, `recurring`, `ritual`) |
+| `Thread` | **`summary`**, `commitment` (`promised` nags until paid, `ambient`, `dropped`), `status` (`planted`, `open`, `advanced`, `resolved`, `blocked`, `refuted`, `parked`), `setup_event_id`, `payoff_event_id`, `target_payoff_page`, `needs_plant_before_page`, `last_touched_page`, `closed_by`, `closure_note`, `parent_id`, `visibility` (as on `Fact`), `stakes` (`at_risk`, `for_char`, `cost_if_fail`, `gain_if_succeed`), `deadline`, `visible_sign`, `truth_mode`, `track`, `affect_type` (`suspense`, `curiosity`, `surprise`, `promise`, `yearning`, `anticipation`, `comfort`), `mode` (`linear`, `recurring`, `ritual`) |
 | `Group` | **`name`**, `aliases`, `lang`, `group_kind`, `public_face`, `impulse`, `leader_id`, `home_place_id`, `dissolved` |
 | `Constraint` | **`name`**, **`statement`**, `layer` (`diegetic` a law of the world, `norm` a custom, `contract` a promise about the book, `style` an author-only rule for the telling), `rigor` (`hard`, `soft`, `opaque`), `cost_or_consequence`, `enforced_by`, `forbids_tags`, `observable_sign`, `exception_or_dissent` |
 | `Part` | **`summary`**, `level` (your word: volume, chapter, beat, section), `parent_id` (the Part it sits in), `from_page` (it runs until the next Part starts, so everything dated in between is in it), `words`, `before`, `change`, `after` (the situation going in, what turns, the situation coming out), `voice` (who tells it: `Voice` or `Char`), `seen_by` (`Char` whose eyes it follows), `distance` (`1` far off to `5` inside the thoughts), `dominant` (the record the rest of it serves). Nested Parts inherit `voice`, `seen_by` and `distance`. Author only: no `pov` or `reader` view shows one |
@@ -112,7 +118,13 @@ All also take `description` and `tags`. **Bold** is required.
 | `holds` | Char | Object | |
 | `caused_by` | any | any | the effect is `src`; join causes with `+` when they only work together (separate edges are independent); `ground` limits how far the cause reaches. With `+` or `ground` the edge is author only |
 | `enables` | any | any | the cause is `src`; `ground` limits how far it reaches (author only with `ground`) |
-| `hinders` | Event, Fact, Constraint, Char, Group, Object | Event, Thread | `severity` (`partial`, `full`) |
+| `hinders` | Event, Part, Fact, Constraint, Char, Group, Object | Event, Thread, Want | `severity` (`partial`, `full`) |
+| `advances` | Event, Part | Want | brings it closer |
+| `grants` | Event, Part | Want | gets them what they want |
+| `costs` | Event, Part | Want | costs them what they want, or give a `price` in words for a sacrifice along the way |
+| `ends` | Event, Part | Want | they stop wanting it |
+| `opposes` | Want | Want | conflicts either way, even for the same owner |
+| `needs` | Event, Part, Saying | any node | author only; assumes the reader knows it here (`Event.mentions` and `Saying` also count toward first use) |
 | `foreshadows` | any | any | the setup is `src`; `ground` limits how far it reaches (author only with `ground`) |
 | `payoff_for` | any | any | the payoff is `src`; `ground` limits how far it reaches (author only with `ground`) |
 | `depends_on` | any | any | `src` depends on `dst`; join destinations with `+` when all are needed together (separate edges are independent); `ground` limits how far the inference reaches. With `+` or `ground` the edge is author only |

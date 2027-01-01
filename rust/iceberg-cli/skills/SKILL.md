@@ -10,7 +10,7 @@ description: |
 
 Iceberg keeps a story's continuity facts as linked records, one per line, in `.ikb` files and hidden `<!-- ikb ... -->` comments inside `.md` chapters. `ikb check` finds what contradicts what.
 
-- **Nodes**: `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Group`, `Constraint`, `Part`, `Voice`, `Image`, `Scheme`, `Problem` (IDs like `c:ann`, `v:nar`, `i:fire`, `f:poison`, `prob:motive`).
+- **Nodes** include `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Want`, `Expectation`, `Group`, `Constraint`, `Part`, `Voice`, `Image`, `Scheme`, `Problem` (IDs like `c:ann`, `v:nar`, `i:fire`, `f:poison`, `prob:motive`).
 - **Assertions**: edges, deliveries, beliefs, reader knowledge, signals, sayings (`says(...)`), steps and roles (`plays(...)`). Assertion IDs start with `^`.
 - **Two clocks**: integer `t_story` (in-world, fabula) and `t_page` (reader order, syuzhet). Leave either out until known (`caused_by` checks order once numbered); use one `t_page` unit for the whole project (e.g. chapter number or `chapter * 100 + scene`).
 - **Status**: `committed` is canon; `tentative` and `hypothetical` are ideas (omitted from most views without `--include-tentative`).
@@ -218,6 +218,31 @@ ikb slice readiness --page 12
 ikb slice needs_plant
 ikb recall t:wine
 ```
+
+## Wants and the reader
+
+A Thread asks a question the reader waits on. A Want belongs to a character or group and can stay private for the entire book. An Expectation records what the reader believes about a truth, person or question. These three slices read the author's whole plan.
+
+```bash
+cat >> plan.ikb <<'IKB'
+:: w:safe [Want committed] {"owner":"c:cook","for":"c:ann","aim":"keep","text":"Ann alive","visibility":"secret"}
+e:toast -hinders-> w:safe ^danger [committed] {}
+^warning -caused_by-> w:safe ^motive [committed] {}
+:: x:wine [Expectation committed] {"target":"f:poison","text":"The wine is safe","outcome":"overturned","because_of":["e:toast"]}
+reader_knows(f:custom, 5, reliable) ^custom [committed] {"exposure":"buried"}
+f:custom -foreshadows-> f:poison ^hint [committed] {}
+e:toast -needs-> f:custom ^order [committed] {}
+IKB
+ikb slice wants e:toast
+ikb slice wants w:safe
+ikb slice without w:safe
+ikb slice expectations f:poison
+ikb slice needs e:toast
+```
+
+- Ask `wants` about a scene, character, group, want or the whole book. Use `for` when a want is for someone else, `visibility: "secret"` when hidden from others, and `believes(owner, want, unaware)` when the character cannot see it in themselves. Use `from` on a new Want when an older want turns into it, `opposes` once for a conflict, and `advances`, `hinders`, `grants`, `costs` or `ends` for what a scene does to it. If the want motivates the scene, record that separately with `caused_by`. `wants` also lists beliefs about those wants and sayings that assert, deny or hide them (judging an owner's denial a lie unless a belief says otherwise).
+- Point `Expectation.target` at any node (including a `Want` or `Char`). Omit `text` only when `target` is a Fact, Event or Want the reader expects as stated. Set `outcome` to `confirmed` or `overturned`, or omit it when the book never settles it (a Fact, Event or Want with no `text` confirms when revealed). Give `because_of` the cues behind the guess. A hint points to the target or expectation with `foreshadows`, and an explicit turn can point to an expectation with `payoff_for`. The first reliable disclosure of a Fact or Want, a Thread's `payoff_event_id`, or the page of an Event marks the turn; give the reveal `valid_from_story` in an out-of-order story so `knows_true` beliefs are filtered in story time rather than page order.
+- A passage (Event, Part or Saying) `needs` a name, term, rule or event the reader is assumed to know there; earlier `Event.mentions` and non-hiding `Saying`s also count toward `first_use`. Put `reader_knows` on the explanation (an Event counts on its own page). Ask `needs` about a passage, a term or the whole book. It reports the first dated use and whether a reliable explanation was recorded by that page, including that page. Withheld material does not count.
 
 ## Outline
 

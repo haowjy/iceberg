@@ -20,6 +20,11 @@ believes(c:ann, f:open, knows_true) ^cold [committed] {"acquisition":"observed",
 reader_knows(f:open, 2, reliable) ^r_open [committed] {}
 "#;
 const HIDDEN: &str = r#"
+:: w:unseen [Want committed] {"owner":"c:ann","text":"UNSEEN warmth","visibility":"secret"}
+believes(c:ann, w:unseen, unaware) ^blind [committed] {"acquisition":"initial"}
+:: x:unseen [Expectation committed] {"target":"f:open","text":"UNSEEN weather","outcome":"overturned","because_of":["e:meet"]}
+e:meet -advances-> w:unseen ^advance [committed] {}
+e:meet -needs-> f:open ^needs [committed] {}
 :: c:unseen_villain [Char committed] {"name":"UNSEEN villain"}
 :: p:unseen_lair [Place committed] {"name":"UNSEEN lair"}
 :: g:unseen_cult [Group committed] {"name":"UNSEEN cult"}

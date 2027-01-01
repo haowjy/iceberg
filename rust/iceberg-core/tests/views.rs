@@ -86,6 +86,27 @@ reader_knows(k:style,3,reliable) ^read_rule [committed] {}
 "#,
     ),
     (
+        "wants and expectations",
+        r#"
+:: w:oil [Want committed] {"owner":"c:ann","for":"c:bob","text":"UNSEEN fuel","visibility":"secret","valid_from_page":1,"supersedes":"e:past"}
+:: w:dark [Want committed] {"owner":"c:bob","from":"w:oil","text":"UNSEEN darkness"}
+believes(c:bob, w:dark, unaware) ^blind [committed] {"acquisition":"initial","valid_from_story":1}
+w:oil -opposes-> w:dark ^opposed [committed] {}
+e:meet -caused_by-> w:oil ^motive [committed] {}
+e:meet -grants-> w:oil ^got [committed] {}
+e:meet -costs-> w:dark ^paid [committed] {"props":{"price":"UNSEEN price"}}
+e:meet -hinders-> w:dark ^blocks [committed] {"valid_from_page":2}
+:: x:oil [Expectation committed] {"target":"f:oil","text":"UNSEEN water","outcome":"overturned","because_of":["e:meet"]}
+:: x:tide [Expectation committed] {"target":"f:tide","because_of":["e:meet"]}
+:: x:bob [Expectation committed] {"target":"c:bob","text":"UNSEEN saint","because_of":["e:meet"]}
+e:meet -payoff_for-> x:bob ^turn_bob [committed] {}
+e:meet -needs-> f:oil ^need [committed] {"valid_from_page":2}
+reader_knows(^need, 2, reliable) ^r_need [committed] {}
+says(c:ann, w:oil, asserts) ^s_want [committed] {"event_id":"e:meet","words":"UNSEEN wish"}
+says(c:bob, x:oil, asserts) ^s_guess [committed] {"event_id":"e:meet","words":"UNSEEN guess"}
+"#,
+    ),
+    (
         "secret_fact",
         r#"
 :: f:killer [Fact committed] {"observable_sign":"UNSEEN smell","text":"UNSEEN killer","visibility":"secret"}
@@ -468,7 +489,7 @@ fn rewording_what_only_the_author_sees_changes_nothing() {
 :: c:zed [Char committed] {"name":"@@","public_name":"Zed","aliases":["@@"],"social_role":"@@","description":"@@","tags":["@@"],"wound":"@@","disposition_reason":"@@","meta":{"n":"@@"}}
 c:zed -located_at-> p:hall ^at_zed [committed] {"valid_from_page":1,"props":{"custom":"@@"},"spans":[{"doc_id":"@@","quote":"@@"}]}
 :: k:law [Constraint committed] {"name":"Law","statement":"No fire","forbids_tags":["@@"]}
-:: t:open [Thread committed] {"summary":"Who is Zed?","visibility":"common","valid_from_page":1,"projected_outcome":"@@","closure_note":"@@","stakes":{"cost_if_fail":"@@"}}
+:: t:open [Thread committed] {"summary":"Who is Zed?","visibility":"common","valid_from_page":1,"closure_note":"@@","stakes":{"cost_if_fail":"@@"}}
 says(c:bob, f:oil, likens) ^say_reword [committed] {"event_id":"e:meet","as":"o:lamp","form":"simile","ground":"@@","angle":"sense","colored_by":"c:ann","recognized_at":9,"words":"Like a lamp"}
 reader_knows(c:zed, 1, reliable) ^r_zed [committed] {}
 "#;

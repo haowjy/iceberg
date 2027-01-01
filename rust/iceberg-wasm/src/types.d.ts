@@ -251,6 +251,8 @@ export type NodeKind =
   | "Constraint"
   | "Part"
   | "Scheme"
+  | "Want"
+  | "Expectation"
   | "Voice"
   | "Image"
   | "Problem";
@@ -301,6 +303,9 @@ export type SliceName =
   | "relations"
   | "shape"
   | "scheme"
+  | "wants"
+  | "expectations"
+  | "needs"
   | "without"
   | "problems"
   | "voice"
@@ -311,7 +316,7 @@ export type SliceName =
 export type Detail = "full" | "compact" | "names_only";
 
 export interface SliceOptions extends PovOptions {
-  /** Whose view to read: the author's by default. `needs_plant`, `readiness`, `shape`, `scheme`, `without`, `problems`, `voice`, `image` and `told` are for the author only. */
+  /** Whose view to read: the author's by default. `needs_plant`, `readiness`, `shape`, `scheme`, `wants`, `expectations`, `needs`, `without`, `problems`, `voice`, `image` and `told` are for the author only. */
   mode?: "author" | "pov" | "reader";
   /** The character, in `pov` mode. */
   pov_char_id?: string;

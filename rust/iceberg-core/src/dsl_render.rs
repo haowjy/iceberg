@@ -164,6 +164,8 @@ impl Record {
                 Body::Image(_) => Body::Image(Default::default()),
                 Body::Problem(_) => Body::Problem(Default::default()),
                 Body::Scheme(_) => Body::Scheme(Default::default()),
+                Body::Want(_) => Body::Want(Default::default()),
+                Body::Expectation(_) => Body::Expectation(Default::default()),
                 Body::Play(_) => Body::Play(Default::default()),
                 Body::Reader(_) => Body::Reader(Default::default()),
                 Body::Signal(_) => Body::Signal(Default::default()),
@@ -277,7 +279,9 @@ impl Record {
     /// The field that `label` reads.
     pub(crate) fn label_field(&self) -> &'static str {
         match self.body {
-            Body::Fact(_) | Body::Problem(_) => "text",
+            Body::Fact(_) | Body::Problem(_) | Body::Want(_) => "text",
+            Body::Expectation(ref x) if x.text.is_some() => "text",
+            Body::Expectation(_) => "target",
             Body::Event(_) | Body::Thread(_) | Body::Part(_) => "summary",
             _ => "name",
         }
