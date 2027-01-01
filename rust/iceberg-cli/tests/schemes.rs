@@ -61,6 +61,68 @@ fn a_role_changes_hands_in_the_middle_of_the_story() {
 }
 
 #[test]
+fn part_spans_order_and_count_against_contained_events() {
+    let kb = r#"
+:: s [Scheme committed] {"name":"Arc","steps":[{"name":"setup"},{"name":"clash"},{"name":"resolve"}]}
+:: ch1 [Part committed] {"summary":"Opening","from_page":1}
+:: ch2 [Part committed] {"summary":"Climax","from_page":10}
+:: ch3 [Part committed] {"summary":"Aftermath","from_page":20}
+:: e:fight [Event committed] {"summary":"The duel","t_page":15}
+:: e:after [Event committed] {"summary":"The cleanup","t_page":25}
+plays(ch1, s, setup) ^p1 [committed] {}
+plays(e:fight, s, clash) ^p2 [committed] {}
+plays(ch2, s, resolve) ^p3 [committed] {}
+plays(e:fight, s, resolve) ^p4 [committed] {}
+plays(e:after, s, resolve) ^p5 [committed] {}
+"#;
+    let dir = Dir::new(&[("iceberg.toml", ""), ("arc.ikb", kb)]);
+    dir.ikb(&["check"]).exits(0);
+    // ch2 spans pages 10..20 and holds e:fight at page 15, so resolve on ch2 is not ahead of clash.
+    let scheme = dir.ikb(&["slice", "scheme", "s", "--json"]).exits(0).json();
+    let line = &scheme["notes"]["s"]["storylines"][0];
+    assert_eq!(line["out_of_place"], json!([]));
+    assert_eq!(line["ambiguous"], false);
+    // Neither ch2 (10..20) nor e:fight (15) finished before the other; both finished before e:after (25).
+    let shape = dir.ikb(&["slice", "shape", "--json"]).exits(0).json();
+    let steps = |part: &str| shape["notes"][part]["steps"].as_array().unwrap().clone();
+    let before_of = |part: &str, name: &str, event: Option<&str>| {
+        steps(part)
+            .into_iter()
+            .find(|s| s["name"] == name && s.get("event").and_then(|v| v.as_str()) == event)
+            .unwrap()["before"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(before_of("ch2", "resolve", None), 0);
+    assert_eq!(before_of("ch2", "resolve", Some("e:fight")), 0);
+    assert_eq!(before_of("ch3", "resolve", Some("e:after")), 2);
+
+    // An event outside and after ch2 playing an earlier step IS out of place.
+    let inverted = r#"
+:: s [Scheme committed] {"name":"Arc","steps":[{"name":"setup"},{"name":"resolve"}]}
+:: ch1 [Part committed] {"summary":"First","from_page":1}
+:: ch2 [Part committed] {"summary":"Second","from_page":10}
+:: e:late [Event committed] {"summary":"Late setup","t_page":15}
+plays(ch1, s, resolve) ^p1 [committed] {}
+plays(e:late, s, setup) ^p2 [committed] {}
+"#;
+    let dir2 = Dir::new(&[("iceberg.toml", ""), ("inv.ikb", inverted)]);
+    dir2.ikb(&["check"]).exits(0);
+    let inv = dir2
+        .ikb(&["slice", "scheme", "s", "--json"])
+        .exits(0)
+        .json();
+    assert_eq!(
+        inv["notes"]["s"]["storylines"][0]["out_of_place"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(inv["notes"]["s"]["storylines"][0]["ambiguous"], true);
+}
+
+#[test]
 fn only_declared_steps_and_roles_can_be_played() {
     let dir = Dir::new(&[("iceberg.toml", "")]);
     for line in [

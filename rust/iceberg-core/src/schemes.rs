@@ -5,17 +5,24 @@ use crate::parts::Layout;
 use crate::schema::*;
 use crate::slices::bounded;
 use serde_json::{json, Value};
-use std::cmp::Reverse;
 
-fn dates(r: &Record, layout: &Layout) -> Option<(Option<i64>, Option<i64>)> {
+type Span = (i64, i64);
+
+fn dates(r: &Record, layout: &Layout) -> Option<(Option<Span>, Option<Span>)> {
     match &r.body {
-        Body::Part(_) => Some((layout.stretches.get(r.id.as_str()).map(|s| s.0), None)),
-        Body::Event(e) => Some((e.t_page, e.t_story)),
+        Body::Part(_) => Some((
+            layout
+                .stretches
+                .get(r.id.as_str())
+                .map(|&(from, until)| (from, until.map_or(i64::MAX, |u| u.saturating_sub(1)))),
+            None,
+        )),
+        Body::Event(e) => Some((e.t_page.map(|p| (p, p)), e.t_story.map(|s| (s, s)))),
         _ => None,
     }
 }
 
-/// Count uses on earlier pages, separately for each step of each storyline.
+/// Count uses on strictly earlier pages, separately for each step of each storyline.
 pub(crate) fn earlier_steps<'a>(
     snap: &'a Snapshot,
     layout: &Layout<'a>,
@@ -23,81 +30,140 @@ pub(crate) fn earlier_steps<'a>(
     let mut uses = BTreeMap::<_, Vec<_>>::new();
     for (_, p) in snap.plays() {
         let Some(r) = snap.get(&p.what) else { continue };
-        let Some((Some(page), _)) = dates(r, layout) else {
+        let Some((Some((start, end)), _)) = dates(r, layout) else {
             continue;
         };
         uses.entry((&p.scheme, &p.storyline, &p.name))
             .or_default()
-            .push((page, r.id.as_str()));
+            .push((start, end, r.id.as_str()));
     }
     let mut notes = HashMap::<_, Vec<_>>::new();
     for ((scheme, line, name), mut sites) in uses {
         sites.sort_unstable();
         sites.dedup();
-        let mut before = 0;
-        for group in sites.chunk_by(|a, b| a.0 == b.0) {
-            for &(page, id) in group {
-                let mut note = json!({"scheme":scheme,"name":name,"before":before});
-                if line.is_some() {
-                    note["in"] = json!(line);
-                }
-                let owner = if layout.parts.contains_key(id) {
-                    id
-                } else {
-                    let Some(part) = layout.innermost_at(page) else {
-                        continue;
-                    };
-                    note["event"] = json!(id);
-                    part
-                };
-                notes.entry(owner).or_default().push(note);
+        let mut ends: Vec<i64> = sites.iter().map(|&(_, end, _)| end).collect();
+        ends.sort_unstable();
+        for (start, _, id) in sites {
+            let before = ends.partition_point(|&end| end < start);
+            let mut note = json!({"scheme":scheme,"name":name,"before":before});
+            if line.is_some() {
+                note["in"] = json!(line);
             }
-            before += group.len();
+            let owner = if layout.parts.contains_key(id) {
+                id
+            } else {
+                let Some(part) = layout.innermost_at(start) else {
+                    continue;
+                };
+                note["event"] = json!(id);
+                part
+            };
+            notes.entry(owner).or_default().push(note);
         }
     }
     notes
 }
 
-/// Length of the longest strictly increasing subsequence ending at each entry.
-fn lengths<T: Ord>(indices: impl Iterator<Item = T>) -> Vec<usize> {
-    let mut tails = Vec::new();
-    indices
-        .map(|i| {
-            let at = tails.partition_point(|t| *t < i);
-            if at == tails.len() {
-                tails.push(i)
-            } else {
-                tails[at] = i
+fn merge_spans(mut spans: Vec<Span>) -> Vec<Span> {
+    spans.sort_unstable();
+    let mut merged: Vec<Span> = Vec::new();
+    for (a, b) in spans {
+        if let Some(last) = merged.last_mut() {
+            if a <= last.1 {
+                last.1 = last.1.max(b);
+                continue;
             }
-            at + 1
-        })
-        .collect()
+        }
+        merged.push((a, b));
+    }
+    merged
 }
 
-/// In time order (step order breaks ties), a strictly increasing sequence of step
-/// indices uses each step at most once. An occurrence fits a longest sequence iff
-/// its longest prefix and suffix meet at the optimum. A choice of *step* at any
-/// rank means a different minimum set of omissions. Repeated dates alone don't.
-fn order(indices: &[usize]) -> (BTreeSet<usize>, bool) {
-    let prefix = lengths(indices.iter());
-    let suffix = lengths(indices.iter().rev().map(Reverse));
-    let best = prefix.iter().copied().max().unwrap_or(0);
-    let mut possible = HashSet::new();
-    let mut next = usize::MAX;
-    let mut rank = best;
-    let mut out: BTreeSet<_> = indices.iter().copied().collect();
-    for ((&i, n), m) in indices.iter().zip(prefix).rev().zip(suffix) {
-        if n + m != best + 1 {
-            continue;
+fn earliest(spans: &[Span], after: i64) -> Option<i64> {
+    let at = spans.partition_point(|&(_, b)| b < after);
+    spans.get(at).map(|&(a, _)| a.max(after))
+}
+
+fn latest(spans: &[Span], before: i64) -> Option<i64> {
+    let at = spans
+        .partition_point(|&(a, _)| a <= before)
+        .checked_sub(1)?;
+    Some(spans[at].1.min(before))
+}
+
+/// Choose at most one point inside one dated span per step so as many steps as possible
+/// appear in non-decreasing time order. A choice of *step* among optimal chains makes the
+/// omission set ambiguous; repeated dates alone don't.
+fn order(step_spans: Vec<Vec<Span>>) -> (BTreeSet<usize>, bool) {
+    let u: Vec<Vec<Span>> = step_spans.into_iter().map(merge_spans).collect();
+    let n = u.len();
+    let mut pref = vec![Vec::new(); n + 1];
+    pref[0] = vec![i64::MIN];
+    for i in 0..n {
+        let mut next = pref[i].clone();
+        for (k, &after) in pref[i].iter().enumerate() {
+            if let Some(t) = earliest(&u[i], after) {
+                if k + 1 == next.len() {
+                    next.push(t);
+                } else {
+                    next[k + 1] = next[k + 1].min(t);
+                }
+            }
         }
-        possible.insert(i);
-        if n == rank && i < next {
-            next = i;
-            rank -= 1;
-            out.remove(&i);
+        pref[i + 1] = next;
+    }
+    let mut suff = vec![Vec::new(); n + 1];
+    suff[n] = vec![i64::MAX];
+    for i in (0..n).rev() {
+        let mut prev = suff[i + 1].clone();
+        for (k, &before) in suff[i + 1].iter().enumerate() {
+            if let Some(t) = latest(&u[i], before) {
+                if k + 1 == prev.len() {
+                    prev.push(t);
+                } else {
+                    prev[k + 1] = prev[k + 1].max(t);
+                }
+            }
+        }
+        suff[i] = prev;
+    }
+    let best = pref[n].len() - 1;
+    let mut possible = 0;
+    for i in 0..n {
+        let fits = (0..pref[i].len().min(best)).any(|k| {
+            let need = best - 1 - k;
+            suff[i + 1]
+                .get(need)
+                .is_some_and(|&limit| earliest(&u[i], pref[i][k]).is_some_and(|t| t <= limit))
+        });
+        if fits {
+            possible += 1;
         }
     }
-    (out, possible.len() > best)
+    let mut out = BTreeSet::new();
+    let mut cur = i64::MIN;
+    let mut kept = 0;
+    for i in 0..n {
+        if u[i].is_empty() {
+            continue;
+        }
+        let takes = kept < best
+            && suff[i + 1].get(best - 1 - kept).is_some_and(|&limit| {
+                earliest(&u[i], cur).is_some_and(|t| {
+                    if t <= limit {
+                        cur = t;
+                        kept += 1;
+                        true
+                    } else {
+                        false
+                    }
+                })
+            });
+        if !takes {
+            out.insert(i);
+        }
+    }
+    (out, possible > best)
 }
 
 type Cast<'a> = BTreeMap<&'a str, BTreeMap<&'a str, Vec<&'a Record>>>;
@@ -169,7 +235,7 @@ impl Line<'_> {
         let mut missing = Vec::new();
         let mut optional_missing = Vec::new();
         let mut repeated = Vec::new();
-        let mut sequence = Vec::new();
+        let mut step_spans = vec![Vec::new(); scheme.steps.len()];
         for (i, step) in scheme.steps.iter().enumerate() {
             let mut plays = Vec::new();
             for &(r, p) in self.acts.get(step.name.as_str()).into_iter().flatten() {
@@ -181,15 +247,15 @@ impl Line<'_> {
                     Clock::Story => story,
                     Clock::None => None,
                 };
-                if let Some(at) = at {
-                    sequence.push((at, i));
+                if let Some(span) = at {
+                    step_spans[i].push(span);
                 }
                 let mut site = json!({"what":p.what});
-                if let Some(t) = page {
-                    site["page"] = json!(t);
+                if let Some((from, _)) = page {
+                    site["page"] = json!(from);
                 }
-                if let Some(t) = story {
-                    site["story"] = json!(t);
+                if let Some((from, _)) = story {
+                    site["story"] = json!(from);
                 }
                 if p.implied {
                     site["implied"] = json!(true);
@@ -202,7 +268,16 @@ impl Line<'_> {
                         site["instead"] = json!(e.actors);
                     }
                 }
-                plays.push(((at.is_none(), at, page, story, &p.what), site));
+                plays.push((
+                    (
+                        at.is_none(),
+                        at.map(|s| s.0),
+                        page.map(|s| s.0),
+                        story.map(|s| s.0),
+                        &p.what,
+                    ),
+                    site,
+                ));
             }
             if plays.is_empty() {
                 if step.optional {
@@ -221,8 +296,7 @@ impl Line<'_> {
             }
             steps.push(row);
         }
-        sequence.sort_unstable();
-        let (out, ambiguous) = order(&sequence.into_iter().map(|(_, i)| i).collect::<Vec<_>>());
+        let (out, ambiguous) = order(step_spans);
         let out: Vec<_> = out.into_iter().map(|i| &scheme.steps[i].name).collect();
         let mut reading = self.cast(scheme);
         reading["in"] = json!(line);
@@ -287,8 +361,7 @@ pub(crate) fn scheme_slice(
 
 #[test]
 fn omissions_match_an_exhaustive_search_including_ties() {
-    // Every string of six acts drawn from four steps. Enumerate all subsets of
-    // the four steps and check whether the string contains each in order.
+    // Every string of six point acts drawn from four steps.
     for mut code in 0..4usize.pow(6) {
         let acts: Vec<_> = (0..6)
             .map(|_| {
@@ -297,6 +370,10 @@ fn omissions_match_an_exhaustive_search_including_ties() {
                 i
             })
             .collect();
+        let mut step_spans = vec![Vec::new(); 4];
+        for (t, &i) in acts.iter().enumerate() {
+            step_spans[i].push((t as i64, t as i64));
+        }
         let mut choices = Vec::new();
         for bits in 0..16 {
             let mut tail = acts.iter();
@@ -307,11 +384,54 @@ fn omissions_match_an_exhaustive_search_including_ties() {
         }
         let best = choices.iter().map(Vec::len).max().unwrap();
         choices.retain(|v| v.len() == best);
-        let (out, tied) = order(&acts);
+        let (out, tied) = order(step_spans);
         let kept: Vec<_> = (0..4)
             .filter(|i| acts.contains(i) && !out.contains(i))
             .collect();
         assert!(choices.contains(&kept), "{acts:?}");
         assert_eq!(tied, choices.len() > 1, "{acts:?}");
+    }
+    // Every combination of four steps, each absent or spanning a closed interval in 0..=3.
+    let mut domains: Vec<Vec<Span>> = vec![vec![]];
+    for a in 0..=3 {
+        for b in a..=3 {
+            domains.push(vec![(a, b)]);
+        }
+    }
+    let m = domains.len();
+    for mut code in 0..m.pow(4) {
+        let spans: Vec<_> = (0..4)
+            .map(|_| {
+                let d = domains[code % m].clone();
+                code /= m;
+                d
+            })
+            .collect();
+        let mut choices = Vec::new();
+        for bits in 0..16 {
+            let wanted: Vec<_> = (0..4).filter(|i| bits & (1 << i) != 0).collect();
+            let mut cur = i64::MIN;
+            let fits = wanted.iter().all(|&i| {
+                let Some(&(a, b)) = spans[i].first() else {
+                    return false;
+                };
+                if b < cur {
+                    return false;
+                }
+                cur = cur.max(a);
+                true
+            });
+            if fits {
+                choices.push(wanted);
+            }
+        }
+        let best = choices.iter().map(Vec::len).max().unwrap();
+        choices.retain(|v| v.len() == best);
+        let (out, tied) = order(spans.clone());
+        let kept: Vec<_> = (0..4)
+            .filter(|&i| !spans[i].is_empty() && !out.contains(&i))
+            .collect();
+        assert!(choices.contains(&kept), "{spans:?}");
+        assert_eq!(tied, choices.len() > 1, "{spans:?}");
     }
 }
