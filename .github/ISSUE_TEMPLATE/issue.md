@@ -16,7 +16,7 @@ about: Something goes wrong for writers, agents, or library callers, or is missi
 
 <!-- Show a concrete instance on main:
      - CLI / MCP / WASM bug: Setup (commit or `ikb --version`, minimal `.ikb`
-       / `.md` files or `.loro` store), numbered steps or exact commands, and
+       / `.md` files), numbered steps or exact commands, and
        Expect (what main does vs. what it should do). Paste errors and output
        verbatim; if you couldn't reproduce it, say what you saw and tried.
      - Structural or refactor issue: a concrete before/after scenario showing

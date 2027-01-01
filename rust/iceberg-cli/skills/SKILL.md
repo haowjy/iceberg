@@ -1,7 +1,7 @@
 ---
 name: ikb
 description: |
-  CLI reference for Iceberg (`ikb` / `iceberg`): story facts as lines in `.ikb` files, data model, commands, POV/secret limits, errors, and common mistakes. Served by `ikb skill show`.
+  CLI reference for Iceberg (`ikb`): story facts as lines in `.ikb` files, data model, commands, POV/secret limits, errors, and common mistakes. Served by `ikb skill show`.
 ---
 
 # Iceberg CLI Mechanics (`ikb`)
@@ -37,7 +37,7 @@ IKB
 ikb check
 ```
 
-`iceberg.toml` is optional in a git repo. It takes `pack` (`fiction` or `core`), `story_dirs` (chapter folders to track, such as `["story"]`) and `exclude` (folders, files or globs to leave out), or `kb` (a `.loro` store to read instead, see below). A subfolder with its own `iceberg.toml` is a separate project.
+`iceberg.toml` is optional in a git repo. It takes `pack` (`fiction` or `core`), `story_dirs` (chapter folders to track, such as `["story"]`) and `exclude` (folders, files or globs to leave out). A subfolder with its own `iceberg.toml` is a separate project.
 
 Every field and relation, and the form of every line: `ikb skill show schema` (or `ikb skill show schema <Kind>` for one kind/section). Add `--json` to any command for structured output.
 
@@ -184,10 +184,6 @@ ikb check --format md                        # a Markdown brief of what to rerea
 ```
 
 To keep the old version on record, add a new line with a new ID and `"supersedes":"OLD_ID"`, and point dependents at the new ID.
-
-## A `.loro` store (optional)
-
-A `.loro` file is a CRDT store that another program writes, such as an editor with live collaboration. `ikb` only reads one: name it with `--kb FILE.loro`, `IKB_PATH`, or `kb = "FILE.loro"` in `iceberg.toml`, and add `--branch NAME` for a branch. `stamp`, `warnings`, `fmt`, `@allow` and the comparison with git work on text only. To edit a store as text, copy a branch into a new project: `ikb export --from-loro FILE.loro --out DIR`.
 
 ## Common mistakes
 

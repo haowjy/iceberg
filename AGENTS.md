@@ -2,11 +2,11 @@
 
 A plain-text compiler for story facts (`v0.7`): a linter for contradictions and drift, and a zero-leak POV engine, over
 `.ikb` files. Pure Rust workspace (`meridian-iceberg-core`, `meridian-iceberg-cli`, and `meridian-iceberg-wasm`), shipped as
-native `ikb` / `iceberg` binaries (GitHub Releases, crates.io, and PyPI via `maturin` `bindings = "bin"`), a Rust crate,
+the native `ikb` binary (GitHub Releases, crates.io, and PyPI via `maturin` `bindings = "bin"`), a Rust crate,
 and an npm WebAssembly package.
 
 The author and the agent edit the text; Iceberg checks it. The CLI and the MCP server write no records and no prose: only
-`stamp` and `fmt` touch `.ikb` files, `export` makes new ones, and `render` writes a page to read. There is no backward
+`stamp` and `fmt` touch `.ikb` files, and `render` writes a page to read. There is no backward
 compatibility: an older format is refused, not migrated.
 
 ## Layout
@@ -20,7 +20,7 @@ compatibility: an older format is refused, not migrated.
   - `dsl.rs` — the only Line-DSL parser, for `*.ikb` text and fenced `ikb` blocks of `.md` files. It checks syntax,
     header/body conflicts, intervals and duplicate IDs; the record schema is the validator's to check.
     A new field that holds a record ID goes in `ID_FIELDS`, or an NFD spelling of it dangles.
-  - `allow.rs` — `@allow` hashes and suppression. The hash covers records as written, so a text store must not fill in
+  - `allow.rs` — `@allow` hashes and suppression. The hash covers records as written, so reading and formatting must not fill in
     defaults, and a new warning must list what it rests on in `witness_ids`, which `refs` is matched against.
   - `schema.rs` — every record type, typed. Fields are in the order a brief lists them.
   - `snapshot.rs`, `redaction.rs`, `projections.rs`, `slices.rs`, `mermaid.rs`, `dsl_render.rs`, `markdown.rs` — views,
@@ -31,15 +31,15 @@ compatibility: an older format is refused, not migrated.
     them. It reports counts, never a score or a verdict that a stretch is dull: nobody has shown that one predicts readers.
   - `markdown.rs` also has `render_project_markdown`, the whole project in words with a link and a passage for every
     span. It is the author's view and shows every secret.
-- `rust/iceberg-cli/` — the `ikb` and `iceberg` programs (`meridian-iceberg-cli`), one binary codebase under two names.
-  It holds the file, git, and `.loro` store access that `iceberg-core` must not have.
+- `rust/iceberg-cli/` — the `ikb` program (`meridian-iceberg-cli`).
+  It holds the file and git access that `iceberg-core` must not have.
   - `cli.rs` — arguments and text output of every command. Each handler builds the JSON first and words the text from it.
     `error.rs` is every failure: an exit code and a payload that says what to do. The advice must hold over MCP too,
     so it names no command-line flag that a tool lacks.
-  - `project.rs` — `Source` picks what to read (`--kb`, `IKB_PATH`, `kb` in `iceberg.toml`, else the text project) and
-    opens it anew for each request. Call `Kb::readable` before a read: a line that cannot be read may be the one that
-    hides a record. `Config::is_kb_file` decides which files hold records, on disk and in git alike: a rule kept in only
-    one of them shows up as records added or removed.
+  - `project.rs` — `find_root` and `Project::open` read a project folder's `.ikb` files and fenced `ikb` blocks anew for
+    each request. Call `Project::readable` before a read: a line that cannot be read may be the one that hides a record.
+    `Config::is_kb_file` decides which files hold records, on disk and in git alike: a rule kept in only one of them
+    shows up as records added or removed.
   - `reads.rs`, `check.rs` — what the CLI and the MCP server share. `find` searches the projected nodes only.
   - `spans.rs` — `verify-spans`: whether each quote is still in the prose. Doc IDs are root-relative; absolute, `..`,
     hidden, and symlink-escaping paths are refused. Anything that cannot be checked fails rather than passing. A quote is
@@ -47,9 +47,7 @@ compatibility: an older format is refused, not migrated.
   - `drift.rs` — `@reviewed-at` stamps. A chapter's notes are `CHAPTER.md.ikb`, and a stamp anywhere else counts for
     nothing. A stamp says the notes were reviewed, never that they are complete: word no output as if it did.
   - `files.rs`, `text.rs` — all-or-none file writes for `fmt` and `stamp` (keep `stamp`'s read inside its file lock),
-    plus `export` and `render`. `fmt` keeps each record exactly as written, because an `@allow` hash covers that.
-  - `loro_store.rs` — reads `.loro` stores, behind the default feature `loro`. A text project must work without it
-    (`--no-default-features`).
+    plus `render`. `fmt` keeps each record exactly as written, because an `@allow` hash covers that.
   - `mcp.rs` — JSON-RPC by hand over stdio. `view_tools` is what a locked `pov-read` server offers. A new argument there
     must choose only within the view, and `tests/mcp.rs` must send it with and without hidden records.
   - `skills/SKILL.md` — CLI mechanics guide, built into the binary and printed by `ikb skill show` (which also
@@ -63,8 +61,6 @@ compatibility: an older format is refused, not migrated.
 - `mars.toml` and `skills/ikb/SKILL.md` — Mars package manifest and thin experimental `/ikb` workflow skill (setup,
   `kb/` coexistence, POV/secret boundaries, error triage) that delegates version-matched CLI mechanics to
   `ikb skill show` (`rust/iceberg-cli/skills/`).
-- `spec/` — TLA+/TLC formal protocol specification (`LoroKBStore.tla` and its small nested and visibility configurations,
-  `run_tlc.sh`, and mutations that must fail). A change to merging or to the trust gate goes in the model too.
 - `tests/fixtures/v06_validator_parity_fixtures.json` — shared validator, transaction, DSL, and `@allow` parity fixtures
   read by both `rust/iceberg-core/tests/` and `rust/iceberg-wasm/index.test.mjs`.
 
@@ -79,9 +75,6 @@ of lines.
 
 - **WASM cleanliness.** `meridian-iceberg-core` must compile cleanly for `--target wasm32-unknown-unknown` with no OS
   filesystem or threading dependencies.
-- **Loro pin.** Keep `loro` (`1.21.3`) in `rust/iceberg-cli/Cargo.toml` and `rust/Cargo.lock` aligned with downstream
-  consumers (`meridian-flow`, `writing-assistant`).
-- **Text projects need no Loro.** `meridian-iceberg-cli` must compile and pass tests with `--no-default-features`.
 - **Diagnostic codes.** Every rule emits a code from `rust/iceberg-core/src/codes.rs`. Each `rule_id` needs a section in
   `rust/iceberg-core/docs/errors.md` that names all its codes and repairs one (`tests/skill.rs` enforces it).
 - **Parity fixtures.** Schema or rule changes in `rust/iceberg-core` require matching updates in
@@ -102,18 +95,17 @@ of lines.
   records, so filter before bounding, never after. `what_knows` is cut from `project_pov`, so it can never show more than
   `ikb pov`.
 - **A `pov-read` MCP server's callers are the ones it hides things from.** No tool, parameter, schema, or error may name
-  the lock, take a view, page, or branch, or differ because of a hidden record. A `pov` lock offers no `ikb_recall` (a
+  the lock, take a view or page, or differ because of a hidden record. A `pov` lock offers no `ikb_recall` (a
   record in full shows the author's verdict on a belief); it offers `ikb_find`, `ikb_pov`, `ikb_slice`, and `ikb_mermaid`
   over the locked view. Locks and the rating ceiling are refused on the `read` profile, whose callers choose their own view.
 
 ## Build & Verify
 
 ```bash
-# Rust workspace (fmt, clippy, tests, no-default-features, wasm target, packaging)
+# Rust workspace (fmt, clippy, tests, wasm target, packaging)
 cargo fmt --manifest-path rust/Cargo.toml --all --check
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 cargo test --locked --manifest-path rust/Cargo.toml
-cargo test --locked --manifest-path rust/Cargo.toml -p meridian-iceberg-cli --no-default-features
 cargo check --manifest-path rust/Cargo.toml -p meridian-iceberg-core --target wasm32-unknown-unknown
 cargo package --locked --manifest-path rust/Cargo.toml -p meridian-iceberg-core -p meridian-iceberg-cli
 
@@ -123,9 +115,6 @@ cargo package --locked --manifest-path rust/Cargo.toml -p meridian-iceberg-core 
 # PyPI native binary wheel & sdist
 uvx --from 'maturin>=1.7,<2' maturin build --release
 uvx --from 'maturin>=1.7,<2' maturin sdist
-
-# TLA+ / TLC protocol model checking
-./spec/run_tlc.sh
 ```
 
 ## Pull Requests

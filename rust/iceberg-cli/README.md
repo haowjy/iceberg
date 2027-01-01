@@ -4,7 +4,7 @@
 manuscript, which you or an agent edit; `ikb` checks them, shows what one character may know at a point in the story,
 and lists what to reread after a change. Part of [Meridian Iceberg](https://github.com/haowjy/iceberg).
 
-It is one native program, with no runtime to install. It is also installed under the name `iceberg`.
+It is one native program, with no runtime to install.
 
 ```bash
 cargo install meridian-iceberg-cli
@@ -34,11 +34,6 @@ ikb mcp --root my-novel --profile pov-read --lock-mode pov --lock-pov c:ann --lo
 ```
 
 Its callers are not told that anything is hidden.
-
-## Features
-
-`loro` (on by default) reads `.loro` stores. Build with `--no-default-features` to leave it out; text projects need
-nothing from it.
 
 ## License
 

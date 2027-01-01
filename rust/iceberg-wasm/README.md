@@ -50,7 +50,7 @@ It works in browsers and in Node 22.12 or later, with `import` or `require`. The
 nothing to load first; it adds about 940 KB compressed to a bundle. A page with a content security policy must allow
 `'wasm-unsafe-eval'`. Hosts that forbid compiling WebAssembly at run time, such as Cloudflare Workers, can't use it.
 
-The native CLI (`ikb` / `iceberg`) and MCP server are in
+The native CLI (`ikb`) and MCP server are in
 [`meridian-iceberg-cli`](https://crates.io/crates/meridian-iceberg-cli) (also distributed as a binary wheel on
 [PyPI](https://pypi.org/project/meridian-iceberg/)). Every rule and how to repair it is in
 [errors.md](https://github.com/haowjy/iceberg/blob/main/rust/iceberg-core/docs/errors.md).

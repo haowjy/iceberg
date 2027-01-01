@@ -4,7 +4,7 @@
 //! things from, so nothing they can see or send may name the lock or depend on a hidden record.
 use crate::check::{check, Options};
 use crate::error::{Error, Result};
-use crate::project::{Kb, Source};
+use crate::project::Project;
 use crate::reads;
 use crate::spans::{verify, ProseSource};
 use iceberg_core::schema::NODE_KINDS;
@@ -12,6 +12,7 @@ use iceberg_core::*;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, Write};
+use std::path::PathBuf;
 
 /// The first is offered to a client that asks for one not listed.
 const PROTOCOLS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
@@ -32,7 +33,6 @@ struct Args {
     include_undated: bool,
     include_quotes: bool,
     max_content_rating: Option<ContentRating>,
-    branch: Option<String>,
     pack: Option<Pack>,
     record_id: String,
     char_id: Option<String>,
@@ -179,14 +179,10 @@ fn author_tools() -> Vec<Tool> {
     let text = json!({"type": "string"});
     let number = json!({"type": "integer"});
     let flag = json!({"type": "boolean", "default": false});
-    let branch = json!({"branch": text});
-    let cuts = with(
-        branch.clone(),
-        json!({
-            "page": number, "story": number, "include_tentative": flag, "include_undated": flag,
-            "max_content_rating": {"type": "string", "enum": ["general", "teen", "mature", "explicit"]},
-        }),
-    );
+    let cuts = json!({
+        "page": number, "story": number, "include_tentative": flag, "include_undated": flag,
+        "max_content_rating": {"type": "string", "enum": ["general", "teen", "mature", "explicit"]},
+    });
     let view = with(
         cuts.clone(),
         json!({
@@ -203,9 +199,9 @@ fn author_tools() -> Vec<Tool> {
     vec![
         Tool::new(
             "ikb_check",
-            "Check the whole story for contradictions. A text project is also compared with its last commit.",
+            "Check the whole story for contradictions, compared with its last commit.",
             &[],
-            with(branch.clone(), json!({"pack": {"type": "string", "enum": ["fiction", "core"]}})),
+            json!({"pack": {"type": "string", "enum": ["fiction", "core"]}}),
         ),
         Tool::new(
             "ikb_pov",
@@ -246,13 +242,10 @@ fn author_tools() -> Vec<Tool> {
             "Check that every recorded quote still matches the prose, and list what depends on those that do not. Pass \
              texts as {doc_id: text} to check those instead of the manuscript folder.",
             &[],
-            with(
-                branch,
-                json!({
-                    "texts": {"type": "object", "additionalProperties": text},
-                    "doc_ids": {"type": "array", "items": text}, "report_untracked": flag,
-                }),
-            ),
+            json!({
+                "texts": {"type": "object", "additionalProperties": text},
+                "doc_ids": {"type": "array", "items": text}, "report_untracked": flag,
+            }),
         ),
         Tool::new("ikb_mermaid", MERMAID, &[], with(mermaid, view)),
         Tool::new(
@@ -328,29 +321,27 @@ fn view_tools(mode: ProjectionMode) -> Vec<Tool> {
 }
 
 struct Server {
-    source: Source,
-    branch: String,
+    root: PathBuf,
     lock: Option<ProjectionKey>,
     tools: Vec<Tool>,
 }
 
 /// Serve until the client closes its end.
-pub fn serve(source: Source, branch: &str, lock: Option<ProjectionKey>) -> Result<()> {
+pub fn serve(root: PathBuf, lock: Option<ProjectionKey>) -> Result<()> {
     let server = Server {
         tools: lock
             .as_ref()
             .map_or_else(author_tools, |key| view_tools(key.mode)),
-        branch: branch.into(),
-        source,
+        root,
         lock,
     };
     // Fail now, where the operator sees why. The callers of a view get no reason.
-    let kb = server.source.open(branch)?;
+    let project = Project::open(&server.root)?;
     if let Some(key) = &server.lock {
-        let kb = kb.readable()?;
-        project_snapshot(&kb.maps, key).map_err(|e| match (e, &key.pov_char_id) {
+        let project = project.readable()?;
+        project_snapshot(&project.maps, key).map_err(|e| match (e, &key.pov_char_id) {
             (ProjectionError::NotFoundOrHidden, Some(who)) => Error::new(
-                format!("No committed character {who} on branch {branch}"),
+                format!("No committed character {who}"),
                 "Correct --lock-pov",
             ),
             (e, _) => e.into(),
@@ -434,12 +425,12 @@ impl Server {
     }
 
     fn instructions(&self) -> &'static str {
-        match (&self.source, &self.lock) {
-            (Source::Project(_), None) => {
+        match &self.lock {
+            None => {
                 "A story knowledge base in .ikb files and the ikb blocks of .md files. Edit those files to change it, \
                  and run ikb_check when you finish. Never weaken a rule or a secret to get past an error."
             }
-            _ => "A story knowledge base. These tools only read it.",
+            Some(_) => "A story knowledge base. These tools only read it.",
         }
     }
 
@@ -459,25 +450,29 @@ impl Server {
                 max_content_rating: args.max_content_rating,
                 ..ProjectionKey::new(args.mode)
             };
-            let kb = self
-                .source
-                .open(args.branch.as_deref().unwrap_or(&self.branch))?;
+            let project = Project::open(&self.root)?;
             return match tool.name {
-                "ikb_check" => check_all(&kb, args.pack),
-                "ikb_verify_spans" => verify_all(&kb.readable()?, args),
-                _ => read(&kb.readable()?, tool.name, &key, args, false),
+                "ikb_check" => check_all(&project, args.pack),
+                "ikb_verify_spans" => verify_all(&project.readable()?, args),
+                _ => read(&project.readable()?, tool.name, &key, args, false),
             };
         };
-        let kb = self.source.open(&self.branch).and_then(Kb::readable).ok();
+        let project = Project::open(&self.root).and_then(Project::readable).ok();
         // A record that cannot be read may be a hidden one, which its error would name.
-        let kb = kb.filter(|kb| snapshot(&kb.maps, &QueryContext::default()).is_ok());
-        let kb =
-            kb.ok_or_else(|| Error::new("The story cannot be read right now", "Try again later"))?;
-        read(&kb, tool.name, key, args, true)
+        let project = project.filter(|p| snapshot(&p.maps, &QueryContext::default()).is_ok());
+        let project = project
+            .ok_or_else(|| Error::new("The story cannot be read right now", "Try again later"))?;
+        read(&project, tool.name, key, args, true)
     }
 }
 
-fn read(kb: &Kb, tool: &str, key: &ProjectionKey, args: Args, locked: bool) -> Result<Value> {
+fn read(
+    project: &Project,
+    tool: &str,
+    key: &ProjectionKey,
+    args: Args,
+    locked: bool,
+) -> Result<Value> {
     let limit = args.limit.unwrap_or(MAX_LIMIT);
     let detail = args.detail.unwrap_or(Detail::Compact);
     match tool {
@@ -493,10 +488,16 @@ fn read(kb: &Kb, tool: &str, key: &ProjectionKey, args: Args, locked: bool) -> R
                 known_only: locked,
                 limit,
             };
-            reads::pov(kb, if locked { key } else { &own }, scene, detail, false)
+            reads::pov(
+                project,
+                if locked { key } else { &own },
+                scene,
+                detail,
+                false,
+            )
         }
         "ikb_find" => reads::find(
-            kb,
+            project,
             key,
             &args.query,
             args.kinds.as_deref(),
@@ -504,9 +505,10 @@ fn read(kb: &Kb, tool: &str, key: &ProjectionKey, args: Args, locked: bool) -> R
             args.offset,
         ),
         "ikb_recall" => {
-            let home = kb.home.as_deref().filter(|_| !locked);
-            let prose = home.map(ProseSource::folder).transpose()?;
-            reads::recall(kb, key, &args.record_id, prose.as_ref(), Detail::Full)
+            let prose = (!locked)
+                .then(|| ProseSource::folder(&project.root))
+                .transpose()?;
+            reads::recall(project, key, &args.record_id, prose.as_ref(), Detail::Full)
         }
         "ikb_slice" => {
             let slice = args.slice_name.expect("it is required");
@@ -519,7 +521,7 @@ fn read(kb: &Kb, tool: &str, key: &ProjectionKey, args: Args, locked: bool) -> R
                 limit: Some(limit),
                 ..SliceOptions::for_key(key)
             };
-            reads::slice(kb, slice, args.target_id.as_deref(), &options)
+            reads::slice(project, slice, args.target_id.as_deref(), &options)
         }
         "ikb_mermaid" => {
             let defaults = MermaidOptions::default();
@@ -530,34 +532,28 @@ fn read(kb: &Kb, tool: &str, key: &ProjectionKey, args: Args, locked: bool) -> R
                 max_nodes: args.limit.unwrap_or(defaults.max_nodes),
                 ..defaults
             };
-            reads::mermaid(kb, key, options)
+            reads::mermaid(project, key, options)
         }
         _ => unreachable!("every tool is listed"),
     }
 }
 
 /// Its callers are agents, whatever `IKB_TRUST_MODE` says.
-fn check_all(kb: &Kb, pack: Option<Pack>) -> Result<Value> {
+fn check_all(project: &Project, pack: Option<Pack>) -> Result<Value> {
     let options = Options {
         pack,
         ..Default::default()
     };
-    Ok(check(kb, &options)?.json(kb, false))
+    Ok(check(project, &options)?.json(project, false))
 }
 
-fn verify_all(kb: &Kb, args: Args) -> Result<Value> {
-    let prose = match (args.texts, &kb.home) {
-        (Some(texts), _) => ProseSource::texts(texts),
-        (None, Some(home)) => ProseSource::folder(home)?,
-        (None, None) => {
-            return Err(Error::new(
-                "This server was started without a manuscript folder",
-                "Pass the prose in texts",
-            ))
-        }
+fn verify_all(project: &Project, args: Args) -> Result<Value> {
+    let prose = match args.texts {
+        Some(texts) => ProseSource::texts(texts),
+        None => ProseSource::folder(&project.root)?,
     };
     Ok(json!(verify(
-        kb,
+        project,
         &prose,
         args.doc_ids.as_deref(),
         args.report_untracked

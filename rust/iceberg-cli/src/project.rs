@@ -1,13 +1,11 @@
-//! Where records come from: the text files of a project folder, what git last committed of them, or a `.loro` store.
+//! Reading a project folder's text files and what git last committed of them.
 use crate::error::{at, Error, Result};
-use crate::loro_store;
 use iceberg_core::schema::Record;
 use iceberg_core::{
     parse_dsl_files, AllowDirective, Pack, ParseDiagnostic, ParseResult, RawKbMaps,
     ReviewedAtDirective, SourceLocation,
 };
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -24,8 +22,6 @@ pub struct Config {
     pub story_dirs: Vec<String>,
     /// Folders, files or globs to leave out.
     pub exclude: Vec<String>,
-    /// A `.loro` store to read in place of the text files.
-    pub kb: Option<String>,
 }
 
 /// Without the `\\?\` that Windows puts in front, which git and people cannot read.
@@ -157,6 +153,7 @@ impl Config {
 pub struct Project {
     pub root: PathBuf,
     pub config: Config,
+    pub maps: RawKbMaps,
     pub files: Vec<String>,
     pub locations: BTreeMap<String, SourceLocation>,
     pub stamps: Vec<ReviewedAtDirective>,
@@ -166,6 +163,34 @@ pub struct Project {
 }
 
 impl Project {
+    pub fn open(root: &Path) -> Result<Self> {
+        let config = load_config(root)?;
+        let mut found = Vec::new();
+        walk(root, "", &config, &mut found)?;
+        let (mut parsed, mut errors) = parse_files(&found);
+        errors.append(&mut parsed.errors);
+        errors.append(&mut drop_invalid(&mut parsed));
+        errors.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+        Ok(Self {
+            root: root.into(),
+            config,
+            maps: parsed.maps,
+            files: found.into_iter().map(|(doc, _)| doc).collect(),
+            locations: parsed.locations,
+            stamps: parsed.stamps,
+            allows: parsed.allows,
+            errors,
+        })
+    }
+
+    /// Refuse a line that cannot be read.
+    pub fn readable(self) -> Result<Self> {
+        match self.errors.as_slice() {
+            [] => Ok(self),
+            errors => Err(Error::unread(errors)),
+        }
+    }
+
     /// Whether the file is this project's: not excluded, and not in a folder that is a project of its own.
     pub fn owns(&self, doc: &str) -> bool {
         let mut folders = Path::new(doc).ancestors().skip(1);
@@ -174,53 +199,7 @@ impl Project {
     }
 }
 
-/// The records of one knowledge base.
-#[derive(Debug)]
-pub struct Kb {
-    pub maps: RawKbMaps,
-    pub pack: Pack,
-    pub branch: String,
-    /// Changes when any record does.
-    pub frontier: String,
-    /// The manuscript folder, if one is known.
-    pub home: Option<PathBuf>,
-    /// `None` for a `.loro` store.
-    pub project: Option<Project>,
-}
-
-impl Kb {
-    pub fn unread(&self) -> &[ParseDiagnostic] {
-        self.project.as_ref().map_or(&[], |p| &p.errors)
-    }
-    /// The project, for what only text files have.
-    pub fn text(&self) -> Result<&Project> {
-        self.project.as_ref().ok_or_else(|| {
-            Error::new(
-                "This works on the text files of a project, not on a .loro store",
-                "Leave out --kb, IKB_PATH and the kb of iceberg.toml, or copy the store to text with 'ikb export --from-loro'",
-            )
-        })
-    }
-    /// Refuse a line that cannot be read.
-    pub fn readable(self) -> Result<Self> {
-        match self.unread() {
-            [] => Ok(self),
-            errors => Err(Error::unread(errors)),
-        }
-    }
-}
-
-/// What to read. It is opened anew for each request, since its files change.
-#[derive(Debug, Clone)]
-pub enum Source {
-    Project(PathBuf),
-    Store {
-        path: PathBuf,
-        home: Option<PathBuf>,
-    },
-}
-
-/// The folder of a text project: `root`, or the nearest one up from here with an `iceberg.toml` or `.git`.
+/// The project folder: `root`, or the nearest one up from here with an `iceberg.toml` or `.git`.
 pub fn find_root(root: Option<&Path>) -> Result<PathBuf> {
     if let Some(root) = root {
         return match canonical(root) {
@@ -240,80 +219,6 @@ pub fn find_root(root: Option<&Path>) -> Result<PathBuf> {
                 "Run inside a git repo, add an {CONFIG} at the project root, or pass --root DIR"
             ),
         )
-    })
-}
-
-impl Source {
-    /// The store that `kb` or `IKB_PATH` names, else the project, which can name a store of its own.
-    pub fn find(kb: Option<PathBuf>, root: Option<&Path>) -> Result<Self> {
-        let named = kb.or_else(|| std::env::var_os("IKB_PATH").map(PathBuf::from));
-        if let Some(path) = named.filter(|p| !p.as_os_str().is_empty()) {
-            let home = root.map(|root| find_root(Some(root))).transpose()?;
-            return Ok(Source::Store { path, home });
-        }
-        let root = find_root(root)?;
-        Ok(match load_config(&root)?.kb {
-            Some(kb) => Source::Store {
-                path: root.join(kb),
-                home: Some(root),
-            },
-            None => Source::Project(root),
-        })
-    }
-
-    pub fn open(&self, branch: &str) -> Result<Kb> {
-        match self {
-            Source::Store { path, home } => {
-                let store = loro_store::open(path, branch)?;
-                Ok(Kb {
-                    maps: store.maps,
-                    pack: store.pack,
-                    branch: branch.into(),
-                    frontier: store.frontier,
-                    home: home.clone(),
-                    project: None,
-                })
-            }
-            Source::Project(_) if branch != "main" => {
-                Err(unknown_branch(branch, vec!["main".into()]))
-            }
-            Source::Project(root) => open_project(root),
-        }
-    }
-}
-
-pub fn unknown_branch(branch: &str, known: Vec<String>) -> Error {
-    Error::new(
-        format!("Unknown branch: {branch}"),
-        "Name an existing branch",
-    )
-    .options(known)
-}
-
-fn open_project(root: &Path) -> Result<Kb> {
-    let config = load_config(root)?;
-    let mut found = Vec::new();
-    walk(root, "", &config, &mut found)?;
-    let (mut parsed, mut errors) = parse_files(&found);
-    errors.append(&mut parsed.errors);
-    errors.append(&mut drop_invalid(&mut parsed));
-    errors.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
-    let content = serde_json::to_vec(&parsed.maps).expect("maps are JSON");
-    Ok(Kb {
-        pack: config.pack,
-        branch: "main".into(),
-        frontier: format!("{:x}", Sha256::digest(content))[..16].into(),
-        home: Some(root.into()),
-        project: Some(Project {
-            root: root.into(),
-            files: found.into_iter().map(|(doc, _)| doc).collect(),
-            locations: parsed.locations,
-            stamps: parsed.stamps,
-            allows: parsed.allows,
-            errors,
-            config,
-        }),
-        maps: parsed.maps,
     })
 }
 

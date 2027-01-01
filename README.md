@@ -6,7 +6,7 @@
 
 > [!WARNING]
 > **Iceberg is early (pre-1.0) and will change a lot, with no backward compatibility before `1.0`.**
-> A new version may read your files differently and does not open an older `.loro` store — commit or back up before you upgrade. It is experimental and has not yet been proven to help write a full story.
+> A new version may read your files differently — commit or back up before you upgrade. It is experimental and has not yet been proven to help write a full story.
 
 Iceberg keeps a story's hard continuity facts as linked records, one per line in plain text files beside your manuscript, and reports what contradicts what. There is no database to set up. It works with stories in any human language, makes no model calls, and needs no API keys.
 
@@ -17,13 +17,13 @@ Iceberg keeps a story's hard continuity facts as linked records, one per line in
 - **Knows which chapters to reread.** `ikb stamp` records that a chapter's notes were reviewed; `ikb check CHAPTER.md` lists the paragraphs that changed since.
 - **Links records to your manuscript.** Attach exact prose quotes to records and run `ikb verify-spans` after editing chapters to find quotes that no longer match. `ikb render` translates the whole knowledge base into a readable Markdown page with clickable `.md` links and inline quoted passage previews. Iceberg never edits your prose.
 - **Complements Markdown story notes.** Keep voice guides, character depth, worldbuilding prose, and outlines in plain Markdown; keep the checked continuity layer in `.ikb` files, or in fenced `ikb` blocks inside the notes.
-- **Native CLI, MCP server, Rust crate, and WebAssembly.** Ships as a single native binary (`ikb` / `iceberg`) with built-in stdio MCP tools and zero runtime dependencies, plus a pure-Rust library (`meridian-iceberg-core`) compiled to WebAssembly (`meridian-iceberg` on npm).
+- **Native CLI, MCP server, Rust crate, and WebAssembly.** Ships as a single native binary (`ikb`) with built-in stdio MCP tools and zero runtime dependencies, plus a pure-Rust library (`meridian-iceberg-core`) compiled to WebAssembly (`meridian-iceberg` on npm).
 
 ## Get started
 
-### Native CLI (`ikb` / `iceberg`)
+### Native CLI (`ikb`)
 
-Install the native binary (`ikb` and `iceberg` are the same program):
+Install the native binary:
 
 - **macOS / Linux (one-liner):**
 
@@ -168,24 +168,6 @@ Each record is one line that stands on its own, so text merges work well: two pe
 
 Meridian Flow keeps `*.ikb` files as `LoroText` and runs the WASM `meridian-iceberg` package directly in the app. Edits to different lines merge cleanly. Two edits to the same line can interleave into a line that is no longer a record, or leave two lines with one ID; `ikb check` reports either at its `file:line`, and every other reading command refuses to answer until it is fixed.
 
-### Reading a `.loro` store (optional)
-
-For projects that store records in a `.loro` CRDT file instead of plain text, `ikb` reads `.loro` stores out of the box (built with the default `loro` Cargo feature). Point a project at a `.loro` store in `iceberg.toml`:
-
-```toml
-kb = "story.loro"
-```
-
-Or pass `--kb` (or `IKB_PATH`) on any reading command, or export a branch to a plain-text project:
-
-```sh
-ikb --kb story.loro pov c:alice
-ikb export --from-loro story.loro --out notes
-ikb check --root notes --as author
-```
-
-The export takes one branch (`--branch NAME`), records that were set aside included, and leaves the store as it was. A store written by another format version is refused. A plain-text project needs no `.loro` file.
-
 ## MCP server
 
 To let a local agent connect over stdio MCP instead of shell commands, run `ikb mcp` in the project folder. The server is built into `ikb` and only reads: the agent edits the text files itself and calls `ikb_check`.
@@ -215,14 +197,14 @@ Example MCP client config (Claude Code, Cursor, Codex):
 }
 ```
 
-The lock is fixed at startup: the agent cannot switch views, pages, or branches, and hidden records look identical to missing ones. For a character in a flashback, add `--lock-story N` to hold them to what they knew at that in-world time (`--lock-mode pov` only). A page or story lock also leaves out undated edges, beliefs and threads, so date what the character should see. The agent must reach the story only through this server — anyone who can open the files on disk can read all of it. The server does not start while a line cannot be read, and stops answering if one appears.
+The lock is fixed at startup: the agent cannot switch views or pages, and hidden records look identical to missing ones. For a character in a flashback, add `--lock-story N` to hold them to what they knew at that in-world time (`--lock-mode pov` only). A page or story lock also leaves out undated edges, beliefs and threads, so date what the character should see. The agent must reach the story only through this server — anyone who can open the files on disk can read all of it. The server does not start while a line cannot be read, and stops answering if one appears.
 
 ## Packages & development
 
 | Ecosystem | Package / Crate | Interface |
 |---|---|---|
-| crates.io (CLI) | `meridian-iceberg-cli` | `ikb`, `iceberg` native binaries |
-| PyPI (binary wheel) | `meridian-iceberg` | `ikb`, `iceberg` native binaries (zero Python dependencies) |
+| crates.io (CLI) | `meridian-iceberg-cli` | `ikb` native binary |
+| PyPI (binary wheel) | `meridian-iceberg` | `ikb` native binary (zero Python dependencies) |
 | crates.io (library) | `meridian-iceberg-core` | `use iceberg_core::*` (pure Rust, WASM-clean) |
 | npm (WASM) | `meridian-iceberg` | `import { validate } from "meridian-iceberg"` |
 
@@ -233,7 +215,7 @@ CLI errors lead with actionable advice. With `--json`, errors return `{"ok": fal
 | Exit | Meaning |
 |---|---|
 | 0 | Success (warnings may remain; `ikb warnings` lists them) |
-| 1 | Bad usage, an unknown ID or branch, or a file problem |
+| 1 | Bad usage, an unknown ID, or a file problem |
 | 2 | A check failed, or a line cannot be read |
 
 ### Building & testing
@@ -242,7 +224,6 @@ Rust workspace under `rust/` (`meridian-iceberg-core`, `meridian-iceberg-cli`, a
 
 ```sh
 cargo test --locked --manifest-path rust/Cargo.toml
-cargo test --locked --manifest-path rust/Cargo.toml -p meridian-iceberg-cli --no-default-features
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 cargo check --manifest-path rust/Cargo.toml -p meridian-iceberg-core --target wasm32-unknown-unknown
 ```
@@ -253,16 +234,10 @@ npm WASM package (requires Node `>=22.12`):
 cd rust/iceberg-wasm && npm ci && npm run build && npm test
 ```
 
-PyPI binary wheel (bundles native `ikb` and `iceberg` via `maturin` `bindings = "bin"`):
+PyPI binary wheel (bundles native `ikb` via `maturin` `bindings = "bin"`):
 
 ```sh
 uvx --from 'maturin>=1.7,<2' maturin build --release
-```
-
-TLA+/TLC protocol model checker (`spec/LoroKBStore.tla` + intentional-bug mutation check):
-
-```sh
-./spec/run_tlc.sh
 ```
 
 ## License

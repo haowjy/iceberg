@@ -18,18 +18,8 @@ name = "iceberg_cli"
 name = "ikb"
 path = "src/bin/ikb.rs"
 
-[[bin]]
-name = "iceberg"
-path = "src/bin/iceberg.rs"
-
-[features]
-default = ["loro"]
-# Read .loro stores
-loro = ["dep:loro"]
-
 [dependencies]
 clap = { version = "4", features = ["derive", "string"] }
-loro = { version = "1.21.3", optional = true, default-features = false }
 meridian-iceberg-core = { path = "../iceberg-core", version = "0.7.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

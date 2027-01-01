@@ -1,6 +1,6 @@
 //! The reads that the command line and the MCP server share. Each answers with the JSON both print.
 use crate::error::{Error, Result};
-use crate::project::Kb;
+use crate::project::Project;
 use crate::spans::{locate, ProseSource};
 use iceberg_core::schema::{Body, Record, Rel, Status};
 use iceberg_core::*;
@@ -32,7 +32,7 @@ pub struct Scene<'a> {
 
 /// What the character of `key` may see: everything, or with a scene the records nearest to it.
 pub fn pov(
-    kb: &Kb,
+    project: &Project,
     key: &ProjectionKey,
     scene: Scene,
     detail: Detail,
@@ -40,7 +40,7 @@ pub fn pov(
 ) -> Result<Value> {
     let names = detail == Detail::NamesOnly;
     if scene.place.is_none() && scene.chars.is_empty() {
-        let snap = project_snapshot(&kb.maps, key)?;
+        let snap = project_snapshot(&project.maps, key)?;
         let records = snap.records.values();
         let mut payload = json!({"mode": "snapshot", "rendered": match markdown {
             true => render_pov_markdown(key, records, &[], names),
@@ -56,7 +56,7 @@ pub fn pov(
         None => {
             let who = nfc(key.pov_char_id.as_deref().unwrap_or_default());
             // Their own view: a place it leaves out must be neither used nor hinted at.
-            let snap = project_snapshot(&kb.maps, key)?;
+            let snap = project_snapshot(&project.maps, key)?;
             let mut at = snap
                 .edges()
                 .filter(|(_, e)| e.rel == Rel::LocatedAt && e.src == who);
@@ -69,7 +69,7 @@ pub fn pov(
         }
     };
     let packet = build_world_packet(
-        &kb.maps,
+        &project.maps,
         key,
         &place,
         scene.chars,
@@ -87,36 +87,44 @@ pub fn pov(
 }
 
 pub fn find(
-    kb: &Kb,
+    project: &Project,
     key: &ProjectionKey,
     query: &str,
     kinds: Option<&[String]>,
     limit: usize,
     offset: usize,
 ) -> Result<Value> {
-    let mut found = json!(find_records(&kb.maps, key, query, kinds, limit, offset)?);
-    if key.mode == ProjectionMode::Author {
-        found["frontier"] = kb.frontier.as_str().into();
-    }
-    Ok(found)
+    Ok(json!(find_records(
+        &project.maps,
+        key,
+        query,
+        kinds,
+        limit,
+        offset
+    )?))
 }
 
-pub fn slice(kb: &Kb, slice: Slice, target: Option<&str>, options: &SliceOptions) -> Result<Value> {
-    let report = run_slice(&kb.maps, slice, target, options)?;
-    let mut answer = with_budget(
+pub fn slice(
+    project: &Project,
+    slice: Slice,
+    target: Option<&str>,
+    options: &SliceOptions,
+) -> Result<Value> {
+    let report = run_slice(&project.maps, slice, target, options)?;
+    Ok(with_budget(
         json!(report),
         report.counts.values().sum(),
         report.truncated,
-    );
-    if options.mode == ProjectionMode::Author {
-        answer["frontier"] = kb.frontier.as_str().into();
-    }
-    Ok(answer)
+    ))
 }
 
-pub fn mermaid(kb: &Kb, key: &ProjectionKey, mut options: MermaidOptions) -> Result<Value> {
-    options.pack = kb.pack;
-    Ok(json!({"ok": true, "mermaid": to_mermaid(&kb.maps, key, &options)?}))
+pub fn mermaid(
+    project: &Project,
+    key: &ProjectionKey,
+    mut options: MermaidOptions,
+) -> Result<Value> {
+    options.pack = project.config.pack;
+    Ok(json!({"ok": true, "mermaid": to_mermaid(&project.maps, key, &options)?}))
 }
 
 /// What sets a record up: a Thread's setup, and whatever foreshadows it or its payoff.
@@ -171,7 +179,7 @@ fn page(r: &Record) -> Option<i64> {
 ///
 /// The author's view finds records of every status, the cutting-room floor included.
 pub fn recall(
-    kb: &Kb,
+    project: &Project,
     key: &ProjectionKey,
     id: &str,
     prose: Option<&ProseSource>,
@@ -191,9 +199,9 @@ pub fn recall(
             include_shelved: true,
             include_rejected: true,
         };
-        snapshot(&kb.maps, &every)?
+        snapshot(&project.maps, &every)?
     } else {
-        project_snapshot(&kb.maps, key)?
+        project_snapshot(&project.maps, key)?
     };
     let rec = snap
         .get(&nfc(id))

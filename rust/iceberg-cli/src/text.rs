@@ -1,15 +1,13 @@
-//! Writing whole files: canonical `.ikb` files, a text project made from a store, and the page an author reads.
+//! Writing whole files: canonical `.ikb` files, and the page an author reads.
 use crate::error::{at, Error, Result};
 use crate::files::{write_all, Edit};
-use crate::loro_store;
-use crate::project::{canonical, entries, extension, is_symlink, parse_files, Kb, Source};
+use crate::project::{canonical, entries, extension, find_root, is_symlink, parse_files, Project};
 use crate::spans::ProseSource;
 use iceberg_core::schema::Record;
 use iceberg_core::*;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The `.ikb` files under a folder, without hidden ones and without following links.
@@ -36,8 +34,7 @@ fn ikb_files(folder: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
 pub fn format(paths: &[PathBuf], root: Option<&Path>, check: bool) -> Result<Value> {
     let mut found = Vec::new();
     if paths.is_empty() {
-        let kb = Source::Project(crate::project::find_root(root)?).open("main")?;
-        let project = kb.text()?;
+        let project = Project::open(&find_root(root)?)?;
         let ikb = project.files.iter().filter(|doc| extension(doc) == "ikb");
         found.extend(ikb.map(|doc| (doc.clone(), project.root.join(doc))));
     }
@@ -129,95 +126,6 @@ fn canonical_text(name: &str, old: &[u8]) -> Result<String> {
     })
 }
 
-/// Copy one branch of a `.loro` store, records of every status included, into a new text project.
-///
-/// Every record is parsed back and compared before anything is written. One that would not survive is refused unless
-/// `force`.
-pub fn export(store: &Path, out: &Path, branch: &str, force: bool) -> Result<Value> {
-    let from = loro_store::open(store, branch)?;
-    let targets = [out.join("iceberg.toml"), out.join("world.ikb")];
-    if is_symlink(out) {
-        return Err(Error::new(
-            format!("{} is a link", out.display()),
-            "Name the destination folder directly",
-        ));
-    }
-    let taken: Vec<_> = targets
-        .iter()
-        .filter(|p| p.symlink_metadata().is_ok())
-        .collect();
-    if !taken.is_empty() {
-        let taken: Vec<_> = taken.iter().map(|p| p.display().to_string()).collect();
-        return Err(Error::new(
-            format!("Already there: {}", taken.join(", ")),
-            "Export into a new folder",
-        ));
-    }
-    let name = store.file_name().unwrap_or_default().to_string_lossy();
-    let mut lines = vec![format!(
-        "# Exported from {}, branch {branch}.",
-        name.replace(['\n', '\r'], " ")
-    )];
-    let mut lost = Vec::new();
-    let mut whole = Vec::new();
-    for (map, entries) in from.maps.maps() {
-        let mut records = Vec::new();
-        for (id, json) in entries {
-            match Record::parse(map, id, json) {
-                Ok(record) => records.push(record),
-                // Text cannot hold what is no record.
-                Err(_) => lost.push(id.clone()),
-            }
-        }
-        if !records.is_empty() {
-            lines.extend([String::new(), format!("# {map}")]);
-            records.sort_by(|a, b| (a.kind(), &a.id).cmp(&(b.kind(), &b.id)));
-            lines.extend(
-                records
-                    .iter()
-                    .map(|r| render_record(r, Detail::Full, false)),
-            );
-            whole.extend(records.into_iter().map(|r| (map, r)));
-        }
-    }
-    let text = lines.join("\n") + "\n";
-    let mut back = parse_dsl_files(&[("world.ikb".into(), text.clone())]).maps;
-    lost.extend(whole.iter().filter_map(|(map, record)| {
-        let json = back.map_mut(map).get(&record.id);
-        let same = json
-            .is_some_and(|json| Record::parse(map, &record.id, json).is_ok_and(|r| r == *record));
-        (!same).then(|| record.id.clone())
-    }));
-    lost.sort();
-    if !lost.is_empty() && !force {
-        return Err(Error::failed(
-            format!(
-                "Text would not hold these records whole: {}",
-                lost.join(", ")
-            ),
-            "Correct these records in the store, or pass --force to export them as they come out",
-            json!({"records": lost}),
-        ));
-    }
-    at(out, std::fs::create_dir_all(out))?;
-    let config = format!("pack = {}\n", json!(from.pack));
-    for (path, text) in targets.iter().zip([config, text]) {
-        let created = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path);
-        at(
-            path,
-            created.and_then(|mut file| file.write_all(text.as_bytes())),
-        )?;
-    }
-    let others: Vec<_> = from.branches.iter().filter(|b| *b != branch).collect();
-    Ok(json!({
-        "ok": true, "out": out.to_string_lossy(), "files": ["iceberg.toml", "world.ikb"], "branch_id": branch,
-        "records": whole.len(), "changed_records": lost, "other_branches": others,
-    }))
-}
-
 /// How a page in one folder names another folder: `../`, `../story/` or nothing.
 fn link_prefix(from: &Path, to: &Path) -> String {
     let shared = from.iter().zip(to).take_while(|(a, b)| a == b).count();
@@ -240,34 +148,31 @@ fn generated_page(bytes: &[u8]) -> bool {
 }
 
 /// The whole project as a page, which `out` names the file of.
-pub fn render(kb: &Kb, out: Option<&Path>) -> Result<Value> {
+pub fn render(project: &Project, out: Option<&Path>) -> Result<Value> {
     let mut texts = Strings::new();
-    if let Some(home) = &kb.home {
-        let prose = ProseSource::folder(home)?;
-        for (map, records) in kb.maps.maps() {
-            let records = records
-                .iter()
-                .filter_map(|(id, json)| Record::parse(map, id, json).ok());
-            for span in records.flat_map(|r| r.spans) {
-                if let Ok(text) = prose.load(&span.doc_id) {
-                    texts.insert(span.doc_id, text.to_string());
-                }
+    let prose = ProseSource::folder(&project.root)?;
+    for (map, records) in project.maps.maps() {
+        let records = records
+            .iter()
+            .filter_map(|(id, json)| Record::parse(map, id, json).ok());
+        for span in records.flat_map(|r| r.spans) {
+            if let Ok(text) = prose.load(&span.doc_id) {
+                texts.insert(span.doc_id, text.to_string());
             }
         }
     }
     let Some(out) = out else {
-        return Ok(json!({"ok": true, "markdown": render_project_markdown(&kb.maps, &texts, "")?}));
+        return Ok(
+            json!({"ok": true, "markdown": render_project_markdown(&project.maps, &texts, "")?}),
+        );
     };
     let folder = match out.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
     let folder = at(folder, canonical(folder))?;
-    let prefix = kb
-        .home
-        .as_ref()
-        .map_or(String::new(), |home| link_prefix(&folder, home));
-    let page = render_project_markdown(&kb.maps, &texts, &prefix)?;
+    let prefix = link_prefix(&folder, &project.root);
+    let page = render_project_markdown(&project.maps, &texts, &prefix)?;
     let old = match std::fs::read(out) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         read => Some(at(out, read)?),

@@ -4,7 +4,7 @@
 //! looked at those paragraphs, never that every fact in them was recorded: word no output as if it did.
 use crate::error::{at, Error, Result};
 use crate::files::{lock, write_all, Edit};
-use crate::project::{canonical, doc_id, in_folder, is_symlink, Kb, Project, Source};
+use crate::project::{canonical, doc_id, in_folder, is_symlink, Project};
 use crate::spans::{is_markdown, preview, ProseSource};
 use iceberg_core::{
     allow_hash, normalize_paragraph_hash, ParagraphChange, ReviewedAtDirective, StampCounts,
@@ -110,7 +110,7 @@ fn stamp_of<'a>(project: &'a Project, chapter: &str) -> Option<&'a ReviewedAtDir
 }
 
 /// A hash of what the chapter's notes say, whatever their order or spacing.
-fn records_digest(kb: &Kb, project: &Project, chapter: &str) -> String {
+fn records_digest(project: &Project, chapter: &str) -> String {
     let sidecar = sidecar_of(chapter);
     let here = project
         .locations
@@ -118,7 +118,7 @@ fn records_digest(kb: &Kb, project: &Project, chapter: &str) -> String {
         .filter(|(_, at)| at.file == sidecar);
     let ids: Vec<_> = here.map(|(id, _)| id.clone()).collect();
     ids.split_first()
-        .and_then(|(first, rest)| allow_hash(&kb.maps, first, rest))
+        .and_then(|(first, rest)| allow_hash(&project.maps, first, rest))
         .unwrap_or_else(|| normalize_paragraph_hash(""))
 }
 
@@ -240,13 +240,10 @@ fn with_stamp(text: &str, stamp: &str) -> String {
 ///
 /// Prose that changed while the notes did not is refused unless the caller says, with `unchanged`, that they read it
 /// and nothing needs recording: otherwise a stamp could be renewed without anyone looking.
-pub fn stamp(source: &Source, chapter: &Path, page: Option<i64>, unchanged: bool) -> Result<Value> {
-    let root = source.open("main")?.text()?.root.clone();
-    let _lock = lock(&root)?;
-    // Read again, now that no other stamp can come between.
-    let kb = source.open("main")?.readable()?;
-    let project = kb.text()?;
-    let doc = find_chapter(project, chapter)?;
+pub fn stamp(root: &Path, chapter: &Path, page: Option<i64>, unchanged: bool) -> Result<Value> {
+    let _lock = lock(root)?;
+    let project = Project::open(root)?.readable()?;
+    let doc = find_chapter(&project, chapter)?;
     let name = sidecar_of(&doc);
     let path = root.join(&name);
     if is_symlink(&path) || !project.config.is_kb_file(&name) {
@@ -255,15 +252,15 @@ pub fn stamp(source: &Source, chapter: &Path, page: Option<i64>, unchanged: bool
             "Use a regular file outside hidden folders and exclude in iceberg.toml",
         ));
     }
-    let state = chapter_state(project, &ProseSource::folder(&root)?, &doc);
+    let state = chapter_state(&project, &ProseSource::folder(root)?, &doc);
     if state.status == "missing" {
         return Err(Error::new(
             format!("{doc} is not UTF-8 text"),
             format!("Save {doc} as UTF-8"),
         ));
     }
-    let last = stamp_of(project, &doc);
-    let records = records_digest(&kb, project, &doc);
+    let last = stamp_of(&project, &doc);
+    let records = records_digest(&project, &doc);
     let reviewed = last.is_some_and(|l| l.records.as_ref().is_some_and(|r| *r != records));
     if last.is_some() && !state.changes.is_empty() && !reviewed && !unchanged {
         return Err(Error::failed(
