@@ -84,86 +84,39 @@ fn earliest(spans: &[Span], after: i64) -> Option<i64> {
     spans.get(at).map(|&(a, _)| a.max(after))
 }
 
-fn latest(spans: &[Span], before: i64) -> Option<i64> {
-    let at = spans
-        .partition_point(|&(a, _)| a <= before)
-        .checked_sub(1)?;
-    Some(spans[at].1.min(before))
+/// The most steps that can happen in order, leaving out `skip`.
+fn longest(steps: &[Vec<Span>], skip: &BTreeSet<usize>) -> usize {
+    // soonest[k]: the earliest time by which k steps can have happened in order.
+    let mut soonest = vec![i64::MIN];
+    for (_, spans) in steps.iter().enumerate().filter(|(i, _)| !skip.contains(i)) {
+        for k in (0..soonest.len()).rev() {
+            let Some(t) = earliest(spans, soonest[k]) else {
+                continue;
+            };
+            match soonest.get_mut(k + 1) {
+                Some(next) => *next = t.min(*next),
+                None => soonest.push(t),
+            }
+        }
+    }
+    soonest.len() - 1
 }
 
-/// Choose at most one point inside one dated span per step so as many steps as possible
-/// appear in non-decreasing time order. A choice of *step* among optimal chains makes the
-/// omission set ambiguous; repeated dates alone don't.
-fn order(step_spans: Vec<Vec<Span>>) -> (BTreeSet<usize>, bool) {
-    let u: Vec<Vec<Span>> = step_spans.into_iter().map(merge_spans).collect();
-    let n = u.len();
-    let mut pref = vec![Vec::new(); n + 1];
-    pref[0] = vec![i64::MIN];
-    for i in 0..n {
-        let mut next = pref[i].clone();
-        for (k, &after) in pref[i].iter().enumerate() {
-            if let Some(t) = earliest(&u[i], after) {
-                if k + 1 == next.len() {
-                    next.push(t);
-                } else {
-                    next[k + 1] = next[k + 1].min(t);
-                }
-            }
-        }
-        pref[i + 1] = next;
-    }
-    let mut suff = vec![Vec::new(); n + 1];
-    suff[n] = vec![i64::MAX];
-    for i in (0..n).rev() {
-        let mut prev = suff[i + 1].clone();
-        for (k, &before) in suff[i + 1].iter().enumerate() {
-            if let Some(t) = latest(&u[i], before) {
-                if k + 1 == prev.len() {
-                    prev.push(t);
-                } else {
-                    prev[k + 1] = prev[k + 1].max(t);
-                }
-            }
-        }
-        suff[i] = prev;
-    }
-    let best = pref[n].len() - 1;
-    let mut possible = 0;
-    for i in 0..n {
-        let fits = (0..pref[i].len().min(best)).any(|k| {
-            let need = best - 1 - k;
-            suff[i + 1]
-                .get(need)
-                .is_some_and(|&limit| earliest(&u[i], pref[i][k]).is_some_and(|t| t <= limit))
-        });
-        if fits {
-            possible += 1;
-        }
-    }
+/// The fewest steps to call out of place, and whether another choice does as well.
+fn order(steps: Vec<Vec<Span>>) -> (BTreeSet<usize>, bool) {
+    let steps: Vec<_> = steps.into_iter().map(merge_spans).collect();
+    let best = longest(&steps, &BTreeSet::new());
+    let played = || (0..steps.len()).filter(|&i| !steps[i].is_empty());
     let mut out = BTreeSet::new();
-    let mut cur = i64::MIN;
-    let mut kept = 0;
-    for i in 0..n {
-        if u[i].is_empty() {
-            continue;
-        }
-        let takes = kept < best
-            && suff[i + 1].get(best - 1 - kept).is_some_and(|&limit| {
-                earliest(&u[i], cur).is_some_and(|t| {
-                    if t <= limit {
-                        cur = t;
-                        kept += 1;
-                        true
-                    } else {
-                        false
-                    }
-                })
-            });
-        if !takes {
-            out.insert(i);
+    for i in played().rev() {
+        out.insert(i);
+        if longest(&steps, &out) < best {
+            out.remove(&i);
         }
     }
-    (out, possible > best)
+    let tied = !out.is_empty()
+        && played().any(|i| !out.contains(&i) && longest(&steps, &BTreeSet::from([i])) == best);
+    (out, tied)
 }
 
 type Cast<'a> = BTreeMap<&'a str, BTreeMap<&'a str, Vec<&'a Record>>>;
