@@ -167,10 +167,20 @@ fn order(step_spans: Vec<Vec<Span>>) -> (BTreeSet<usize>, bool) {
 }
 
 type Cast<'a> = BTreeMap<&'a str, BTreeMap<&'a str, Vec<&'a Record>>>;
+type Roster<'a> = HashMap<&'a str, Vec<(&'a str, Option<&'a Record>)>>;
+
+fn fits(start: Option<i64>, end: Option<i64>, at: Option<i64>) -> bool {
+    at.is_none_or(|t| start.is_none_or(|a| a <= t) && end.is_none_or(|b| t < b))
+}
 
 fn active(r: &Record, e: &Event) -> bool {
     applies(r.valid_from_page, r.valid_until_page, e.t_page)
         && applies(r.valid_from_story, r.valid_until_story, e.t_story)
+}
+
+fn possible(r: &Record, e: &Event) -> bool {
+    fits(r.valid_from_page, r.valid_until_page, e.t_page)
+        && fits(r.valid_from_story, r.valid_until_story, e.t_story)
 }
 
 #[derive(Default)]
@@ -216,21 +226,57 @@ impl Line<'_> {
         json!({"roles":roles,"vacant":vacant,"multiple_roles":multiple})
     }
 
-    /// Missing casting or timing information can't establish a different actor.
-    fn other_actor(&self, role: &str, e: &Event) -> bool {
+    /// Missing casting, timing, or membership information can't establish a different actor.
+    fn other_actor(&self, snap: &Snapshot, members: &Roster, role: &str, e: &Event) -> bool {
         let Some(holders) = self.cast.get(role) else {
             return false;
         };
-        !e.actors.is_empty()
-            && !e.actors.iter().any(|actor| {
-                holders
-                    .get(actor.as_str())
-                    .is_some_and(|rs| rs.iter().any(|r| active(r, e)))
-            })
-            && holders.values().flatten().any(|r| active(r, e))
+        if e.actors.is_empty() {
+            return false;
+        }
+        let mut proven = false;
+        for (&id, rs) in holders {
+            if !rs.iter().any(|r| possible(r, e)) {
+                continue;
+            }
+            match snap.get(id).map(|r| &r.body) {
+                Some(Body::Char(_)) => {
+                    if e.actors.iter().any(|a| a == id) {
+                        return false;
+                    }
+                    if rs.iter().any(|r| active(r, e)) {
+                        proven = true;
+                    }
+                }
+                Some(Body::Group(_)) => {
+                    let Some(roster) = members.get(id) else {
+                        return false;
+                    };
+                    if e.actors.iter().any(|a| {
+                        roster
+                            .iter()
+                            .any(|&(m, edge)| m == a && edge.is_none_or(|r| possible(r, e)))
+                    }) {
+                        return false;
+                    }
+                    if rs.iter().any(|r| active(r, e)) {
+                        proven = true;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        proven
     }
 
-    fn describe(&self, scheme: &Scheme, layout: &Layout, line: Option<&str>) -> Value {
+    fn describe(
+        &self,
+        snap: &Snapshot,
+        members: &Roster,
+        scheme: &Scheme,
+        layout: &Layout,
+        line: Option<&str>,
+    ) -> Value {
         let mut steps = Vec::new();
         let mut missing = Vec::new();
         let mut optional_missing = Vec::new();
@@ -264,7 +310,7 @@ impl Line<'_> {
                     site["reversed"] = json!(true);
                 }
                 if let (Body::Event(e), Some(role)) = (&r.body, &step.by) {
-                    if self.other_actor(role, e) {
+                    if self.other_actor(snap, members, role, e) {
                         site["instead"] = json!(e.actors);
                     }
                 }
@@ -328,6 +374,7 @@ pub(crate) fn scheme_slice(
     };
     let layout = Layout::new(snap.parts().map(|(r, p)| (r.id.as_str(), p)));
     let mut lines = BTreeMap::<_, Line>::new();
+    let mut has_group = false;
     for (record, p) in snap.plays().filter(|(_, p)| p.scheme == id) {
         let Some(player) = snap.get(&p.what) else {
             continue;
@@ -336,6 +383,9 @@ pub(crate) fn scheme_slice(
         if matches!(player.body, Body::Event(_) | Body::Part(_)) {
             line.acts.entry(&p.name).or_default().push((player, p));
         } else {
+            if matches!(player.body, Body::Group(_)) {
+                has_group = true;
+            }
             line.cast
                 .entry(&p.name)
                 .or_default()
@@ -344,12 +394,31 @@ pub(crate) fn scheme_slice(
                 .push(record);
         }
     }
+    let mut members: Roster = HashMap::new();
+    if has_group {
+        for (r, e) in snap.edges().filter(|(_, e)| e.rel == Rel::MemberOf) {
+            members
+                .entry(e.dst.as_str())
+                .or_default()
+                .push((e.src.as_str(), Some(r)));
+        }
+        for r in snap.nodes() {
+            if let Body::Group(g) = &r.body {
+                if let Some(leader) = g.leader_id.as_deref() {
+                    members
+                        .entry(r.id.as_str())
+                        .or_default()
+                        .push((leader, None));
+                }
+            }
+        }
+    }
     if lines.is_empty() {
         lines.entry(None).or_default();
     }
     let readings: Vec<_> = lines
         .into_iter()
-        .map(|(name, l)| l.describe(s, &layout, name))
+        .map(|(name, l)| l.describe(snap, &members, s, &layout, name))
         .collect();
     let mut result = bounded(limit, [r]);
     let note = result.notes.entry(id.into()).or_default();
