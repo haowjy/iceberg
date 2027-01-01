@@ -444,7 +444,7 @@ fn protect_support(before: &RawKbMaps, after: &Records, seeds: &[String], report
                 None => true,
                 Some(now) => match (&r.body, &now.body) {
                     (Body::Edge(a), Body::Edge(b)) => {
-                        (a.rel, &a.src, &a.dst) != (b.rel, &b.src, &b.dst)
+                        a.rel != b.rel || a.src != b.src || a.dst.as_set() != b.dst.as_set()
                     }
                     (Body::Reader(a), Body::Reader(b)) => {
                         a.target != b.target

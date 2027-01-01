@@ -203,10 +203,10 @@ pub(crate) fn image_slice(
         return Err(err());
     }
     for (record, e) in snap.edges() {
-        if e.rel == Rel::Evokes && family.contains(e.dst.as_str()) {
+        if e.rel == Rel::Evokes && family.contains(e.dst.first()) {
             items.push(Appearance {
                 record,
-                image: &e.dst,
+                image: e.dst.first(),
                 target: &e.src,
                 kind: "evokes",
                 page: Floors::of(record, &snap.records).page,
@@ -340,7 +340,7 @@ pub(crate) fn told_slice(
                     || ev.present_chars().any(|c| c == target)
                     || ev.mentions.iter().any(|m| m == target)
             }
-            Body::Edge(e) => e.src == target || e.dst == target,
+            Body::Edge(e) => e.src == target || e.dst.contains(target),
             Body::Reader(x) => x.target == target && x.exposure != Exposure::Withheld,
             Body::Saying(s) => about(s) && s.how != Some(SayingHow::Hides),
             _ => false,

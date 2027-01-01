@@ -283,14 +283,20 @@ fn record_line(line: &str) -> Option<RecordLine<'_>> {
             let rel = c.word(&['-'])?;
             c.eat("->")?;
             c.gap()?;
-            let dst = c.word(&[])?;
+            let mut dsts = vec![c.word(&['+'])?];
+            while let Some(after) = c.0.trim_start().strip_prefix('+') {
+                c.0 = after;
+                c.skip();
+                dsts.push(c.word(&['+'])?);
+            }
+            let dst = if dsts.len() == 1 {
+                dsts[0].into()
+            } else {
+                Value::Array(dsts.into_iter().map(Into::into).collect())
+            };
             (
                 "edges",
-                vec![
-                    ("src", src.into()),
-                    ("rel", rel.into()),
-                    ("dst", dst.into()),
-                ],
+                vec![("src", src.into()), ("rel", rel.into()), ("dst", dst)],
             )
         };
         c.gap()?;
@@ -335,13 +341,18 @@ fn parse_record(line: &str) -> Result<(&'static str, String, Value), ParseProble
             "Correct the JSON object at the end of the line",
         )
     })?;
+    fn same_value(a: &Value, b: &Value) -> bool {
+        match (a, b) {
+            (Value::String(a), Value::String(b)) => nfc(a) == nfc(b),
+            (Value::Array(a), Value::Array(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_value(x, y))
+            }
+            (a, b) => a == b,
+        }
+    }
     for (key, value) in header {
         if let Some(body) = fields.get(key) {
-            let same = match (&value, body) {
-                (Value::String(a), Value::String(b)) => nfc(a) == nfc(b),
-                (a, b) => a == b,
-            };
-            if !same {
+            if !same_value(&value, body) {
                 return Err(ParseProblem::invalid(
                     format!("conflicting header/body field '{key}': header={value}, body={body}"),
                     format!("Remove {key} from the JSON, or make it {value}"),

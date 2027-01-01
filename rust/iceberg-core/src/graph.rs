@@ -270,16 +270,19 @@ fn endpoints(rel: Rel) -> (&'static [&'static str], &'static [&'static str]) {
         ),
         Refutes => (&["Fact", "Event", "Object"], &["Fact"]),
         BoundBy => (
-            &["Char", "Group", "Place", "Object", "Event"],
+            &["Char", "Group", "Place", "Object", "Event", "Voice", "Part"],
             &["Constraint"],
         ),
-        Violates => (&["Event", "Char", "Group"], &["Constraint"]),
+        Violates => (
+            &["Event", "Char", "Group", "Voice", "Part"],
+            &["Constraint"],
+        ),
         MemberOf => (&["Char"], &["Group"]),
         Controls => (ENTITY, &["Place", "Object"]),
         ShapedBy => (ENTITY, &["Event"]),
         Evokes => (&[], &["Image"]),
         Contains | CausedBy | Foreshadows | PayoffFor | DependsOn | SimultaneousWith | Enables
-        | Rationalizes => (&[], &[]),
+        | Rationalizes | CountsAgainst => (&[], &[]),
     }
 }
 
@@ -418,7 +421,7 @@ impl<'a> Perception<'a> {
         e: &'a Edge,
     ) {
         use Rel::*;
-        let (src, dst) = (e.src.as_str(), e.dst.as_str());
+        let (src, dst) = (e.src.as_str(), e.dst.first());
         let scope = (r.view(), r.frame_id.as_deref());
         let span = r.span();
         let exclusive = |x: &str, custody: bool| match live.get(x).map(|r| &r.body) {
@@ -788,7 +791,12 @@ pub(super) fn validate(
                     check("colored_by", cb, &["Voice", "Char"]);
                 }
                 if let Some(t) = &s.target {
-                    graph.reference(report, id, "target", t, NODE_KINDS, true);
+                    let kinds = if t.starts_with('^') {
+                        &["Edge"][..]
+                    } else {
+                        NODE_KINDS
+                    };
+                    graph.reference(report, id, "target", t, kinds, true);
                 }
                 if let Some(ev) = &s.event_id {
                     graph.reference(report, id, "event_id", ev, &["Event"], true);
@@ -801,18 +809,22 @@ pub(super) fn validate(
                 dependents.entry(t).or_default().push(id);
             }
             Body::Edge(e) => {
-                let (a, b) = (e.src.as_str(), e.dst.as_str());
+                let (a, b) = (e.src.as_str(), e.dst.first());
                 let (from, to) = endpoints(e.rel);
                 check("src", a, from);
                 let exempt = e.flag("anachrony");
                 if exempt {
+                    let witnesses: Vec<_> = std::iter::once(a).chain(e.dst.iter()).collect();
                     report.emit(
                         ANACHRONY_CONFIRMED,
                         id,
                         "props.anachrony",
-                        &[a, b],
+                        &witnesses,
                         "Author-confirmed anachrony",
-                        format!("Remove props.anachrony from {id} if {a} and {b} should follow story order"),
+                        format!(
+                            "Remove props.anachrony from {id} if {a} and {} should follow story order",
+                            e.dst.join(" + ")
+                        ),
                     );
                 }
                 if let Some(w) = e.waiver() {
@@ -849,9 +861,23 @@ pub(super) fn validate(
                     }
                     continue;
                 }
-                graph.reference(report, id, "dst", b, to, e.rel == DependsOn);
+                for dst in e.dst.iter() {
+                    graph.reference(report, id, "dst", dst, to, e.rel == DependsOn);
+                }
                 if e.rel == DependsOn {
-                    dependents.entry(b).or_default().push(a);
+                    for dst in e.dst.iter() {
+                        dependents.entry(dst).or_default().push(a);
+                    }
+                    continue;
+                }
+                if e.rel == CausedBy {
+                    if !exempt {
+                        for dst in e.dst.iter() {
+                            if live.contains_key(a) && live.contains_key(dst) {
+                                causal.add(dst, a);
+                            }
+                        }
+                    }
                     continue;
                 }
                 perception.spatial(live, &mut claims, r, e);
@@ -859,7 +885,6 @@ pub(super) fn validate(
                     continue;
                 };
                 match e.rel {
-                    CausedBy if !exempt => causal.add(b, a),
                     Enables if !exempt => causal.add(a, b),
                     Contains => places.entry(frame).or_default().add(a, b),
                     Foreshadows | PayoffFor if !exempt => {
@@ -1209,7 +1234,7 @@ impl<'a> Canon<'a> {
         for &r in canon {
             let tags = match &r.body {
                 Body::Edge(e) => {
-                    let pair = (e.src.as_str(), e.dst.as_str());
+                    let pair = (e.src.as_str(), e.dst.first());
                     match e.rel {
                         Rel::BoundBy if e.flag("exempt") => {
                             let new = (r.provenance == Provenance::AuthorStated, r.id.as_str());
@@ -1320,7 +1345,7 @@ fn fiction(
                 forbids_tags,
                 layer,
                 ..
-            }) => {
+            }) if *layer != Layer::Style => {
                 let contract = *layer == Layer::Contract;
                 for &carrier in forbids_tags
                     .iter()
@@ -1370,7 +1395,7 @@ fn fiction(
                 }
             }
             Body::Edge(e) => {
-                let (a, b) = (e.src.as_str(), e.dst.as_str());
+                let (a, b) = (e.src.as_str(), e.dst.first());
                 let (Some(src), Some(dst)) = (
                     live.get(a).filter(|r| committed(r)),
                     live.get(b).filter(|r| committed(r)),
@@ -1457,7 +1482,7 @@ fn breach(
     let contract = match layer {
         Layer::Contract => true,
         Layer::Diegetic => false,
-        Layer::Norm => return,
+        Layer::Norm | Layer::Style => return,
     };
     let (rule, id) = (dst.id.as_str(), edge.id.as_str());
     if index.exempts(&src.id, rule, contract) {

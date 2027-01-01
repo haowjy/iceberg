@@ -339,3 +339,43 @@ f:excuse -rationalizes-> e:scene2 ^rat [committed] {"valid_from_page":15}
   assert.ok(iceberg.skillHelp("schema:Problem").includes("| `Problem` |"));
   assert.ok(iceberg.skillHelp("errors:keep-unauthored").includes("keep-unauthored"));
 });
+
+test("joint reasons, nested objections, edge sayings and style rules work through wasm without leaking", () => {
+  const parsed = iceberg.parseDslFiles([["reasons.ikb", `
+:: c:ann [Char committed] {"name":"Ann"}
+:: f:key [Fact committed] {"text":"Key","visibility":"common"}
+:: f:hour [Fact committed] {"text":"Hour","visibility":"common"}
+:: f:escape [Fact committed] {"text":"Escape","visibility":"common"}
+:: f:clock [Fact committed] {"text":"Clock","visibility":"common"}
+:: f:fixed [Fact committed] {"text":"Clock was reset","visibility":"common"}
+:: v:nar [Voice committed] {"name":"Narrator"}
+:: k:style [Constraint committed] {"name":"Quiet","statement":"Never hedge","layer":"style"}
+f:escape -depends_on-> f:key + f:hour ^way [committed] {"props":{"ground":"Yard only"},"valid_from_page":1}
+f:clock -counts_against-> ^way ^doubt [committed] {"valid_from_page":1}
+f:fixed -counts_against-> ^doubt ^rebut [committed] {"valid_from_page":1}
+says(c:ann, ^way, denies) ^no [committed] {"t_page":1,"words":"Impossible"}
+v:nar -bound_by-> k:style ^rule [committed] {"props":{"ground":"Hedges belong to characters"}}
+`]] );
+  assert.equal(parsed.errors.length, 0);
+  const maps = parsed.maps;
+  assert.equal(iceberg.validate(maps, { pack: "fiction" }).diagnostics.length, 0);
+  assert.deepEqual(JSON.parse(maps.edges["^way"]).dst, ["f:key", "f:hour"]);
+
+  const traced = iceberg.runSlice(maps, "trace_back", "f:escape");
+  assert.ok(traced.order.includes("^way"));
+  assert.ok(traced.order.includes("^doubt"));
+  assert.ok(traced.order.includes("^rebut"));
+  assert.ok(traced.order.includes("^no"));
+  assert.ok(traced.dsl.includes("f:escape -depends_on-> f:key + f:hour ^way"));
+
+  const cut = iceberg.runSlice(maps, "without", "f:key");
+  assert.equal(cut.notes["f:escape"].status, "falls");
+  assert.ok(cut.order.includes("^rebut"));
+
+  const pov = iceberg.projectPov(maps, "c:ann", { as_of_page: 5 });
+  for (const id of ["^way", "^doubt", "^rebut", "^rule"]) {
+    assert.ok(!(id in pov.edges));
+  }
+  assert.ok(!("^no" in pov.sayings));
+  assert.ok(!("k:style" in pov.nodes));
+});

@@ -51,19 +51,34 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
         };
         match &r.body {
             Body::Edge(e) => {
-                let (a, b) = (&e.src, &e.dst);
-                needs(Some(a), Must, "source");
-                needs(Some(b), Must, "destination");
+                let (a, b) = (e.src.as_str(), e.dst.first());
+                add(a, id, Must, "source", None);
+                for dst in e.dst.iter() {
+                    add(dst, id, Must, "destination", None);
+                }
                 let mut link = |from, to, strength, word| add(from, to, strength, word, Some(r));
                 match e.rel {
                     Rel::DependsOn
-                        if snap.get(a).is_some_and(|r| matches!(r.body, Body::Part(_)))
+                        if !e.dst.is_joint()
+                            && snap.get(a).is_some_and(|r| matches!(r.body, Body::Part(_)))
                             && snap.get(b).is_some_and(|r| matches!(r.body, Body::Fact(_))) =>
                     {
                         link(b, a, End, "premise");
                     }
-                    Rel::DependsOn => link(b, a, Reason, "depends_on"),
-                    Rel::CausedBy => link(b, a, Reason, "cause"),
+                    Rel::DependsOn | Rel::CausedBy => {
+                        let word = if e.rel == Rel::DependsOn {
+                            "depends_on"
+                        } else {
+                            "cause"
+                        };
+                        // Trace every premise. The sweep takes them out together at
+                        // the edge, which itself falls on the first missing endpoint.
+                        if e.dst.iter().all(|d| snap.get(d).is_some()) {
+                            for dst in e.dst.iter() {
+                                link(dst, a, Reason, word);
+                            }
+                        }
+                    }
                     Rel::Rationalizes => link(b, a, Reason, "rationalizes"),
                     Rel::Enables => link(a, b, Reason, "enabler"),
                     Rel::PayoffFor | Rel::Foreshadows => {
@@ -417,11 +432,19 @@ pub(crate) fn without_slice<'a>(
                     .and_then(|l| l.fell_at)
                     .is_some_and(|wave| loss.fell_at.is_none_or(|here| wave < here))
         };
-        for link in telling.deps.incoming(id) {
+        let inputs = telling.deps.incoming(id);
+        let broken: HashSet<_> = inputs
+            .iter()
+            .filter(|l| gone(l.from))
+            .filter_map(|l| l.edge.map(|r| &r.id))
+            .collect();
+        for link in inputs {
             if gone(link.from) {
                 lost.entry(link.word).or_default().insert(link.from);
             } else if let Some(edge) = link.edge.filter(|e| gone(&e.id)) {
-                lost.entry(link.word).or_default().insert(&edge.id);
+                if !broken.contains(&edge.id) {
+                    lost.entry(link.word).or_default().insert(&edge.id);
+                }
             } else if link.strength == Strength::Reason {
                 remaining.insert(link.from);
             }
@@ -433,7 +456,108 @@ pub(crate) fn without_slice<'a>(
         }
     }
     result.notes.retain(|_, note| !note.is_empty());
-    Ok(result)
+    Ok(with_reasons(
+        snap,
+        result,
+        limit,
+        Some(&telling.deps),
+        Some(removed),
+    ))
+}
+
+fn live<'a>(snap: &'a Snapshot, id: &'a str, seen: &mut HashSet<&'a str>) -> bool {
+    let Some(r) = snap.get(id) else { return false };
+    !seen.insert(id)
+        || match &r.body {
+            Body::Edge(e) => live(snap, &e.src, seen) && e.dst.iter().all(|d| live(snap, d, seen)),
+            Body::Saying(s) => {
+                live(snap, &s.speaker, seen)
+                    && s.target.as_deref().is_none_or(|t| live(snap, t, seen))
+            }
+            _ => true,
+        }
+}
+
+/// Show the author's actual lines beside the answer: support edges that carry a
+/// joint reason, ground, objection or dissent, plus nested objections and stances
+/// on everything shown. None of these enter the dependency walk.
+pub(crate) fn with_reasons<'a>(
+    snap: &'a Snapshot,
+    mut result: SliceResult,
+    limit: usize,
+    deps: Option<&DepIndex<'a>>,
+    cut: Option<&HashSet<&'a str>>,
+) -> SliceResult {
+    if result.truncated {
+        return result;
+    }
+    let mut comments: HashMap<&'a str, Vec<(&'a Record, Option<&'a Record>)>> = HashMap::new();
+    let mut queue: VecDeque<&'a str> = result
+        .order
+        .iter()
+        .filter_map(|id| snap.get(id).map(|r| r.id.as_str()))
+        .collect();
+    let mut seen: HashSet<&'a str> = queue.iter().copied().collect();
+    let (mut extra, mut checked) = (Vec::new(), HashSet::new());
+    let mut add = |r: &'a Record, queue: &mut VecDeque<&'a str>, expand: bool| {
+        if seen.insert(&r.id) {
+            extra.push(r);
+            if expand {
+                queue.push_back(&r.id);
+            }
+        }
+    };
+    for r in snap.records.values() {
+        let (target, source) = match &r.body {
+            Body::Edge(e) if e.rel == Rel::CountsAgainst => (e.dst.first(), Some(e.src.as_str())),
+            Body::Saying(s) => match s.target.as_deref() {
+                Some(t) if t.starts_with('^') => (t, None),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        checked.clear();
+        if !live(snap, &r.id, &mut checked) {
+            continue;
+        }
+        comments
+            .entry(target)
+            .or_default()
+            .push((r, source.and_then(|s| snap.get(s))));
+        // Even when only an objection or its source was cut, show what it questioned.
+        if cut.is_some_and(|cut| {
+            !cut.contains(target)
+                && (cut.contains(r.id.as_str()) || source.is_some_and(|s| cut.contains(s)))
+        }) {
+            add(r, &mut queue, true);
+            add(&snap.records[target], &mut queue, true);
+        }
+    }
+    if let Some(deps) = deps {
+        for id in queue.iter().copied().collect::<Vec<_>>() {
+            let mut edges: Vec<_> = deps.incoming(id).iter().filter_map(|l| l.edge).collect();
+            edges.sort_by_key(|r| &r.id);
+            edges.dedup_by_key(|r| &r.id);
+            if comments.contains_key(id)
+                || edges.iter().any(|r| {
+                    comments.contains_key(r.id.as_str())
+                        || matches!(&r.body, Body::Edge(e) if e.annotated())
+                })
+            {
+                edges.into_iter().for_each(|e| add(e, &mut queue, true));
+            }
+        }
+    }
+    while let Some(id) = queue.pop_front() {
+        for &(comment, source) in comments.get(id).into_iter().flatten() {
+            add(comment, &mut queue, true);
+            if let Some(src) = source {
+                add(src, &mut queue, false);
+            }
+        }
+    }
+    result.extend(limit, extra);
+    result
 }
 
 type Starts<'a> = BTreeMap<&'a str, Vec<&'a str>>;
@@ -619,8 +743,8 @@ pub(crate) fn problems_slice<'a>(
         include(r, &parts, roots);
     }
     for (r, e) in snap.edges().filter(|(_, e)| e.rel == Rel::Rationalizes) {
-        let parts = [telling.location(&e.src), telling.location(&e.dst)];
-        include(r, &parts, std::slice::from_ref(&e.dst));
+        let parts = [telling.location(&e.src), telling.location(e.dst.first())];
+        include(r, &parts, e.dst.as_slice());
     }
     if root.is_none() && enclosing.is_empty() {
         enclosing.extend(layout.parts.keys().copied());
@@ -704,5 +828,5 @@ pub(crate) fn problems_slice<'a>(
         }
     }
     result.notes.retain(|_, note| !note.is_empty());
-    result
+    with_reasons(snap, result, limit, Some(&telling.deps), None)
 }

@@ -255,10 +255,18 @@ export type NodeKind =
   | "Image"
   | "Problem";
 
+export interface EdgeRecord extends KbRecord {
+  src: string;
+  rel: string;
+  /** One target ID, or two or more IDs required together. */
+  dst: string | string[];
+  props?: Record<string, unknown>;
+}
+
 /** Records by ID. */
 export interface Snapshot {
   nodes: Record<string, KbRecord & { kind: NodeKind }>;
-  edges: Record<string, KbRecord>;
+  edges: Record<string, EdgeRecord>;
   deliveries: Record<string, KbRecord>;
   beliefs: Record<string, KbRecord>;
   reader_assertions: Record<string, KbRecord>;

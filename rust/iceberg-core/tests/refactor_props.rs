@@ -10,30 +10,35 @@ const N: usize = 6;
 proptest! {
     #[test]
     fn small_stories(
-        links in prop::collection::vec((0..N, 0..N, any::<bool>()), 0..24),
+        links in prop::collection::vec((0..N, 0..N, any::<bool>(), prop::option::of(0..N)), 0..24),
         roots in prop::collection::vec(prop::collection::vec(0..N, 1..4), 1..7),
         removed in prop::collection::btree_set(0..N, 1..N),
         cast in any::<[bool; N]>(),
     ) {
         let mut story = String::from(":: part [Part committed] {\"summary\":\"Cut\",\"from_page\":1}\n");
         story.push_str(":: c [Char committed] {\"name\":\"C\",\"valid_from_page\":1}\n");
-        let mut reasons = vec![BTreeSet::new(); N];
-        let mut ends = reasons.clone();
+        let mut reasons = vec![Vec::new(); N];
+        let mut ends = vec![BTreeSet::new(); N];
         for (i, present) in cast.iter().enumerate() {
             let page = usize::from(removed.contains(&i));
             let actors = if *present { r#"["c"]"# } else { "[]" };
             writeln!(story, r#":: e{i} [Event committed] {{"summary":"E","t_page":{page},"actors":{actors}}}"#).unwrap();
         }
-        for (i, &(a, b, end)) in links.iter().enumerate() {
+        for (i, &(a, b, end, other)) in links.iter().enumerate() {
+            let other = other.filter(|&c| !end && c != b);
             let rel = if end {
                 ends[a].insert(b);
                 ends[b].insert(a);
                 "foreshadows"
             } else {
-                reasons[a].insert(b);
+                reasons[a].push((b, other));
                 "depends_on"
             };
-            writeln!(story, "e{a} -{rel}-> e{b} ^l{i} [committed] {{}}").unwrap();
+            let dst = match other {
+                Some(c) => format!("e{b} + e{c}"),
+                None => format!("e{b}"),
+            };
+            writeln!(story, "e{a} -{rel}-> {dst} ^l{i} [committed] {{}}").unwrap();
         }
         for (i, sites) in roots.iter().enumerate() {
             let on: Vec<_> = sites.iter().map(|s| format!("e{s}")).collect();
@@ -47,7 +52,7 @@ proptest! {
         loop {
             let old = gone.len();
             for i in 0..N {
-                if (!reasons[i].is_empty() && reasons[i].is_subset(&gone))
+                if (!reasons[i].is_empty() && reasons[i].iter().all(|(b,c)| gone.contains(b) || c.is_some_and(|c| gone.contains(&c))))
                     || (ends[i].len() > 1 && ends[i].is_subset(&gone)) {
                     gone.insert(i);
                 }
@@ -57,21 +62,25 @@ proptest! {
         for i in 0..N {
             let status = if removed.contains(&i) { None }
                 else if gone.contains(&i) { Some("falls") }
-                else if !reasons[i].is_disjoint(&gone) { Some("shaken") }
+                else if reasons[i].iter().any(|(b,c)| gone.contains(b) || c.is_some_and(|c| gone.contains(&c))) { Some("shaken") }
                 else if cast[i] || !ends[i].is_disjoint(&gone) { Some("left_hanging") }
                 else { None };
             let actual = costs.notes.get(&format!("e{i}")).and_then(|n| n["status"].as_str());
             prop_assert_eq!(actual, status);
         }
         prop_assert_eq!(costs.totals["assertions"], links.iter()
-            .filter(|(a,b,_)| gone.contains(a) || gone.contains(b)).count());
+            .filter(|(a,b,end,c)| gone.contains(a) || gone.contains(b) || (!end && c.is_some_and(|c| c != *b && gone.contains(&c)))).count());
 
         // Reachability includes zero steps. Compare sets explicitly, collapsing
         // mutually reachable records only when checking the representative.
         let mut reach = [[false; N]; N];
         for i in 0..N {
             reach[i][i] = true;
-            for &j in reasons[i].union(&ends[i]) { reach[i][j] = true; }
+            for &j in &ends[i] { reach[i][j] = true; }
+            for &(b,c) in &reasons[i] {
+                reach[i][b] = true;
+                if let Some(c) = c { reach[i][c] = true; }
+            }
         }
         for k in 0..N {
             for i in 0..N {

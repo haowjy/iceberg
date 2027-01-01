@@ -60,7 +60,9 @@ pub fn pov(
             let mut at = snap
                 .edges()
                 .filter(|(_, e)| e.rel == Rel::LocatedAt && e.src == who);
-            at.next().map(|(_, e)| e.dst.clone()).ok_or_else(|| {
+            at.next()
+                .map(|(_, e)| AsRef::<str>::as_ref(&e.dst).to_string())
+                .ok_or_else(|| {
                 Error::new(
                     format!("The scene needs a place: {who} is nowhere in this view"),
                     format!("Name the place, or add a located_at edge for {who}, dated if the view has a cutoff"),
@@ -139,7 +141,7 @@ fn plants<'a>(snap: &'a Snapshot, rec: &Record) -> Vec<(&'a Record, Vec<&'a str>
         ends.extend(t.payoff_event_id.as_deref());
     }
     for (r, e) in snap.edges() {
-        if e.rel == Rel::Foreshadows && ends.contains(&e.dst.as_str()) {
+        if e.rel == Rel::Foreshadows && ends.contains(&AsRef::<str>::as_ref(&e.dst)) {
             via.entry(&e.src).or_default().push(&r.id);
         }
     }

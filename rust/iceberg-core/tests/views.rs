@@ -66,6 +66,26 @@ signal(fortune, c:ann, 0.7) ^sig_fortune [committed] {"note":"Ann gains footing"
 /// Each hidden record is tied to one that both views can see, so a filter that runs too late shows.
 const HIDDEN: &[(&str, &str)] = &[
     (
+        "reasons",
+        r#"
+f:oil -depends_on-> e:meet + o:lamp ^pair [committed] {"valid_from_page":1}
+f:oil -caused_by-> e:meet + o:lamp ^joint_cause [committed] {"valid_from_page":1}
+f:oil -depends_on-> e:trip ^scope [committed] {"props":{"ground":"UNSEEN exception"},"valid_from_page":1}
+f:tide -counts_against-> f:oil ^against [committed] {"valid_from_page":1}
+o:lamp -counts_against-> ^road ^objection [committed] {"valid_from_page":1}
+f:tide -counts_against-> ^objection ^rebut [committed] {"valid_from_page":1}
+says(c:bob,^road,denies) ^view [committed] {"event_id":"e:meet","words":"UNSEEN denial","supersedes":"^r_oil"}
+believes(c:bob,^pair,knows_true) ^b_pair [committed] {"acquisition":"assumed","valid_from_page":1}
+reader_knows(^pair,3,reliable) ^pair_read [committed] {}
+:: k:style [Constraint committed] {"name":"UNSEEN rule","statement":"UNSEEN style","layer":"style"}
+:: v:clerk [Voice committed] {"name":"UNSEEN clerk"}
+v:clerk -bound_by-> k:style ^rule [committed] {"props":{"ground":"UNSEEN reason"}}
+v:clerk -violates-> k:style ^once [committed] {}
+e:meet -violates-> k:style ^v_style [committed] {"props":{"public":true},"valid_from_page":1}
+reader_knows(k:style,3,reliable) ^read_rule [committed] {}
+"#,
+    ),
+    (
         "secret_fact",
         r#"
 :: f:killer [Fact committed] {"observable_sign":"UNSEEN smell","text":"UNSEEN killer","visibility":"secret"}
@@ -221,6 +241,14 @@ believes(c:bob, f:oil, misremembers) ^b_bob [committed] {"acquisition":"assumed"
 believes(c:cat, f:tide, suspects) ^b_cat [committed] {"acquisition":"assumed"}
 "#;
 const HIDDEN_IDS: &[&str] = &[
+    "^pair",
+    "^joint_cause",
+    "^view",
+    "k:style",
+    "^v_style",
+    "^objection",
+    "^rebut",
+    "^b_pair",
     "f:killer",
     "t:a_plot",
     "g:cult",
@@ -1693,6 +1721,258 @@ reader_knows(f:sky, 1, reliable) ^r [committed] {"keep":true}
         assert_eq!(a, b, "keep leaked into {key:?}");
         assert!(!serde_json::to_string(&b).unwrap().contains("\"keep\""));
     }
+}
+
+#[test]
+fn a_joint_reason_waits_for_its_last_clue_and_keeps_objections_separate() {
+    let maps = kb(concat!(
+        r#":: key [Fact committed] {"text":"The key"}"#,
+        "\n",
+        r#":: café [Fact committed] {"text":"An empty hour","valid_from_page":7}"#,
+        "\n",
+        r#":: left [Fact committed] {"text":"He got out"}"#,
+        "\n",
+        r#":: doubt [Fact committed] {"text":"It was dark"}"#,
+        "\n",
+        r#":: reader [Voice committed] {"name":"R"}"#,
+        "\n",
+        "left -depends_on-> key + cafe\u{0301} ^pair [committed] {}\n",
+        r#"doubt -counts_against-> left ^dark [committed] {"props":{"ground":"Only the witness saw him."}}"#,
+        "\n",
+        r#"says(reader,^pair,denies) ^no [committed] {"t_page":1}"#,
+    ));
+    let page = |page| SliceOptions {
+        as_of_page: Some(page),
+        ..Default::default()
+    };
+    let early = run_slice(&maps, Slice::TraceBack, Some("left"), &page(6)).unwrap();
+    assert!(!early.dsl.contains("^pair"));
+    assert!(!early.dsl.contains("^no"));
+    let late = run_slice(&maps, Slice::TraceBack, Some("left"), &page(7)).unwrap();
+    assert!(late.order.contains(&"café".into()));
+    assert!(late.order.contains(&"^no".into()));
+    assert!(late.order.contains(&"^dark".into()));
+    let cut = |id| run_slice(&maps, Slice::Without, Some(id), &Default::default()).unwrap();
+    for id in ["key", "café", "^pair"] {
+        let report = cut(id);
+        assert_eq!(report.notes["left"]["status"], "falls");
+        assert_eq!(report.notes["left"]["lost"]["depends_on"], json!([id]));
+        assert_eq!(
+            report.totals["assertions"],
+            if id == "^pair" { 2 } else { 3 }
+        );
+    }
+    for id in ["^dark", "doubt", "^no", "reader"] {
+        let report = cut(id);
+        assert_eq!(report.totals["falls"] + report.totals["shaken"], 0);
+    }
+}
+
+#[test]
+fn nested_objections_non_depends_steps_and_tentative_premises() {
+    let maps = kb(r#"
+:: c:mara [Char committed] {"name":"Mara"}
+:: c:oren [Char committed] {"name":"Oren"}
+:: f:will [Fact committed] {"text":"The will is genuine."}
+:: f:wax [Fact committed] {"text":"The wax matches."}
+:: f:oath [Fact committed] {"text":"The clerk swore to it."}
+:: f:debt [Fact committed] {"text":"The clerk owed money."}
+:: f:forgiven [Fact committed] {"text":"The debt was cancelled."}
+:: prob:will [Problem committed] {"text":"Why does Oren yield?","on":["f:will"]}
+f:will -depends_on-> f:wax + f:oath ^proc [committed] {"props":{"ground":"Procedure only."}}
+f:debt -counts_against-> ^proc ^debt_doubt [committed] {}
+f:forgiven -counts_against-> ^debt_doubt ^rebut [committed] {}
+says(c:mara, ^proc, asserts) ^mara_yes [committed] {}
+says(c:oren, ^debt_doubt, asserts) ^oren_yes [committed] {}
+:: e:setup [Event committed] {"summary":"Plant","t_page":1,"t_story":1}
+:: e:payoff [Event committed] {"summary":"Payoff","t_page":4,"t_story":4}
+:: f:fog [Fact committed] {"text":"Fog on terrace"}
+:: f:specs [Fact committed] {"text":"Broken spectacles"}
+:: f:voice [Fact committed] {"text":"Distinct voice"}
+:: e:blunder [Event committed] {"summary":"Wrong confession","t_page":5,"t_story":5}
+e:blunder -caused_by-> f:fog + f:specs ^cause [committed] {"props":{"ground":"Until she speaks."}}
+f:voice -counts_against-> ^cause ^voice_doubt [committed] {}
+e:payoff -payoff_for-> e:setup ^pf [committed] {}
+f:voice -counts_against-> ^pf ^pf_doubt [committed] {}
+:: f:late [Fact committed] {"text":"Late clue","valid_from_page":9}
+:: f:claim [Fact committed] {"text":"Plain claim"}
+f:claim -depends_on-> f:late ^plain [committed] {}
+f:voice -counts_against-> ^plain ^plain_doubt [committed] {}
+says(c:oren, ^plain, denies) ^plain_no [committed] {"t_page":1}
+:: f:draft [Fact tentative] {"text":"Draft premise"}
+:: f:tent [Fact committed] {"text":"Needs draft"}
+f:tent -depends_on-> f:wax + f:draft ^tent_pair [committed] {}
+f:debt -counts_against-> ^tent_pair ^tent_doubt [committed] {}
+"#);
+    // Joint reason + objection + objection-to-objection + saying on objection.
+    for (slice, target) in [
+        (Slice::TraceBack, Some("f:will")),
+        (Slice::Without, Some("f:wax")),
+        (Slice::Problems, None),
+    ] {
+        let out = run_slice(&maps, slice, target, &Default::default()).unwrap();
+        for id in [
+            "^proc",
+            "^debt_doubt",
+            "f:debt",
+            "^rebut",
+            "f:forgiven",
+            "^mara_yes",
+            "^oren_yes",
+        ] {
+            assert!(
+                out.order.contains(&id.into()),
+                "{slice:?} missing {id}: {:?}",
+                out.order
+            );
+        }
+    }
+    // Joint caused_by and payoff_for objections work on trace, without, and cutting the objection.
+    let cause_cut = run_slice(&maps, Slice::Without, Some("f:fog"), &Default::default()).unwrap();
+    assert_eq!(cause_cut.notes["e:blunder"]["status"], "falls");
+    assert!(cause_cut.order.contains(&"^cause".into()));
+    assert!(cause_cut.order.contains(&"^voice_doubt".into()));
+    assert!(cause_cut.order.contains(&"f:voice".into()));
+    let obj_cut = run_slice(&maps, Slice::Without, Some("f:voice"), &Default::default()).unwrap();
+    assert!(obj_cut.order.contains(&"^cause".into()));
+    assert!(obj_cut.order.contains(&"^pf".into()));
+    let pf_trace = run_slice(
+        &maps,
+        Slice::TraceBack,
+        Some("e:payoff"),
+        &Default::default(),
+    )
+    .unwrap();
+    assert!(pf_trace.order.contains(&"^pf_doubt".into()));
+
+    // Plain edge whose premise is after the page cutoff does not leak commentary early.
+    let early = run_slice(
+        &maps,
+        Slice::TraceBack,
+        Some("f:claim"),
+        &SliceOptions {
+            as_of_page: Some(5),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(early.order, vec!["f:claim"]);
+    let late = run_slice(
+        &maps,
+        Slice::TraceBack,
+        Some("f:claim"),
+        &SliceOptions {
+            as_of_page: Some(9),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(late.order.contains(&"^plain_doubt".into()));
+    assert!(late.order.contains(&"^plain_no".into()));
+
+    // Joint edge with a tentative premise is inactive in committed view and active with include_tentative.
+    let committed =
+        run_slice(&maps, Slice::TraceBack, Some("f:tent"), &Default::default()).unwrap();
+    assert_eq!(committed.order, vec!["f:tent"]);
+    let with_tent = run_slice(
+        &maps,
+        Slice::Without,
+        Some("f:wax"),
+        &SliceOptions {
+            include_tentative: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(with_tent.notes["f:tent"]["status"], "falls");
+    assert!(with_tent.order.contains(&"^tent_doubt".into()));
+}
+
+#[test]
+fn joint_edges_render_across_formats_and_redact_without_losing_structure() {
+    let text = r#"
+<!-- ikb
+:: key [Fact committed] {"text":"The brass key"}
+:: hour [Fact committed] {"text":"The empty hour"}
+:: escape [Fact committed] {"text":"He escaped"}
+:: clock [Fact committed] {"text":"The faulty clock"}
+:: jo [Char committed] {"name":"Jo"}
+:: v:nar [Voice committed] {"name":"Narrator"}
+:: k:style [Constraint committed] {"name":"Quiet","statement":"GORE style rule","layer":"style","content_rating":"mature"}
+escape -depends_on-> key + hour ^way [committed] {"props":{"ground":"GORE yard only"},"content_rating":"mature"}
+clock -counts_against-> ^way ^doubt [committed] {"props":{"ground":"GORE clock"},"content_rating":"mature"}
+says(jo, ^way, denies) ^no [committed] {"words":"GORE denial","content_rating":"mature"}
+v:nar -bound_by-> k:style ^rule [committed] {"props":{"ground":"GORE reason"},"content_rating":"mature"}
+:: t:open [Thread committed] {"summary":"Who left?","commitment":"promised"}
+:: e:clue [Event committed] {"summary":"Found key","t_page":8}
+t:open -depends_on-> key + e:clue ^t_dep [committed] {}
+-->
+He slipped out through the yard.
+"#;
+    let parsed = parse_dsl_files(&[("ch1.md".into(), text.into())]);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let maps = &parsed.maps;
+
+    // Compact, NamesOnly, Full DSL and Markdown all keep both joint destinations.
+    let snap = project_snapshot(maps, &ProjectionKey::author()).unwrap();
+    let way = snap.get("^way").unwrap();
+    for detail in [Detail::Full, Detail::Compact, Detail::NamesOnly] {
+        let rendered = render_record(way, detail);
+        assert!(rendered.contains("key + hour"), "{detail:?}: {rendered}");
+    }
+    let md = render_project_markdown_with_passages(maps, &parsed.passages, &parsed.documents, "")
+        .unwrap();
+    assert!(md.contains("The brass key and The empty hour"), "{md}");
+    let brief = render_pov_markdown(&ProjectionKey::author(), snap.records.values(), &[], true);
+    assert!(
+        brief.contains("The brass key and The empty hour"),
+        "{brief}"
+    );
+
+    // Passage shows one clean edge label and no duplicate props.and.
+    let pass = query_passage(&parsed, "ch1.md", Some(17), Detail::Compact, 15).unwrap();
+    assert!(pass
+        .records
+        .iter()
+        .any(|r| r.id == "^way" && r.rendered.contains("key + hour")));
+
+    // Mermaid causal and cluster include both destinations.
+    let mm = to_mermaid(maps, &ProjectionKey::author(), &MermaidOptions::default()).unwrap();
+    assert!(mm.contains(" & "), "{mm}");
+
+    // Thread last_touched_page sees an Event in a joint depends_on.
+    let open = run_slice(maps, Slice::OpenSetups, None, &Default::default()).unwrap();
+    assert_eq!(open.notes["t:open"]["last_touched_page"], json!(8));
+
+    // Redaction clears GORE prose while keeping grounded edge visible to author slices and hidden from POV/reader.
+    let general_author = SliceOptions {
+        max_content_rating: Some(ContentRating::General),
+        ..Default::default()
+    };
+    let traced = run_slice(maps, Slice::TraceBack, Some("escape"), &general_author).unwrap();
+    assert!(!traced.dsl.contains("GORE"), "{}", traced.dsl);
+    assert!(traced.order.contains(&"^way".into()));
+    assert!(traced.order.contains(&"^doubt".into()));
+    let cut = run_slice(maps, Slice::Without, Some("key"), &general_author).unwrap();
+    assert!(!cut.dsl.contains("GORE"), "{}", cut.dsl);
+    assert!(cut.order.contains(&"^way".into()));
+
+    let general_pov = ProjectionKey {
+        max_content_rating: Some(ContentRating::General),
+        ..ProjectionKey::pov("jo")
+    };
+    let pov_snap = project_snapshot(maps, &general_pov).unwrap();
+    for hidden in ["^way", "^doubt", "^no", "k:style", "^rule"] {
+        assert!(!pov_snap.records.contains_key(hidden), "leaked {hidden}");
+    }
+
+    // Cyclic edge src in Markdown never recurses infinitely.
+    let cyclic = kb(r#"
+:: a [Fact committed] {"text":"A"}
+^e2 -counts_against-> a ^e1 [committed] {}
+^e1 -counts_against-> a ^e2 [committed] {}
+"#);
+    let _ = render_project_markdown(&cyclic, &Default::default(), "").unwrap();
 }
 
 #[test]

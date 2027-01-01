@@ -94,7 +94,7 @@ of lines.
 - **A record holds from the latest of its dates** (`page_floor`, `story_floor`), its own and those of what it cites. In
   a restricted view cut at a page or story time, one with no date is left out, except `common` Facts and the entities
   something visible leads to. A new reference that dates a record goes in the dependency list (`rests_on`).
-- **Restricted views reveal nothing by omission.** They never hold a `Scheme`, `plays`, `Problem`, `rationalizes` edge, `Part`, `Voice`, `Image` or `keep` flag, and nothing they return may vary
+- **Restricted views reveal nothing by omission.** They never hold a `Scheme`, `plays`, `Problem`, `rationalizes` or `counts_against` edge, joint or grounded edge, edge-targeting `Saying`, `style` `Constraint`, `Part`, `Voice`, `Image` or `keep` flag, and nothing they return may vary
   with hidden records, `budget` and `truncated` included. A field that can hold a record ID, inside a tag too, must be
   filtered by visibility rather than copied raw. A span names a chapter, so it is left out unless its quote is shown:
   only a reader with `include_quotes` sees one, the first span of a record that is itself dated by the page. Later spans

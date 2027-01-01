@@ -65,6 +65,11 @@ pub fn render_fields(map: &str, mut fields: Map<String, Value>) -> String {
             {
                 Value::String(s).to_string()
             }
+            ("dst", Some(Value::Array(items))) => items
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" + "),
             (_, Some(Value::String(s))) => s,
             (_, None | Some(Value::Null)) => "-".into(),
             (_, Some(v)) => v.to_string(),
@@ -165,7 +170,7 @@ impl Record {
                 Body::Edge(e) => Body::Edge(Edge {
                     src: String::new(),
                     rel: e.rel,
-                    dst: String::new(),
+                    dst: Targets::empty(),
                     props: Default::default(),
                 }),
                 Body::Delivery(d) => Body::Delivery(Delivery {
@@ -304,7 +309,7 @@ pub fn render_record(rec: &Record, detail: Detail) -> String {
     let (said, claim): (&[&str], String) = match &rec.body {
         Body::Edge(e) => (
             &["src", "rel", "dst"],
-            format!("{} -{}-> {}", e.src, word(&e.rel), e.dst),
+            format!("{} -{}-> {}", e.src, word(&e.rel), e.dst.join(" + ")),
         ),
         Body::Delivery(d) => (
             &["recipient_id", "channel"],

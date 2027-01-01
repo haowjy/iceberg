@@ -71,7 +71,11 @@ impl<'a> TellingIndex<'a> {
                 }
                 Body::Edge(e) if e.rel == Rel::Refutes => {
                     if let Some(src) = get(&e.src) {
-                        index.refuters.entry(&e.dst).or_default().push((r, src));
+                        index
+                            .refuters
+                            .entry(e.dst.first())
+                            .or_default()
+                            .push((r, src));
                     }
                 }
                 _ => {}

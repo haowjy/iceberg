@@ -173,16 +173,13 @@ type Ids<'a> = HashSet<&'a str>;
 pub(crate) type Links<'a> = HashMap<&'a str, BTreeSet<&'a str>>;
 
 fn editorial(rec: &Record) -> bool {
-    matches!(
-        rec.body,
-        Body::Problem(_)
-            | Body::Scheme(_)
-            | Body::Play(_)
-            | Body::Edge(Edge {
-                rel: Rel::Rationalizes,
-                ..
-            })
-    )
+    match &rec.body {
+        Body::Problem(_) | Body::Scheme(_) | Body::Play(_) => true,
+        Body::Edge(e) => e.rel == Rel::Rationalizes || e.annotated(),
+        Body::Constraint(c) => c.layer == Layer::Style,
+        Body::Saying(s) => s.target.as_deref().is_some_and(|id| id.starts_with('^')),
+        _ => false,
+    }
 }
 
 /// Author-only notes and how the telling is built.
@@ -222,24 +219,26 @@ fn exclude_claims(records: &Records, hidden: &mut HashSet<String>) {
         if author_only(r) {
             hidden.insert(r.id.clone());
         }
-        let about = match &r.body {
-            Body::Edge(e) => [Some(&e.src), Some(&e.dst)],
-            Body::Reader(x) => [Some(&x.target), None],
-            Body::Belief(b) => [Some(&b.target), b.delivery_id.as_ref()],
-            Body::Delivery(d) => [d.fact_id.as_ref(), None],
-            Body::Signal(s) => [s.target.as_ref(), None],
+        let mut add = |id| claims.entry(id).or_default().push(r.id.as_str());
+        match &r.body {
+            Body::Edge(e) => std::iter::once(e.src.as_str())
+                .chain(e.dst.iter())
+                .for_each(add),
+            Body::Reader(x) => add(&x.target),
+            Body::Belief(b) => {
+                add(&b.target);
+                b.delivery_id.as_deref().into_iter().for_each(add);
+            }
+            Body::Delivery(d) => d.fact_id.as_deref().into_iter().for_each(add),
+            Body::Signal(s) => s.target.as_deref().into_iter().for_each(add),
             // A line about an editorial note (or a claim about one) is private too,
             // even its words. A line about an Image can be heard without the Image's name.
             Body::Saying(s) => {
                 for id in [&s.target, &s.liken_as].into_iter().flatten() {
                     editorial_claims.entry(id.as_str()).or_default().push(&r.id);
                 }
-                [None; 2]
             }
-            _ => [None; 2],
-        };
-        for id in about.into_iter().flatten() {
-            claims.entry(id).or_default().push(&r.id);
+            _ => {}
         }
     }
     let mut pending: Vec<&str> = ed.iter().copied().collect();
@@ -337,7 +336,7 @@ fn is_covert(e: &Edge) -> bool {
 fn is_public_relation(e: &Edge, snap: &Snapshot) -> bool {
     let public = e.props.get("public").and_then(|v| v.as_bool());
     let group = |id: &str| matches!(snap.get(id), Some(r) if matches!(r.body, Body::Group(_)));
-    if group(&e.src) || group(&e.dst) {
+    if group(&e.src) || e.dst.iter().any(group) {
         public == Some(true)
     } else {
         public != Some(false)
@@ -435,7 +434,7 @@ fn project_pov(
     let held: Ids = dated_edges
         .iter()
         .filter(|(_, e)| e.rel == Rel::Holds && e.src == pov)
-        .map(|(_, e)| e.dst.as_str())
+        .map(|(_, e)| e.dst.first())
         .collect();
 
     let grasped = |r: &Record, visibility| {
@@ -477,7 +476,9 @@ fn project_pov(
         match e.rel {
             _ if is_covert(e) => e.src == pov || told,
             Rel::Violates => e.src == pov || is_public_relation(e, snap) || told,
-            Rel::RelatesTo => e.src == pov || e.dst == pov || is_public_relation(e, snap) || told,
+            Rel::RelatesTo => {
+                e.src == pov || e.dst.contains(pov) || is_public_relation(e, snap) || told
+            }
             _ => true,
         }
     };
@@ -494,10 +495,11 @@ fn project_pov(
             .filter(|(r, e)| allowed.contains(e.src.as_str()) && edge_permitted(r, e))
     };
     let node_edges: Vec<_> = from_allowed()
-        .filter(|(_, e)| allowed.contains(e.dst.as_str()))
+        .filter(|(_, e)| e.dst.iter().all(|d| allowed.contains(d)))
         .collect();
-    let warrant_edges =
-        from_allowed().filter(|(_, e)| e.rel == Rel::Implies && snap.edge(&e.dst).is_some());
+    let warrant_edges = from_allowed().filter(|(_, e)| {
+        e.rel == Rel::Implies && e.dst.single().is_some_and(|d| snap.edge(d).is_some())
+    });
     let edges: Vec<_> = node_edges.iter().copied().chain(warrant_edges).collect();
 
     // An entity shows up only if something visible leads from `pov` to it, so an unlinked secret place or group
@@ -508,9 +510,11 @@ fn project_pov(
     let mut links = Links::new();
     let mut roots: BTreeSet<&str> = scene.iter().copied().chain([pov]).collect();
     for (r, e) in &node_edges {
-        if !is_rule(&e.src) && !is_rule(&e.dst) {
-            links.entry(&e.src).or_default().insert(&e.dst);
-            links.entry(&e.dst).or_default().insert(&e.src);
+        if !is_rule(&e.src) {
+            for dst in e.dst.iter().filter(|d| !is_rule(d)) {
+                links.entry(&e.src).or_default().insert(dst);
+                links.entry(dst).or_default().insert(&e.src);
+            }
         }
         if disclosed.contains(r.id.as_str()) {
             roots.insert(&e.src);
@@ -590,9 +594,10 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
     }
     for (r, e) in &edges {
         if revealed.contains(r.id.as_str()) {
-            named.extend([e.src.as_str(), e.dst.as_str()]);
+            named.insert(&e.src);
+            named.extend(e.dst.iter());
         } else if matches!(e.rel, Rel::Violates | Rel::BoundBy) && on_page(&e.src) {
-            named.insert(&e.dst);
+            named.extend(e.dst.iter());
         }
     }
     let sayings: Vec<_> = snap
@@ -678,14 +683,14 @@ impl<'a> View<'a> {
         let (mut warrants, plain): (Vec<_>, Vec<_>) = edges
             .iter()
             .filter(|(_, e)| self.ids.contains(e.src.as_str()))
-            .partition(|(_, e)| !self.ids.contains(e.dst.as_str()));
+            .partition(|(_, e)| !e.dst.iter().all(|d| self.ids.contains(d)));
         let mut kept: Vec<&'a Record> = plain.into_iter().map(|(r, _)| r).collect();
         let mut shown: Ids = kept.iter().map(|r| r.id.as_str()).collect();
         // A warrant can back another warrant, so each is shown once its target is.
         loop {
-            let (ready, rest): (Vec<_>, Vec<_>) = warrants
-                .into_iter()
-                .partition(|(_, e)| e.rel == Rel::Implies && shown.contains(e.dst.as_str()));
+            let (ready, rest): (Vec<_>, Vec<_>) = warrants.into_iter().partition(|(_, e)| {
+                e.rel == Rel::Implies && e.dst.single().is_some_and(|d| shown.contains(d))
+            });
             if ready.is_empty() {
                 break;
             }
@@ -1049,7 +1054,9 @@ pub(crate) fn link<'a>(links: &mut Links<'a>, a: &'a str, b: &'a str) {
 pub(crate) fn node_links(snap: &Snapshot) -> Links<'_> {
     let mut links = Links::new();
     for (_, e) in snap.edges() {
-        link(&mut links, &e.src, &e.dst);
+        for dst in e.dst.iter() {
+            link(&mut links, &e.src, dst);
+        }
     }
     for n in snap.nodes() {
         let named: Vec<&Option<String>> = match &n.body {
@@ -1203,7 +1210,14 @@ pub fn build_world_packet(
     for r in snap.records.values() {
         let id = r.id.as_str();
         let (order, at) = match &r.body {
-            Body::Edge(e) => (2, hop(&e.src).max(hop(&e.dst))),
+            Body::Edge(e) => (
+                2,
+                std::iter::once(e.src.as_str())
+                    .chain(e.dst.iter())
+                    .map(hop)
+                    .max()
+                    .unwrap_or(far),
+            ),
             Body::Delivery(d) => {
                 let about = d.event_id.as_ref().or(d.fact_id.as_ref());
                 (

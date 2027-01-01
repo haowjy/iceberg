@@ -940,6 +940,47 @@ delivery(c:ann, initial_fact) ^d [committed] {"fact_id":"f:inv","summary":"Ann a
 }
 
 #[test]
+fn a_model_cannot_trim_a_joint_reason_for_a_keep() {
+    let before = dsl(r#"
+:: a [Fact committed] {"text":"A"}
+:: b [Fact committed] {"text":"B"}
+:: c [Fact committed] {"text":"C","keep":true}
+c -depends_on-> a + b ^both [committed] {}
+"#);
+    let mut after = before.clone();
+    update(&mut after.edges, "^both", json!({"dst":"a"}));
+    assert!(tx(&before, &after)
+        .new_errors
+        .iter()
+        .any(|d| d.code == "keep-unauthored"));
+    let mut reordered = before.clone();
+    update(&mut reordered.edges, "^both", json!({"dst":["b","a"]}));
+    assert!(tx(&before, &reordered).new_errors.is_empty());
+}
+
+#[test]
+fn joint_caused_by_checks_cycles_and_dsl_rejects_bad_joint_edges() {
+    let cycle = dsl(r#"
+:: a [Event committed] {"summary":"A"}
+:: b [Event committed] {"summary":"B"}
+:: c [Event committed] {"summary":"C"}
+a -caused_by-> b + c ^ab [committed] {}
+c -caused_by-> a ^ca [committed] {}
+"#);
+    let diags = validate_raw_maps(&cycle, Pack::Core, None, None, None).diagnostics;
+    assert!(diags.iter().any(|d| d.code == "causal-cycle"), "{diags:?}");
+
+    for bad in [
+        ":: a [Fact committed] {\"text\":\"A\"}\n:: b [Fact committed] {\"text\":\"B\"}\na -depends_on-> b + b ^dup [committed] {}\n",
+        ":: a [Char committed] {\"name\":\"A\"}\n:: p1 [Place committed] {\"name\":\"P1\"}\n:: p2 [Place committed] {\"name\":\"P2\"}\na -located_at-> p1 + p2 ^bad [committed] {}\n",
+    ] {
+        let maps = dsl(bad);
+        let diags = validate_raw_maps(&maps, Pack::Core, None, None, None).diagnostics;
+        assert!(diags.iter().any(|d| d.code == "record-invalid"), "{diags:?}");
+    }
+}
+
+#[test]
 fn kept_content_and_support_survive_model_transactions() {
     let base = dsl(r#"
 :: f:p [Fact committed] {"text":"The only key"}

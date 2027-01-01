@@ -2,6 +2,51 @@
   "version": "0.7.0",
   "cases": [
     {
+      "name": "joint_reason_objection_dissent_and_style",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "a": "{\"id\":\"a\",\"canon_status\":\"committed\",\"kind\":\"Fact\",\"text\":\"A\"}",
+          "b": "{\"id\":\"b\",\"canon_status\":\"committed\",\"kind\":\"Fact\",\"text\":\"B\"}",
+          "c": "{\"id\":\"c\",\"canon_status\":\"committed\",\"kind\":\"Fact\",\"text\":\"C\"}",
+          "d": "{\"id\":\"d\",\"canon_status\":\"committed\",\"kind\":\"Char\",\"name\":\"D\"}",
+          "v": "{\"id\":\"v\",\"canon_status\":\"committed\",\"kind\":\"Voice\",\"name\":\"V\"}",
+          "p": "{\"id\":\"p\",\"canon_status\":\"committed\",\"kind\":\"Part\",\"summary\":\"P\"}",
+          "rule": "{\"id\":\"rule\",\"canon_status\":\"committed\",\"kind\":\"Constraint\",\"name\":\"R\",\"statement\":\"Keep quiet\",\"layer\":\"style\"}"
+        },
+        "edges": {
+          "^pair": "{\"id\":\"^pair\",\"canon_status\":\"committed\",\"src\":\"c\",\"rel\":\"depends_on\",\"dst\":[\"a\",\"b\"],\"props\":{\"ground\":\"At noon\"}}",
+          "^weak": "{\"id\":\"^weak\",\"canon_status\":\"committed\",\"src\":\"b\",\"rel\":\"counts_against\",\"dst\":\"^pair\"}",
+          "^bound": "{\"id\":\"^bound\",\"canon_status\":\"committed\",\"src\":\"v\",\"rel\":\"bound_by\",\"dst\":\"rule\"}",
+          "^once": "{\"id\":\"^once\",\"canon_status\":\"committed\",\"src\":\"p\",\"rel\":\"violates\",\"dst\":\"rule\"}"
+        },
+        "sayings": {
+          "^denial": "{\"id\":\"^denial\",\"canon_status\":\"committed\",\"speaker\":\"d\",\"target\":\"^pair\",\"how\":\"denies\"}"
+        }
+      },
+      "expected_rule_ids": []
+    },
+    {
+      "name": "joint_reason_missing_premise",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "a": "{\"id\":\"a\",\"canon_status\":\"committed\",\"kind\":\"Fact\",\"text\":\"A\"}",
+          "c": "{\"id\":\"c\",\"canon_status\":\"committed\",\"kind\":\"Fact\",\"text\":\"C\"}"
+        },
+        "edges": {
+          "^pair": "{\"id\":\"^pair\",\"canon_status\":\"committed\",\"src\":\"c\",\"rel\":\"depends_on\",\"dst\":[\"a\",\"b\"],\"props\":{\"ground\":\"At noon\"}}"
+        }
+      },
+      "expected_rule_ids": [
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "^pair"
+        ]
+      ]
+    },
+    {
       "name": "scheme_and_assignments",
       "pack": "fiction",
       "maps": {
@@ -4789,6 +4834,36 @@
     }
   ],
   "wire": [
+    {
+      "map": "edges",
+      "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":[]}",
+      "valid": false
+    },
+    {
+      "map": "edges",
+      "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":[\"b\"]}",
+      "valid": false
+    },
+    {
+      "map": "edges",
+      "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":[\"b\",2]}",
+      "valid": false
+    },
+    {
+      "map": "edges",
+      "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":[\"b\",\"b\"]}",
+      "valid": false
+    },
+    {
+      "map": "edges",
+      "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"located_at\",\"dst\":[\"b\",\"c\"]}",
+      "valid": false
+    },
+    {
+      "map": "edges",
+      "record": "{\"id\":\"^x\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":\"b\",\"props\":{\"ground\":2}}",
+      "valid": false
+    },
     {
       "map": "nodes",
       "record": "{\"id\": \"x\", \"kind\": \"Char\", \"name\": \"Char\", \"content_rating\": \"general\"}",

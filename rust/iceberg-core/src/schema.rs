@@ -374,6 +374,7 @@ pub enum Layer {
     Diegetic,
     Norm,
     Contract,
+    Style,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
@@ -526,6 +527,7 @@ pub enum Rel {
     Hinders,
     Violates,
     Refutes,
+    CountsAgainst,
     Implies,
     Evokes,
 }
@@ -564,7 +566,11 @@ impl Prop {
             | (MemberOf, "role")
             | (DisposedBy, "reason")
             | (Violates, "waiver_scope" | "cost_note")
-            | (Evokes, "ground") => Prop::Text,
+            | (
+                Evokes | DependsOn | CausedBy | Enables | Foreshadows | PayoffFor | CountsAgainst
+                | BoundBy | Violates,
+                "ground",
+            ) => Prop::Text,
             (Violates, "waiver_ref") => Prop::NodeId,
             (DisposedBy, "decision") => Prop::OneOf(&["adopt", "reject"]),
             _ => return None,
@@ -582,17 +588,90 @@ impl Prop {
     }
 }
 
+/// One destination ID on an edge, or two or more required together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Targets(Vec<String>);
+
+impl Targets {
+    pub(crate) fn empty() -> Self {
+        Self(vec![String::new()])
+    }
+    pub fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
+    }
+    pub fn is_joint(&self) -> bool {
+        self.0.len() > 1
+    }
+    pub fn first(&self) -> &str {
+        &self.0[0]
+    }
+    pub fn single(&self) -> Option<&str> {
+        (self.0.len() == 1).then(|| self.0[0].as_str())
+    }
+    pub fn contains(&self, id: &str) -> bool {
+        self.0.iter().any(|d| d == id)
+    }
+    pub fn join(&self, sep: &str) -> String {
+        self.0.join(sep)
+    }
+    pub(crate) fn as_set(&self) -> BTreeSet<&str> {
+        self.iter().collect()
+    }
+}
+
+impl AsRef<str> for Targets {
+    fn as_ref(&self) -> &str {
+        self.first()
+    }
+}
+
+impl Serialize for Targets {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self.0.as_slice() {
+            [one] => s.serialize_str(one),
+            many => many.serialize(s),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Targets {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            One(String),
+            Many(Vec<String>),
+        }
+        match Raw::deserialize(d)? {
+            Raw::One(one) => Ok(Self(vec![one])),
+            Raw::Many(many) if many.len() >= 2 => Ok(Self(many)),
+            Raw::Many(_) => Err(serde::de::Error::custom(
+                "joint dst requires at least two IDs",
+            )),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Edge {
     pub src: String,
     pub rel: Rel,
-    pub dst: String,
+    pub dst: Targets,
     #[serde(default)]
     pub props: BTreeMap<String, Value>,
 }
 
 impl Edge {
+    pub(crate) fn annotated(&self) -> bool {
+        self.rel == Rel::CountsAgainst
+            || self.dst.is_joint()
+            || (Prop::of(self.rel, "ground").is_some() && self.props.contains_key("ground"))
+    }
+
     pub fn waiver(&self) -> Option<&str> {
         (self.rel == Rel::Violates)
             .then(|| self.props.get("waiver_ref")?.as_str())
@@ -602,6 +681,20 @@ impl Edge {
         self.props.get(key).and_then(Value::as_bool) == Some(true)
     }
     fn check(&self) -> Result<(), String> {
+        if self.dst.is_joint() {
+            if !matches!(self.rel, Rel::DependsOn | Rel::CausedBy) {
+                return Err(format!(
+                    "Joint dst is only allowed on depends_on and caused_by, not {:?}",
+                    self.rel
+                ));
+            }
+            let mut seen = HashSet::new();
+            for d in self.dst.iter() {
+                if !valid_id(d, d.starts_with('^')) || !seen.insert(d) {
+                    return Err(format!("Invalid or duplicate dst: {d}"));
+                }
+            }
+        }
         match self
             .props
             .iter()

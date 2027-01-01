@@ -351,7 +351,7 @@ pub(crate) fn scheme_slice(
     if has_group {
         for (r, e) in snap.edges().filter(|(_, e)| e.rel == Rel::MemberOf) {
             members
-                .entry(e.dst.as_str())
+                .entry(e.dst.first())
                 .or_default()
                 .push((e.src.as_str(), Some(r)));
         }
