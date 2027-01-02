@@ -11,6 +11,8 @@ use std::rc::Rc;
 #[derive(Clone, Copy, PartialEq)]
 enum Strength {
     Must,
+    /// A comparison needs its sides. Each side merely answers the others.
+    Side,
     Reason,
     End,
     /// Who and where. A scene has to be recast without them, but they don't explain it.
@@ -50,6 +52,14 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
             }
         };
         match &r.body {
+            Body::Parallel(p) => {
+                for piece in p.sides.distinct_pieces() {
+                    add(piece, id, Side, "side", None);
+                }
+                for (field, target) in p.refs() {
+                    add(target, id, Must, field, None);
+                }
+            }
             Body::Edge(e) => {
                 let (a, b) = (e.src.as_str(), e.dst.first());
                 add(a, id, Must, "source", None);
@@ -187,7 +197,11 @@ pub(crate) struct Loss {
 
 impl Link<'_> {
     pub(crate) fn explains(&self) -> bool {
-        self.strength != Strength::Setting
+        !matches!(self.strength, Strength::Setting | Strength::Side)
+    }
+
+    pub(crate) fn side(&self) -> bool {
+        self.strength == Strength::Side
     }
 }
 
@@ -262,7 +276,7 @@ impl<'a> DepIndex<'a> {
                     continue;
                 }
                 let falls = match link.strength {
-                    Strength::Must => true,
+                    Strength::Must | Strength::Side => true,
                     Strength::Reason => {
                         loss.reasons += 1;
                         loss.reasons == inputs.reasons
@@ -338,7 +352,7 @@ impl<'a> Telling<'a> {
         ]);
         for (&id, loss) in &losses {
             let r = &self.snap.records[id];
-            if r.is_node() || r.keep {
+            if (r.is_node() && !matches!(r.body, Body::Parallel(_))) || r.keep {
                 *counts.get_mut(loss.status()).unwrap() += 1;
             } else if loss.fell_at.is_some() {
                 *counts.get_mut("assertions").unwrap() += 1;
@@ -374,7 +388,12 @@ pub(crate) fn without_slice<'a>(
         .keys()
         .chain(removed)
         .map(|&id| &snap.records[id])
-        .filter(|r| r.keep || (r.is_node() && !removed.contains(r.id.as_str())))
+        .filter(|r| {
+            r.keep
+                || (r.is_node()
+                    && !matches!(r.body, Body::Parallel(_))
+                    && !removed.contains(r.id.as_str()))
+        })
         .collect();
     items.sort_by_cached_key(|r| {
         let loss = losses.get(r.id.as_str());
@@ -388,10 +407,33 @@ pub(crate) fn without_slice<'a>(
         )
     });
     let mut result = bounded(limit, std::iter::once(root).chain(items));
-    // A step has no record that can fall. Describe the gap on the cut itself,
-    // without changing the totals or making the Scheme depend on its examples.
     let gone =
         |id: &str| removed.contains(id) || losses.get(id).is_some_and(|l| l.fell_at.is_some());
+    // A cut may take several sides, a whole Part, or a record whose dependent falls. Cross each row once.
+    let rows: BTreeSet<_> = removed
+        .iter()
+        .copied()
+        .chain(losses.iter().filter_map(|(&id, l)| l.fell_at.map(|_| id)))
+        .flat_map(|id| telling.deps.forward.get(id).into_iter().flatten())
+        .filter(|l| l.side())
+        .map(|l| l.to)
+        .collect();
+    let answers: BTreeSet<_> = rows
+        .into_iter()
+        .flat_map(|id| telling.deps.incoming(id))
+        .filter(|l| l.side() && !gone(l.from))
+        .map(|l| l.from)
+        .collect();
+    if !answers.is_empty() {
+        result
+            .notes
+            .entry(target.into())
+            .or_default()
+            .insert("counterparts".into(), json!(answers));
+        result.extend(limit, answers.into_iter().filter_map(|id| snap.get(id)));
+    }
+    // A step has no record that can fall. Describe the gap on the cut itself,
+    // without changing the totals or making the Scheme depend on its examples.
     let mut empty = BTreeMap::new();
     for (r, p) in snap.plays() {
         if !gone(&p.scheme)
@@ -432,7 +474,9 @@ pub(crate) fn without_slice<'a>(
             continue;
         }
         let Some(loss) = losses.get(id.as_str()) else {
-            note.insert("status".into(), json!("removed"));
+            if removed.contains(id.as_str()) {
+                note.insert("status".into(), json!("removed"));
+            }
             continue;
         };
         let mut lost = BTreeMap::<_, BTreeSet<_>>::new();

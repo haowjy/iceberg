@@ -10,7 +10,7 @@ description: |
 
 Iceberg keeps a story's continuity facts as linked records, one per line, in `.ikb` files and hidden `<!-- ikb ... -->` comments inside `.md` chapters. `ikb check` finds what contradicts what.
 
-- **Nodes** include `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Want`, `Expectation`, `Group`, `Constraint`, `Part`, `Voice`, `Image`, `Scheme`, `Problem` (IDs like `c:ann`, `v:nar`, `i:fire`, `f:poison`, `prob:motive`).
+- **Nodes** include `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Want`, `Expectation`, `Group`, `Constraint`, `Part`, `Voice`, `Image`, `Scheme`, `Parallel`, `Problem` (IDs like `c:ann`, `v:nar`, `i:fire`, `f:poison`, `par:foils`, `prob:motive`).
 - **Assertions**: edges, deliveries, beliefs, reader knowledge, signals, sayings (`says(...)`), steps and roles (`plays(...)`). Assertion IDs start with `^`.
 - **Two clocks**: integer `t_story` (in-world, fabula) and `t_page` (reader order, syuzhet). Leave either out until known (`caused_by` checks order once numbered); use one `t_page` unit for the whole project (e.g. chapter number or `chapter * 100 + scene`).
 - **Status**: `committed` is canon; `tentative` and `hypothetical` are ideas (omitted from most views without `--include-tentative`).
@@ -138,6 +138,26 @@ ikb slice voice v:nar
 ikb slice image i:fire
 ikb slice told c:bo
 ```
+
+## Parallels and foils
+
+Use `Image` and `likens` when the link is a shared image. Use a `Scheme` and `plays` to name steps or roles that recur across storylines. Use `Parallel` for a direct comparison of specific records, such as two foils or a last scene that answers the first.
+
+```bash
+cat >> world.ikb <<'IKB'
+:: par:foils [Parallel committed] {"sides":["c:ann","c:cook"],"measure":"c:bo","through":["e:toast"]}
+:: par:secret [Parallel committed] {"in":"par:foils","sides":{"c:ann":"^ann_knows","c:cook":"^warning"},"match":"changed","ground":"One learns what the other tells","unspoken":true}
+IKB
+ikb slice parallels c:ann
+```
+
+List two or more records of any kind in `sides` on the main `Parallel`. Give the IDs of the events, facts or other records that join them in the story in `through`, and the person or thing they are measured against in `measure`. Leave either out when it has no part here.
+
+For each correspondence inside a `Parallel`, write another `Parallel` with `in` pointing to it and map each present side ID to its piece in `sides`. Simply omit any side that has no answer, as in `:: par:alone [Parallel committed] {"in":"par:foils","sides":{"c:cook":"^warning"}}`. A single piece may belong to more than one side (`{"c:ann":"e:toast","c:cook":"e:toast"}`), the same piece may appear in several comparisons, and a correspondence with two or more distinct pieces may itself enclose deeper ones via `in`. Use `match` for `same`, `opposite` or `changed` and `ground` for the detail. To keep the echo implicit, mark it `unspoken`. If a character spells it out, target the `Parallel` with a Saying, as in `says(c:bo, par:secret, asserts)`.
+
+Ask `ikb slice parallels ID` about any side, piece, `measure`, `through` record, or the `Parallel` itself. `page_order` lists the correspondence IDs on each side. `order_matches` asks whether one order fits all the dated correspondences. A tie, missing date or too little to compare can leave it unknown. `unmatched` names pieces that stand alone. Each row with a gap names the sides it skips in `missing_on`. `spoken` lists the character lines naming the comparison, excluding narration and evasions. `said_anyway` answers the question on an `unspoken` comparison. All of this stays in the author's view.
+
+Use `ikb slice without ID` before a cut. It lists the direct `counterparts` to reread. A git edit to a piece or its paragraph brings up its untouched counterparts once in `ikb check`. The comparison carries no further change.
 
 ## Chapter loop: write, edit, check, fix, ask what connects
 

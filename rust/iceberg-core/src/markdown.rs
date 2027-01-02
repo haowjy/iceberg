@@ -26,9 +26,10 @@ fn capitalized(text: &str) -> String {
     }
 }
 
-const BRIEF_SECTIONS: [(&str, &[&str]); 16] = [
+const BRIEF_SECTIONS: [(&str, &[&str]); 17] = [
     ("Outline", &["Part"]),
     ("Schemes", &["Scheme", "Play"]),
+    ("Parallels", &["Parallel"]),
     (
         "People, places and things",
         &["Char", "Group", "Place", "Object", "Voice", "Image"],
@@ -123,6 +124,21 @@ fn bullet(r: &Record, labels: &HashMap<&str, String>, names_only: bool) -> Strin
                     one_line(&s.words)
                 ),
                 _ => format!("{}: “{}”", name(&s.speaker), one_line(&s.words)),
+            },
+        ),
+        Body::Parallel(p) => (
+            &["sides"],
+            match &p.sides {
+                Sides::Top(ids) => ids
+                    .iter()
+                    .map(|id| name(id))
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+                Sides::BySide(map) => map
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", name(k), name(v)))
+                    .collect::<Vec<_>>()
+                    .join("; "),
             },
         ),
         _ => (&label_only[..], format!("**{}**", name(&r.id))),
@@ -234,7 +250,7 @@ pub struct AffectedPassage {
     pub line: usize,
 }
 
-/// A paragraph that changed since the base commit while one or more records on it did not.
+/// A changed paragraph with unchanged records, or an edit to a record with a counterpart.
 /// When the passage is gone (`removed: true`), `line` is `None` (never a fabricated or declaration line).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct EditNote {
@@ -245,6 +261,10 @@ pub struct EditNote {
     pub removed: bool,
     pub preview: Option<String>,
     pub records: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub record_change: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counterparts: Vec<String>,
     #[serde(default)]
     pub rests_on_passages: Vec<AffectedPassage>,
 }
@@ -321,17 +341,22 @@ impl EditNote {
         }
     }
 
-    pub fn lines(&self) -> Vec<String> {
-        let what = if self.removed {
-            "paragraph removed"
-        } else {
-            "paragraph changed"
+    fn summary(&self) -> String {
+        let what = match (self.record_change, self.removed) {
+            (true, true) => "record removed",
+            (true, false) => "record changed",
+            (false, true) => "paragraph removed, records unchanged",
+            (false, false) => "paragraph changed, records unchanged",
         };
-        let mut lines = vec![format!(
-            "{}: note: {what}, records unchanged: {}",
-            self.place(),
-            self.records.join(", ")
-        )];
+        let mut text = format!("{what}: {}", self.records.join(", "));
+        if !self.counterparts.is_empty() {
+            text += &format!(" — answers {}", self.counterparts.join(", "));
+        }
+        text
+    }
+
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!("{}: note: {}", self.place(), self.summary())];
         if !self.rests_on_passages.is_empty() {
             let elsewhere: Vec<_> = self
                 .rests_on_passages
@@ -386,16 +411,7 @@ pub fn render_check_markdown(report: &CheckReport) -> String {
         .edit_notes
         .iter()
         .map(|n| {
-            let what = if n.removed {
-                "paragraph removed"
-            } else {
-                "paragraph changed"
-            };
-            let mut row = format!(
-                "- `{}` {what}; records unchanged: {}",
-                n.place(),
-                n.records.join(", ")
-            );
+            let mut row = format!("- `{}` {}", n.place(), n.summary());
             if !n.rests_on_passages.is_empty() {
                 let elsewhere: Vec<_> = n
                     .rests_on_passages
@@ -484,6 +500,7 @@ impl Page<'_> {
             ("Outline", self.outline()),
             ("Schemes", all(nodes(&["Scheme"]))),
             ("Steps and roles", self.plays()),
+            ("Parallels", all(nodes(&["Parallel"]))),
             ("Characters", all(nodes(&["Char"]))),
             ("Wants", all(nodes(&["Want"]))),
             ("Reader expectations", all(nodes(&["Expectation"]))),
@@ -665,6 +682,13 @@ impl Page<'_> {
             Value::Array(items) => {
                 let items: Vec<_> = items.iter().map(|v| self.value(key, v)).collect();
                 items.join("; ")
+            }
+            Value::Object(fields) if is_id_field(key) => {
+                let fields: Vec<_> = fields
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", self.name(k), self.value(key, v)))
+                    .collect();
+                fields.join("; ")
             }
             Value::Object(fields) => {
                 let fields: Vec<_> = fields

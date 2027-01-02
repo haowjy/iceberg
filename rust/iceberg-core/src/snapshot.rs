@@ -92,7 +92,7 @@ macro_rules! bodies {
 impl Snapshot {
     bodies!(edges: Edge, deliveries: Delivery, beliefs: Belief, reader_assertions: Reader, signals: Signal,
         sayings: Saying, events: Event, threads: Thread, parts: Part, voices: Voice, images: Image,
-        problems: Problem, plays: Play, schemes: Scheme, wants: Want, expectations: Expectation);
+        problems: Problem, plays: Play, schemes: Scheme, parallels: Parallel, wants: Want, expectations: Expectation);
 
     pub fn nodes(&self) -> impl Iterator<Item = &Record> {
         self.records.values().filter(|r| r.is_node())
@@ -156,12 +156,21 @@ impl Record {
             Body::Edge(e) if e.annotated() => Some(e),
             _ => None,
         };
+        let parallel = match &self.body {
+            Body::Parallel(p) => Some(p),
+            _ => None,
+        };
         refs.into_iter()
             .flatten()
             .chain(causes.iter().map(String::as_str))
             .chain(
                 step.into_iter()
                     .flat_map(|e| std::iter::once(e.src.as_str()).chain(e.dst.iter())),
+            )
+            .chain(
+                parallel
+                    .into_iter()
+                    .flat_map(|p| p.pieces().chain(p.refs().map(|(_, id)| id))),
             )
     }
 

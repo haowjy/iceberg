@@ -62,21 +62,48 @@ fn current((a, b): Interval, time: Option<i64>) -> bool {
     time.is_none_or(|t| a.is_none_or(|start| start <= t) && b.is_none_or(|end| t < end))
 }
 
+type Rank<'a> = Option<(i64, Reverse<&'a str>)>;
+
 #[derive(Default)]
 struct Vertex<'a> {
     children: Vec<&'a str>,
     incoming: usize,
     // Reverse makes the smallest id win equal-rank ties at every merge.
-    ancestor: Option<(i64, Reverse<&'a str>)>,
+    ancestor: Rank<'a>,
 }
 
 #[derive(Default)]
-struct Dag<'a>(HashMap<&'a str, Vertex<'a>>);
+pub(crate) struct Dag<'a>(HashMap<&'a str, Vertex<'a>>);
 
 impl<'a> Dag<'a> {
-    fn add(&mut self, parent: &'a str, child: &'a str) {
+    pub(crate) fn add(&mut self, parent: &'a str, child: &'a str) {
         self.0.entry(parent).or_default().children.push(child);
         self.0.entry(child).or_default().incoming += 1;
+    }
+
+    pub(crate) fn consistent(mut self) -> bool {
+        self.drain(|_, rank| rank);
+        self.0.is_empty()
+    }
+
+    fn drain(&mut self, mut visit: impl FnMut(&'a str, Rank<'a>) -> Rank<'a>) {
+        let mut ready: Vec<_> = self
+            .0
+            .iter()
+            .filter_map(|(&id, v)| (v.incoming == 0).then_some(id))
+            .collect();
+        while let Some(id) = ready.pop() {
+            let v = self.0.remove(id).unwrap();
+            let rank = visit(id, v.ancestor);
+            for child in v.children {
+                let next = self.0.get_mut(child).unwrap();
+                next.ancestor = next.ancestor.max(rank);
+                next.incoming -= 1;
+                if next.incoming == 0 {
+                    ready.push(child);
+                }
+            }
+        }
     }
 
     fn check(
@@ -86,14 +113,7 @@ impl<'a> Dag<'a> {
         nodes: &HashMap<&str, &Record>,
         report: &mut Report,
     ) {
-        let mut ready: Vec<_> = self
-            .0
-            .iter()
-            .filter_map(|(&id, v)| (v.incoming == 0).then_some(id))
-            .collect();
-        while let Some(id) = ready.pop() {
-            let v = self.0.remove(id).unwrap();
-            let mut rank = v.ancestor;
+        self.drain(|id, mut rank| {
             if cycle == CAUSAL_CYCLE {
                 if let Some(time) = nodes.get(id).and_then(|n| n.event_time()) {
                     if let Some((t, Reverse(ancestor))) = rank {
@@ -111,15 +131,8 @@ impl<'a> Dag<'a> {
                     rank = rank.max(Some((time, Reverse(id))));
                 }
             }
-            for child in v.children {
-                let next = self.0.get_mut(child).unwrap();
-                next.ancestor = next.ancestor.max(rank);
-                next.incoming -= 1;
-                if next.incoming == 0 {
-                    ready.push(child);
-                }
-            }
-        }
+            rank
+        });
         for id in self.0.keys() {
             let link = match field {
                 "rel" => "a causal edge touching",
@@ -498,6 +511,7 @@ pub(super) fn validate(
     }
     let mut images = Dag::default();
     let mut wants = Dag::default();
+    let mut parallels_dag = Dag::default();
     let mut places: HashMap<_, Dag> = HashMap::new();
 
     let mut canon_deaths: HashMap<(&str, Option<&str>), i64> = HashMap::new();
@@ -534,6 +548,71 @@ pub(super) fn validate(
                 if let Some(prev) = &w.from {
                     check("from", prev, &["Want"]);
                     wants.add(prev, id);
+                }
+            }
+            Body::Parallel(p) => {
+                let mut self_side = false;
+                for piece in p.pieces() {
+                    if piece == id {
+                        self_side = true;
+                    } else {
+                        check("sides", piece, &[]);
+                    }
+                }
+                for (field, target) in p.refs() {
+                    let expected = if field == "in" {
+                        &["Parallel"][..]
+                    } else {
+                        &[]
+                    };
+                    check(field, target, expected);
+                }
+                if self_side {
+                    report.emit(
+                        RECORD_INVALID,
+                        id,
+                        "sides",
+                        &[],
+                        "A parallel cannot list itself as a side",
+                        format!("Remove {id} from sides on {id}"),
+                    );
+                }
+                if let Some(parent) = &p.parent {
+                    parallels_dag.add(parent, id);
+                    if let Some(Body::Parallel(pp)) = live.get(parent.as_str()).map(|r| &r.body) {
+                        let two_distinct = match &pp.sides {
+                            Sides::Top(list) => list.len() >= 2,
+                            Sides::BySide(m) => {
+                                let mut vals = m.values();
+                                vals.next().is_some_and(|first| vals.any(|v| v != first))
+                            }
+                        };
+                        if !two_distinct {
+                            report.emit(
+                                RECORD_INVALID,
+                                id,
+                                "in",
+                                &[parent],
+                                "A parent parallel needs at least two distinct sides",
+                                format!("Point 'in' on {id} at a parallel with two or more distinct sides"),
+                            );
+                        } else if let Some(map) = p.sides.by_side() {
+                            for side in map.keys() {
+                                if !pp.pieces().any(|valid| valid == side) {
+                                    report.emit(
+                                        RECORD_INVALID,
+                                        id,
+                                        "sides",
+                                        &[parent],
+                                        format!("Side key {side} is not a side of {parent}"),
+                                        format!(
+                                            "Use only sides of {parent} as keys in sides on {id}"
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                    }
                 }
             }
             Body::Expectation(x) => {
@@ -1003,6 +1082,7 @@ pub(super) fn validate(
     parts.check(PART_CYCLE, "parent_id", live, report);
     images.check(IMAGE_CYCLE, "parent_id", live, report);
     wants.check(WANT_CYCLE, "from", live, report);
+    parallels_dag.check(PARALLEL_CYCLE, "in", live, report);
     let outline = live.iter().filter_map(|(&id, r)| match &r.body {
         Body::Part(p) => Some((id, p)),
         _ => None,
@@ -1329,7 +1409,8 @@ impl<'a> Canon<'a> {
                 | Body::Problem(_)
                 | Body::Want(_)
                 | Body::Expectation(_)
-                | Body::Scheme(_) => continue,
+                | Body::Scheme(_)
+                | Body::Parallel(_) => continue,
                 _ => r.tags(),
             };
             for tag in tags {

@@ -92,6 +92,7 @@ const ID_FIELDS: &[&str] = &[
     "kills",
     "leader_id",
     "location_id",
+    "measure",
     "mentions",
     "observers",
     "on",
@@ -106,11 +107,13 @@ const ID_FIELDS: &[&str] = &[
     "scheme",
     "seen_by",
     "setup_event_id",
+    "sides",
     "source_event",
     "speaker",
     "src",
     "supersedes",
     "target",
+    "through",
     "to",
     "voice",
     "what",
@@ -323,6 +326,15 @@ fn normalize_ids(fields: &mut Map<String, Value>) {
         match value {
             Value::String(id) => *id = nfc(id),
             Value::Array(ids) => ids.iter_mut().for_each(normalize),
+            Value::Object(ids) => {
+                *ids = std::mem::take(ids)
+                    .into_iter()
+                    .map(|(side, mut piece)| {
+                        normalize(&mut piece);
+                        (nfc(&side), piece)
+                    })
+                    .collect();
+            }
             _ => {}
         }
     }

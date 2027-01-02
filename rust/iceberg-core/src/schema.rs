@@ -16,6 +16,7 @@ pub const NODE_KINDS: &[&str] = &[
     "Image",
     "Problem",
     "Scheme",
+    "Parallel",
     "Want",
     "Expectation",
 ];
@@ -1219,6 +1220,129 @@ pub struct Expectation {
     pub tags: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ParallelMatch {
+    Same,
+    Opposite,
+    Changed,
+}
+
+/// Top-level sides as a list, or a map from each parent side ID to its piece inside `in`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(
+    untagged,
+    expecting = "sides must be a list of IDs, or a map from each side of `in` to its piece"
+)]
+pub enum Sides {
+    Top(Vec<String>),
+    BySide(BTreeMap<String, String>),
+}
+
+impl Default for Sides {
+    fn default() -> Self {
+        Self::Top(Vec::new())
+    }
+}
+
+impl Sides {
+    pub(crate) fn pieces(&self) -> impl Iterator<Item = &str> {
+        let (top, map) = match self {
+            Self::Top(v) => (Some(v.iter()), None),
+            Self::BySide(m) => (None, Some(m.values())),
+        };
+        top.into_iter()
+            .flatten()
+            .chain(map.into_iter().flatten())
+            .map(String::as_str)
+    }
+
+    pub(crate) fn by_side(&self) -> Option<&BTreeMap<String, String>> {
+        match self {
+            Self::BySide(m) => Some(m),
+            Self::Top(_) => None,
+        }
+    }
+
+    /// Distinct piece IDs in side order.
+    pub(crate) fn distinct_pieces(&self) -> Vec<&str> {
+        let mut seen = HashSet::new();
+        self.pieces().filter(|&id| seen.insert(id)).collect()
+    }
+}
+
+/// A comparison of two or more records, or one correspondence inside a larger comparison. Author only.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Parallel {
+    pub sides: Sides,
+    #[serde(rename = "in")]
+    pub parent: Option<String>,
+    #[serde(rename = "match")]
+    pub kind: Option<ParallelMatch>,
+    #[serde(default)]
+    pub ground: String,
+    #[serde(default)]
+    pub through: Vec<String>,
+    pub measure: Option<String>,
+    #[serde(default)]
+    pub unspoken: bool,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+impl Parallel {
+    pub(crate) fn pieces(&self) -> impl Iterator<Item = &str> {
+        self.sides.pieces()
+    }
+
+    pub(crate) fn refs(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        self.parent
+            .as_deref()
+            .map(|id| ("in", id))
+            .into_iter()
+            .chain(self.measure.as_deref().map(|id| ("measure", id)))
+            .chain(self.through.iter().map(|id| ("through", id.as_str())))
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let ok = |id: &str| valid_id(id, id.starts_with('^'));
+        match (&self.parent, &self.sides) {
+            (None, Sides::Top(list)) => {
+                let mut seen = HashSet::new();
+                for id in list {
+                    if !ok(id) || !seen.insert(id.as_str()) {
+                        return Err(format!("Invalid or duplicate side: {id}"));
+                    }
+                }
+                if seen.len() < 2 {
+                    return Err("A parallel needs at least two distinct sides".into());
+                }
+            }
+            (Some(_), Sides::BySide(map)) if map.is_empty() => {
+                return Err("A parallel row needs at least one piece".into());
+            }
+            (Some(_), Sides::BySide(map)) => {
+                if let Some((k, v)) = map.iter().find(|(k, v)| !ok(k) || !ok(v)) {
+                    return Err(format!("Invalid side entry: {k}={v}"));
+                }
+            }
+            (None, Sides::BySide(_)) => {
+                return Err("Mapped sides require 'in' naming the parent parallel".into());
+            }
+            (Some(_), Sides::Top(_)) => {
+                return Err("Inside 'in', map each parent side to its piece in 'sides'".into());
+            }
+        }
+        if let Some((field, id)) = self.refs().find(|(_, id)| !ok(id)) {
+            return Err(format!("Invalid {field}: {id}"));
+        }
+        Ok(())
+    }
+}
+
 impl Fact {
     pub(crate) fn is_canon(&self) -> bool {
         use FactRole::*;
@@ -1360,6 +1484,7 @@ pub enum Body {
     Image(Image),
     Problem(Problem),
     Scheme(Scheme),
+    Parallel(Parallel),
     Want(Want),
     Expectation(Expectation),
     Play(Play),
@@ -1401,6 +1526,7 @@ impl Serialize for Body {
             Body::Image(x) => node("Image", x, s),
             Body::Problem(x) => node("Problem", x, s),
             Body::Scheme(x) => node("Scheme", x, s),
+            Body::Parallel(x) => node("Parallel", x, s),
             Body::Want(x) => node("Want", x, s),
             Body::Expectation(x) => node("Expectation", x, s),
             Body::Play(x) => x.serialize(s),
@@ -1450,6 +1576,7 @@ impl Record {
             Body::Image(_) => "Image",
             Body::Problem(_) => "Problem",
             Body::Scheme(_) => "Scheme",
+            Body::Parallel(_) => "Parallel",
             Body::Want(_) => "Want",
             Body::Expectation(_) => "Expectation",
             Body::Play(_) => "Play",
@@ -1493,6 +1620,13 @@ impl Record {
             Body::Fact(x) => &x.text,
             Body::Problem(x) => &x.text,
             Body::Scheme(x) => &x.name,
+            Body::Parallel(x) => {
+                if x.ground.is_empty() {
+                    &self.id
+                } else {
+                    &x.ground
+                }
+            }
             Body::Want(x) => &x.text,
             Body::Expectation(x) => x.text.as_deref().unwrap_or(&x.target),
             _ => return None,
@@ -1513,6 +1647,7 @@ impl Record {
             Body::Image(x) => &x.description,
             Body::Problem(x) => &x.description,
             Body::Scheme(x) => &x.description,
+            Body::Parallel(x) => &x.description,
             Body::Want(x) => &x.description,
             Body::Expectation(x) => &x.description,
             _ => "",
@@ -1533,6 +1668,7 @@ impl Record {
             Body::Image(x) => &x.tags,
             Body::Problem(x) => &x.tags,
             Body::Scheme(x) => &x.tags,
+            Body::Parallel(x) => &x.tags,
             Body::Want(x) => &x.tags,
             Body::Expectation(x) => &x.tags,
             _ => &[],
@@ -1568,6 +1704,7 @@ impl Record {
             | Body::Image(_)
             | Body::Problem(_)
             | Body::Scheme(_)
+            | Body::Parallel(_)
             | Body::Play(_)
             | Body::Saying(_) => "D",
             _ => "W",
@@ -1663,6 +1800,10 @@ impl Record {
             Body::Scheme(s) => {
                 s.check()?;
                 &s.name
+            }
+            Body::Parallel(p) => {
+                p.check()?;
+                id
             }
             Body::Play(p) => &p.name,
             Body::Part(p) => {

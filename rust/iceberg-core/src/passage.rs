@@ -207,6 +207,16 @@ fn collect_json_refs(
                         }
                     }
                 }
+                Value::Object(map) => {
+                    for (mk, mv) in map {
+                        if !mk.is_empty() {
+                            out.push((path.clone(), mk.clone()));
+                        }
+                        if let Some(s) = mv.as_str().filter(|s| !s.is_empty()) {
+                            out.push((path.clone(), s.to_string()));
+                        }
+                    }
+                }
                 _ => {}
             }
         } else if v.is_object() {
@@ -300,6 +310,15 @@ pub fn query_passage(
         if on_passage_ids.contains(&r.id) || on_passage_ids.contains(&e.src) {
             for dst in e.dst.iter() {
                 link(dst, edge_label.clone());
+            }
+        }
+    }
+    for (r, p) in snap.parallels() {
+        let pieces = p.sides.distinct_pieces();
+        if on_passage_ids.contains(&r.id) || pieces.iter().any(|id| on_passage_ids.contains(*id)) {
+            let label = format!("{} (parallel)", r.id);
+            for piece in pieces {
+                link(piece, label.clone());
             }
         }
     }

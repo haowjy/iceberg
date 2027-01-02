@@ -37,10 +37,11 @@ pub enum Slice {
     Wants,
     Expectations,
     Needs,
+    Parallels,
 }
 
 impl Slice {
-    pub const ALL: [Slice; 19] = [
+    pub const ALL: [Slice; 20] = [
         Slice::WhatKnows,
         Slice::Sightlines,
         Slice::OpenSetups,
@@ -60,6 +61,7 @@ impl Slice {
         Slice::Wants,
         Slice::Expectations,
         Slice::Needs,
+        Slice::Parallels,
     ];
     pub fn name(self) -> String {
         word(&self)
@@ -78,6 +80,7 @@ impl Slice {
                 | Wants
                 | Expectations
                 | Needs
+                | Parallels
         )
     }
     fn author_only(self) -> bool {
@@ -89,9 +92,11 @@ impl Slice {
         match self {
             Slice::WhatKnows => Some("char_id"),
             Slice::Sightlines => Some("place_id"),
-            Slice::TraceBack | Slice::TraceForward | Slice::Without | Slice::Told => {
-                Some("target_id")
-            }
+            Slice::TraceBack
+            | Slice::TraceForward
+            | Slice::Without
+            | Slice::Told
+            | Slice::Parallels => Some("target_id"),
             Slice::Relations => Some("entity_id"),
             Slice::Scheme => Some("scheme_id"),
             Slice::Voice => Some("voice_id"),
@@ -255,7 +260,12 @@ pub fn run_slice(
     }
     let dsl = if matches!(
         slice,
-        Slice::Problems | Slice::Without | Slice::Wants | Slice::Expectations | Slice::Needs
+        Slice::Problems
+            | Slice::Without
+            | Slice::Wants
+            | Slice::Expectations
+            | Slice::Needs
+            | Slice::Parallels
     ) {
         res.order
             .iter()
@@ -417,6 +427,7 @@ pub fn slice_records(
         Slice::Voice => voice_slice(&snap, &target, limit)?,
         Slice::Image => image_slice(&snap, &target, limit)?,
         Slice::Told => told_slice(&snap, &target, limit)?,
+        Slice::Parallels => crate::parallels::read(&snap, &dates, &target, limit)?,
         Slice::Wants | Slice::Expectations | Slice::Needs => {
             crate::reading::read(&snap, &dates, slice, &target, limit)?
         }
@@ -463,6 +474,7 @@ fn slice_view(
         | Slice::Wants
         | Slice::Expectations
         | Slice::Needs
+        | Slice::Parallels
         | Slice::Told => {
             unreachable!("refused above")
         }
@@ -934,6 +946,15 @@ fn trace(
         return SliceResult::default();
     };
     let mut found = vec![root];
+    if max_hops > 0 {
+        let mut counterparts = BTreeSet::new();
+        for (_, p) in snap.parallels() {
+            if p.pieces().any(|id| id == target) {
+                counterparts.extend(p.pieces().filter(|&id| id != target));
+            }
+        }
+        found.extend(counterparts.into_iter().filter_map(|id| snap.get(id)));
+    }
     let mut seen = HashSet::from([root.id.as_str()]);
     let mut queue = VecDeque::from([(root.id.as_str(), 0)]);
     while let Some((id, depth)) = queue.pop_front() {

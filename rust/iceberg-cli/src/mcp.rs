@@ -236,6 +236,7 @@ fn author_tools() -> Vec<Tool> {
              Image: appearances in page order, real things, unlinked pairs), told (everything said about a record, \
              naming delay, unlabelled mentions, recognition), wants (scene, character, group, want or whole book), \
              expectations (a target, expectation or whole book: guesses, clues, reveal and who knew), \
+             parallels (sides, corresponding pieces, page order, gaps and who says it aloud), \
              needs (a passage, term or whole book and when each was explained).",
             &["slice_name"],
             with(with(slice, slice_only), with(view.clone(), levels.clone())),

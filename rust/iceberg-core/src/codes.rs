@@ -41,6 +41,7 @@ codes! {
     PART_CYCLE = "R2_CAUSAL_CYCLE" "part-parent-cycle" "error";
     IMAGE_CYCLE = "R2_CAUSAL_CYCLE" "image-parent-cycle" "error";
     WANT_CYCLE = "R2_CAUSAL_CYCLE" "want-from-cycle" "error";
+    PARALLEL_CYCLE = "R2_CAUSAL_CYCLE" "parallel-in-cycle" "error";
     WARRANT_CYCLE = "R2_CAUSAL_CYCLE" "warrant-cycle" "error";
     CAUSE_AFTER_EFFECT = "R3_TEMPORAL_PARADOX" "cause-after-effect" "error";
     SETUP_AFTER_PAYOFF = "R3_TEMPORAL_PARADOX" "setup-after-payoff" "error";

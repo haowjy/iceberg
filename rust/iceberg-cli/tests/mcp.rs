@@ -20,6 +20,9 @@ believes(c:ann, f:open, knows_true) ^cold [committed] {"acquisition":"observed",
 reader_knows(f:open, 2, reliable) ^r_open [committed] {}
 "#;
 const HIDDEN: &str = r#"
+:: par:unseen_foils [Parallel committed] {"sides":["c:ann","c:bo"],"measure":"g:guild","through":["e:meet"],"valid_from_page":2}
+:: par:unseen_echo [Parallel committed] {"in":"par:unseen_foils","sides":{"c:ann":"e:meet","c:bo":"^cold"},"match":"changed","unspoken":true}
+says(c:bo,par:unseen_echo,asserts) ^unseen_line [committed] {"words":"UNSEEN argument","event_id":"e:meet"}
 :: w:unseen [Want committed] {"owner":"c:ann","text":"UNSEEN warmth","visibility":"secret"}
 believes(c:ann, w:unseen, unaware) ^blind [committed] {"acquisition":"initial"}
 :: x:unseen [Expectation committed] {"target":"f:open","text":"UNSEEN weather","outcome":"overturned","because_of":["e:meet"]}
@@ -297,7 +300,16 @@ fn a_locked_server_answers_as_if_the_hidden_records_did_not_exist() {
             // A refusal may repeat what was sent.
             let refused = answer.contains("\"ok\":false") || answer.contains("\"code\":");
             assert!(refused || !answer.contains("unseen"), "{call}: {answer}");
-            for word in ["lock", "profile", "hidden", ".ikb", "scheme", "\"plays\""] {
+            for word in [
+                "lock",
+                "profile",
+                "hidden",
+                ".ikb",
+                "scheme",
+                "\"plays\"",
+                "parallel",
+                "Parallel",
+            ] {
                 let told = answer.replace("not_found_or_hidden", "");
                 assert!(
                     !told.contains(word),

@@ -2,6 +2,54 @@
   "version": "0.7.0",
   "cases": [
     {
+      "name": "parallels_with_a_gap",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "a": "{\"id\":\"a\",\"kind\":\"Char\",\"name\":\"A\"}",
+          "b": "{\"id\":\"b\",\"kind\":\"Char\",\"name\":\"B\"}",
+          "c": "{\"id\":\"c\",\"kind\":\"Fact\",\"text\":\"Their debt\"}",
+          "d": "{\"id\":\"d\",\"kind\":\"Event\",\"summary\":\"Pay up\"}",
+          "par:both": "{\"id\":\"par:both\",\"kind\":\"Parallel\",\"sides\":[\"a\",\"b\",\"c\"],\"through\":[\"d\"],\"measure\":\"c\"}",
+          "par:echo": "{\"id\":\"par:echo\",\"kind\":\"Parallel\",\"in\":\"par:both\",\"sides\":{\"a\":\"d\",\"c\":\"c\"},\"match\":\"changed\",\"unspoken\":true}"
+        },
+        "sayings": {
+          "^line": "{\"id\":\"^line\",\"speaker\":\"a\",\"target\":\"par:echo\",\"how\":\"asserts\"}"
+        }
+      },
+      "expected_rule_ids": []
+    },
+    {
+      "name": "parallel_with_unknown_side_key",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "a": "{\"id\":\"a\",\"kind\":\"Fact\",\"text\":\"The tally\"}",
+          "b": "{\"id\":\"b\",\"kind\":\"Fact\",\"text\":\"The books\"}",
+          "c": "{\"id\":\"c\",\"kind\":\"Fact\",\"text\":\"The ledger\"}",
+          "par:both": "{\"id\":\"par:both\",\"kind\":\"Parallel\",\"sides\":[\"a\",\"b\"]}",
+          "par:bad": "{\"id\":\"par:bad\",\"kind\":\"Parallel\",\"in\":\"par:both\",\"sides\":{\"a\":\"a\",\"c\":\"b\"}}"
+        }
+      },
+      "expected_rule_ids": [["R1_DANGLING_REF", "error", "par:bad"]]
+    },
+    {
+      "name": "parallel_in_cycle",
+      "pack": "core",
+      "maps": {
+        "nodes": {
+          "a": "{\"id\":\"a\",\"kind\":\"Fact\",\"text\":\"One\"}",
+          "b": "{\"id\":\"b\",\"kind\":\"Fact\",\"text\":\"Two\"}",
+          "par:p1": "{\"id\":\"par:p1\",\"kind\":\"Parallel\",\"in\":\"par:p2\",\"sides\":{\"a\":\"a\",\"b\":\"b\"}}",
+          "par:p2": "{\"id\":\"par:p2\",\"kind\":\"Parallel\",\"in\":\"par:p1\",\"sides\":{\"a\":\"a\",\"b\":\"b\"}}"
+        }
+      },
+      "expected_rule_ids": [
+        ["R2_CAUSAL_CYCLE", "error", "par:p1"],
+        ["R2_CAUSAL_CYCLE", "error", "par:p2"]
+      ]
+    },
+    {
       "name": "wants_expectations_and_terms",
       "pack": "fiction",
       "maps": {
