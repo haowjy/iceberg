@@ -31,6 +31,7 @@ struct Args {
     include_undated: bool,
     include_quotes: bool,
     max_content_rating: Option<ContentRating>,
+    inside: Option<String>,
     pack: Option<Pack>,
     record_id: String,
     char_id: Option<String>,
@@ -213,6 +214,7 @@ fn author_tools() -> Vec<Tool> {
     let cuts = json!({
         "page": number, "story": number, "include_tentative": flag, "include_undated": flag,
         "max_content_rating": {"type": "string", "enum": ["general", "teen", "mature", "explicit"]},
+        "inside": text,
     });
     let view = with(
         cuts.clone(),
@@ -347,12 +349,21 @@ pub fn serve(root: PathBuf, lock: Option<ProjectionKey>) -> Result<()> {
     let project = Project::open(&server.root)?;
     if let Some(key) = &server.lock {
         let project = project.readable()?;
-        project_snapshot(&project.parsed.maps, key).map_err(|e| match (e, &key.pov_char_id) {
-            (ProjectionError::NotFoundOrHidden, Some(who)) => Error::new(
-                format!("No committed character {who}"),
-                "Correct --lock-pov",
-            ),
-            (e, _) => e.into(),
+        project_snapshot(&project.parsed.maps, key).map_err(|e| {
+            match (e, &key.pov_char_id, &key.inside) {
+                (ProjectionError::NotFoundOrHidden, Some(who), None) => Error::new(
+                    format!("No committed character {who}"),
+                    "Correct --lock-pov",
+                ),
+                (ProjectionError::NotFoundOrHidden, None, Some(tale)) => {
+                    Error::new(format!("No committed tale {tale}"), "Correct --lock-inside")
+                }
+                (ProjectionError::NotFoundOrHidden, Some(who), Some(tale)) => Error::new(
+                    format!("No committed character {who} or tale {tale}"),
+                    "Correct --lock-pov or --lock-inside",
+                ),
+                (e, ..) => e.into(),
+            }
         })?;
     }
     let mut out = std::io::stdout().lock();
@@ -457,6 +468,7 @@ impl Server {
                 include_undated_reveals: args.include_undated,
                 include_quotes: args.include_quotes,
                 max_content_rating: args.max_content_rating,
+                inside: args.inside.clone(),
                 ..ProjectionKey::new(args.mode)
             };
             let project = Project::open(&self.root)?;

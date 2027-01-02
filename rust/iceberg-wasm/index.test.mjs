@@ -450,3 +450,63 @@ v:nar -bound_by-> k:style ^rule [committed] {"props":{"ground":"Hedges belong to
   assert.ok(!("^no" in pov.sayings));
   assert.ok(!("k:style" in pov.nodes));
 });
+
+test("inside, recognized_at, and Part.pace work through wasm without leaking", () => {
+  const inner = `
+:: c:old [Char committed] {"name":"Old Man"}
+:: c:cutts [Char committed] {"name":"Cutts"}
+:: c:bob [Char committed] {"name":"Bob"}
+:: v:old [Voice committed] {"char_id":"c:old","name":"Old Man","person":"first","tense":"past"}
+:: part:s [Part committed] {"summary":"Chase","from_page":1,"pace":"scene"}
+:: e:tale [Event committed] {"summary":"Old Man speaks","teller":"c:old","t_page":1,"t_story":200}
+:: e:run [Event committed] {"frame_id":"e:tale","summary":"Chase","actors":["c:bob","c:cutts"],"t_page":65,"t_story":65}
+says(v:old, c:cutts, names) ^mask [committed] {"frame_id":"e:tale","event_id":"e:run","t_page":65,"words":"three men","recognized_at":68}
+`;
+  const outerNoise = `
+:: f:outer [Fact committed] {"text":"UNSEEN outer","visibility":"common"}
+:: e:future [Event committed] {"summary":"UNSEEN future","teller":"c:old","t_page":99,"t_story":250}
+`;
+  const bare = iceberg.parseDslFiles([["story.ikb", inner]]).maps;
+  const full = iceberg.parseDslFiles([["story.ikb", inner + outerNoise]]).maps;
+
+  // Part.pace shows up in shape slice.
+  assert.equal(iceberg.runSlice(full, "shape").notes["part:s"].pace, "scene");
+
+  // Inside e:tale: POV and Reader see e:run without frame_id or outer noise.
+  const povBare = iceberg.projectPov(bare, "c:cutts", { as_of_page: 70, inside: "e:tale" });
+  const povFull = iceberg.projectPov(full, "c:cutts", { as_of_page: 70, inside: "e:tale" });
+  assert.deepEqual(povFull, povBare);
+  assert.ok("e:run" in povFull.nodes);
+  assert.equal(povFull.nodes["e:run"].frame_id, null);
+  assert.ok(!("f:outer" in povFull.nodes));
+
+  // Reader respects recognized_at both outside and inside the tale.
+  const r65 = iceberg.projectReader(full, 65, { inside: "e:tale" });
+  assert.deepEqual(r65.nodes["e:run"].actors, ["c:bob"]);
+  assert.equal(r65.sayings["^mask"].target, undefined);
+  const r68 = iceberg.projectReader(full, 68, { inside: "e:tale" });
+  assert.deepEqual(r68.nodes["e:run"].actors, ["c:bob", "c:cutts"]);
+
+  // findRecords, runSlice, and toMermaid accept inside.
+  const found = iceberg.findRecords(
+    full,
+    { mode: "pov", pov_char_id: "c:cutts", as_of_page: 70, inside: "e:tale" },
+    "Chase",
+  );
+  assert.ok(found.nodes.some((n) => n.node_id === "e:run"));
+  const sliced = iceberg.runSlice(full, "what_knows", "c:cutts", {
+    mode: "pov",
+    pov_char_id: "c:cutts",
+    as_of_page: 70,
+    inside: "e:tale",
+  });
+  assert.ok(sliced.order.includes("e:run"));
+  const mm = iceberg.toMermaid(full, { mode: "pov", pov_char_id: "c:cutts", as_of_page: 70, inside: "e:tale" });
+  assert.ok(mm.includes("Cutts"));
+
+  // Future tale fails the same way as a missing ID.
+  let errFuture, errMissing;
+  try { iceberg.projectReader(full, 70, { inside: "e:future" }); } catch (e) { errFuture = e.message; }
+  try { iceberg.projectReader(full, 70, { inside: "e:missing" }); } catch (e) { errMissing = e.message; }
+  assert.equal(errFuture, errMissing);
+});

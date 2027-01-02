@@ -96,6 +96,7 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("ikb_find", json!({"query": "Bo", "kinds": ["Secret"]})),
         ("ikb_find", json!({"query": "Bo", "mode": "author"})),
         ("ikb_find", json!({"query": "Bo", "page": 99})),
+        ("ikb_find", json!({"query": "Bo", "inside": "yarn"})),
         (
             "ikb_find",
             json!({"query": "Bo", "max_content_rating": "explicit"}),
@@ -581,4 +582,147 @@ fn a_locked_server_shows_attended_tellings_without_leaking_true_in_story() {
             .any(|(_, ans)| ans.contains("A wolf at the gate")));
         assert!(seen_a.iter().all(|(_, ans)| !ans.contains("true_in_story")));
     }
+}
+
+#[test]
+fn lock_inside_isolates_a_tale_and_hides_the_outer_story_over_mcp() {
+    let inner = r#"
+:: c:old [Char committed] {"name":"Old Man"}
+:: c:guest [Char committed] {"name":"Guest"}
+:: c:hero [Char committed] {"name":"Hero"}
+:: c:rival [Char committed] {"name":"Rival"}
+:: p:inn [Place committed] {"name":"Inn"}
+:: p:bridge [Place committed] {"name":"Bridge"}
+:: e:tale [Event committed] {"summary":"The old man tells a tale","teller":"c:old","observers":["c:guest"],"location_id":"p:inn","t_page":1,"t_story":200}
+:: e:duel [Event committed] {"frame_id":"e:tale","summary":"Hero faces Rival on the bridge","actors":["c:hero","c:rival"],"location_id":"p:bridge","t_page":4,"t_story":10}
+:: f:bridge_rule [Fact committed] {"frame_id":"e:tale","text":"The bridge tolls silver","visibility":"common"}
+c:hero -located_at-> p:bridge ^hero_at [committed] {"frame_id":"e:tale","valid_from_page":4,"valid_from_story":10}
+reader_knows(f:bridge_rule, 4, reliable) ^r_toll [committed] {"frame_id":"e:tale"}
+"#;
+    let outer_extra = r#"
+:: c:outer_spy [Char committed] {"name":"UNSEEN spy"}
+:: f:outer_secret [Fact committed] {"text":"UNSEEN inn murder","visibility":"common"}
+:: e:outer_act [Event committed] {"summary":"UNSEEN outer fight","actors":["c:hero","c:outer_spy"],"location_id":"p:inn","t_page":2,"t_story":199}
+c:hero -located_at-> p:inn ^outer_loc [committed] {"valid_from_page":2,"valid_from_story":199}
+:: e:late_tale [Event committed] {"summary":"UNSEEN later tale","teller":"c:old","observers":["c:guest"],"t_page":40,"t_story":210}
+"#;
+    let bare = Dir::new(&[("iceberg.toml", ""), ("world.ikb", inner)]);
+    let full = Dir::new(&[
+        ("iceberg.toml", ""),
+        (
+            "world.ikb",
+            &(inner.replace("\"t_story\":10}", "\"t_story\":10,\"true_in_story\":false}")
+                + outer_extra),
+        ),
+    ]);
+
+    // read profile refuses --lock-inside.
+    full.ikb(&["mcp", "--profile", "read", "--lock-inside", "e:tale"])
+        .exits(1);
+
+    // pov-read refuses an unseen future --lock-inside at startup.
+    full.ikb(&[
+        "mcp",
+        "--profile",
+        "pov-read",
+        "--lock-mode",
+        "reader",
+        "--lock-page",
+        "5",
+        "--lock-inside",
+        "e:late_tale",
+    ])
+    .exits(1);
+
+    let locks: &[&[&str]] = &[
+        &[
+            "--lock-mode",
+            "pov",
+            "--lock-pov",
+            "c:hero",
+            "--lock-page",
+            "5",
+            "--lock-inside",
+            "e:tale",
+        ],
+        &[
+            "--lock-mode",
+            "pov",
+            "--lock-pov",
+            "c:hero",
+            "--lock-story",
+            "12",
+            "--lock-inside",
+            "e:tale",
+        ],
+        &[
+            "--lock-mode",
+            "reader",
+            "--lock-page",
+            "5",
+            "--lock-inside",
+            "e:tale",
+        ],
+    ];
+    for lock in locks {
+        let mut s_full = Server::locked(&full, lock);
+        let mut s_bare = Server::locked(&bare, lock);
+        // Tool schemas never expose `inside` or `lock`.
+        let tools_json = json!(s_full.tools()).to_string();
+        assert!(!tools_json.contains("inside"), "{lock:?}: {tools_json}");
+        assert!(!tools_json.contains("lock"), "{lock:?}: {tools_json}");
+
+        let probe_calls = [
+            ("ikb_find", json!({"query": "Hero"})),
+            ("ikb_find", json!({"query": "UNSEEN"})),
+            ("ikb_find", json!({"query": "Hero", "inside": "e:tale"})),
+            (
+                "ikb_slice",
+                json!({"slice_name": "relations", "target_id": "c:hero"}),
+            ),
+            ("ikb_mermaid", json!({})),
+        ];
+        for (tool, args) in &probe_calls {
+            let a = s_bare.call(tool, args.clone());
+            let b = s_full.call(tool, args.clone());
+            assert_eq!(a, b, "{lock:?} {tool} {args}");
+            let text = b.to_string();
+            assert!(!text.contains("UNSEEN"), "{lock:?} {tool}: {text}");
+            assert!(!text.contains("true_in_story"), "{lock:?} {tool}: {text}");
+            assert!(!text.contains("e:tale"), "{lock:?} {tool}: {text}");
+        }
+        // The duel is visible inside the tale without frame_id.
+        let found = s_full.call("ikb_find", json!({"query": "bridge"}));
+        assert!(found.to_string().contains("e:duel"), "{lock:?}: {found}");
+    }
+
+    // Author `read` profile accepts `inside` on pov, find, recall, slice, and mermaid.
+    let mut author = Server::start(&full, &[]);
+    let pov = author.call(
+        "ikb_pov",
+        json!({"char_id": "c:hero", "inside": "e:tale", "page": 5}),
+    );
+    assert!(
+        pov["rendered"].as_str().unwrap().contains("e:duel"),
+        "{pov}"
+    );
+    assert!(
+        !pov["rendered"].as_str().unwrap().contains("e:outer_act"),
+        "{pov}"
+    );
+    let rec = author.call(
+        "ikb_recall",
+        json!({"record_id": "e:duel", "inside": "e:tale"}),
+    );
+    assert_eq!(rec["id"], "e:duel");
+    let sl = author.call(
+        "ikb_slice",
+        json!({"slice_name": "what_knows", "target_id": "c:hero", "inside": "e:tale", "story": 10}),
+    );
+    assert!(sl["dsl"].as_str().unwrap().contains("e:duel"), "{sl}");
+    let mm = author.call(
+        "ikb_mermaid",
+        json!({"mode": "pov", "pov": "c:hero", "inside": "e:tale", "page": 5}),
+    );
+    assert!(mm["mermaid"].as_str().unwrap().contains("Hero"), "{mm}");
 }

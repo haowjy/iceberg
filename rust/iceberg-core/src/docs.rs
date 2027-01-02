@@ -228,10 +228,7 @@ pub fn resolve_help(topic: &str) -> Result<String, HelpError> {
         if prefix.eq_ignore_ascii_case("schema") {
             let options = schema_topics();
             return lookup_schema(query).ok_or_else(|| HelpError {
-                message: format!(
-                    "Unknown schema topic `{query}`. Valid options: {}",
-                    options.join(", ")
-                ),
+                message: format!("Unknown schema topic: {query}"),
                 advice: "Use one of the valid options",
                 options,
             });
@@ -239,31 +236,22 @@ pub fn resolve_help(topic: &str) -> Result<String, HelpError> {
         if prefix.eq_ignore_ascii_case("errors") {
             let options = error_rules();
             return lookup_error(query).ok_or_else(|| HelpError {
-                message: format!(
-                    "Unknown error rule or code `{query}`. Valid rules: {}",
-                    options.join(", ")
-                ),
+                message: format!("Unknown error rule or code: {query}"),
                 advice: "Use one of the valid rule IDs (or any diagnostic code from ikb check)",
                 options,
             });
         }
     }
     Err(HelpError {
-        message: format!(
-            "Unknown help topic `{topic}`. Use \"schema\", \"schema:<kind>\", \"errors\", or \"errors:<rule_or_code>\"."
-        ),
+        message: format!("Unknown help topic: {topic}"),
         advice: "Use \"schema\", \"schema:<kind>\", \"errors\", or \"errors:<rule_or_code>\"",
-        options: vec![
-            "schema",
-            "schema:<kind>",
-            "errors",
-            "errors:<rule_or_code>",
-        ],
+        options: vec!["schema", "schema:<kind>", "errors", "errors:<rule_or_code>"],
     })
 }
 
 /// Progressive-disclosure lookup for `"schema"`, `"schema:<query>"`, `"errors"`,
 /// or `"errors:<rule_or_code>"`.
 pub fn skill_help(topic: &str) -> Result<String, String> {
-    resolve_help(topic).map_err(|e| e.message)
+    resolve_help(topic)
+        .map_err(|e| format!("{}. Valid options: {}", e.message, e.options.join(", ")))
 }

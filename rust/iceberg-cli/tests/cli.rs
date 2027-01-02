@@ -1009,11 +1009,12 @@ fn edit_notes_compare_by_record_id_and_list_every_dependent_passage() {
         .as_array()
         .unwrap();
     for i in 0..10 {
+        let want = format!("e:n{i}");
         assert!(
-            rests
-                .iter()
-                .any(|p| p["record_id"] == format!("e:n{i}") && p["file"] == "b.md"),
-            "missing dependent e:n{i} in {rests:?}"
+            rests.iter().any(|p| p["file"] == "b.md"
+                && p["direct"] == true
+                && p["records"].as_array().unwrap().iter().any(|r| r == &want)),
+            "missing dependent {want} in {rests:?}"
         );
     }
     // One short smoke check for text and md renderers.
@@ -1022,6 +1023,55 @@ fn edit_notes_compare_by_record_id_and_list_every_dependent_passage() {
         .exits(0)
         .has("`a.md:4`")
         .has("e:n9");
+
+    // Grouped by passage, direct dependents first, and shortened when a passage holds many records.
+    let grouped = Dir::new(&[
+        ("iceberg.toml", ""),
+        (
+            "s.md",
+            concat!(
+                "<!-- ikb\n",
+                ":: c:a [Char committed] {\"name\":\"Ann\"}\n",
+                ":: e:early [Event committed] {\"summary\":\"Early\",\"t_page\":1}\n",
+                ":: t:q [Thread committed] {\"summary\":\"Q\",\"setup_event_id\":\"e:early\",\"payoff_event_id\":\"e:mid\"}\n",
+                "-->\nEarly line.\n\n",
+                "<!-- ikb\n",
+                ":: e:src [Event committed] {\"summary\":\"Source\",\"t_page\":2}\n",
+                "-->\nSource line.\n\n",
+                "<!-- ikb\n",
+                ":: e:mid [Event committed] {\"summary\":\"Mid\",\"t_page\":3,\"actors\":[\"c:a\"]}\n",
+                "e:mid -depends_on-> e:src ^d_mid [committed] {}\n",
+                ":: f:x1 [Fact committed] {\"text\":\"X1\"}\n",
+                "f:x1 -about-> e:mid ^a1 [committed] {}\n",
+                "believes(c:a, f:x1, knows_true) ^b1 [committed] {\"acquisition\":\"observed\",\"source_event\":\"e:mid\"}\n",
+                "believes(c:a, e:mid, knows_true) ^b2 [committed] {\"acquisition\":\"observed\",\"source_event\":\"e:mid\"}\n",
+                "-->\nMid line.\n",
+            ),
+        ),
+    ]);
+    grouped.commit();
+    grouped.edit("s.md", "Source line.", "Source changed.");
+    let g_json = grouped.ikb(&["check", "--json"]).exits(0).json();
+    let g_rests = g_json["edit_notes"][0]["rests_on_passages"]
+        .as_array()
+        .unwrap();
+    // Two distinct passages (Mid is direct, Early is indirect/further), never one entry per record.
+    assert_eq!(g_rests.len(), 2, "{g_rests:?}");
+    assert_eq!(g_rests[0]["direct"], true);
+    assert_eq!(g_rests[1]["direct"], false);
+    // Nodes come before assertions among direct dependents on Mid.
+    assert_eq!(g_rests[0]["records"][0], "e:mid");
+    assert_eq!(g_rests[0]["records"][1], "^d_mid");
+    let g_text = grouped.ikb(&["check"]).exits(0).stdout;
+    assert!(g_text.contains("direct:"), "{g_text}");
+    assert!(g_text.contains("further:"), "{g_text}");
+    assert!(g_text.contains("+3 more"), "{g_text}");
+    assert!(g_text.find("direct:").unwrap() < g_text.find("further:").unwrap());
+    let g_md = grouped.ikb(&["check", "--format", "md"]).exits(0).stdout;
+    assert!(
+        g_md.contains("  - direct:") && g_md.contains("  - further:") && g_md.contains("+3 more"),
+        "{g_md}"
+    );
 }
 
 #[test]
@@ -1193,7 +1243,7 @@ fn each_span_and_each_crossed_paragraph_has_its_own_live_location() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|s| s["record_id"] == "e:c")
+        .filter(|s| s["records"].as_array().unwrap().iter().any(|r| r == "e:c"))
         .map(|s| s["line"].as_u64().unwrap())
         .collect();
     assert_eq!(affected, [1, 3]);

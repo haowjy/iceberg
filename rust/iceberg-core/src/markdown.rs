@@ -255,12 +255,13 @@ pub struct CheckBase {
     pub unread_lines: usize,
 }
 
-/// A passage elsewhere whose record rests on a record of an edited paragraph.
+/// A passage elsewhere whose records rest on a record of an edited paragraph.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct AffectedPassage {
-    pub record_id: String,
     pub file: String,
     pub line: usize,
+    pub direct: bool,
+    pub records: Vec<String>,
 }
 
 /// A changed paragraph with unchanged records, or an edit to a record with a counterpart.
@@ -346,6 +347,25 @@ impl AllowedDiagnostic {
     }
 }
 
+fn format_affected(p: &AffectedPassage, md: bool) -> String {
+    const SHOW: usize = 3;
+    let loc = if md {
+        format!("`{}:{}`", p.file, p.line)
+    } else {
+        format!("{}:{}", p.file, p.line)
+    };
+    let names = if p.records.len() <= SHOW {
+        p.records.join(", ")
+    } else {
+        format!(
+            "{}, +{} more",
+            p.records[..SHOW - 1].join(", "),
+            p.records.len() - (SHOW - 1)
+        )
+    };
+    format!("{loc} ({names})")
+}
+
 impl EditNote {
     pub fn place(&self) -> String {
         match self.line {
@@ -370,13 +390,16 @@ impl EditNote {
 
     pub fn lines(&self) -> Vec<String> {
         let mut lines = vec![format!("{}: note: {}", self.place(), self.summary())];
-        if !self.rests_on_passages.is_empty() {
-            let elsewhere: Vec<_> = self
+        for (label, direct) in [("direct", true), ("further", false)] {
+            let group: Vec<_> = self
                 .rests_on_passages
                 .iter()
-                .map(|p| format!("{}:{} ({})", p.file, p.line, p.record_id))
+                .filter(|p| p.direct == direct)
+                .map(|p| format_affected(p, false))
                 .collect();
-            lines.push(format!("  rests on them: {}", elsewhere.join(", ")));
+            if !group.is_empty() {
+                lines.push(format!("  {label}: {}", group.join(", ")));
+            }
         }
         lines
     }
@@ -424,16 +447,19 @@ pub fn render_check_markdown(report: &CheckReport) -> String {
         .edit_notes
         .iter()
         .map(|n| {
-            let mut row = format!("- `{}` {}", n.place(), n.summary());
-            if !n.rests_on_passages.is_empty() {
-                let elsewhere: Vec<_> = n
+            let mut rows = vec![format!("- `{}` {}", n.place(), n.summary())];
+            for (label, direct) in [("direct", true), ("further", false)] {
+                let group: Vec<_> = n
                     .rests_on_passages
                     .iter()
-                    .map(|p| format!("`{}:{}` ({})", p.file, p.line, p.record_id))
+                    .filter(|p| p.direct == direct)
+                    .map(|p| format_affected(p, true))
                     .collect();
-                row += &format!(" — rests on them: {}", elsewhere.join(", "));
+                if !group.is_empty() {
+                    rows.push(format!("  - {label}: {}", group.join(", ")));
+                }
             }
-            row
+            rows.join("\n")
         })
         .collect();
     push_section(&mut lines, "Edited paragraphs: check these records", edited);

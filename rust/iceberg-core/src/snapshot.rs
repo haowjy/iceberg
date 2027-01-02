@@ -19,6 +19,8 @@ pub struct QueryContext {
     pub include_undated_reveals: bool,
     /// Records rated above this keep their structure and lose their prose.
     pub max_content_rating: Option<ContentRating>,
+    /// Framed tale (an Event with a `teller`) to read from inside.
+    pub inside: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,6 +278,10 @@ struct Cut<'a> {
 
 impl<'a> Cut<'a> {
     fn new(records: &'a Records, q: &'a QueryContext, history: bool) -> Self {
+        Self::build(records, q, history, false)
+    }
+
+    fn build(records: &'a Records, q: &'a QueryContext, history: bool, story_only: bool) -> Self {
         let mut statuses = vec![Status::Committed];
         statuses.extend(q.include_hypothetical.then_some(Status::Hypothetical));
         statuses.extend(q.include_tentative.then_some(Status::Tentative));
@@ -291,7 +297,9 @@ impl<'a> Cut<'a> {
                 .values()
                 .filter_map(|r| {
                     let old = r.supersedes.as_deref()?;
-                    if !cut.statuses.contains(&r.canon_status) {
+                    if !cut.statuses.contains(&r.canon_status)
+                        || (story_only && (r.is_author_only() || matches!(r.body, Body::Saying(_))))
+                    {
                         return None;
                     }
                     // A line on a later page cannot remove something from this page.
@@ -390,6 +398,92 @@ impl<'a> Cut<'a> {
     }
 }
 
+/// The telling a record belongs to. A line belongs where its event does.
+pub(crate) fn frame_of<'a>(r: &'a Record, records: &'a Records) -> Option<&'a str> {
+    r.frame_id.as_deref().or_else(|| match &r.body {
+        Body::Saying(s) => records.get(s.event_id.as_deref()?)?.frame_id.as_deref(),
+        _ => None,
+    })
+}
+
+/// The tellings around a record, innermost first, or `None` if they are broken.
+fn frames<'a>(r: &'a Record, records: &'a Records) -> Option<Vec<&'a str>> {
+    let mut chain = Vec::new();
+    let mut at = frame_of(r, records);
+    while let Some(id) = at {
+        if chain.contains(&id) {
+            return None;
+        }
+        chain.push(id);
+        at = records.get(id)?.frame_id.as_deref();
+    }
+    Some(chain)
+}
+
+/// Make a tale the whole story, before anything else reads the records.
+/// From outside it, names and the outline come along, never what happened there.
+pub(crate) fn enter_tale(
+    records: Records,
+    q: &QueryContext,
+    author: bool,
+) -> Result<Records, ProjectionError> {
+    let Some(tale) = q.inside.as_deref().map(crate::dsl::nfc) else {
+        return Ok(records);
+    };
+    let hidden = ProjectionError::NotFoundOrHidden;
+    let Some((telling, around)) = records
+        .get(&tale)
+        .and_then(|r| Some((r, frames(r, &records)?)))
+    else {
+        return Err(hidden);
+    };
+    let told = QueryContext {
+        as_of_story: None,
+        ..q.clone()
+    };
+    if Cut::build(&records, &told, false, !author)
+        .visible(telling)
+        .is_none()
+    {
+        return Err(hidden);
+    }
+    if !matches!(&telling.body, Body::Event(e) if e.teller.is_some()) {
+        return Err(if author {
+            ProjectionError::Invalid(format!("inside needs an Event with a teller, not {tale}"))
+        } else {
+            hidden
+        });
+    }
+    let enter = |r: &Record| {
+        let chain = frames(r, &records)?;
+        let mut r = r.clone();
+        let depth = chain.iter().position(|id| *id == tale);
+        if depth.is_none() {
+            let named = matches!(
+                r.body,
+                Body::Char(_)
+                    | Body::Place(_)
+                    | Body::Object(_)
+                    | Body::Group(_)
+                    | Body::Voice(_)
+                    | Body::Image(_)
+                    | Body::Part(_)
+            );
+            if !named || chain.first().is_some_and(|id| !around.contains(id)) {
+                return None;
+            }
+            r.valid_from_story = None;
+            r.valid_until_story = None;
+        }
+        if depth.is_none_or(|n| n == 0) {
+            r.frame_id = None;
+            r.true_in_story = None;
+        }
+        Some((r.id.clone(), r))
+    };
+    Ok(records.values().filter_map(enter).collect())
+}
+
 pub(crate) fn cut(records: &Records, q: &QueryContext) -> (Snapshot, Dates) {
     cut_records(records, q, false)
 }
@@ -420,5 +514,6 @@ pub fn dated_snapshot(
     maps: &RawKbMaps,
     q: &QueryContext,
 ) -> Result<(Snapshot, Dates), ProjectionError> {
-    Ok(cut(&load(maps)?, q))
+    let records = enter_tale(load(maps)?, q, true)?;
+    Ok(cut(&records, q))
 }

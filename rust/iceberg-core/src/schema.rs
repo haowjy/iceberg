@@ -958,6 +958,16 @@ impl<'de> Deserialize<'de> for Distance {
     }
 }
 
+/// Genette's duration: how a stretch of the telling paces its story time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pace {
+    Scene,
+    Summary,
+    Pause,
+    Ellipsis,
+}
+
 /// A stretch of the telling: a volume, a chapter, a beat, a section of a paper. Parts nest to any depth.
 ///
 /// It starts at `from_page` and runs until the next one starts, so what it holds is never written down twice.
@@ -982,6 +992,7 @@ pub struct Part {
     pub voice: Option<String>,
     pub seen_by: Option<String>,
     pub distance: Option<Distance>,
+    pub pace: Option<Pace>,
     pub dominant: Option<String>,
 }
 

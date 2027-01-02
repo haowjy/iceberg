@@ -221,7 +221,7 @@ impl<'a> Telling<'a> {
             let Some(target) = snap.get(&x.target) else {
                 continue;
             };
-            if r.frame_id.is_some()
+            if (r.frame_id.is_some() && r.frame_id != target.frame_id)
                 || x.revealed_at_page.is_none()
                 || x.exposure == Exposure::Withheld
             {
@@ -232,7 +232,7 @@ impl<'a> Telling<'a> {
                     let p = map.entry(target.id.as_str()).or_insert(page);
                     *p = page.min(*p);
                 };
-                if x.reliability == Reliability::Reliable && target.frame_id.is_none() {
+                if x.reliability == Reliability::Reliable {
                     first(&mut reveals);
                 }
                 if !author.contains(&r.id) {
@@ -298,29 +298,39 @@ impl<'a> Telling<'a> {
         }
 
         // On a page, compare against the furthest point reached on *earlier* pages.
-        // A tale has a clock of its own. Learning an old fact doesn't advance the clock.
-        let mut clocks: Vec<_> = snap
-            .events()
-            .filter(|(r, _)| r.frame_id.is_none())
-            .filter_map(|(r, e)| Some((e.t_page?, e.t_story?, r.id.as_str(), true)))
-            .collect();
+        // Each frame has a clock of its own. Learning an old fact doesn't advance the clock.
+        type ClockRow<'a> = (i64, i64, &'a str, bool);
+        let mut clocks_by_frame: HashMap<Option<&str>, Vec<ClockRow<'_>>> = HashMap::new();
+        for (r, e) in snap.events() {
+            if let (Some(page), Some(story)) = (e.t_page, e.t_story) {
+                clocks_by_frame
+                    .entry(r.frame_id.as_deref())
+                    .or_default()
+                    .push((page, story, r.id.as_str(), true));
+            }
+        }
         for (&id, &page) in &reveals {
             let r = &snap.records[id];
             if matches!(&r.body, Body::Fact(f) if f.is_canon() && f.truth_mode == Truth::Settled) {
                 if let Some(date) = r.valid_from_story {
-                    clocks.push((page, date, id, false));
+                    clocks_by_frame
+                        .entry(r.frame_id.as_deref())
+                        .or_default()
+                        .push((page, date, id, false));
                 }
             }
         }
-        clocks.sort_unstable();
-        let mut latest = None;
         let mut told_late = HashMap::new();
-        for (page, story, id, advances) in clocks {
-            if latest.is_some_and(|latest| story < latest) {
-                told_late.insert(id, page);
-            }
-            if advances {
-                latest = latest.max(Some(story));
+        for mut clocks in clocks_by_frame.into_values() {
+            clocks.sort_unstable();
+            let mut latest = None;
+            for (page, story, id, advances) in clocks {
+                if latest.is_some_and(|latest| story < latest) {
+                    told_late.insert(id, page);
+                }
+                if advances {
+                    latest = latest.max(Some(story));
+                }
             }
         }
 
@@ -345,6 +355,10 @@ impl<'a> Telling<'a> {
                 let ended = thread
                     .closers()
                     .filter_map(|id| {
+                        let rec = snap.get(id)?;
+                        if rec.frame_id != record.frame_id {
+                            return None;
+                        }
                         on_page(id).or_else(|| Some((id.as_str(), *reveals.get(id.as_str())?)))
                     })
                     .max_by_key(|(_, page)| *page);
@@ -757,6 +771,9 @@ impl<'a> Telling<'a> {
         if let Some((distance, _)) = self.layout.effective_distance(id) {
             note.insert("distance".into(), json!(distance));
         }
+        if let Some(pace) = part.pace {
+            note.insert("pace".into(), json!(pace));
+        }
         if let Some(dominant) = &part.dominant {
             note.insert("dominant".into(), json!(dominant));
         }
@@ -778,6 +795,8 @@ impl<'a> Telling<'a> {
         let here = |page: i64| within(stretch, page);
         let (mut turns, mut texture, mut late) = (0, 0, 0);
         let (mut first, mut last) = (None::<i64>, None::<i64>);
+        let mut clock_frame: Option<Option<&str>> = None;
+        let mut mixed_clocks = false;
         for (r, e) in self
             .snap
             .events()
@@ -788,10 +807,20 @@ impl<'a> Telling<'a> {
                 EventRole::Texture => texture += 1,
             }
             late += usize::from(self.told_late.contains_key(r.id.as_str()));
-            if let Some(at) = e.t_story.filter(|_| r.frame_id.is_none()) {
+            if let Some(at) = e.t_story {
+                let frame = r.frame_id.as_deref();
+                match clock_frame {
+                    None => clock_frame = Some(frame),
+                    Some(prev) if prev != frame => mixed_clocks = true,
+                    _ => {}
+                }
                 first = Some(first.map_or(at, |t| t.min(at)));
                 last = last.max(Some(at));
             }
+        }
+        if mixed_clocks {
+            first = None;
+            last = None;
         }
         let news = self.news.iter().filter(|&&page| here(page)).count();
         let by_end = |page: i64| stretch.1.is_none_or(|until| page < until);

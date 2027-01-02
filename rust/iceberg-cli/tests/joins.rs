@@ -188,3 +188,65 @@ e:arrest -caused_by-> ^caught ^from_slip [committed] {}
         serde_json::json!(["^caught"])
     );
 }
+
+#[test]
+fn framed_questions_close_in_the_same_frame_and_keep_separate_clocks() {
+    let dir = Dir::new(&[
+        ("iceberg.toml", ""),
+        (
+            "tale.ikb",
+            r#"
+:: c:old [Char committed] {"name":"Old Man"}
+:: c:bob [Char committed] {"name":"Bob"}
+:: part:open [Part committed] {"summary":"Opening","from_page":1,"pace":"summary"}
+:: part:end [Part committed] {"summary":"Reveal","from_page":10,"pace":"scene"}
+:: e:tale [Event committed] {"summary":"Old Man tells a story","teller":"c:old","t_page":1,"t_story":200}
+:: e:outer_ask [Event committed] {"summary":"Outer mystery","t_page":2,"t_story":201}
+:: t:outer_q [Thread committed] {"summary":"Outer question?","setup_event_id":"e:outer_ask","closed_by":["f:inner_ans"]}
+:: e:inner_ask [Event committed] {"frame_id":"e:tale","summary":"Bob hides a sack","actors":["c:bob"],"t_page":3,"t_story":10}
+:: t:inner_q [Thread committed] {"frame_id":"e:tale","summary":"What is in the sack?","setup_event_id":"e:inner_ask","closed_by":["f:inner_ans"]}
+:: e:inner_open [Event committed] {"frame_id":"e:tale","summary":"The sack spills","actors":["c:bob"],"t_page":12,"t_story":20}
+:: f:inner_ans [Fact committed] {"frame_id":"e:tale","text":"Cabbages","visibility":"secret","valid_from_story":15}
+reader_knows(f:inner_ans, 12, reliable) ^r_cab [committed] {"frame_id":"e:tale"}
+:: e:inner_flash [Event committed] {"frame_id":"e:tale","summary":"Earlier trick","actors":["c:bob"],"t_page":13,"t_story":5}
+"#,
+        ),
+    ]);
+    // Without --inside: t:inner_q is answered by f:inner_ans on page 12 (suspense: 10 < 15),
+    // part:end answers it, e:inner_flash is a surprise on e:tale's clock,
+    // and t:outer_q is NOT closed by a fact from inside e:tale.
+    let q = dir
+        .ikb(&["slice", "questions", "t:inner_q", "--json"])
+        .exits(0)
+        .json();
+    assert_eq!(q["notes"]["t:inner_q"]["answer"], "f:inner_ans");
+    assert_eq!(q["notes"]["t:inner_q"]["answered"], 12);
+    assert_eq!(q["notes"]["t:inner_q"]["kind"], "suspense");
+    assert_eq!(q["notes"]["part:end"]["action"], "answers");
+
+    let all_q = dir.ikb(&["slice", "questions", "--json"]).exits(0).json();
+    assert!(all_q["notes"]["t:outer_q"].get("answer").is_none());
+    assert_eq!(all_q["notes"]["e:inner_flash"]["kind"], "surprise");
+
+    // With --inside e:tale: same answer and surprise!
+    let inside_q = dir
+        .ikb(&[
+            "slice",
+            "questions",
+            "t:inner_q",
+            "--inside",
+            "e:tale",
+            "--json",
+        ])
+        .exits(0)
+        .json();
+    assert_eq!(inside_q["notes"]["t:inner_q"]["answer"], "f:inner_ans");
+    assert_eq!(inside_q["notes"]["t:inner_q"]["answered"], 12);
+
+    // Part.pace shows up in slice shape and render.
+    let shape = dir.ikb(&["slice", "shape", "--json"]).exits(0).json();
+    assert_eq!(shape["notes"]["part:open"]["pace"], "summary");
+    assert_eq!(shape["notes"]["part:end"]["pace"], "scene");
+    let rendered = dir.ikb(&["render"]).exits(0).stdout;
+    assert!(rendered.contains("**Pace:** summary") && rendered.contains("**Pace:** scene"));
+}

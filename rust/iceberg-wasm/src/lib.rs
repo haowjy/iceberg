@@ -44,6 +44,7 @@ struct PovOptions {
     include_tentative: bool,
     include_undated_reveals: bool,
     max_content_rating: Option<ContentRating>,
+    inside: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -54,6 +55,7 @@ struct ReaderOptions {
     include_undated_reveals: bool,
     include_quotes: bool,
     max_content_rating: Option<ContentRating>,
+    inside: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -243,6 +245,7 @@ pub fn project_pov(
         include_tentative: o.include_tentative,
         include_undated_reveals: o.include_undated_reveals,
         max_content_rating: o.max_content_rating,
+        inside: o.inside,
         ..ProjectionKey::pov(char_id)
     };
     write(&core_lib::project_snapshot(&read("kb", kb)?, &key)?)
@@ -263,6 +266,7 @@ pub fn project_reader(
         include_undated_reveals: o.include_undated_reveals,
         include_quotes: o.include_quotes,
         max_content_rating: o.max_content_rating,
+        inside: o.inside,
         ..ProjectionKey::reader(page.into())
     };
     write(&core_lib::project_snapshot(&read("kb", kb)?, &key)?)

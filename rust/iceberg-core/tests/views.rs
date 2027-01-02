@@ -245,7 +245,7 @@ reader_knows(^rat_note, 2, reliable) ^r_note [committed] {}
     (
         "outline",
         r#"
-:: part:a_act [Part committed] {"after":"UNSEEN after","before":"UNSEEN before","from_page":1,"level":"UNSEEN level","summary":"UNSEEN act","supersedes":"e:meet"}
+:: part:a_act [Part committed] {"after":"UNSEEN after","before":"UNSEEN before","from_page":1,"level":"UNSEEN level","pace":"summary","summary":"UNSEEN act","supersedes":"e:meet"}
 :: part:a_scene [Part committed] {"change":"UNSEEN change","from_page":2,"parent_id":"part:a_act","summary":"UNSEEN scene"}
 part:a_scene -located_at-> p:port ^part_at [committed] {"valid_from_page":1}
 e:meet -depends_on-> part:a_scene ^part_of [committed] {"valid_from_page":1}
@@ -459,8 +459,10 @@ fn transcript(maps: &RawKbMaps, key: &ProjectionKey) -> Vec<String> {
         }
         for limit in [1, 5, 6, 7, 15] {
             let options = SliceOptions {
+                as_of_story: key.as_of_story,
                 as_of_page: key.as_of_page,
                 max_content_rating: key.max_content_rating,
+                inside: key.inside.clone(),
                 limit: Some(limit),
                 ..Default::default()
             };
@@ -2467,6 +2469,297 @@ c:duke -located_at-> p:tower ^duke_tale [committed] {{"frame_id":"e:fire"{truth}
         Some("narrator")
     );
     assert!(reader.records.contains_key("e:letter_beat"));
+}
+
+#[test]
+fn inside_a_tale_is_isolated_and_unseen_inside_fails_like_missing() {
+    let base = r#"
+:: c:old [Char committed] {"name":"Old Man"}
+:: c:guest [Char committed] {"name":"Guest"}
+:: c:cutts [Char committed] {"name":"Cutts","public_role":"keeper"}
+:: c:bob [Char committed] {"name":"Bob"}
+:: c:smith [Char committed] {"name":"Smith"}
+:: p:inn [Place committed] {"name":"Inn"}
+:: p:pond [Place committed] {"name":"Pond"}
+:: v:old [Voice committed] {"char_id":"c:old","name":"Old Man's voice","person":"first","tense":"past"}
+:: v:chron [Voice committed] {"name":"Chronicle","person":"third","tense":"past"}
+:: i:roses [Image committed] {"name":"Roses"}
+:: e:tale [Event committed] {"summary":"Old Man speaks","teller":"c:old","observers":["c:guest"],"location_id":"p:inn","t_page":1,"t_story":200}
+:: e:chase [Event committed] {"frame_id":"e:tale","summary":"Chase to pond","actors":["c:bob","c:smith","c:cutts"],"location_id":"p:pond","t_page":10,"t_story":10}
+:: e:spill [Event committed] {"frame_id":"e:tale","summary":"Sack spills","actors":["c:bob"],"observers":["c:cutts"],"location_id":"p:pond","t_page":20,"t_story":20}
+:: f:cabbages [Fact committed] {"frame_id":"e:tale","text":"Twenty cabbages","visibility":"secret","valid_from_story":18}
+f:cabbages -about-> e:spill ^tipped [committed] {"frame_id":"e:tale"}
+believes(c:cutts, f:cabbages, knows_true) ^cutts_sees [committed] {"frame_id":"e:tale","acquisition":"observed","source_event":"e:spill"}
+reader_knows(f:cabbages, 20, reliable) ^r_cab [committed] {"frame_id":"e:tale"}
+says(v:old, f:cabbages, asserts) ^old_line [committed] {"frame_id":"e:tale","t_page":20,"t_story":20,"words":"Out rolled cabbages."}
+e:spill -evokes-> i:roses ^ev_roses [committed] {"frame_id":"e:tale"}
+:: e:nested [Event committed] {"frame_id":"e:tale","summary":"Bob tells a yarn","teller":"c:bob","observers":["c:cutts"],"t_page":15,"t_story":15}
+:: e:yarn_beat [Event committed] {"frame_id":"e:nested","summary":"Poachers in the dark","actors":["c:bob"],"t_page":15,"t_story":1}
+:: e:chron_tale [Event committed] {"summary":"Chronicle entry","teller":"v:chron","observers":["c:guest"],"t_page":2,"t_story":201}
+:: e:chron_beat [Event committed] {"frame_id":"e:chron_tale","summary":"Bridge falls","actors":["c:cutts"],"t_page":2,"t_story":3}
+"#;
+    let outer_noise = r#"
+:: c:unseen [Char committed] {"name":"UNSEEN outer spy"}
+:: p:lair [Place committed] {"name":"UNSEEN outer lair"}
+:: k:outer_rule [Constraint committed] {"name":"UNSEEN rule","statement":"Outer only"}
+:: f:outer_common [Fact committed] {"text":"UNSEEN inn fact","visibility":"common"}
+:: e:outer_ev [Event committed] {"summary":"UNSEEN inn brawl","actors":["c:cutts","c:unseen"],"location_id":"p:lair","t_page":1,"t_story":199}
+c:cutts -located_at-> p:lair ^outer_loc [committed] {"valid_from_page":1,"valid_from_story":199}
+says(c:old, f:outer_common, asserts) ^outer_sup [committed] {"event_id":"e:outer_ev","words":"UNSEEN override","supersedes":"^cutts_sees"}
+:: e:future_tale [Event committed] {"summary":"UNSEEN future tale","teller":"c:old","observers":["c:guest"],"t_page":99,"t_story":250}
+:: e:draft_tale [Event tentative] {"summary":"UNSEEN draft tale","teller":"c:old","observers":["c:guest"],"t_page":1,"t_story":200}
+:: e:not_a_tale [Event committed] {"summary":"UNSEEN regular event","actors":["c:old"],"t_page":1,"t_story":200}
+"#;
+    let pov_only_noise = r#"
+says(c:bob, f:cabbages, asserts) ^private_inner [committed] {"frame_id":"e:tale","event_id":"e:chase","to":["c:smith"],"private":true,"words":"UNSEEN whisper","supersedes":"^cutts_sees"}
+"#;
+    let full = format!(
+        "{}{}",
+        base.replace("\"t_story\":20}", "\"t_story\":20,\"true_in_story\":false}"),
+        outer_noise
+    );
+    let pov_full = format!("{full}{pov_only_noise}");
+    let bare_maps = kb(base);
+    let full_maps = kb(&full);
+    let pov_full_maps = kb(&pov_full);
+
+    // Inside `e:tale`, restricted views are byte-for-byte identical regardless of outer story
+    // and `true_in_story`, and POV views are also identical despite unheard private inner sayings.
+    let inside_key = |mut key: ProjectionKey, tale: &str| {
+        key.inside = Some(tale.into());
+        key
+    };
+    for key in [
+        inside_key(at_page(25, ProjectionKey::pov("c:cutts")), "e:tale"),
+        inside_key(at_story(15, ProjectionKey::pov("c:cutts")), "e:tale"),
+        inside_key(at_story(25, ProjectionKey::pov("c:cutts")), "e:tale"),
+        inside_key(ProjectionKey::reader(25), "e:tale"),
+        inside_key(at_page(5, ProjectionKey::pov("c:cutts")), "e:chron_tale"),
+        inside_key(ProjectionKey::reader(5), "e:chron_tale"),
+    ] {
+        let base_log = transcript(&bare_maps, &key);
+        let full_log = transcript(&full_maps, &key);
+        assert_eq!(base_log, full_log, "{key:?}");
+        if key.mode == ProjectionMode::Pov {
+            assert_eq!(base_log, transcript(&pov_full_maps, &key), "pov {key:?}");
+        }
+        for line in &full_log {
+            let answer = line.split_once(": ").unwrap().1;
+            assert!(!answer.contains("UNSEEN"), "{line}");
+            assert!(!answer.contains("true_in_story"), "{line}");
+            assert!(!answer.contains("v:old"), "{line}");
+            assert!(!answer.contains("v:chron"), "{line}");
+        }
+    }
+
+    // Check contents of Cutts's POV inside e:tale at page 25 and story 15.
+    let cutts_25 = project_snapshot(
+        &full_maps,
+        &inside_key(at_page(25, ProjectionKey::pov("c:cutts")), "e:tale"),
+    )
+    .unwrap();
+    assert!(cutts_25.records.contains_key("e:spill"));
+    assert!(cutts_25.records.contains_key("f:cabbages"));
+    assert_eq!(cutts_25.records["e:spill"].frame_id, None);
+    // Nested tale stays a tale inside e:tale.
+    assert_eq!(
+        cutts_25.records["e:yarn_beat"].frame_id.as_deref(),
+        Some("e:nested")
+    );
+    // Outer events, facts, rules, and edges never enter.
+    for absent in [
+        "e:tale",
+        "e:outer_ev",
+        "f:outer_common",
+        "k:outer_rule",
+        "^outer_loc",
+    ] {
+        assert!(!cutts_25.records.contains_key(absent), "leaked {absent}");
+    }
+
+    // Inner story clock: at story 15, e:chase (10) and e:nested (15) are visible, e:spill (20) is not.
+    let cutts_s15 = project_snapshot(
+        &full_maps,
+        &inside_key(at_story(15, ProjectionKey::pov("c:cutts")), "e:tale"),
+    )
+    .unwrap();
+    assert!(cutts_s15.records.contains_key("e:chase"));
+    assert!(cutts_s15.records.contains_key("e:nested"));
+    assert!(!cutts_s15.records.contains_key("e:spill"));
+
+    // Reader inside e:tale sees narrator Voice rewritten to "narrator".
+    let reader_25 =
+        project_snapshot(&full_maps, &inside_key(ProjectionKey::reader(25), "e:tale")).unwrap();
+    match &reader_25.records["^old_line"].body {
+        Body::Saying(s) => assert_eq!(s.speaker, NARRATOR_SPEAKER),
+        _ => panic!("expected saying"),
+    }
+
+    // Author slices work inside a tale (including Voice, Image, and Tales for nested tales).
+    let voice_opts = SliceOptions {
+        inside: Some("e:tale".into()),
+        ..Default::default()
+    };
+    let v = run_slice(&full_maps, Slice::Voice, Some("v:old"), &voice_opts).unwrap();
+    assert!(v.order.contains(&"^old_line".to_string()));
+    let img = run_slice(&full_maps, Slice::Image, Some("i:roses"), &voice_opts).unwrap();
+    assert!(img.order.contains(&"^ev_roses".to_string()));
+    let nested_tales = run_slice(&full_maps, Slice::Tales, None, &voice_opts).unwrap();
+    assert_eq!(nested_tales.order, vec!["e:nested"]);
+
+    // Any `inside` the viewer cannot know about fails identically to a missing ID (`NotFoundOrHidden`).
+    for key_base in [
+        at_page(25, ProjectionKey::pov("c:cutts")),
+        ProjectionKey::reader(25),
+    ] {
+        let missing = project_snapshot(&full_maps, &inside_key(key_base.clone(), "e:missing"));
+        assert_eq!(missing, Err(ProjectionError::NotFoundOrHidden));
+        for forbidden in [
+            "e:future_tale",
+            "e:draft_tale",
+            "e:not_a_tale",
+            "f:outer_common",
+        ] {
+            let got = project_snapshot(&full_maps, &inside_key(key_base.clone(), forbidden));
+            assert_eq!(got, missing, "oracle leak for {forbidden} on {key_base:?}");
+        }
+    }
+}
+
+#[test]
+fn recognized_at_masks_disguised_people_in_reader_views_until_recognition_page() {
+    let story = r#"
+:: c:bob [Char committed] {"name":"Bob"}
+:: c:smith [Char committed] {"name":"Smith"}
+:: c:cutts [Char committed] {"name":"Cutts"}
+:: c:lewis [Char committed] {"name":"Lewis"}
+:: c:old [Char committed] {"name":"Old Man"}
+:: v:old [Voice committed] {"char_id":"c:old","name":"Old Man","person":"first","tense":"past"}
+:: e:tale [Event committed] {"summary":"Old Man speaks","teller":"c:old","t_page":1,"t_story":200}
+:: e:boast [Event committed] {"frame_id":"e:tale","summary":"Cutts boasts","actors":["c:cutts"],"t_page":30,"t_story":30}
+:: e:run [Event committed] {"frame_id":"e:tale","summary":"Three men chase Bob","actors":["c:bob","c:smith","c:cutts","c:lewis"],"t_page":65,"t_story":65}
+says(v:old, c:cutts, names) ^mask_cutts [committed] {"frame_id":"e:tale","event_id":"e:run","t_page":65,"words":"three men","recognized_at":68}
+says(v:old, c:lewis, names) ^mask_lewis [committed] {"frame_id":"e:tale","event_id":"e:run","t_page":65,"words":"three men","recognized_at":70}
+"#;
+    let bare_story = r#"
+:: c:bob [Char committed] {"name":"Bob"}
+:: c:smith [Char committed] {"name":"Smith"}
+:: c:cutts [Char committed] {"name":"Cutts"}
+:: c:old [Char committed] {"name":"Old Man"}
+:: v:old [Voice committed] {"char_id":"c:old","name":"Old Man","person":"first","tense":"past"}
+:: e:tale [Event committed] {"summary":"Old Man speaks","teller":"c:old","t_page":1,"t_story":200}
+:: e:boast [Event committed] {"frame_id":"e:tale","summary":"Cutts boasts","actors":["c:cutts"],"t_page":30,"t_story":30}
+:: e:run [Event committed] {"frame_id":"e:tale","summary":"Three men chase Bob","actors":["c:bob","c:smith"],"t_page":65,"t_story":65}
+:: f:unseen [Fact committed] {"frame_id":"e:tale","text":"UNSEEN","visibility":"secret"}
+says(v:old, f:unseen, asserts) ^mask_cutts [committed] {"frame_id":"e:tale","event_id":"e:run","t_page":65,"words":"three men"}
+says(v:old, f:unseen, asserts) ^mask_lewis [committed] {"frame_id":"e:tale","event_id":"e:run","t_page":65,"words":"three men"}
+"#;
+    let bare_maps = kb(bare_story);
+    let maps = kb(story);
+
+    // Works both outside the tale and inside it!
+    for inside in [None, Some("e:tale".to_string())] {
+        let at = |page| ProjectionKey {
+            inside: inside.clone(),
+            ..ProjectionKey::reader(page)
+        };
+        // Page 65: byte-for-byte identical to a graph where Cutts and Lewis aren't in `e:run`
+        // and the `names` sayings carry no target/how/recognized_at.
+        let bare_65 = transcript(&bare_maps, &at(65));
+        let full_65 = transcript(&maps, &at(65));
+        assert_eq!(bare_65, full_65, "inside={inside:?}");
+        for line in &full_65 {
+            let answer = line.split_once(": ").unwrap().1;
+            assert!(!answer.contains("c:lewis"), "{line}");
+            assert!(!answer.contains("Lewis"), "{line}");
+            assert!(!answer.contains("\"recognized_at\":68"), "{line}");
+            assert!(!answer.contains("\"recognized_at\":70"), "{line}");
+        }
+        // Page 65: neither Cutts (even though known from page 30!) nor Lewis appears in e:run,
+        // Lewis (never seen before) is completely absent from reader view and find,
+        // and the `names` sayings keep their words without giving away their target.
+        let r65 = project_snapshot(&maps, &at(65)).unwrap();
+        assert_eq!(r65.event("e:run").unwrap().actors, ["c:bob", "c:smith"]);
+        assert!(r65.nodes().all(|n| n.id != "c:lewis"));
+        assert!(find_records(&maps, &at(65), "Lewis", None, 15, 0)
+            .unwrap()
+            .nodes
+            .is_empty());
+        match &r65.records["^mask_cutts"].body {
+            Body::Saying(s) => {
+                assert_eq!(s.words, "three men");
+                assert_eq!(s.target, None);
+                assert_eq!(s.how, None);
+            }
+            _ => panic!("expected saying"),
+        }
+
+        // Page 68: Cutts is recognized, Lewis is still masked.
+        let r68 = project_snapshot(&maps, &at(68)).unwrap();
+        assert_eq!(
+            r68.event("e:run").unwrap().actors,
+            ["c:bob", "c:smith", "c:cutts"]
+        );
+        match &r68.records["^mask_cutts"].body {
+            Body::Saying(s) => {
+                assert_eq!(s.target.as_deref(), Some("c:cutts"));
+                assert_eq!(s.how, Some(SayingHow::Names));
+            }
+            _ => panic!("expected saying"),
+        }
+        assert!(r68.nodes().all(|n| n.id != "c:lewis"));
+
+        // Page 70: both Cutts and Lewis are recognized.
+        let r70 = project_snapshot(&maps, &at(70)).unwrap();
+        assert_eq!(
+            r70.event("e:run").unwrap().actors,
+            ["c:bob", "c:smith", "c:cutts", "c:lewis"]
+        );
+    }
+}
+
+#[test]
+fn part_pace_is_author_only_and_survives_redaction() {
+    let base = r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: e:a [Event committed] {"summary":"Beat","actors":["c:ann"],"t_page":1,"t_story":1}
+"#;
+    let with_parts = format!(
+        "{base}\n\
+:: p1 [Part committed] {{\"summary\":\"Played out\",\"from_page\":1,\"pace\":\"scene\",\"content_rating\":\"mature\"}}\n\
+:: p2 [Part committed] {{\"summary\":\"Summed up\",\"from_page\":5,\"pace\":\"summary\"}}\n\
+:: p3 [Part committed] {{\"summary\":\"Paused\",\"from_page\":9,\"pace\":\"pause\"}}\n\
+:: p4 [Part committed] {{\"summary\":\"Skipped\",\"from_page\":12,\"pace\":\"ellipsis\"}}\n"
+    );
+    let base_maps = kb(base);
+    let full_maps = kb(&with_parts);
+    // Restricted views never change because of Part.pace.
+    for key in [
+        at_page(15, ProjectionKey::pov("c:ann")),
+        ProjectionKey::reader(15),
+    ] {
+        assert_eq!(
+            transcript(&base_maps, &key),
+            transcript(&full_maps, &key),
+            "{key:?}"
+        );
+    }
+    // Redacted author snapshot keeps Part.pace while redacting Part.summary.
+    let redacted = snapshot(
+        &full_maps,
+        &QueryContext {
+            max_content_rating: Some(ContentRating::General),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    match &redacted.records["p1"].body {
+        Body::Part(p) => {
+            assert_eq!(p.pace, Some(Pace::Scene));
+            assert_eq!(p.summary, REDACTED);
+        }
+        _ => panic!("expected Part"),
+    }
 }
 
 #[test]

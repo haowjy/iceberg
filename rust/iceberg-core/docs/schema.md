@@ -11,7 +11,7 @@ One record per line; `#` starts a comment line. The JSON at the end holds every 
 :: v:nar [Voice committed] {"name":"Narrator","person":"third","tense":"past"}
 :: i:fire [Image committed] {"name":"Fire"}
 :: p:hall [Place committed] {"name":"Great Hall"}
-:: part:feast [Part committed] {"summary":"The feast","level":"chapter","from_page":3,"voice":"v:nar","seen_by":"c:ann","distance":3,"change":"Ann stops trusting her host"}
+:: part:feast [Part committed] {"summary":"The feast","level":"chapter","from_page":3,"voice":"v:nar","seen_by":"c:ann","distance":3,"pace":"scene","change":"Ann stops trusting her host"}
 :: plot [Scheme committed] {"name":"Hospitality","steps":[{"name":"welcome","by":"host"},{"name":"warning","optional":true}],"roles":["host"]}
 plays(c:cook, plot, host) ^host [committed] {}
 plays(part:feast, plot, welcome) ^welcome [committed] {}
@@ -88,7 +88,7 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 | `Thread` | **`summary`**, `commitment` (`promised` nags in `open_setups`, `ambient`, `dropped`), `status` (`planted`, `open`, `advanced`, `resolved`, `blocked`, `refuted`, `parked`), `setup_event_id`, `payoff_event_id`, `target_payoff_page`, `needs_plant_before_page`, `last_touched_page`, `closed_by` (list of IDs), `parent_id`, `visibility`, `stakes` (object with ID lists `at_risk`, `for_char`), `visible_sign`, `truth_mode`, `track`, `affect_type` (`promise`, `yearning`, `anticipation`, `comfort`), `mode` (`linear`, `recurring`, `ritual`) |
 | `Group` | **`name`**, `aliases` (list), `lang`, `group_kind`, `public_face`, `leader_id`, `home_place_id`, `dissolved` |
 | `Constraint` | **`name`**, **`statement`**, `layer` (`diegetic`, `norm`, `contract`, `style` author-only narration rule), `rigor` (`hard`, `soft`, `opaque`), `cost_or_consequence`, `enforced_by`, `forbids_tags` (list of strings), `observable_sign`, `exception_or_dissent` |
-| `Part` | **`summary`**, `level` (volume, chapter, beat, section), `parent_id`, `from_page` (runs until the next sibling starts), `before`, `change`, `after`, `voice` (`Voice`/`Char`), `seen_by` (`Char`), `distance` (`1`..`5`), `dominant`. Children inherit `voice`, `seen_by`, `distance`. Author only |
+| `Part` | **`summary`**, `level` (volume, chapter, beat, section), `parent_id`, `from_page` (runs until the next sibling starts), `before`, `change`, `after`, `voice` (`Voice`/`Char`), `seen_by` (`Char`), `distance` (`1`..`5`), `pace` (`scene`, `summary`, `pause`, `ellipsis`), `dominant`. Children inherit `voice`, `seen_by`, `distance`. Author only |
 | `Scheme` | **`name`**, **`steps`** (ordered `{name, means?, by?, optional?}`), `roles` (list of distinct names), `clock` (`page`, `story`, `none`). Author only |
 | `Parallel` | **`sides`** (list of 2+ distinct IDs at top level, or `{"side":"piece"}` map inside `in`; omit sides with no counterpart, a piece may appear on multiple sides), `in` (enclosing `Parallel`; nests), `match` (`same`, `opposite`, `changed`), `ground`, `through` (list of joining IDs), `measure` (standard ID), `unspoken` (flag implicit echoes; target the `Parallel` with a `Saying` when voiced). Author only |
 | `Voice` | **`name`**, `char_id`, `person` (`first`, `second`, `third`), `tense` (`past`, `present`), `knows` (`everything`, `own`; defaults `own` with `char_id`), `to` (`Char`/`Group`), `traits` (list of strings). Author only |
@@ -107,7 +107,7 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 | Reader | **`target`**, `revealed_at_page`, `exposure` (`withheld`, `buried`, `prominent`, `flagged`), `reliability` (`reliable`, `misreport`, `underreport`, `ambiguous`) |
 | Signal | **`concept`**, **`value`**, `target`, `t_page`, `t_story`, `note`, `secret` |
 | Play | `plays(WHAT, SCHEME, NAME)`: **`what`** (`Event`/`Part` for step; `Char`/`Group`/`Object`/`Fact` for role), **`scheme`**, **`name`** (quote spaces), `in` (`Thread`/`Part` storyline), `implied`, `reversed` (steps only). Author only |
-| Saying | **`speaker`** (`Char` heard in-world; `Voice` narration, never heard), **`target`** (any node, or an edge ID — edge-targeting sayings are author only; restricted views hide `target`/`how` for unseen nodes), **`how`** (`names`, `asserts`, `denies`, `asks`, `promises`, `hides`, `likens`), `words` (needed for secrets; blank `hides` is silence), `to` (list of IDs), `private`, `event_id`, `t_page`, `t_story`, `as` (for `likens`), `form` (`simile`, `metaphor`), `ground`, `colored_by` (`Voice`/`Char`), `angle` (`unknowing`, `refusing`, `sense`, `place`, `parts`), `recognized_at` |
+| Saying | **`speaker`** (`Char` heard in-world; `Voice` narration, never heard), **`target`** (any node, or an edge ID — edge-targeting sayings are author only; restricted views hide `target`/`how` for unseen nodes), **`how`** (`names`, `asserts`, `denies`, `asks`, `promises`, `hides`, `likens`), `words` (needed for secrets; blank `hides` is silence), `to` (list of IDs), `private`, `event_id`, `t_page`, `t_story`, `as` (for `likens`), `form` (`simile`, `metaphor`), `ground`, `colored_by` (`Voice`/`Char`), `angle` (`unknowing`, `refusing`, `sense`, `place`, `parts`), `recognized_at` (on `names`: until that page, reader views leave `target` out of `event_id`) |
 
 ## Relations
 
