@@ -51,6 +51,7 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
                 add(from, id, strength, word, None);
             }
         };
+        needs(r.frame_id.as_ref(), Must, "telling");
         match &r.body {
             Body::Parallel(p) => {
                 for piece in p.sides.distinct_pieces() {
@@ -107,7 +108,11 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
             Body::Event(e) => {
                 needs(e.location_id.as_ref(), Setting, "place");
                 for who in e.present_chars().collect::<BTreeSet<_>>() {
-                    add(who, id, Setting, "character", None);
+                    if Some(who) == e.teller.as_deref() {
+                        add(who, id, Must, "teller", None);
+                    } else {
+                        add(who, id, Setting, "character", None);
+                    }
                 }
             }
             Body::Belief(b) => {

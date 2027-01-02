@@ -113,6 +113,7 @@ const ID_FIELDS: &[&str] = &[
     "src",
     "supersedes",
     "target",
+    "teller",
     "through",
     "to",
     "voice",

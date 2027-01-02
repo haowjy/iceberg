@@ -135,6 +135,7 @@ impl Record {
         Record {
             id: String::new(),
             frame_id: None,
+            true_in_story: None,
             canon_status: Default::default(),
             disposition_reason: String::new(),
             scaffolding: false,

@@ -53,6 +53,99 @@ impl<'a> Reading<'a> {
         }
     }
 
+    /// Each telling is an event in the surrounding story. Its contents can lie on
+    /// disjoint pages and a nested telling has its own audience.
+    fn tales(&mut self, target: &str) -> Result<(), ProjectionError> {
+        let snap = self.snap;
+        let frames: HashSet<_> = snap
+            .records
+            .values()
+            .filter_map(|r| r.frame_id.as_deref())
+            .collect();
+        let mut told = HashSet::new();
+        for r in snap.records.values() {
+            let telling = matches!(&r.body, Body::Event(e) if e.teller.is_some() || frames.contains(r.id.as_str()));
+            let inside = r.frame_id.as_deref() == Some(target);
+            if !(inside || telling && (target.is_empty() || target == r.id)) {
+                continue;
+            }
+            let mut note = json!({"inside": r.frame_id});
+            if let Body::Event(e) = &r.body {
+                note["story"] = json!(e.t_story);
+                if telling {
+                    note["teller"] = json!(e.teller);
+                    note["heard_by"] = json!(e.observers);
+                }
+            }
+            if inside && (matches!(r.body, Body::Event(_)) || r.true_in_story.is_some()) {
+                note["true_in_story"] = json!(r.true_in_story);
+            }
+            told.insert(r.id.as_str());
+            self.add(r, self.dates[&r.id].page, note);
+        }
+        if target.is_empty() {
+            return Ok(());
+        }
+        if !told.contains(target) {
+            return Err(ProjectionError::Invalid(format!(
+                "tales needs a telling, not {target}"
+            )));
+        }
+        let from_tale = |id: &str| {
+            told.contains(id)
+                || snap.get(id).is_some_and(|r| match &r.body {
+                    Body::Saying(s) => s.event_id.as_deref().is_some_and(|e| told.contains(e)),
+                    Body::Delivery(d) => d.event_id.as_deref().is_some_and(|e| told.contains(e)),
+                    _ => false,
+                })
+        };
+        let mut sources = told.clone();
+        for (r, b) in snap.beliefs() {
+            if !told.contains(r.id.as_str())
+                && (told.contains(b.target.as_str())
+                    || b.source_event
+                        .as_deref()
+                        .is_some_and(|id| told.contains(id))
+                    || b.delivery_id.as_deref().is_some_and(from_tale))
+            {
+                sources.insert(r.id.as_str());
+                self.add(
+                    r,
+                    self.dates[&r.id].page,
+                    json!({
+                        "holder":b.holder, "about":b.target, "state":b.epistemic_state,
+                        "acquisition":b.acquisition, "modality":b.modality, "value":b.value
+                    }),
+                );
+            }
+        }
+        let mut consequences: BTreeMap<&'a str, BTreeSet<&'a str>> = BTreeMap::new();
+        for (_, e) in snap.edges() {
+            match e.rel {
+                Rel::CausedBy if !sources.contains(e.src.as_str()) => {
+                    for dst in e.dst.iter().filter(|d| sources.contains(d)) {
+                        consequences.entry(&e.src).or_default().insert(dst);
+                    }
+                }
+                Rel::Enables
+                    if sources.contains(e.src.as_str()) && !sources.contains(e.dst.first()) =>
+                {
+                    consequences
+                        .entry(e.dst.first())
+                        .or_default()
+                        .insert(&e.src);
+                }
+                _ => {}
+            }
+        }
+        for (id, causes) in consequences {
+            if let Some(r) = snap.get(id) {
+                self.add(r, self.dates[id].page, json!({"because_of": causes}));
+            }
+        }
+        Ok(())
+    }
+
     fn wants(&mut self, target: &str) {
         let snap = self.snap;
         let wants: HashMap<_, _> = snap.wants().map(|(r, w)| (r.id.as_str(), w)).collect();
@@ -387,7 +480,9 @@ pub(crate) fn read(
         rows: Vec::new(),
         context: Vec::new(),
     };
-    if slice == Slice::Wants {
+    if slice == Slice::Tales {
+        reading.tales(target)?;
+    } else if slice == Slice::Wants {
         reading.wants(target);
     } else {
         let mut told = Reveals::new();

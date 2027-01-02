@@ -143,7 +143,7 @@ w:ruin -opposes-> w:monopoly ^clash [committed] {}
 :: e:cry [Event committed] {"summary":"Tom weeps over the debt ledger","t_page":5,"t_story":4,"actors":["c:tom","c:mira"]}
 :: e:refusal [Event committed] {"summary":"Tom says he wants to inherit the guild","t_page":20,"t_story":8,"actors":["c:tom","c:mira"]}
 e:refusal -ends-> w:free_tom ^ended [committed] {}
-:: e:bribe [Event committed] {"summary":"Flashback: Uncle pays Tom's debt for spying","t_page":45,"t_story":1,"staging_mode":"flashback","actors":["c:uncle","c:tom"]}
+:: e:bribe [Event committed] {"summary":"Flashback: Uncle pays Tom's debt for spying","t_page":45,"t_story":1,"actors":["c:uncle","c:tom"]}
 :: e:confront [Event committed] {"summary":"Mira catches Tom with the seal","t_page":45,"t_story":10,"actors":["c:mira","c:tom"]}
 :: f:spy [Fact committed] {"text":"Tom is spying for Uncle","visibility":"secret"}
 f:spy -about-> e:bribe ^ab_bribe [committed] {}

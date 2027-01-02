@@ -19,6 +19,7 @@ pub fn redact_for_rating(rec: &Record, ceiling: ContentRating) -> Record {
     Record {
         id: rec.id.clone(),
         frame_id: rec.frame_id.clone(),
+        true_in_story: rec.true_in_story,
         canon_status: rec.canon_status,
         disposition_reason: String::new(),
         scaffolding: rec.scaffolding,
@@ -86,8 +87,8 @@ fn body(body: Body) -> Body {
             kills: x.kills,
             posthumous_actors: x.posthumous_actors,
             mentions: x.mentions,
+            teller: x.teller,
             staging_pos: x.staging_pos,
-            staging_mode: x.staging_mode,
             external_id: x.external_id,
             ..Default::default()
         }),
@@ -171,7 +172,6 @@ fn body(body: Body) -> Body {
             level: x.level,
             parent_id: x.parent_id,
             from_page: x.from_page,
-            words: x.words,
             voice: x.voice,
             seen_by: x.seen_by,
             distance: x.distance,

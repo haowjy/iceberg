@@ -24,8 +24,6 @@ pub(crate) struct Layout<'a> {
     /// Innermost Part from each change of page range. "" marks a gap at the top level.
     pages: BTreeMap<i64, &'a str>,
     pub(crate) stretches: HashMap<&'a str, Stretch>,
-    /// Its own count, or else the sum of its Parts' when all of them have one.
-    words: HashMap<&'a str, u64>,
     /// A Part whose start fits none of the pages left to it, and the Part it disagrees with.
     pub clashes: Vec<(&'a str, &'a str)>,
 }
@@ -37,7 +35,6 @@ impl<'a> Layout<'a> {
             children: HashMap::new(),
             pages: BTreeMap::new(),
             stretches: HashMap::new(),
-            words: HashMap::new(),
             clashes: Vec::new(),
         };
         for &id in layout.parts.keys() {
@@ -58,16 +55,6 @@ impl<'a> Layout<'a> {
             let child_start = || inside.iter().filter_map(|c| starts.get(c)).min().copied();
             if let Some(from) = own.and_then(|p| p.from_page).or_else(child_start) {
                 starts.insert(id, from);
-            }
-            let child_words = || {
-                (!inside.is_empty()).then(|| {
-                    inside
-                        .iter()
-                        .try_fold(0u64, |sum, c| sum.checked_add(*layout.words.get(c)?))
-                })?
-            };
-            if let Some(words) = own.and_then(|p| p.words).or_else(child_words) {
-                layout.words.insert(id, words);
             }
         }
         for siblings in layout.children.values_mut() {
@@ -196,21 +183,39 @@ pub(crate) struct Telling<'a> {
     news: Vec<i64>,
     /// Unpaged records and the pages on which the reader, or a character, first gets each.
     given: HashMap<&'a str, i64>,
-    told_late: HashSet<&'a str>,
-    questions: Vec<Question>,
+    told_late: HashMap<&'a str, i64>,
+    reveals: HashMap<&'a str, i64>,
+    questions: Vec<Question<'a>>,
     pub(crate) deps: crate::refactor::DepIndex<'a>,
     dated: std::cell::OnceCell<Vec<(i64, &'a str)>>,
 }
 
-struct Question {
+struct Question<'a> {
+    record: &'a Record,
     opened: Option<i64>,
     moves: Vec<i64>,
-    ending: Ending,
+    ending: Ending<'a>,
 }
 
-enum Ending {
+impl Question<'_> {
+    fn moves_in(&self, (from, until): Stretch) -> usize {
+        let before = |page| self.moves.partition_point(|p| *p < page);
+        until.map_or(self.moves.len(), before) - before(from)
+    }
+
+    fn open_at(&self, page: i64) -> bool {
+        self.opened.is_some_and(|start| start < page)
+            && match self.ending {
+                Ending::At(end, _) => end >= page,
+                Ending::Open | Ending::Unplaced => true,
+                Ending::SetAside => false,
+            }
+    }
+}
+
+enum Ending<'a> {
     Open,
-    At(i64),
+    At(i64, &'a str),
     /// It ends, or is meant to, on a page that nobody has written down.
     Unplaced,
     SetAside,
@@ -223,15 +228,28 @@ impl<'a> Telling<'a> {
         // The same exclusions and dates as a reader's view, or the outline would place a reveal where no reader sees it.
         let author = author_ids(&snap.records);
         let first_page = |r: &Record| Floors::of(r, &snap.records).page;
-        let mut shown: HashMap<&str, i64> = HashMap::new();
+        let mut shown = HashMap::new();
+        let mut reveals = HashMap::new();
         for (r, x) in snap.reader_assertions() {
-            let Some(target) = snap.get(&x.target).filter(|_| !author.contains(&r.id)) else {
+            let Some(target) = snap.get(&x.target) else {
                 continue;
             };
-            if x.revealed_at_page.is_some() && x.exposure != Exposure::Withheld {
-                if let Some(page) = page_of(r, snap) {
-                    let first = shown.entry(&target.id).or_insert(page);
-                    *first = page.min(*first);
+            if r.frame_id.is_some()
+                || x.revealed_at_page.is_none()
+                || x.exposure == Exposure::Withheld
+            {
+                continue;
+            }
+            if let Some(page) = page_of(r, snap) {
+                let first = |map: &mut HashMap<_, i64>| {
+                    let p = map.entry(target.id.as_str()).or_insert(page);
+                    *p = page.min(*p);
+                };
+                if x.reliability == Reliability::Reliable && target.frame_id.is_none() {
+                    first(&mut reveals);
+                }
+                if !author.contains(&r.id) {
+                    first(&mut shown);
                 }
             }
         }
@@ -270,7 +288,10 @@ impl<'a> Telling<'a> {
                 .flat_map(Event::present_chars);
             let page = first_page(r);
             for recipient in s.to.iter().map(String::as_str).chain(present) {
-                if recipient != s.speaker && s.heard_by(recipient, |id| snap.get(id)) {
+                if recipient != s.speaker
+                    && matches!(snap.get(recipient).map(|r| &r.body), Some(Body::Char(_)))
+                    && s.heard_by(recipient, |id| snap.get(id))
+                {
                     let first = told.entry((recipient, target.as_str())).or_insert(page);
                     *first = page.min(*first);
                 }
@@ -289,21 +310,41 @@ impl<'a> Telling<'a> {
             *first = page.min(*first);
         }
 
+        // On a page, compare against the furthest point reached on *earlier* pages.
+        // A tale has a clock of its own. Learning an old fact doesn't advance the clock.
         let mut clocks: Vec<_> = snap
             .events()
-            .filter_map(|(r, e)| Some((e.t_page?, e.t_story?, r.id.as_str())))
+            .filter(|(r, _)| r.frame_id.is_none())
+            .filter_map(|(r, e)| Some((e.t_page?, e.t_story?, r.id.as_str(), true)))
             .collect();
+        for (&id, &page) in &reveals {
+            let r = &snap.records[id];
+            if matches!(&r.body, Body::Fact(f) if f.is_canon() && f.truth_mode == Truth::Settled) {
+                if let Some(date) = r.valid_from_story {
+                    clocks.push((page, date, id, false));
+                }
+            }
+        }
         clocks.sort_unstable();
         let mut latest = None;
-        let mut told_late = HashSet::new();
-        for (_, story, id) in clocks {
+        let mut told_late = HashMap::new();
+        for (page, story, id, advances) in clocks {
             if latest.is_some_and(|latest| story < latest) {
-                told_late.insert(id);
+                told_late.insert(id, page);
             }
-            latest = latest.max(Some(story));
+            if advances {
+                latest = latest.max(Some(story));
+            }
         }
 
-        let on_page = |id: &'a str| Some((id, snap.event(id)?.t_page?));
+        let on_page = |id: &'a str| {
+            let r = snap.get(id)?;
+            match &r.body {
+                Body::Event(_) => Some((id, first_page(r)?)),
+                Body::Part(_) => Some((id, layout.stretches.get(id)?.0)),
+                _ => None,
+            }
+        };
         let mut tied: HashMap<&str, Vec<&str>> = HashMap::new();
         for (_, e) in snap.edges() {
             for dst in e.dst.iter() {
@@ -317,11 +358,11 @@ impl<'a> Telling<'a> {
                 let ended = thread
                     .closers()
                     .filter_map(|id| {
-                        on_page(id).or_else(|| Some((id.as_str(), *shown.get(id.as_str())?)))
+                        on_page(id).or_else(|| Some((id.as_str(), *reveals.get(id.as_str())?)))
                     })
                     .max_by_key(|(_, page)| *page);
                 let ending = match (ended, thread.status) {
-                    (Some((_, page)), _) => Ending::At(page),
+                    (Some((id, page)), _) => Ending::At(page, id),
                     _ if thread.commitment == Commitment::Dropped => Ending::SetAside,
                     (_, ThreadStatus::Parked | ThreadStatus::Refuted) => Ending::SetAside,
                     (_, ThreadStatus::Resolved) => Ending::Unplaced,
@@ -341,12 +382,12 @@ impl<'a> Telling<'a> {
                     .filter(|&&id| !ends.contains(id))
                     .filter_map(|id| on_page(id))
                     .collect();
+                let mut moves: Vec<_> = moves.into_iter().map(|(_, page)| page).collect();
+                moves.sort_unstable();
                 Question {
-                    opened: thread
-                        .setup_event_id
-                        .as_deref()
-                        .and_then(|id| snap.event(id)?.t_page),
-                    moves: moves.into_iter().map(|(_, page)| page).collect(),
+                    record,
+                    opened: first_page(record),
+                    moves,
                     ending,
                 }
             })
@@ -359,6 +400,7 @@ impl<'a> Telling<'a> {
             news,
             given,
             told_late,
+            reveals,
             questions,
             deps: crate::refactor::DepIndex::new(snap),
             dated: Default::default(),
@@ -415,6 +457,297 @@ impl<'a> Telling<'a> {
         ids
     }
 
+    /// What crosses the cut before a Part, including causes or obstacles from other Parts.
+    pub fn join(&self, id: &str) -> Option<Value> {
+        let (&right, _) = self.layout.parts.get_key_value(id)?;
+        let (page, _) = *self.layout.stretches.get(right)?;
+        let parent = self.layout.parent(right).unwrap_or("");
+        let siblings = self.layout.children(parent);
+        let left = siblings.windows(2).find(|pair| pair[1] == right)?[0];
+        if self.layout.stretches.get(left)?.1 != Some(page) {
+            return None;
+        }
+        let sides = [self.contents(left), self.contents(right)];
+        let part_for = |other: &'a str| -> Option<&'a str> {
+            if sides[0].contains(other) {
+                return Some(left);
+            }
+            if sides[1].contains(other) {
+                return None;
+            }
+            let loc = self.location(other)?;
+            if loc == right || self.layout.ancestors(loc).any(|a| a == right) {
+                return None;
+            }
+            let target = self
+                .layout
+                .ancestors(loc)
+                .find(|&a| self.layout.parent(a).unwrap_or("") == parent)
+                .unwrap_or(loc);
+            (target != right).then_some(target)
+        };
+        let mut shared = BTreeMap::new();
+        let mut links = Vec::new();
+        let mut grants = HashMap::new();
+        let mut costs = Vec::new();
+        let mut items = [BTreeMap::new(), BTreeMap::new()];
+        for (side, ids) in sides.iter().enumerate() {
+            for &id in ids {
+                if let Some(event) = self.snap.event(id) {
+                    items[side].extend(
+                        event
+                            .present_chars()
+                            .filter(|c| {
+                                matches!(self.snap.get(c).map(|r| &r.body), Some(Body::Char(_)))
+                            })
+                            .map(|c| (c, "people")),
+                    );
+                    if let Some(place) = &event.location_id {
+                        items[side].insert(place.as_str(), "places");
+                    }
+                }
+            }
+        }
+        for (r, line) in self.snap.sayings() {
+            let Some(p) = Floors::of(r, &self.snap.records).page else {
+                continue;
+            };
+            for (i, part) in [left, right].into_iter().enumerate() {
+                if !within(self.layout.stretches[part], p) {
+                    continue;
+                }
+                if matches!(
+                    self.snap.get(&line.speaker).map(|r| &r.body),
+                    Some(Body::Char(_))
+                ) {
+                    items[i].insert(&line.speaker, "people");
+                }
+                for id in [&line.target, &line.liken_as].into_iter().flatten() {
+                    if matches!(self.snap.get(id).map(|r| &r.body), Some(Body::Image(_))) {
+                        items[i].insert(id, "images");
+                    }
+                }
+            }
+        }
+        let earlier = |part: &str| {
+            self.layout
+                .stretches
+                .get(part)
+                .is_some_and(|&(from, _)| from < page)
+        };
+        for (r, e) in self.snap.edges() {
+            use Rel::*;
+            let src = e.src.as_str();
+            let dst = e.dst.first();
+            let from_left = sides[0].contains(src);
+            let from_right = sides[1].contains(src);
+            let to_right = sides[1].contains(dst);
+            let causal = match e.rel {
+                CausedBy if from_right => {
+                    let source_part = if e.dst.iter().any(|id| part_for(id) == Some(left)) {
+                        Some(left)
+                    } else {
+                        e.dst.iter().find_map(&part_for)
+                    };
+                    source_part.map(|from| {
+                        let cause_page = e
+                            .dst
+                            .iter()
+                            .filter_map(|id| {
+                                Floors::of(self.snap.get(id)?, &self.snap.records).page
+                            })
+                            .max();
+                        (src, from, cause_page)
+                    })
+                }
+                Enables if to_right => part_for(src).map(|from| {
+                    let cause_page = self
+                        .snap
+                        .get(src)
+                        .and_then(|rec| Floors::of(rec, &self.snap.records).page);
+                    (dst, from, cause_page)
+                }),
+                Hinders => {
+                    let other = if to_right {
+                        part_for(src)
+                    } else if from_right {
+                        part_for(dst)
+                    } else {
+                        None
+                    };
+                    if let Some(from) = other.filter(|&p| p == left || earlier(p)) {
+                        let mut link = json!({"kind":"but", "edge":r.id});
+                        if from != left {
+                            link["from"] = json!(from);
+                        }
+                        links.push(link);
+                    }
+                    None
+                }
+                _ => None,
+            };
+            if let Some((effect, from, cause_page)) = causal {
+                let effect_page = self
+                    .snap
+                    .get(effect)
+                    .and_then(|rec| rec.own_dates().page)
+                    .unwrap_or(page);
+                let revealed = self.reveals.get(r.id.as_str()).copied().max(cause_page);
+                let mut link = match revealed {
+                    Some(p) if p > effect_page => {
+                        json!({"kind":"why later", "edge":r.id, "page":p})
+                    }
+                    _ => json!({"kind":"because","edge":r.id}),
+                };
+                if from != left {
+                    link["from"] = json!(from);
+                }
+                links.push(link);
+            }
+            if from_left && e.rel == Grants {
+                grants.insert(dst, &r.id);
+            }
+            if from_right && e.rel == Costs && !e.props.contains_key("price") {
+                costs.push((dst, &r.id));
+            }
+            let kind = match e.rel {
+                Evokes => "images",
+                Grants | Advances | Costs | Ends | Hinders
+                    if matches!(self.snap.get(dst).map(|r| &r.body), Some(Body::Want(_))) =>
+                {
+                    "wants"
+                }
+                _ => continue,
+            };
+            if from_left {
+                items[0].insert(dst, kind);
+            }
+            if from_right {
+                items[1].insert(dst, kind);
+            }
+        }
+        for (want, cost) in costs {
+            if let Some(grant) = grants.get(want) {
+                links.push(json!({"kind":"but","grants":grant,"costs":cost,"want":want}));
+            }
+        }
+        if links.is_empty() {
+            links.push(json!({"kind":"then"}));
+        }
+        for (id, kind) in &items[0] {
+            if items[1].contains_key(id) {
+                shared.entry(*kind).or_insert_with(Vec::new).push(*id);
+            }
+        }
+        for q in &self.questions {
+            if q.open_at(page) {
+                shared
+                    .entry("questions")
+                    .or_default()
+                    .push(q.record.id.as_str());
+            }
+        }
+        Some(json!({"from":left, "links":links, "shared":shared}))
+    }
+
+    pub fn questions(&self, target: &str, limit: usize) -> Result<SliceResult, ProjectionError> {
+        let mut rows = Vec::new();
+        let mut asked = HashSet::new();
+        for q in &self.questions {
+            let Body::Thread(t) = &q.record.body else {
+                unreachable!()
+            };
+            if !target.is_empty() && target != q.record.id {
+                continue;
+            }
+            let page = q.opened;
+            if page.is_none() && target.is_empty() {
+                continue;
+            }
+            let mut note = json!({"page":page, "setup":t.setup_event_id});
+            let start = Floors::of(q.record, &self.snap.records).story;
+            if let Some(page) = page {
+                asked.extend(
+                    t.closers()
+                        .map(String::as_str)
+                        .filter(|id| self.told_late.get(id).is_some_and(|&p| p >= page)),
+                );
+            }
+            if let Ending::At(end, id) = q.ending {
+                note["answer"] = json!(id);
+                note["answered"] = json!(end);
+                let answer = &self.snap.records[id];
+                if let (Some(a), Some(b)) = (start, Floors::of(answer, &self.snap.records).story) {
+                    if a != b
+                        && page.is_some_and(|page| end >= page)
+                        && answer.frame_id == q.record.frame_id
+                    {
+                        note["kind"] = json!(if a < b { "suspense" } else { "curiosity" });
+                    }
+                }
+            }
+            rows.push((page, q.record, note));
+            let Some(page) = page else { continue };
+            if target.is_empty() {
+                continue;
+            }
+            for (&id, &(from, until)) in &self.layout.stretches {
+                if id.is_empty()
+                    || self
+                        .layout
+                        .children(id)
+                        .iter()
+                        .any(|c| self.layout.stretches.contains_key(c))
+                    || until.is_some_and(|p| p <= page)
+                    || (from > page && !q.open_at(from))
+                {
+                    continue;
+                }
+                let here = |p| within((from, until), p);
+                let motion = if matches!(q.ending, Ending::At(p, _) if here(p)) {
+                    "answers"
+                } else if here(page) {
+                    "opens"
+                } else if q.moves_in((from, until)) > 0 {
+                    "moves"
+                } else {
+                    "leaves alone"
+                };
+                rows.push((
+                    Some(from),
+                    &self.snap.records[id],
+                    json!({"page":from,"question":target,"action":motion}),
+                ));
+            }
+        }
+        if target.is_empty() {
+            for (&id, &page) in &self.told_late {
+                if !asked.contains(id) {
+                    rows.push((
+                        Some(page),
+                        &self.snap.records[id],
+                        json!({"page":page,"kind":"surprise"}),
+                    ));
+                }
+            }
+        } else if !matches!(
+            self.snap.get(target).map(|r| &r.body),
+            Some(Body::Thread(_))
+        ) {
+            return Err(ProjectionError::Invalid(format!(
+                "questions needs a Thread, not {target}"
+            )));
+        }
+        rows.sort_by_key(|(p, r, _)| (r.id != target, p.is_none(), *p, &r.id));
+        let mut result = crate::slices::bounded(limit, rows.iter().map(|(_, r, _)| *r));
+        for (_, r, note) in rows.into_iter().take(limit) {
+            result
+                .notes
+                .insert(r.id.clone(), note.as_object().unwrap().clone());
+        }
+        Ok(result)
+    }
+
     /// What can be counted of one Part. What its records do not say is left out, never guessed.
     pub fn counts(&self, id: &str) -> Map<String, Value> {
         let mut note = Map::new();
@@ -436,10 +769,6 @@ impl<'a> Telling<'a> {
         let inside = self.layout.children(id).len();
         if inside > 0 {
             note.insert("parts".into(), json!(inside));
-        }
-        let words = self.layout.words.get(id).copied();
-        if let Some(words) = words {
-            note.insert("words".into(), json!(words));
         }
         let Some(&stretch) = self.layout.stretches.get(id) else {
             note.insert("unplaced".into(), json!(true));
@@ -464,8 +793,8 @@ impl<'a> Telling<'a> {
                 EventRole::TurningPoint => turns += 1,
                 EventRole::Texture => texture += 1,
             }
-            late += usize::from(self.told_late.contains(r.id.as_str()));
-            if let Some(at) = e.t_story {
+            late += usize::from(self.told_late.contains_key(r.id.as_str()));
+            if let Some(at) = e.t_story.filter(|_| r.frame_id.is_none()) {
                 first = Some(first.map_or(at, |t| t.min(at)));
                 last = last.max(Some(at));
             }
@@ -479,14 +808,14 @@ impl<'a> Telling<'a> {
                 if by_end(page) {
                     match t.ending {
                         Ending::Open => open_at_end += 1,
-                        Ending::At(end) if !by_end(end) => open_at_end += 1,
+                        Ending::At(end, _) if !by_end(end) => open_at_end += 1,
                         Ending::Unplaced => unplaced += 1,
                         _ => {}
                     }
                 }
             }
-            moves += t.moves.iter().filter(|&&page| here(page)).count();
-            if let Ending::At(end) = t.ending {
+            moves += t.moves_in(stretch);
+            if let Ending::At(end, _) = t.ending {
                 closes += usize::from(here(end));
             }
         }
@@ -518,15 +847,6 @@ impl<'a> Telling<'a> {
         }
         if let (Some(first), Some(last)) = (first, last) {
             note.insert("story_time".into(), json!(last.abs_diff(first)));
-        }
-        if let Some(words) = words.filter(|words| *words > 0) {
-            let per = |n: usize| (n as f64 * 10_000.0 / words as f64).round() / 10.0;
-            note.insert("turns_per_1000_words".into(), json!(per(turns)));
-            note.insert("news_per_1000_words".into(), json!(per(news)));
-            note.insert(
-                "questions_per_1000_words".into(),
-                json!(per(opens + moves + closes)),
-            );
         }
         note.insert("used_elsewhere".into(), json!(used));
         note

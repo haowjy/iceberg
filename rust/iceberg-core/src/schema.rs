@@ -178,6 +178,8 @@ impl Default for Lang {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Record {
     pub frame_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub true_in_story: Option<bool>,
     #[serde(default)]
     pub canon_status: Status,
     #[serde(default)]
@@ -309,17 +311,6 @@ pub enum Mutability {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum StagingMode {
-    #[default]
-    Diegetic,
-    Flashback,
-    Dream,
-    Montage,
-    Frame,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
 pub enum Commitment {
     Promised,
     #[default]
@@ -352,9 +343,6 @@ pub enum ThreadStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Affect {
-    Suspense,
-    Curiosity,
-    Surprise,
     Promise,
     Yearning,
     Anticipation,
@@ -843,9 +831,9 @@ pub struct Event {
     pub posthumous_actors: Vec<String>,
     #[serde(default)]
     pub mentions: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub teller: Option<String>,
     pub staging_pos: Option<i64>,
-    #[serde(default)]
-    pub staging_mode: StagingMode,
     pub temporal_rel: Option<String>,
     pub duration_mode: Option<String>,
     pub external_id: Option<String>,
@@ -864,12 +852,13 @@ impl Event {
         .into_iter()
         .flatten()
         .map(String::as_str)
+        .chain(self.teller.as_deref())
     }
 
-    /// Characters who directly witness a non-dream event.
+    /// Characters who directly witness an event.
     pub(crate) fn witnesses_char(&self, holder: &str) -> bool {
-        self.staging_mode != StagingMode::Dream
-            && self
+        self.teller.as_deref() == Some(holder)
+            || self
                 .actors
                 .iter()
                 .chain(&self.participants)
@@ -1007,7 +996,6 @@ pub struct Part {
     pub level: String,
     pub parent_id: Option<String>,
     pub from_page: Option<i64>,
-    pub words: Option<u64>,
     #[serde(default)]
     pub before: String,
     #[serde(default)]
@@ -1361,7 +1349,7 @@ impl Saying {
             .filter(|_| self.how != Some(SayingHow::Hides))
     }
 
-    /// An explicit addressee need not be on the scene. Nobody hears a dream or narration.
+    /// An explicit addressee need not be on the scene. Nobody hears narration.
     pub(crate) fn heard_by<'a>(&self, who: &str, get: impl Fn(&str) -> Option<&'a Record>) -> bool {
         if !matches!(get(&self.speaker).map(|r| &r.body), Some(Body::Char(_))) {
             return false;
@@ -1371,8 +1359,7 @@ impl Saying {
             return addressed;
         };
         matches!(get(scene).map(|r| &r.body), Some(Body::Event(e))
-            if e.staging_mode != StagingMode::Dream
-            && (addressed || (!self.private && e.witnesses_char(who))))
+            if addressed || (!self.private && e.witnesses_char(who)))
     }
 
     pub(crate) fn authorizes<'a>(
@@ -1780,6 +1767,9 @@ impl Record {
                 .is_some_and(|s| s.starts_with('^') != kind.is_some())
         {
             return Err(format!("Invalid {map} key or mismatched id: {}", r.id));
+        }
+        if r.true_in_story.is_some() && r.frame_id.is_none() {
+            return Err("true_in_story requires a framed record (frame_id)".into());
         }
         let label = match &r.body {
             Body::Constraint(c) if c.statement.is_empty() => return Err("Empty statement".into()),

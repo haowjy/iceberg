@@ -28,6 +28,8 @@ pub enum Slice {
     TraceForward,
     Relations,
     Shape,
+    Questions,
+    Tales,
     Scheme,
     Without,
     Problems,
@@ -41,7 +43,7 @@ pub enum Slice {
 }
 
 impl Slice {
-    pub const ALL: [Slice; 20] = [
+    pub const ALL: [Slice; 22] = [
         Slice::WhatKnows,
         Slice::Sightlines,
         Slice::OpenSetups,
@@ -52,6 +54,8 @@ impl Slice {
         Slice::TraceForward,
         Slice::Relations,
         Slice::Shape,
+        Slice::Questions,
+        Slice::Tales,
         Slice::Scheme,
         Slice::Without,
         Slice::Problems,
@@ -74,6 +78,8 @@ impl Slice {
             NeedsPlant
                 | Readiness
                 | Shape
+                | Questions
+                | Tales
                 | Scheme
                 | Without
                 | Problems
@@ -266,6 +272,8 @@ pub fn run_slice(
             | Slice::Expectations
             | Slice::Needs
             | Slice::Parallels
+            | Slice::Questions
+            | Slice::Tales
     ) {
         res.order
             .iter()
@@ -304,7 +312,13 @@ pub fn slice_records(
         (None, Some(_))
             if !matches!(
                 slice,
-                Slice::Shape | Slice::Problems | Slice::Wants | Slice::Expectations | Slice::Needs
+                Slice::Shape
+                    | Slice::Problems
+                    | Slice::Wants
+                    | Slice::Expectations
+                    | Slice::Needs
+                    | Slice::Questions
+                    | Slice::Tales
             ) =>
         {
             return invalid(format!("slice '{name}' takes no record to start from"))
@@ -407,6 +421,7 @@ pub fn slice_records(
         }
         Slice::Relations => relations(&snap, &target, options.kind.as_deref(), limit),
         Slice::Scheme => crate::schemes::scheme_slice(&snap, &target, limit)?,
+        Slice::Questions => Telling::new(&snap).questions(&target, limit)?,
         Slice::Shape | Slice::Problems => {
             let telling = Telling::new(&snap);
             if !target.is_empty() && !telling.has(&target) {
@@ -428,7 +443,7 @@ pub fn slice_records(
         Slice::Image => image_slice(&snap, &target, limit)?,
         Slice::Told => told_slice(&snap, &target, limit)?,
         Slice::Parallels => crate::parallels::read(&snap, &dates, &target, limit)?,
-        Slice::Wants | Slice::Expectations | Slice::Needs => {
+        Slice::Wants | Slice::Expectations | Slice::Needs | Slice::Tales => {
             crate::reading::read(&snap, &dates, slice, &target, limit)?
         }
     })
@@ -466,6 +481,8 @@ fn slice_view(
         Slice::NeedsPlant
         | Slice::Readiness
         | Slice::Shape
+        | Slice::Questions
+        | Slice::Tales
         | Slice::Scheme
         | Slice::Without
         | Slice::Problems
@@ -782,9 +799,16 @@ fn needs_plant(snap: &Snapshot, before_page: Option<i64>, limit: usize) -> Slice
 }
 
 /// Whether a delivery or hearable saying has let this character know or suspect the fact by then.
-fn told(snap: &Snapshot, char_id: &str, fact_id: &str, by_story: Option<i64>) -> bool {
+fn told(
+    snap: &Snapshot,
+    char_id: &str,
+    fact_id: &str,
+    by_story: Option<i64>,
+    frame: Option<&str>,
+) -> bool {
     snap.beliefs().any(|(r, b)| {
-        if b.holder != char_id
+        if r.frame_id.as_deref() != frame
+            || b.holder != char_id
             || b.target != fact_id
             || matches!(
                 b.epistemic_state,
@@ -797,7 +821,10 @@ fn told(snap: &Snapshot, char_id: &str, fact_id: &str, by_story: Option<i64>) ->
             return false;
         };
         let (ok, when) = match &src.body {
-            Body::Delivery(d) => (d.recipient_id == char_id, r.valid_from_story.max(d.t_story)),
+            Body::Delivery(d) => (
+                d.recipient_id == char_id && src.frame_id == r.frame_id,
+                r.valid_from_story.max(d.t_story),
+            ),
             Body::Saying(s) => (
                 s.authorizes(src, r, b, |id| snap.get(id)),
                 Floors::of(r, &snap.records).story,
@@ -858,9 +885,11 @@ fn readiness(snap: &Snapshot, what_if: &Snapshot, page: Option<i64>, limit: usiz
             }
             let mut unaware: Vec<&str> = Vec::new();
             if let (Visibility::Secret, Body::Event(e)) = (f.visibility, &beat.body) {
-                if !matches!(e.staging_mode, StagingMode::Dream | StagingMode::Frame) {
+                if beat.frame_id == r.frame_id {
                     for c in &e.actors {
-                        if !unaware.contains(&c.as_str()) && !told(snap, c, id, e.t_story) {
+                        if !unaware.contains(&c.as_str())
+                            && !told(snap, c, id, e.t_story, beat.frame_id.as_deref())
+                        {
                             unaware.push(c);
                         }
                     }
@@ -987,7 +1016,15 @@ fn shape(snap: &Snapshot, telling: &Telling, target: &str, limit: usize) -> Slic
         root.into_iter().chain(inside.filter_map(|id| snap.get(id))),
     );
     let ids = result.snapshot.records.keys();
-    let notes = ids.map(|id| (id.clone(), telling.counts(id))).collect();
+    let notes = ids
+        .map(|id| {
+            let mut note = telling.counts(id);
+            if let Some(join) = telling.join(id) {
+                note.insert("join".into(), join);
+            }
+            (id.clone(), note)
+        })
+        .collect();
     result.with_notes(notes)
 }
 

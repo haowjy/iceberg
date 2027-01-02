@@ -109,7 +109,7 @@ ikb check
 - In a character's view, beliefs use `certain` and `disbelieves`, and `lied_to` appears as `told_by`. A character's view shows speech (`Saying` by a `Char`) they could hear and their own; if the target is hidden there, or the line `hides` it, it shows only speaker and words, with neither `target` nor `how`. It never shows that it was a lie or an evasion, `angle`, `ground`, `colored_by`, or any `Voice`'s narration. `Voice`, `Image` and `evokes` are author only. A reader's view shows a Saying's words once its page has come (omitting `target` and `how` when the target is hidden). A `Saying` does not by itself add to what the reader knows or what a listener believes.
 - `ikb pov` takes a `Char` ID (not `Group`). Pass `--page N` so later chapters don't leak, or `--story N` for what they knew at that in-world time (use it for a flashback).
 - With `--page` or `--story`, a record waits for its latest date and that of the event, delivery or saying it cites. Put `valid_from_page` and `valid_from_story` on edges and beliefs, or cite a dated `event_id`, `source_event` or `delivery_id`. A dated belief can show its holder an undated fact or thread under the rules above. A dated `reader_knows` can show one to the reader, even if it is secret. Otherwise only `common` facts, rules and named people, places, things and groups may stay undated.
-- Silent secret acts can use `"acquisition":"observed"` with `source_event` when the character is in the non-dream event's `actors`, `participants`, or `observers`, the secret fact has an `about` edge to that event, and the belief does not predate the event.
+- Silent secret acts can use `"acquisition":"observed"` with `source_event` when the character is in the same-frame event's `actors`, `participants`, or `observers`, the secret fact has an `about` edge to that event, and the belief does not predate the event.
 
 ## Voices, sayings and images
 
@@ -271,21 +271,43 @@ A `Part` is a stretch of the telling: a book, a chapter, a beat, a section of a 
 ```bash
 cat > outline.ikb <<'IKB'
 :: part:feast [Part committed] {"summary":"The feast","level":"chapter","from_page":1,"before":"Ann trusts Bo","change":"she is warned","after":"she watches him"}
-:: part:arrival [Part committed] {"summary":"Ann arrives","level":"scene","parent_id":"part:feast","from_page":1,"words":900}
-:: part:warning [Part committed] {"summary":"The toast and the warning","level":"scene","parent_id":"part:feast","from_page":3,"words":700}
+:: part:arrival [Part committed] {"summary":"Ann arrives","level":"scene","parent_id":"part:feast","from_page":1}
+:: part:warning [Part committed] {"summary":"The toast and the warning","level":"scene","parent_id":"part:feast","from_page":3}
 IKB
 ikb slice shape                              # the top of the outline
 ikb slice shape part:feast                   # it and the Parts right inside it
+ikb slice questions                          # questions in page order and unexpected disclosures
+ikb slice questions t:cook                   # follow one through the scenes
 ikb slice without part:warning               # what falls, is shaken, or is left hanging without it
 ```
 
-`shape` counts turning points, `news` (facts, links and hidden objects the reader is first told of there), and questions opened, moved and closed, each also per 1,000 words where `words` is known. Compare Parts of one level in one book.
+`shape` counts turning points, `news` (facts, links and hidden objects the reader is first told of there), and questions opened, moved and closed.
+
+A Part’s `join` checks the preceding sibling first, and when no direct cause connects them, looks back to earlier Parts (noting `from` when the cause sits further back). A cause (`caused_by` or `enables`) gives `because`. Put `reader_knows` on the causal edge, or show the cause itself on a later page as a flashback, and you’ll see `why later` with the page. A `hinders` edge in either direction, or a scene that `costs` someone the want the previous scene `grants`, gives `but`. Both links can hold. **`then` is no fault.** It can mean nobody recorded a cause. Look under `shared` for people present, places, questions still open, wants affected and images evoked.
+
+`questions` compares story time at a Thread’s setup and answer. A later answer gives suspense, an earlier one curiosity. With missing or equal times it leaves the kind out. Give a Thread a `payoff_event_id` or use `closed_by` with a Fact and date the reader’s discovery with `reader_knows`. A past Event shown now, or the first reliable disclosure of a dated old Fact, gives surprise when no question asked for it. The clock comes from earlier pages. For one Thread the innermost Parts show where it opens, moves (an Event or Part linked to the Thread), is left alone or gets an answer.
 
 - **A low count is a question for the author, never a fault.** A quiet stretch may be the point, and voice, comedy and dread are not counted.
 - **`used_elsewhere` counts what outside a Part depends on it** (`falls + shaken + left_hanging` from `without`). Link counts only know what was written down: check for an unrecorded link before you call a scene loose, and remember that mood, character and rest are not links.
 - **`nothing_recorded` means the outline stops there,** not that the stretch is empty. `unplaced` means its pages are missing or clash with another Part's, so nothing was counted.
 - **Read two levels together.** A chapter can be full of turning points and still come out where it went in: compare its own `before` and `after`.
 - Splitting one turn into three events makes a Part look denser. One event is one change that something later could rest on; mark the rest `"role":"texture"`.
+
+## A tale inside a tale
+
+```bash
+cat > tale.ikb <<'IKB'
+:: tale [Event committed] {"summary":"Bo gives his account","teller":"c:bo","observers":["c:ann"],"t_page":8,"t_story":8}
+:: walk [Event committed] {"summary":"Bo walks home","frame_id":"tale","t_page":9,"t_story":2,"true_in_story":false}
+believes(c:ann, walk, knows_true) ^taken [committed] {"acquisition":"lied_to","source_event":"tale"}
+IKB
+ikb slice tales
+ikb slice tales tale
+```
+
+The telling is an Event (`teller` is a `Char` or `Voice`, and `observers` hear it; leave `teller` off for a silent dream or memory, putting the dreamer in `actors`). Put `frame_id` on each record inside it, including location claims and facts. Keep using the same ID when the tale resumes on another page. A telling with its own `frame_id` sits inside another. Listeners and readers who witness the telling still see it and its non-secret framed records (kept separate under `## Inside tales`, with `frame_id` intact), while `true_in_story` and `Voice` IDs stay hidden for the author alone.
+
+On any framed record (`Event`, `Fact`, `Edge`), `true_in_story` says whether it also holds in the surrounding story. Leave it out for a fairy tale. This judgment never moves the record between worlds, and an outer Event can `refutes` a framed Event when a tale bends what really happened. Use `believes` with the telling as `source_event` (or citing a `Saying` via `delivery_id`) for what a listener learns, takes on trust or reads into it (`modality` of `lens` and a `value` in their words). A consequence can point to that belief or telling with `caused_by` (shown directly in `ikb slice tales` and followed further with `ikb slice trace_forward tale`).
 
 ## Schemes
 

@@ -23,6 +23,12 @@ const HIDDEN: &str = r#"
 :: par:unseen_foils [Parallel committed] {"sides":["c:ann","c:bo"],"measure":"g:guild","through":["e:meet"],"valid_from_page":2}
 :: par:unseen_echo [Parallel committed] {"in":"par:unseen_foils","sides":{"c:ann":"e:meet","c:bo":"^cold"},"match":"changed","unspoken":true}
 says(c:bo,par:unseen_echo,asserts) ^unseen_line [committed] {"words":"UNSEEN argument","event_id":"e:meet"}
+:: yarn [Event committed] {"summary":"UNSEEN tale","teller":"c:bo","observers":["c:ann"],"t_page":40,"t_story":40}
+:: fable [Event committed] {"summary":"UNSEEN trip","frame_id":"yarn","actors":["c:ann"],"t_page":40,"t_story":2,"true_in_story":false}
+:: story [Thread committed] {"summary":"UNSEEN question","setup_event_id":"fable","frame_id":"yarn","visibility":"common"}
+believes(c:ann, fable, knows_true) ^heard [committed] {"acquisition":"lied_to","source_event":"yarn","valid_from_page":40,"valid_from_story":40}
+reader_knows(fable,40,reliable) ^disclose [committed] {}
+part:unseen -hinders-> e:meet ^obstacle [committed] {}
 :: w:unseen [Want committed] {"owner":"c:ann","text":"UNSEEN warmth","visibility":"secret"}
 believes(c:ann, w:unseen, unaware) ^blind [committed] {"acquisition":"initial"}
 :: x:unseen [Expectation committed] {"target":"f:open","text":"UNSEEN weather","outcome":"overturned","because_of":["e:meet"]}
@@ -226,6 +232,8 @@ fn calls() -> Vec<(&'static str, Value)> {
         "f:unseen_secret",
         "c:unseen_villain",
         "part:unseen",
+        "yarn",
+        "fable",
         "x:none",
     ];
     let slices = [
@@ -239,6 +247,8 @@ fn calls() -> Vec<(&'static str, Value)> {
         "trace_forward",
         "relations",
         "shape",
+        "questions",
+        "tales",
         "without",
         "problems",
         "nothing",
@@ -623,4 +633,30 @@ fn hidden_secret_beside_visible_passage_never_leaks_over_mcp() {
             .any(|c| c["id"] == "t:cold" && c["at"]["file"] == "world.ikb"),
         "{passage}"
     );
+}
+
+#[test]
+fn a_locked_server_shows_attended_tellings_without_leaking_true_in_story() {
+    let make = |truth: &str| {
+        format!(
+            r#"{SHOWN}
+:: e:fire [Event committed] {{"summary":"Bo tells a tale","teller":"c:bo","observers":["c:ann"],"t_page":2,"t_story":2}}
+:: e:tale [Event committed] {{"summary":"A wolf at the gate","frame_id":"e:fire","t_page":2,"t_story":1{truth}}}
+"#
+        )
+    };
+    let a = Dir::new(&[("iceberg.toml", ""), ("world.ikb", &make(""))]);
+    let b = Dir::new(&[
+        ("iceberg.toml", ""),
+        ("world.ikb", &make(r#","true_in_story":false"#)),
+    ]);
+    for lock in LOCKS {
+        let seen_a = everything(&mut Server::locked(&a, lock));
+        let seen_b = everything(&mut Server::locked(&b, lock));
+        assert_eq!(seen_a, seen_b, "{lock:?}");
+        assert!(seen_a
+            .iter()
+            .any(|(_, ans)| ans.contains("A wolf at the gate")));
+        assert!(seen_a.iter().all(|(_, ans)| !ans.contains("true_in_story")));
+    }
 }
