@@ -41,7 +41,7 @@ IKB
 ikb check
 ```
 
-Actors and participants stay at an Event’s location until their next move. Observers can be elsewhere. Use `located_at` for moves between scenes. A `unique` object follows its holder until the next `holds` or `located_at`. Name it in the transfer Event’s `mentions`. Use `valid_until_story` or `valid_until_page` for an end without a successor.
+Everyone present, including observers, stays at an Event’s location until their next move. Use `located_at` between scenes. A `unique` object follows its holder until the next `holds` or `located_at`. Name it in the transfer Event’s `mentions`. Use `valid_until_story` or `valid_until_page` for an end without a successor.
 
 `ikb slice relations c:bo --kind located_at --page 3` gives Bo’s last place. Add `--mode pov --pov c:ann` for Ann’s last sighting.
 

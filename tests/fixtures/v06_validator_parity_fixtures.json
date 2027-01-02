@@ -1085,6 +1085,28 @@
       }
     },
     {
+      "name": "observer_in_room_remote_witness_outside",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "ava": "{\"id\":\"ava\",\"kind\":\"Char\",\"name\":\"Ava\"}",
+          "ben": "{\"id\":\"ben\",\"kind\":\"Char\",\"name\":\"Ben\"}",
+          "in": "{\"id\":\"in\",\"kind\":\"Place\",\"name\":\"Inside\"}",
+          "out": "{\"id\":\"out\",\"kind\":\"Place\",\"name\":\"Outside\"}",
+          "ch": "{\"id\":\"ch\",\"kind\":\"Part\",\"summary\":\"The knock\",\"seen_by\":\"ava\",\"from_page\":1}",
+          "knock": "{\"id\":\"knock\",\"kind\":\"Event\",\"summary\":\"A knock\",\"observers\":[\"ben\"],\"location_id\":\"in\",\"t_page\":1}"
+        },
+        "edges": {
+          "^a": "{\"id\":\"^a\",\"src\":\"ava\",\"rel\":\"located_at\",\"dst\":\"out\",\"valid_from_page\":1}",
+          "^b": "{\"id\":\"^b\",\"src\":\"ben\",\"rel\":\"located_at\",\"dst\":\"out\",\"valid_from_page\":1}"
+        },
+        "deliveries": {
+          "^saw": "{\"id\":\"^saw\",\"recipient_id\":\"ava\",\"channel\":\"visual_action\",\"event_id\":\"knock\",\"summary\":\"She sees the knocker lift\"}"
+        }
+      },
+      "expected_rule_ids": [["R4_SPATIAL_CYCLE_AND_MULTI_LOC","error","ben"]]
+    },
+    {
       "name": "r8_simultaneous_custody",
       "pack": "fiction",
       "maps": {

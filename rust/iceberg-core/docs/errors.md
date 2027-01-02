@@ -229,7 +229,7 @@ A warning, `voice-out-of-knowledge`: a `Voice` whose `knows` is `own` speaks abo
 
 ## `R13_PART_PERSPECTIVE`
 
-A warning, `part-seen-by-absent`: a `Part` (or an enclosing Part it inherits from) sets `seen_by` to a character who is not present in an event shown on its pages. Add that character to the event's `actors`, `participants` or `observers`, change `seen_by` on the Part, or suppress with `@allow`.
+`part-seen-by-absent` warns when a Part’s `seen_by` character misses an Event on its pages. List them on the Event if present. For a distant witness use a `visual_action` delivery with that `event_id`. Otherwise change `seen_by` or use `@allow`.
 
 ```ikb
 :: e:alone [Event committed] {"summary":"Bo pours the wine","t_page":4,"actors":["c:bo"],"observers":["c:ann"]}

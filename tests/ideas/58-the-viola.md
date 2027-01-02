@@ -8,7 +8,7 @@
 :: tram [Place committed] {"name":"Night tram"}
 :: shop [Place committed] {"name":"Pawnbroker"}
 :: viola [Object committed] {"name":"Viola","unique":true}
-:: bow [Event committed] {"summary":"The encore","actors":["ann","bo"],"location_id":"stage","t_page":1}
+:: bow [Event committed] {"summary":"The encore","actors":["ann"],"observers":["bo"],"location_id":"stage","t_page":1}
 bo -holds-> viola ^solo [committed] {"valid_from_page":1}
 :: ride [Event] {"summary":"Bo slips out","participants":["bo"],"location_id":"tram","t_page":2}
 :: sale [Event] {"summary":"Jo buys the viola","actors":["jo","bo"],"mentions":["viola"],"location_id":"shop","t_page":3}

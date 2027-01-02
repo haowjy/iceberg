@@ -115,7 +115,7 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 
 | `rel` | `src` | `dst` | `props` / notes |
 |---|---|---|---|
-| `located_at` | any | Place | A Char stays until their next location or Event as actor or participant. Use story time, or page order for page-only plans |
+| `located_at` | any | Place | A Char stays until their next location or located Event. Observers count, mentions and posthumous actors do not. Use story time, or page order for page-only plans |
 | `contains` | any | any | |
 | `connected_to` | Place | Place | `door` (`open`, `closed`, `locked`), `travel_time`, `distance_band` (`adjacent`, `local`, `regional`, `distant`) |
 | `sightline_to` | Place | Place | |

@@ -1354,6 +1354,15 @@ pub(super) fn validate(
 
 /// A Part's `seen_by` character (own or inherited) is absent from an event shown on its pages.
 fn check_part_perspective(live: &HashMap<&str, &Record>, layout: &Layout<'_>, report: &mut Report) {
+    let remote: HashSet<_> = live
+        .values()
+        .filter_map(|r| match &r.body {
+            Body::Delivery(d) if d.channel == Channel::VisualAction && r.frame_id.is_none() => {
+                Some((d.event_id.as_deref()?, d.recipient_id.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
     for (&ev_id, &r) in live {
         let Body::Event(ev) = &r.body else { continue };
         if r.frame_id.is_some() {
@@ -1364,7 +1373,7 @@ fn check_part_perspective(live: &HashMap<&str, &Record>, layout: &Layout<'_>, re
             let Some((seen_by, owner)) = layout.effective_seen_by(part_id) else {
                 continue;
             };
-            if ev.present_chars().any(|c| c == seen_by) {
+            if ev.present_chars().any(|c| c == seen_by) || remote.contains(&(ev_id, seen_by)) {
                 continue;
             }
             let mut witnesses = vec![part_id, seen_by];
@@ -1378,7 +1387,7 @@ fn check_part_perspective(live: &HashMap<&str, &Record>, layout: &Layout<'_>, re
                 &witnesses,
                 format!("Part {part_id} is seen_by {seen_by}, who is not present in {ev_id}"),
                 format!(
-                    "Add {seen_by} to actors, participants or observers on {ev_id}, or change seen_by on {owner}"
+                    "List {seen_by} on {ev_id} if present, give them a visual_action delivery if watching remotely, or change seen_by on {owner}"
                 ),
             );
         }

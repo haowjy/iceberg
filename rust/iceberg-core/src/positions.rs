@@ -70,13 +70,10 @@ pub(crate) fn moves<'a>(
         match &r.body {
             Body::Event(e) => {
                 if let Some(place) = &e.location_id {
-                    for c in e
-                        .actors
-                        .iter()
-                        .chain(&e.participants)
-                        .filter(|c| !e.posthumous_actors.contains(c))
-                    {
-                        add(c, place, false);
+                    for c in e.present_chars() {
+                        if !e.posthumous_actors.iter().any(|id| id == c) {
+                            add(c, place, false);
+                        }
                     }
                 }
             }

@@ -1243,6 +1243,7 @@ impl<'a> View<'a> {
             Body::Object(x) => Body::Object(Object {
                 name: x.name,
                 lang: x.lang,
+                unique: x.unique,
                 condition: x.condition,
                 quantity: x.quantity,
                 ..Default::default()
