@@ -511,21 +511,24 @@ fn find_filters_and_pages() {
             .ikb(&[&["find"], args, &["--json"]].concat())
             .exits(0)
             .json();
-        let ids: Vec<_> = found["nodes"]
+        let ids: Vec<_> = found["records"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|n| n["node_id"].clone())
+            .map(|n| n["id"].clone())
             .collect();
         (json!(ids), found["truncated"] == true)
     };
     assert_eq!(
         ids(&["bo wine"]),
-        (json!(["f:poison", "c:bo", "f:fear"]), false)
+        (
+            json!(["f:poison", "^told", "c:bo", "e:toast", "f:fear"]),
+            false
+        )
     );
     assert_eq!(
         ids(&["bo wine", "--limit", "1", "--offset", "1"]),
-        (json!(["c:bo"]), true)
+        (json!(["^told"]), true)
     );
     assert_eq!(
         ids(&["wine", "--kind", "Char", "--kind", "Event"]),

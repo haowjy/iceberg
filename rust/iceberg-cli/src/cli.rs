@@ -6,7 +6,6 @@ use crate::{mcp, reads, text};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::error::{ContextKind, ErrorKind};
 use clap::{Args, CommandFactory, Parser, Subcommand};
-use iceberg_core::schema::NODE_KINDS;
 use iceberg_core::*;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -219,11 +218,11 @@ enum Cmd {
         #[arg(long, default_value = "text", value_parser = FORMATS)]
         format: String,
     },
-    /// Search nodes by words
+    /// Search records by words
     Find {
         query: String,
-        /// Only this kind of node (repeatable)
-        #[arg(long, value_delimiter = ',', value_parser = PossibleValuesParser::new(NODE_KINDS))]
+        /// Only this kind of record (repeatable)
+        #[arg(long, value_delimiter = ',', value_parser = PossibleValuesParser::new(ProjectionMode::Author.record_kinds()))]
         kind: Vec<String>,
         #[command(flatten)]
         view: View,
@@ -543,13 +542,13 @@ fn run_command(cli: &Cli) -> Result<Answer> {
                 *limit,
                 *offset,
             )?;
-            let mut lines: Vec<_> = found["nodes"]
+            let mut lines: Vec<_> = found["records"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .map(|n| {
                     let [id, kind, label] =
-                        ["node_id", "kind", "label"].map(|k| n[k].as_str().unwrap_or_default());
+                        ["id", "kind", "label"].map(|k| n[k].as_str().unwrap_or_default());
                     format!("{id}\t[{kind}]\t{label}")
                 })
                 .collect();

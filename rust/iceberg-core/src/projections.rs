@@ -6,6 +6,7 @@ use super::*;
 use crate::dsl::nfc;
 use crate::schema::*;
 use crate::snapshot::{cut, load};
+use serde_json::Value;
 use std::collections::VecDeque;
 
 /// The most records a bounded read returns.
@@ -21,12 +22,20 @@ pub enum ProjectionMode {
 }
 
 impl ProjectionMode {
-    /// Node kinds to offer a searcher in this view.
-    pub fn node_kinds(self) -> &'static [&'static str] {
-        match self {
-            Self::Author => NODE_KINDS,
-            Self::Pov | Self::Reader => PUBLIC_NODE_KINDS,
-        }
+    /// Only advertise kinds that can occur in this view.
+    pub fn record_kinds(self) -> Vec<&'static str> {
+        let (nodes, assertions) = match self {
+            Self::Author => (NODE_KINDS, ASSERTION_KINDS),
+            Self::Pov => (
+                PUBLIC_NODE_KINDS,
+                &["Edge", "Delivery", "Belief", "Saying"][..],
+            ),
+            Self::Reader => (
+                PUBLIC_NODE_KINDS,
+                &["Edge", "Reader", "Signal", "Saying"][..],
+            ),
+        };
+        [nodes, assertions].concat()
     }
 }
 
@@ -1612,15 +1621,15 @@ pub fn build_world_packet(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FoundNode {
-    pub node_id: String,
+pub struct FoundRecord {
+    pub id: String,
     pub kind: &'static str,
     pub label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FoundNodes {
-    pub nodes: Vec<FoundNode>,
+pub struct FoundRecords {
+    pub records: Vec<FoundRecord>,
     pub truncated: bool,
 }
 
@@ -1633,9 +1642,9 @@ pub(crate) fn folded(text: &str) -> String {
         .collect()
 }
 
-/// The nodes whose visible text holds the most words of the query, each word matched anywhere in it.
+/// The records whose visible text holds the most words of the query, each word matched anywhere in it.
 ///
-/// Only projected nodes are read, so a hidden one cannot change a match, the order, the pages or `truncated`.
+/// Only projected records are read, so a hidden one cannot change a match, the order, the pages or `truncated`.
 pub fn find_records(
     maps: &RawKbMaps,
     key: &ProjectionKey,
@@ -1643,23 +1652,25 @@ pub fn find_records(
     kinds: Option<&[String]>,
     limit: usize,
     offset: usize,
-) -> Result<FoundNodes, ProjectionError> {
+) -> Result<FoundRecords, ProjectionError> {
     check_limit(limit)?;
+    let allowed = key.mode.record_kinds();
     if let Some(unknown) = kinds
         .into_iter()
         .flatten()
-        .find(|k| !key.mode.node_kinds().contains(&k.as_str()))
+        .find(|k| !allowed.contains(&k.as_str()))
     {
         return Err(ProjectionError::Invalid(format!(
-            "Unknown node kind: {unknown}. Use {}",
-            key.mode.node_kinds().join(", ")
+            "Unknown record kind: {unknown}. Use {}",
+            allowed.join(", ")
         )));
     }
     let query = folded(query);
     let terms: BTreeSet<_> = query.split_whitespace().collect();
     let snap = project_snapshot(maps, key)?;
     let mut ranked: Vec<_> = snap
-        .nodes()
+        .records
+        .values()
         .filter(|r| kinds.is_none_or(|kinds| kinds.iter().any(|k| k == r.kind())))
         .filter_map(|r| {
             let text = searchable(r);
@@ -1669,45 +1680,40 @@ pub fn find_records(
         .collect();
     // Already in ID order, which a stable sort keeps within equal hits.
     ranked.sort_by_key(|(hits, _)| *hits);
-    Ok(FoundNodes {
+    Ok(FoundRecords {
         truncated: ranked.len() > offset.saturating_add(limit),
-        nodes: ranked
+        records: ranked
             .into_iter()
             .skip(offset)
             .take(limit)
-            .map(|(_, r)| FoundNode {
-                node_id: r.id.clone(),
+            .map(|(_, r)| FoundRecord {
+                id: r.id.clone(),
                 kind: r.kind(),
-                label: r.label().unwrap_or_default().into(),
+                label: r
+                    .label()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| render_record(r, Detail::Compact)),
             })
             .collect(),
     })
 }
 
+/// Search values, including nested notes, without matching JSON keys or invented defaults.
 fn searchable(r: &Record) -> String {
-    let extra_joined;
-    let more = match &r.body {
-        Body::Char(x) => x.public_name.as_str(),
-        Body::Constraint(x) => &x.statement,
-        Body::Part(x) => &x.change,
-        Body::Voice(x) => {
-            extra_joined = x.traits.join("\n");
-            extra_joined.as_str()
+    fn collect(value: Value, text: &mut String) {
+        match value {
+            Value::String(s) => {
+                text.push_str(&s);
+                text.push('\n');
+            }
+            Value::Object(map) => map.into_iter().for_each(|(_, v)| collect(v, text)),
+            Value::Array(items) => items.into_iter().for_each(|v| collect(v, text)),
+            _ => {}
         }
-        Body::Problem(x) => {
-            extra_joined = x.tried.join("\n");
-            extra_joined.as_str()
-        }
-        _ => "",
-    };
-    let parts: Vec<_> = [
-        r.id.as_str(),
-        r.label().unwrap_or_default(),
-        r.description(),
-        more,
-    ]
-    .into_iter()
-    .chain(r.aliases().iter().chain(r.tags()).map(String::as_str))
-    .collect();
-    folded(&parts.join("\n"))
+    }
+    let mut text = String::new();
+    for (_, value) in r.said(&[]) {
+        collect(value, &mut text);
+    }
+    folded(&text)
 }

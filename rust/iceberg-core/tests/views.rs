@@ -2488,7 +2488,7 @@ Bo locked it behind her.
     assert!(
         find_records(maps, &ProjectionKey::pov("c:ann"), "GORE", None, 15, 0)
             .unwrap()
-            .nodes
+            .records
             .is_empty()
     );
 }
@@ -2803,7 +2803,7 @@ says(v:old, f:unseen, asserts) ^mask_lewis [committed] {"frame_id":"e:tale","eve
         assert!(r65.nodes().all(|n| n.id != "c:lewis"));
         assert!(find_records(&maps, &at(65), "Lewis", None, 15, 0)
             .unwrap()
-            .nodes
+            .records
             .is_empty());
         match &r65.records["^mask_cutts"].body {
             Body::Saying(s) => {

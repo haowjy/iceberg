@@ -52,7 +52,7 @@ The author and the agent edit the text; Iceberg checks it. The CLI and the MCP s
     each request. Call `Project::readable` before a read: a line that cannot be read may be the one that hides a record.
     `Config::is_kb_file` decides which files hold records, on disk and in git alike: a rule kept in only one of them
     shows up as records added or removed.
-  - `reads.rs`, `check.rs` — what the CLI and the MCP server share. `find` searches the projected nodes only. Restricted
+  - `reads.rs`, `check.rs` — what the CLI and the MCP server share. `find` searches the projected records only. Restricted
     views (`pov` and `reader`) return only the quote on a span, never anything read from the live file. `check` validates
     explicit span quotes against reader-visible text (`span-quote-missing`, `span-quote-ambiguous`, warnings suppressible
     via `@allow`), refusing absolute, `..`, hidden, and symlink-escaping `doc_id` paths.

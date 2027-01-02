@@ -46,7 +46,7 @@ ikb check
 Put chapter records in hidden `<!-- ikb ... -->` comments (case-insensitive) above the paragraph they describe. They attach to the next paragraph with text below (explicit `spans` win). Other HTML comments are ignored; literal code is never parsed or stripped. Inside `<!-- ikb`, escape `-->` in JSON as `--\u003e`. Iceberg never edits `.md` files (`ikb fmt` formats `.ikb` files only).
 
 ```bash
-ikb find "poison wine"                       # search; reuse returned IDs (--kind Event narrows)
+ikb find "poison wine"                       # search all visible records, including speech, deliveries and edge notes (--kind Saying narrows)
 ikb recall e:toast                           # one record of any status, with quotes and plants
 ikb pov c:ann --page 3 --detail compact      # Ann's view at page 3 (--format md for a brief)
 ikb find wine --mode reader --page 3         # reader view at page 3

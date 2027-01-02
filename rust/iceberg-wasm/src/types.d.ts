@@ -280,16 +280,18 @@ export interface Snapshot {
   plays?: Record<string, KbRecord>;
 }
 
+export type RecordKind = NodeKind | "Edge" | "Delivery" | "Belief" | "Reader" | "Signal" | "Saying" | "Play";
+
 export interface FindOptions {
-  kinds?: NodeKind[];
+  kinds?: RecordKind[];
   /** 1 to 15, the default. */
   limit?: number;
   offset?: number;
 }
 
-export interface FoundNodes {
-  nodes: { node_id: string; kind: NodeKind; label: string }[];
-  /** Whether more nodes of this view match after these. */
+export interface FoundRecords {
+  records: { id: string; kind: RecordKind; label: string }[];
+  /** Whether more records of this view match after these. */
   truncated: boolean;
 }
 

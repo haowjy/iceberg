@@ -146,7 +146,7 @@ fn shared(mode: ProjectionMode) -> [Value; 5] {
     let text = json!({"type": "string"});
     let list = json!({"type": "array", "items": {"type": "string"}});
     let few = json!({"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": MAX_LIMIT});
-    let kinds = json!({"type": "array", "items": {"type": "string", "enum": mode.node_kinds()}});
+    let kinds = json!({"type": "array", "items": {"type": "string", "enum": mode.record_kinds()}});
     let names: Vec<String> = Slice::for_mode(mode).into_iter().map(Slice::name).collect();
     let from_zero = json!({"type": "integer", "minimum": 0});
     [
@@ -245,7 +245,7 @@ fn author_tools() -> Vec<Tool> {
         ),
         Tool::new(
             "ikb_find",
-            "Search nodes by words. Look here before creating one. mode pov (with pov) or reader (with page) shows \
+            "Search records by words. Look here before creating one. mode pov (with pov) or reader (with page) shows \
              only what they know. page (syuzhet) and story (fabula) stop at a page or story time. offset skips the \
              first matches.",
             &["query"],

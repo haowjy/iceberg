@@ -217,7 +217,7 @@ impl Record {
     }
 
     /// The fields that differ from their default, or have none, in schema order. Those in `always` are kept.
-    fn said(&self, always: &[&str]) -> Vec<(String, Value)> {
+    pub(crate) fn said(&self, always: &[&str]) -> Vec<(String, Value)> {
         let defaults: HashMap<String, Value> = in_order(&self.blank()).into_iter().collect();
         in_order(self)
             .into_iter()

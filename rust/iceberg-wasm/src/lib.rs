@@ -272,8 +272,8 @@ pub fn project_reader(
     write(&core_lib::project_snapshot(&read("kb", kb)?, &key)?)
 }
 
-/// The nodes of one view whose text holds the most words of `query`.
-#[wasm_bindgen(js_name = findRecords, unchecked_return_type = "FoundNodes")]
+/// The records of one view whose text holds the most words of `query`.
+#[wasm_bindgen(js_name = findRecords, unchecked_return_type = "FoundRecords")]
 pub fn find_records(
     #[wasm_bindgen(unchecked_param_type = "KbMaps")] kb: &JsValue,
     #[wasm_bindgen(unchecked_param_type = "ProjectionKey")] key: &JsValue,
