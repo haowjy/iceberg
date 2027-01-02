@@ -120,6 +120,7 @@ export interface ParseResult {
 }
 
 export interface PassageOptions {
+  canon_only?: boolean;
   detail?: Detail;
   /** 1 to 15, the default. */
   limit?: number;
@@ -206,7 +207,7 @@ export type ContentRating = "general" | "teen" | "mature" | "explicit";
 export interface PovOptions {
   as_of_story?: number;
   as_of_page?: number;
-  include_tentative?: boolean;
+  canon_only?: boolean;
   /** With a cutoff, also show what has no date to compare with it. */
   include_undated_reveals?: boolean;
   /** Records rated above this keep their structure and lose their prose. */
@@ -269,6 +270,7 @@ export interface EdgeRecord extends KbRecord {
 
 /** Records by ID. */
 export interface Snapshot {
+  locations?: Record<string, string>;
   nodes: Record<string, KbRecord & { kind: NodeKind }>;
   edges: Record<string, EdgeRecord>;
   deliveries: Record<string, KbRecord>;
@@ -290,7 +292,7 @@ export interface FindOptions {
 }
 
 export interface FoundRecords {
-  records: { id: string; kind: RecordKind; label: string }[];
+  records: { canon_status: KbRecord["canon_status"]; id: string; kind: RecordKind; label: string }[];
   /** Whether more records of this view match after these. */
   truncated: boolean;
 }

@@ -96,7 +96,7 @@ fn breaks() -> Vec<(&'static str, String, &'static str)> {
         (
             "R4_SPATIAL_CYCLE_AND_MULTI_LOC",
             "",
-            "c:ann -located_at-> p:cellar ^ann_down [committed] {}",
+            r#"c:ann -located_at-> p:cellar ^ann_down [committed] {"valid_from_story":3}"#,
         ),
         (
             "R8_DUPLICATE_UNIQUE_CUSTODY",

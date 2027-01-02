@@ -3,8 +3,8 @@
 <!-- ikb
 :: cal [Char committed] {"name":"Cal"}
 :: shift [Fact committed] {"text":"The late shift is cancelled"}
-delivery(cal, initial_fact) ^notice [committed] {"fact_id":"shift","summary":"A pink slip in the pay packet"}
-believes(cal, shift, knows_true) ^read [committed] {"acquisition":"initial","delivery_id":"^notice"}
+delivery(cal, visual_action) ^notice [committed] {"fact_id":"shift","summary":"A pink slip in the pay packet"}
+believes(cal, shift, knows_true) ^read [committed] {"acquisition":"observed","delivery_id":"^notice"}
 says(cal, shift, asserts) ^line [committed] {"words":"They gave us all the pink slip."}
 :: leave [Event committed] {"summary":"Cal walks home"}
 :: meet [Event committed] {"summary":"Cal runs into his brother"}

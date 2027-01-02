@@ -21,7 +21,7 @@ c:bo -located_at-> p:attic ^bo_at [committed] {}
 
 ## `R6_EPISTEMIC_LEAK`
 
-For `epistemic-leak-secret`, cite a matching `initial_fact` or a line another character spoke in earshot with `words` (exclude `hides`). An `asserts` line at a telling can disclose a fact framed by that event. For a silent act use `observed` with a same-frame `source_event` the holder attended and the fact is `about`. Remove `delivery_id`, including `visual_action`. For `epistemic-leak-unobserved`, cite a delivery, speech or a same-frame event within sight or hearing.
+For `epistemic-leak-secret`, say how they learned it. Use `initial` if they knew from the start, or `inferred` with the `source_event` where they work it out. Otherwise cite a line another character spoke in earshot with `words` (exclude `hides`). An `asserts` line at a telling can disclose a fact framed by that event. For a silent act use `observed` with a same-frame `source_event` the holder attended and the fact is `about`. Remove `delivery_id`. For `epistemic-leak-unobserved`, cite a delivery, speech or a same-frame event within sight or hearing.
 
 ```ikb
 says(c:bo, f:poison, asserts) ^told [committed] {"to":["c:ann"],"private":true,"words":"Do not drink."}
@@ -68,20 +68,19 @@ e:toast -caused_by-> e:brew ^cause [committed] {}
 
 ## `R4_SPATIAL_CYCLE_AND_MULTI_LOC`
 
-`overlapping-locations`: one person or `unique` object is in two places at once. A room and its building count as one place. A held object is wherever its holder is, by `located_at` or by the Events they take part in. `place-cycle`: a place contains itself. If it moved, or someone picked it up, end the old location when that happens. If not, one record is wrong.
+`simultaneous-locations` means conflicting starts for one person or `unique` object. A room and its building agree. `place-cycle` means a place contains itself.
 
 ```ikb
-c:ann -located_at-> p:hall ^ann_at [committed] {"valid_until_story":5}
 c:ann -located_at-> p:cellar ^ann_down [committed] {"valid_from_story":5}
 ```
 
 ## `R8_DUPLICATE_UNIQUE_CUSTODY`
 
-`overlapping-custody`: two people hold a `unique` object at once. End the first `holds` when the second starts.
+`simultaneous-custody` means two people take one `unique` object at once. `unexplained-move` warns when it changes hands or place without a new Event naming it.
 
 ```ikb
 :: o:cup [Object committed] {"name":"Silver cup","unique":true}
-c:bo -holds-> o:cup ^bo_cup [committed] {"valid_until_story":3}
+:: pass [Event committed] {"summary":"Bo hands Ann the cup","mentions":["o:cup"],"t_story":3}
 c:ann -holds-> o:cup ^ann_cup [committed] {"valid_from_story":3}
 ```
 
@@ -198,7 +197,7 @@ c:ann -controls-> p:cellar ^ann_runs [committed] {"props":{"exclusive":true},"va
 
 ## `F3_DEAD_LEADER_OR_DISSOLVED_GROUP`
 
-`leader-dead`: a group keeps a leader who has died. Name the next one, or end the group with `valid_until_story`. `group-dissolved`: a membership or control outlasts a `dissolved` group; end it with `valid_until_story`.
+`leader-dead`: a group keeps a leader who has died. Name the next one, or end the group with `valid_until_story`. `group-dissolved` means `member_of` or `controls` outlasts its group. Set the link’s `valid_until_story` at or before the group’s end.
 
 ```ikb
 :: g:guild [Group committed] {"name":"Vintners","leader_id":"c:ann"}
@@ -230,7 +229,7 @@ A warning, `voice-out-of-knowledge`: a `Voice` whose `knows` is `own` speaks abo
 
 ## `R13_PART_PERSPECTIVE`
 
-A warning, `part-seen-by-absent`: a `Part` (or an enclosing Part it inherits from) sets `seen_by` to a character who is not present in an event shown on its pages. Add that character to the event's `actors`, `participants` or `observers`, change `seen_by` on the Part, or suppress with `@allow`.
+`part-seen-by-absent` warns when a Part’s `seen_by` character misses an Event on its pages. List them on the Event if present. For a distant witness use a `visual_action` delivery with that `event_id`. Otherwise change `seen_by` or use `@allow`.
 
 ```ikb
 :: e:alone [Event committed] {"summary":"Bo pours the wine","t_page":4,"actors":["c:bo"],"observers":["c:ann"]}

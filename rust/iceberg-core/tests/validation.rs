@@ -657,7 +657,7 @@ d -holds-> o ^hold_a [committed] {"valid_from_story":5}
             .unwrap();
         assert_eq!(
             loc.advice.as_deref(),
-            Some("Set valid_until_story on ^loc_a no later than ^loc_b begins, or reject one of them")
+            Some("Give ^loc_a and ^loc_b different starts, or correct one")
         );
         let hold = diags
             .iter()
@@ -665,7 +665,7 @@ d -holds-> o ^hold_a [committed] {"valid_from_story":5}
             .unwrap();
         assert_eq!(
             hold.advice.as_deref(),
-            Some("Set valid_until_story on ^hold_a no later than ^hold_b begins, or reject one of them")
+            Some("Give ^hold_a and ^hold_b different starts, or correct one")
         );
     }
 }
@@ -813,8 +813,7 @@ says(v:ann, f:secret, asserts) ^s [committed] {"t_page":2,"t_story":2,"words":"B
 :: c:ann [Char committed] {"name":"Ann"}
 :: v:ann [Voice committed] {"name":"Ann narrating","char_id":"c:ann"}
 :: f:secret [Fact committed] {"text":"Bo took the ring","visibility":"secret"}
-delivery(c:ann, initial_fact) ^d [committed] {"fact_id":"f:secret","t_story":9,"summary":"Later"}
-believes(c:ann, f:secret, knows_true) ^b_later [committed] {"acquisition":"initial","delivery_id":"^d","valid_from_story":9}
+believes(c:ann, f:secret, knows_true) ^b_later [committed] {"acquisition":"initial","valid_from_story":9}
 says(v:ann, f:secret, asserts) ^s [committed] {"t_page":2,"t_story":2,"words":"Bo took the ring."}
 "#);
     let later_diags = check(&later);
@@ -831,8 +830,7 @@ says(v:ann, f:secret, asserts) ^s [committed] {"t_page":2,"t_story":2,"words":"B
 :: v:bo [Voice committed] {"name":"Bo's voice","char_id":"c:bo"}
 :: e:talk [Event committed] {"summary":"Talk","t_page":2,"t_story":2,"actors":["c:ann","c:bo"]}
 :: f:secret [Fact committed] {"text":"Bo took the ring","visibility":"secret"}
-delivery(c:bo, initial_fact) ^d_bo [committed] {"fact_id":"f:secret","summary":"Bo did it"}
-believes(c:bo, f:secret, knows_true) ^b_bo [committed] {"acquisition":"initial","delivery_id":"^d_bo"}
+believes(c:bo, f:secret, knows_true) ^b_bo [committed] {"acquisition":"initial"}
 says(v:bo, f:secret, asserts) ^nar [committed] {"event_id":"e:talk","words":"Bo took the ring."}
 believes(c:ann, f:secret, knows_true) ^b_ann [committed] {"acquisition":"told_by","delivery_id":"^nar"}
 "#);
@@ -901,7 +899,7 @@ c:ann -rationalizes-> t:crossing ^rat1 [committed] {}
     let before = dsl(r#"
 :: c:ann [Char committed] {"name":"Ann"}
 :: f:inv [Fact committed] {"text":"Iron burns","mutability":"invariant","provenance":"author_stated"}
-delivery(c:ann, initial_fact) ^d [committed] {"fact_id":"f:inv","summary":"Ann always knew"}
+delivery(c:ann, sensory_clue) ^d [committed] {"fact_id":"f:inv","summary":"Ann always knew"}
 "#);
     let mut after_author_keep = before.clone();
     update(&mut after_author_keep.nodes, "f:inv", json!({"keep": true}));
@@ -1151,72 +1149,87 @@ e:real -refutes-> e:bent ^ref [committed] {"frame_id":"e:parable","true_in_story
 }
 
 #[test]
-fn a_held_thing_is_where_its_holder_is() {
-    let found = |lines: &str| {
-        let story = format!(
-            r#"
-:: ivo [Char committed] {{"name":"Ivo"}}
-:: house [Place committed] {{"name":"House"}}
-:: kitchen [Place committed] {{"name":"Kitchen","parent_place_id":"house"}}
-:: quay [Place committed] {{"name":"Quay"}}
-:: spade [Object committed] {{"name":"Spade","unique":true}}
-spade -located_at-> house ^lies [committed] {{"valid_from_story":1}}
-{lines}"#
+fn memberships_and_control_end_no_later_than_the_group() {
+    let story = r#"
+:: a [Char] {"name":"Al"}
+:: p [Place] {"name":"Pier"}
+:: g [Group] {"name":"Guild","valid_until_story":10}
+a -member_of-> g ^in {"valid_until_story":10}
+g -controls-> p ^run {"valid_until_story":9}
+"#;
+    let mut m = dsl(story);
+    assert!(check(&m).is_empty());
+    update(&mut m.edges, "^in", json!({"valid_until_story":11}));
+    update(
+        &mut m.edges,
+        "^run",
+        json!({"valid_from_story":10, "valid_until_story":null}),
+    );
+    let errors = check(&m);
+    assert_eq!(errors.len(), 2);
+    for d in errors {
+        assert_eq!(d.code, "group-dissolved");
+        assert_eq!(d.witness_ids, ["g"]);
+        assert!(d.advice.unwrap().contains("10"));
+    }
+    update(&mut m.nodes, "g", json!({"valid_until_story":null}));
+    assert!(check(&m).is_empty());
+    update(&mut m.nodes, "g", json!({"dissolved":true}));
+    assert!(!check(&m).is_empty());
+}
+
+#[test]
+fn each_change_of_hands_needs_a_new_scene() {
+    let story = r#"
+:: a [Char] {"name":"Anna"}
+:: b [Char] {"name":"Bea"}
+:: cup [Object] {"name":"Cup","unique":true}
+:: inn [Place] {"name":"Inn"}
+cup -located_at-> inn ^shelf {"valid_from_story":1}
+a -holds-> cup ^take {"valid_from_story":2}
+:: lift [Event] {"summary":"Anna takes it","t_story":2,"mentions":["cup"]}
+b -holds-> cup ^receive {"valid_from_story":5}
+"#;
+    for time in [1, 2, 4, 5, 6] {
+        let handoff = format!(
+            r#":: pass [Event] {{"summary":"Anna passes it","t_story":{time},"mentions":["cup"]}}"#
         );
-        check(&dsl(&story))
-            .into_iter()
-            .map(|d| (d.rule_id, d.witness_ids))
-            .collect::<Vec<_>>()
-    };
-    let clash = |seen: &str| {
-        let mut ids = vec!["^has".to_string(), "^lies".into(), seen.into()];
-        ids.sort();
-        vec![("R4_SPATIAL_CYCLE_AND_MULTI_LOC".to_string(), ids)]
-    };
-    let dig = |t: i64, who: &str| {
-        format!(
-            r#":: dig [Event committed] {{"summary":"Digging",{who},"location_id":"quay","t_story":{t}}}"#
-        )
-    };
-    let has = r#"ivo -holds-> spade ^has [committed] {"valid_from_story":2}"#;
-    let there = r#"ivo -located_at-> quay ^there [committed] {"valid_from_story":2}"#;
+        let found = check(&dsl(&format!("{story}{handoff}")));
+        if (3..=5).contains(&time) {
+            assert!(found.is_empty(), "{found:?}");
+        } else {
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].code, "unexplained-move");
+            assert_eq!(found[0].witness_ids, ["^receive", "^take"]);
+        }
+    }
+}
 
-    assert_eq!(found(&format!("{has}\n{there}")), clash("^there"));
-    assert_eq!(
-        found(&format!("{has}\n{}", dig(3, r#""actors":["ivo"]"#))),
-        clash("dig")
-    );
-
-    // Nobody knows where he is, he is only spoken of, or he was there before he had it.
-    assert_eq!(found(has), []);
-    assert_eq!(
-        found(&format!(
-            "{has}\n{}",
-            dig(3, r#""mentions":["ivo","spade"]"#)
-        )),
-        []
-    );
-    assert_eq!(
-        found(&format!("{has}\n{}", dig(1, r#""actors":["ivo"]"#))),
-        []
-    );
-
-    // A room is inside its house, for a held thing and for a person.
-    let kitchen = r#"ivo -located_at-> kitchen ^cooks [committed] {"valid_from_story":2}
-ivo -located_at-> house ^home [committed] {}"#;
-    assert_eq!(found(&format!("{has}\n{kitchen}")), []);
-
-    // Saying when it left the house settles it.
-    let moved = r#"spade -located_at-> house ^lies [committed] {"valid_from_story":1,"valid_until_story":2}"#;
-    let story = format!("{has}\n{there}");
-    let fixed = dsl(&format!(
-        r#"
-:: ivo [Char committed] {{"name":"Ivo"}}
-:: house [Place committed] {{"name":"House"}}
-:: quay [Place committed] {{"name":"Quay"}}
-:: spade [Object committed] {{"name":"Spade","unique":true}}
-{moved}
-{story}"#
-    ));
-    assert!(check(&fixed).is_empty(), "{:?}", check(&fixed));
+#[test]
+fn a_holder_and_the_item_can_agree_on_a_room_or_building() {
+    let story = r#"
+:: ivo [Char] {"name":"Ivo"}
+:: house [Place] {"name":"House"}
+:: kitchen [Place] {"name":"Kitchen","parent_place_id":"house"}
+:: quay [Place] {"name":"Quay"}
+:: spade [Object] {"name":"Spade","unique":true}
+spade -located_at-> house ^lies {"valid_from_story":2}
+ivo -holds-> spade ^has {"valid_from_story":2}
+:: dig [Event] {"summary":"Digging","actors":["ivo"],"location_id":"quay","t_story":2}
+"#;
+    let found = check(&dsl(story));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].witness_ids, ["^has", "^lies", "dig"]);
+    assert!(check(&dsl(
+        &story.replace("\"location_id\":\"quay\"", "\"location_id\":\"kitchen\"")
+    ))
+    .is_empty());
+    assert!(check(&dsl(&story.replace("\"t_story\":2", "\"t_story\":3"))).is_empty());
+    let nested = story
+        .replace("-> house", "-> quay")
+        .replace("\"quay\",\"t_story\"", "\"kitchen\",\"t_story\"");
+    let also_home = r#"ivo -located_at-> house ^at {"valid_from_story":2}"#;
+    let found = check(&dsl(&format!("{nested}{also_home}")));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].witness_ids, ["^has", "^lies", "dig"]);
 }

@@ -22,8 +22,7 @@ ned -located_at-> pit ^seat [committed] {"valid_from_page":1}
 delivery(ada, sensory_clue) ^taps [committed] {"event_id":"tap","summary":"Two taps"}
 :: tune [Event committed] {"summary":"Ned tunes up","location_id":"pit","actors":["ned"],"t_page":4}
 delivery(ada, sensory_clue) ^note [committed] {"event_id":"tune","summary":"A thin high note from below"}
-delivery(ada, initial_fact) ^bill [committed] {"fact_id":"fee","summary":"A surcharge","valid_from_page":5}
-believes(ada, fee, knows_true) ^learn [committed] {"acquisition":"initial","delivery_id":"^bill"}
+believes(ada, fee, knows_true) ^learn [committed] {"acquisition":"initial","valid_from_page":5}
 :: smoke [Event committed] {"summary":"Ned lights a cigarette","location_id":"bar","actors":["ned"],"t_page":7}
 delivery(ada, visual_action) ^glass [committed] {"event_id":"smoke","summary":"She sees him through the glass"}
 reader_knows(fee, 6, reliable) ^print [committed] {}

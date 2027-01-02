@@ -11,7 +11,7 @@ pub type Records = BTreeMap<String, Record>;
 pub struct QueryContext {
     pub as_of_story: Option<i64>,
     pub as_of_page: Option<i64>,
-    pub include_tentative: bool,
+    pub canon_only: bool,
     pub include_hypothetical: bool,
     pub include_superseded: bool,
     pub include_rejected: bool,
@@ -51,6 +51,10 @@ impl std::error::Error for ProjectionError {}
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
     pub records: Records,
+    /// Latest visible place by character or unique object, outside framed tales.
+    pub locations: BTreeMap<String, String>,
+    /// Characters or unique objects whose latest visible place comes from a non-committed record.
+    pub(crate) tentative_locations: HashSet<String>,
 }
 
 impl Serialize for Snapshot {
@@ -74,6 +78,9 @@ impl Serialize for Snapshot {
             if map != "plays" || !group.is_empty() {
                 out.serialize_entry(name, &group)?;
             }
+        }
+        if !self.locations.is_empty() {
+            out.serialize_entry("locations", &self.locations)?;
         }
         out.end()
     }
@@ -298,7 +305,7 @@ impl<'a> Cut<'a> {
     fn build(records: &'a Records, q: &'a QueryContext, history: bool, story_only: bool) -> Self {
         let mut statuses = vec![Status::Committed];
         statuses.extend(q.include_hypothetical.then_some(Status::Hypothetical));
-        statuses.extend(q.include_tentative.then_some(Status::Tentative));
+        statuses.extend((!q.canon_only).then_some(Status::Tentative));
         let mut cut = Self {
             records,
             q,
@@ -370,8 +377,9 @@ impl<'a> Cut<'a> {
         let floors = Floors::of(r, self.records);
         // A voice is judged when the line was spoken, even if the evidence
         // has since expired. The cutoff still excludes future information.
-        let historical =
-            self.history && matches!(r.body, Body::Belief(_) | Body::Fact(_) | Body::Edge(_));
+        let historical = self.history
+            && matches!(r.body, Body::Belief(_) | Body::Fact(_) | Body::Edge(_))
+            || matches!(&r.body,Body::Edge(e) if matches!(e.rel,Rel::LocatedAt|Rel::Holds));
         let outside = |at: Option<i64>, from: Option<i64>, until: Option<i64>| {
             at.is_some_and(|at| {
                 from.is_some_and(|t| t > at) || (!historical && until.is_some_and(|t| at >= t))
@@ -502,7 +510,21 @@ pub(crate) fn cut(records: &Records, q: &QueryContext) -> (Snapshot, Dates) {
     cut_records(records, q, false)
 }
 
-pub(crate) fn cut_records(records: &Records, q: &QueryContext, history: bool) -> (Snapshot, Dates) {
+pub(crate) fn cut_records(records: &Records, q: &QueryContext, latest: bool) -> (Snapshot, Dates) {
+    let (mut snap, mut dates) = raw_cut(records, q, false);
+    let current = latest || q.as_of_story.is_some() || q.as_of_page.is_some();
+    let (places, past, tentative) = snap.positions(snap.edges(), q, current);
+    snap.locations = places;
+    snap.tentative_locations = tentative;
+    for id in past {
+        snap.records.remove(&id);
+        dates.remove(&id);
+    }
+    (snap, dates)
+}
+
+/// Retain all positions until the viewer's evidence has been selected.
+pub(crate) fn raw_cut(records: &Records, q: &QueryContext, history: bool) -> (Snapshot, Dates) {
     let cut = Cut::new(records, q, history);
     let mut snap = Snapshot::default();
     let mut dates = Dates::new();

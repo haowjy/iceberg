@@ -153,7 +153,7 @@ pub struct SliceOptions {
     pub as_of_story: Option<i64>,
     /// For `readiness`, where the draft stands.
     pub as_of_page: Option<i64>,
-    pub include_tentative: bool,
+    pub canon_only: bool,
     pub include_undated_reveals: bool,
     pub max_content_rating: Option<ContentRating>,
     /// Framed tale (an Event with a `teller`) to read from inside.
@@ -177,7 +177,7 @@ impl SliceOptions {
             pov_char_id: key.pov_char_id.clone(),
             as_of_story: key.as_of_story,
             as_of_page: key.as_of_page,
-            include_tentative: key.include_tentative,
+            canon_only: key.canon_only,
             include_undated_reveals: key.include_undated_reveals,
             max_content_rating: key.max_content_rating,
             inside: key.inside.clone(),
@@ -189,7 +189,7 @@ impl SliceOptions {
             pov_char_id: self.pov_char_id.clone(),
             as_of_story: self.as_of_story,
             as_of_page: self.as_of_page,
-            include_tentative: self.include_tentative,
+            canon_only: self.canon_only,
             include_undated_reveals: self.include_undated_reveals,
             max_content_rating: self.max_content_rating,
             inside: self.inside.clone(),
@@ -391,10 +391,13 @@ pub fn slice_records(
     if slice == Slice::Readiness {
         // The page says what counts as planned.
         q.as_of_page = None;
-        q.include_tentative = true;
     }
     let records = crate::snapshot::enter_tale(load(maps)?, &q, true)?;
-    let (snap, dates) = crate::snapshot::cut_records(&records, &q, slice == Slice::Voice);
+    let (snap, dates) = if slice == Slice::Voice {
+        crate::snapshot::raw_cut(&records, &q, true)
+    } else {
+        crate::snapshot::cut_records(&records, &q, slice == Slice::Relations)
+    };
     Ok(match slice {
         Slice::WhatKnows => unreachable!("already projected"),
         Slice::Sightlines => sightlines(&snap, &target, options.max_hops.unwrap_or(2), limit),
@@ -405,7 +408,7 @@ pub fn slice_records(
         Slice::NeedsPlant => needs_plant(&snap, options.before_page, limit),
         Slice::Readiness => {
             // Read apart: a hypothetical replacement must not hide the record it might replace.
-            q.include_hypothetical = true;
+            q.include_hypothetical = !q.canon_only;
             readiness(&snap, &cut(&records, &q).0, options.as_of_page, limit)
         }
         Slice::ReaderKnows => reader_knows(&snap, limit),
@@ -675,10 +678,14 @@ fn open_setups(
     let touched = last_touched_pages(snap, page);
     let mut notes = Notes::new();
     let mut wanted = Vec::new();
-    for (r, t) in snap
-        .threads()
-        .filter(|(_, t)| tier.covers(t.commitment) && t.is_open())
-    {
+    for (r, t) in snap.threads().filter(|(_, t)| {
+        tier.covers(t.commitment)
+            && t.is_open()
+            && t.payoff_event_id
+                .as_deref()
+                .and_then(|id| snap.event(id)?.t_page)
+                .is_none()
+    }) {
         let note = notes.entry(r.id.clone()).or_default();
         let last = touched.get(r.id.as_str());
         if let Some(last) = last {
@@ -691,8 +698,7 @@ fn open_setups(
                 note.insert("stale_pages".into(), json!(stale));
             }
             if include_overdue {
-                let paid = t.payoff_event_id.as_deref().and_then(|id| snap.node(id));
-                overdue = t.target_payoff_page.is_some_and(|at| page > at) && paid.is_none();
+                overdue = t.target_payoff_page.is_some_and(|at| page > at);
                 note.insert("overdue".into(), json!(overdue));
             }
         }
@@ -780,8 +786,8 @@ fn needs_plant(snap: &Snapshot, before_page: Option<i64>, limit: usize) -> Slice
     bounded(limit, threads.chain(setups)).with_notes(notes)
 }
 
-/// Whether a delivery or hearable saying has let this character know or suspect the fact by then.
-fn told(
+/// Whether this character knows or suspects the secret by then.
+fn knows_by(
     snap: &Snapshot,
     char_id: &str,
     fact_id: &str,
@@ -799,21 +805,17 @@ fn told(
         {
             return false;
         }
-        let Some(src) = b.delivery_id.as_deref().and_then(|id| snap.get(id)) else {
-            return false;
-        };
-        let (ok, when) = match &src.body {
-            Body::Delivery(d) => (
-                d.recipient_id == char_id && src.frame_id == r.frame_id,
-                r.valid_from_story.max(d.t_story),
+        let learned = match b.delivery_id.as_deref() {
+            None => !matches!(
+                b.acquisition,
+                Acquisition::ToldBy | Acquisition::LiedTo
             ),
-            Body::Saying(s) => (
-                s.authorizes(src, r, b, |id| snap.get(id)),
-                Floors::of(r, &snap.records).story,
-            ),
-            _ => (false, None),
+            Some(id) => snap.get(id).is_some_and(|src| {
+                matches!(&src.body, Body::Saying(s) if s.authorizes(src, r, b, |id| snap.get(id)))
+            }),
         };
-        ok && !matches!((when, by_story), (Some(when), Some(by)) if when > by)
+        let when = Floors::of(r, &snap.records).story;
+        learned && !matches!((when, by_story), (Some(when), Some(by)) if when > by)
     })
 }
 
@@ -871,7 +873,7 @@ fn readiness(snap: &Snapshot, what_if: &Snapshot, page: Option<i64>, limit: usiz
                     && !e
                         .actors
                         .iter()
-                        .any(|c| told(snap, c, id, e.t_story, beat.frame_id.as_deref()))
+                        .any(|c| knows_by(snap, c, id, e.t_story, beat.frame_id.as_deref()))
                 {
                     untold.insert(id.into(), json!(e.actors));
                 }
@@ -991,6 +993,17 @@ fn relations(snap: &Snapshot, entity_id: &str, kind: Option<&str>, limit: usize)
         return SliceResult::default();
     };
     let mut found = vec![root];
+    let mut notes = Notes::new();
+    if kind.is_none_or(|k| k == "located_at") {
+        if let Some(place) = snap.locations.get(entity_id) {
+            let note = notes.entry(root.id.clone()).or_default();
+            note.insert("located_at".into(), json!(place));
+            if snap.tentative_locations.contains(entity_id) {
+                note.insert("located_at_tentative".into(), json!(true));
+            }
+            found.extend(snap.node(place));
+        }
+    }
     for (r, e) in snap.edges() {
         if e.src != root.id && !e.dst.contains(&root.id) {
             continue;
@@ -1007,5 +1020,5 @@ fn relations(snap: &Snapshot, entity_id: &str, kind: Option<&str>, limit: usize)
             }
         }
     }
-    bounded(limit, found)
+    bounded(limit, found).with_notes(notes)
 }

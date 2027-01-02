@@ -5,7 +5,7 @@
 use super::*;
 use crate::dsl::nfc;
 use crate::schema::*;
-use crate::snapshot::{cut, load};
+use crate::snapshot::{cut, load, raw_cut};
 use serde_json::Value;
 use std::collections::VecDeque;
 
@@ -48,7 +48,7 @@ pub struct ProjectionKey {
     pub as_of_story: Option<i64>,
     pub as_of_page: Option<i64>,
     #[serde(default)]
-    pub include_tentative: bool,
+    pub canon_only: bool,
     #[serde(default)]
     pub include_undated_reveals: bool,
     /// Reader mode only: quote the records dated on or before the page.
@@ -67,7 +67,7 @@ impl ProjectionKey {
             pov_char_id: None,
             as_of_story: None,
             as_of_page: None,
-            include_tentative: false,
+            canon_only: false,
             include_undated_reveals: false,
             include_quotes: false,
             max_content_rating: None,
@@ -108,7 +108,7 @@ impl ProjectionKey {
         QueryContext {
             as_of_story: self.as_of_story,
             as_of_page: self.as_of_page,
-            include_tentative: self.include_tentative,
+            canon_only: self.canon_only,
             include_undated_reveals: self.include_undated_reveals,
             max_content_rating: self.max_content_rating,
             inside: self.inside.clone(),
@@ -186,10 +186,13 @@ fn project_cut(
     scene: &[&str],
     mut q: QueryContext,
 ) -> Result<Snapshot, ProjectionError> {
-    let (mut snap, dates) = cut(records, &q);
+    if key.mode == ProjectionMode::Author {
+        return Ok(cut(records, &q).0);
+    }
+    let (mut snap, dates) = raw_cut(records, &q, false);
     match (key.mode, &key.pov_char_id, key.as_of_page) {
         (ProjectionMode::Pov, Some(pov), _) => {
-            project_pov(&snap, &nfc(pov), scene, &undated_ids(&snap, &dates, &q))
+            project_pov(&snap, &nfc(pov), scene, &undated_ids(&snap, &dates, &q), &q)
         }
         (ProjectionMode::Reader, _, Some(page)) => {
             // A reader follows the pages, so what has a page needs no story time.
@@ -202,7 +205,7 @@ fn project_cut(
                 key,
             ))
         }
-        _ => Ok(snap),
+        _ => unreachable!(),
     }
 }
 
@@ -365,6 +368,13 @@ fn undated_ids<'a>(snap: &'a Snapshot, dates: &Dates, q: &QueryContext) -> Ids<'
         .filter(|r| !timeless(r))
         .filter(|r| {
             let at = dates[&r.id];
+            // What someone knew from the start has no date to give.
+            if matches!(&r.body, Body::Belief(b) if b.acquisition == Acquisition::Initial)
+                && at.page.is_none()
+                && at.story.is_none()
+            {
+                return false;
+            }
             (q.as_of_page.is_some() && at.page.is_none())
                 || (r.frame_id.is_none() && q.as_of_story.is_some() && at.story.is_none())
         })
@@ -394,23 +404,39 @@ fn event_names(e: &Event) -> impl Iterator<Item = &str> {
 
 /// A remembered meeting vouches for a position or a possession only
 /// if it held then. Prefer story time when the two records share it.
-fn during(r: &Record, event: &Event) -> bool {
+fn during(r: &Record, ends: (Option<i64>, Option<i64>), event: &Event) -> bool {
     let active = |t, start: Option<i64>, end: Option<i64>| {
         start.is_none_or(|s| s <= t) && end.is_none_or(|e| t < e)
     };
     if let Some(t) = event
         .t_story
-        .filter(|_| r.valid_from_story.is_some() || r.valid_until_story.is_some())
+        .filter(|_| r.valid_from_story.is_some() || ends.0.is_some())
     {
-        return active(t, r.valid_from_story, r.valid_until_story);
+        return active(t, r.valid_from_story, ends.0);
     }
     if let Some(p) = event
         .t_page
-        .filter(|_| r.valid_from_page.is_some() || r.valid_until_page.is_some())
+        .filter(|_| r.valid_from_page.is_some() || ends.1.is_some())
     {
-        return active(p, r.valid_from_page, r.valid_until_page);
+        return active(p, r.valid_from_page, ends.1);
     }
     r.valid_from_story.is_none() && r.valid_from_page.is_none()
+}
+
+fn spans_overlap(
+    a: &Record,
+    a_end: (Option<i64>, Option<i64>),
+    b: &Record,
+    b_end: (Option<i64>, Option<i64>),
+) -> bool {
+    let hit = |x: (Option<i64>, Option<i64>), y: (Option<i64>, Option<i64>)| !matches!((x.0.max(y.0), [x.1, y.1].into_iter().flatten().min()), (Some(s), Some(e)) if s >= e);
+    let a_s = (a.valid_from_story, a_end.0);
+    let b_s = (b.valid_from_story, b_end.0);
+    if (a_s.0.is_some() || a_s.1.is_some()) && (b_s.0.is_some() || b_s.1.is_some()) {
+        hit(a_s, b_s)
+    } else {
+        hit(a_s, b_s) && hit((a.valid_from_page, a_end.1), (b.valid_from_page, b_end.1))
+    }
 }
 
 fn geography(e: &Edge) -> bool {
@@ -546,6 +572,7 @@ fn project_pov(
     pov: &str,
     scene: &[&str],
     undated: &Ids,
+    q: &QueryContext,
 ) -> Result<Snapshot, ProjectionError> {
     use Epistemic::*;
     if !matches!(snap.get(pov), Some(r) if matches!(r.body, Body::Char(_))) {
@@ -582,12 +609,7 @@ fn project_pov(
                 Body::Delivery(d) => {
                     source.frame_id.is_none()
                         && target.frame_id.is_none()
-                        && d.authorizes(
-                            b,
-                            secret,
-                            matches!(target.body, Body::Event(_)),
-                            r.valid_from_story,
-                        )
+                        && d.authorizes(b, secret, matches!(target.body, Body::Event(_)))
                 }
                 _ => false,
             }
@@ -707,15 +729,42 @@ fn project_pov(
                 && (e.src == pov || known.contains(r.id.as_str()) || !is_private(e))
         })
         .collect();
+    // Inferred ends for witnessing only: an unseen departure stops a visit
+    // from overlapping later scenes, without ever marking the returned record.
+    let world_moves = crate::positions::Moves::new(
+        snap.events()
+            .filter(|(r, _)| r.frame_id.is_none() && (allowed.contains(r.id.as_str()) || dated(r)))
+            .map(|(r, _)| r)
+            .chain(
+                dated_edges
+                    .iter()
+                    .filter(|(_, e)| matches!(e.rel, Rel::LocatedAt | Rel::Holds))
+                    .map(|(r, _)| *r),
+            ),
+        |id| snap.get(id),
+    );
+    let ends = world_moves.ends();
+    let end_of = |r: &Record| {
+        ends.get(r.id.as_str())
+            .copied()
+            .unwrap_or((r.valid_until_story, r.valid_until_page))
+    };
+    let overlaps = |a: &Record, b: &Record| spans_overlap(a, end_of(a), b, end_of(b));
+    let visits: Vec<_> = locations
+        .iter()
+        .filter(|(_, e)| e.src == pov)
+        .map(|(r, e)| (e.dst.first(), *r))
+        .collect();
     let same_place = |position: &Record, place: &str, possession: &Record| {
-        locations.iter().any(|(ours, at)| {
-            at.src == pov
-                && at.dst.first() == place
-                && ours.overlaps(position)
-                && ours.overlaps(possession)
-                && position.overlaps(possession)
+        visits.iter().any(|(at, ours)| {
+            *at == place
+                && overlaps(ours, position)
+                && overlaps(ours, possession)
+                && overlaps(position, possession)
         }) || meetings.iter().any(|m| {
-            m.location_id.as_deref() == Some(place) && during(position, m) && during(possession, m)
+            m.location_id.as_deref() == Some(place)
+                && during(position, end_of(position), m)
+                && during(possession, end_of(possession), m)
         })
     };
     let permitted_edge = |r: &Record, e: &Edge| {
@@ -739,7 +788,7 @@ fn project_pov(
             Holds => {
                 meetings
                     .iter()
-                    .any(|m| during(r, m) && m.present_chars().any(|c| c == e.src))
+                    .any(|m| during(r, end_of(r), m) && m.present_chars().any(|c| c == e.src))
                     || locations
                         .iter()
                         .any(|(p, at)| at.src == e.src && same_place(p, at.dst.first(), r))
@@ -757,7 +806,7 @@ fn project_pov(
         if !allowed.contains(e.src.as_str()) || !permitted_edge(r, e) {
             continue;
         }
-        if e.dst.iter().all(|d| allowed.contains(d)) {
+        if !q.expired(r) && e.dst.iter().all(|d| allowed.contains(d)) {
             let explicit = e.flag("public") || known.contains(r.id.as_str());
             if explicit {
                 roots.insert(&e.src);
@@ -814,11 +863,16 @@ fn project_pov(
                 || matches!(e.rel, Rel::LocatedAt | Rel::Holds) && !is_private(e)
         },
     );
-    edges.retain(|(_, e)| {
-        real_visible.contains(e.src.as_str())
+    edges.retain(|(r, e)| {
+        let known = if q.expired(r) {
+            &allowed
+        } else {
+            &real_visible
+        };
+        known.contains(e.src.as_str())
             && e.dst
                 .iter()
-                .all(|d| d.starts_with('^') || real_visible.contains(d))
+                .all(|d| d.starts_with('^') || known.contains(d))
     });
     let mut visible = real_visible;
     // A named addressee may hear just this line, outside the room.
@@ -831,7 +885,7 @@ fn project_pov(
 
     let mut view = View::new(Some(pov), None);
     view.add_nodes(snap, &visible);
-    view.add_edges(&edges);
+    view.add_edges(&edges, q);
     view.add_deliveries(&deliveries);
     view.add_sayings(&all_sayings);
     view.add_beliefs(&beliefs);
@@ -925,7 +979,11 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
             .is_some_and(|r| r.frame_id.is_none() && is_entity(r))
     };
     let mut introduced = Ids::new();
+    let q = key.query();
     for (r, e) in &edges {
+        if q.expired(r) {
+            continue;
+        }
         if revealed.contains(r.id.as_str()) {
             introduced.insert(e.src.as_str());
             introduced.extend(e.dst.iter());
@@ -970,11 +1028,12 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
     );
     let mut all_edges: Vec<_> = edges
         .into_iter()
-        .filter(|(_, e)| {
-            real_visible.contains(e.src.as_str())
-                && (e.dst.iter().all(|d| real_visible.contains(d))
-                    || (e.rel == Rel::Implies
-                        && e.dst.single().is_some_and(|d| snap.edge(d).is_some())))
+        .filter(|(r, e)| {
+            (q.expired(r) && entity(&e.src) && entity(e.dst.first()))
+                || real_visible.contains(e.src.as_str())
+                    && (e.dst.iter().all(|d| real_visible.contains(d))
+                        || (e.rel == Rel::Implies
+                            && e.dst.single().is_some_and(|d| snap.edge(d).is_some())))
         })
         .collect();
     all_edges.extend(framed.edges);
@@ -986,7 +1045,7 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
 
     let mut view = View::new(None, key.include_quotes.then_some(page));
     view.add_nodes(snap, &visible);
-    view.add_edges(&all_edges);
+    view.add_edges(&all_edges, &q);
     let signals = snap
         .signals()
         .filter(|(r, s)| r.frame_id.is_none() && !s.secret && !undated.contains(r.id.as_str()))
@@ -1030,10 +1089,15 @@ impl<'a> View<'a> {
         }
     }
 
-    fn add_edges(&mut self, edges: &[(&'a Record, &'a Edge)]) {
+    fn add_edges(&mut self, edges: &[(&'a Record, &'a Edge)], q: &QueryContext) {
+        // A known position that ended prevents an older one from returning,
+        // even if its place is no longer reachable in this view.
+        let (places, past, tentative) = self.snap.positions(edges.iter().copied(), q, true);
+        self.snap.locations = places;
+        self.snap.tentative_locations = tentative;
         let (mut warrants, plain): (Vec<_>, Vec<_>) = edges
             .iter()
-            .filter(|(_, e)| self.ids.contains(e.src.as_str()))
+            .filter(|(r, e)| self.ids.contains(e.src.as_str()) && !past.contains(&r.id))
             .partition(|(_, e)| !e.dst.iter().all(|d| self.ids.contains(d)));
         let mut kept: Vec<&'a Record> = plain.into_iter().map(|(r, _)| r).collect();
         let mut shown: Ids = kept.iter().map(|r| r.id.as_str()).collect();
@@ -1214,6 +1278,7 @@ impl<'a> View<'a> {
             Body::Object(x) => Body::Object(Object {
                 name: x.name,
                 lang: x.lang,
+                unique: x.unique,
                 condition: x.condition,
                 quantity: x.quantity,
                 ..Default::default()
@@ -1415,6 +1480,8 @@ pub(crate) fn distances<'a>(
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ObservableTrace {
     pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tentative: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1444,10 +1511,13 @@ impl WorldViewPacket {
             let line = render_record(&i.record, detail);
             format!("{mark}{line}")
         });
-        let traces = self
-            .traces
-            .iter()
-            .map(|t| format!("observable: {}", t.text));
+        let traces = self.traces.iter().map(|t| {
+            if t.tentative {
+                format!("observable [tentative]: {}", t.text)
+            } else {
+                format!("observable: {}", t.text)
+            }
+        });
         let warning = self
             .truncated
             .then(|| "# Truncated. Omit the limit for the full scene.".to_owned());
@@ -1574,7 +1644,10 @@ pub fn build_world_packet(
                 _ => "",
             };
             if pov.is_some() && !sign.is_empty() {
-                traces.push(ObservableTrace { text: sign.into() });
+                traces.push(ObservableTrace {
+                    text: sign.into(),
+                    tentative: r.canon_status != Status::Committed,
+                });
             }
             WorldItem {
                 record: r.clone(),
@@ -1594,6 +1667,7 @@ pub fn build_world_packet(
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FoundRecord {
+    pub canon_status: Status,
     pub id: String,
     pub kind: &'static str,
     pub label: String,
@@ -1659,6 +1733,7 @@ pub fn find_records(
             .skip(offset)
             .take(limit)
             .map(|(_, r)| FoundRecord {
+                canon_status: r.canon_status,
                 id: r.id.clone(),
                 kind: r.kind(),
                 label: r

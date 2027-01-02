@@ -318,9 +318,9 @@ He knocked twice at the front door.
     dir.commit();
     dir.ikb(&["check"]).exits(0);
 
-    // Tentative row appears only with --include-tentative; narration and hides do not trip unspoken.
+    // Tentative row is absent with --canon-only; narration and hides do not trip unspoken.
     let canon = dir
-        .ikb(&["slice", "parallels", "t:heist", "--json"])
+        .ikb(&["slice", "parallels", "t:heist", "--canon-only", "--json"])
         .exits(0)
         .json();
     assert!(!canon["order"]
@@ -329,13 +329,7 @@ He knocked twice at the front door.
         .contains(&json!("par:outcome")));
     assert_eq!(canon["notes"]["par:listen"]["said_anyway"], false);
     let with_tent = dir
-        .ikb(&[
-            "slice",
-            "parallels",
-            "t:heist",
-            "--include-tentative",
-            "--json",
-        ])
+        .ikb(&["slice", "parallels", "t:heist", "--json"])
         .exits(0)
         .json();
     assert!(with_tent["order"]

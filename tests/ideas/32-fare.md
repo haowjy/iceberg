@@ -3,8 +3,7 @@
 <!-- ikb
 :: man [Char committed] {"name":"The ferryman"}
 :: father [Fact committed] {"text":"The ferryman is Nell’s father","visibility":"secret"}
-delivery(man, initial_fact) ^birth [committed] {"fact_id":"father","summary":"He was there at the birth"}
-believes(man, father, knows_true) ^knew [committed] {"acquisition":"initial","delivery_id":"^birth","valid_from_story":1}
+believes(man, father, knows_true) ^knew [committed] {"acquisition":"initial","valid_from_story":1}
 :: fare [Event committed] {"summary":"The ferryman charges Nell full fare","t_page":2}
 :: guess [Expectation committed] {"target":"father","text":"He has never met Nell","outcome":"overturned","because_of":["fare"]}
 -->

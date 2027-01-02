@@ -57,15 +57,10 @@ pub fn pov(
             let who = nfc(key.pov_char_id.as_deref().unwrap_or_default());
             // Their own view: a place it leaves out must be neither used nor hinted at.
             let snap = project_snapshot(&project.parsed.maps, key)?;
-            let mut at = snap
-                .edges()
-                .filter(|(_, e)| e.rel == Rel::LocatedAt && e.src == who);
-            at.next()
-                .map(|(_, e)| AsRef::<str>::as_ref(&e.dst).to_string())
-                .ok_or_else(|| {
+            snap.locations.get(&who).cloned().ok_or_else(|| {
                 Error::new(
                     format!("The scene needs a place: {who} is nowhere in this view"),
-                    format!("Name the place, or add a located_at edge for {who}, dated if the view has a cutoff"),
+                    format!("Name the place or put {who} there in an Event or located_at link"),
                 )
             })?
         }
@@ -199,14 +194,14 @@ fn plants<'a>(snap: &'a Snapshot, rec: &Record) -> Vec<(&'a Record, Vec<&'a str>
 pub fn recall(project: &Project, key: &ProjectionKey, id: &str, detail: Detail) -> Result<Value> {
     key.check()?;
     let author = key.mode == ProjectionMode::Author;
-    let snap = if author {
+    let snap = if author && !key.canon_only {
         let every = QueryContext {
             as_of_page: key.as_of_page,
             as_of_story: key.as_of_story,
             include_undated_reveals: key.include_undated_reveals,
             max_content_rating: key.max_content_rating,
             inside: key.inside.clone(),
-            include_tentative: true,
+            canon_only: false,
             include_hypothetical: true,
             include_superseded: true,
             include_shelved: true,
@@ -289,10 +284,16 @@ fn parse_passage_target(target: &str) -> Result<(&str, Option<usize>)> {
 }
 
 /// Author-only query: the records on `FILE.md` or `FILE.md:LINE`, and the records one step away.
-pub fn passage(project: &Project, target: &str, detail: Detail, limit: usize) -> Result<Value> {
+pub fn passage(
+    project: &Project,
+    target: &str,
+    detail: Detail,
+    limit: usize,
+    canon_only: bool,
+) -> Result<Value> {
     let (file, line) = parse_passage_target(target)?;
     let doc = find_markdown(project, Path::new(file))?;
-    let report = query_passage(&project.parsed, &doc, line, detail, limit)?;
+    let report = query_passage(&project.parsed, &doc, line, detail, limit, canon_only)?;
     let returned = report.records.len() + report.connected.len();
     Ok(with_budget(json!(report), returned, report.truncated))
 }

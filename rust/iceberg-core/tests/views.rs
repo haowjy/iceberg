@@ -23,6 +23,146 @@ fn at_page(page: i64, key: ProjectionKey) -> ProjectionKey {
     }
 }
 
+#[test]
+fn the_specific_room_places_both_the_observer_and_their_bag() {
+    let story = r#"
+:: a [Char] {"name":"Al"}
+:: b [Char] {"name":"Bea"}
+:: house [Place] {"name":"House"}
+:: attic [Place] {"name":"Attic","parent_place_id":"house"}
+:: bag [Object] {"name":"Bag","unique":true}
+:: visit [Event] {"summary":"Bea watches","actors":["a"],"observers":["b"],"location_id":"attic","t_story":3}
+b -located_at-> house ^at {"valid_from_story":3}
+b -holds-> bag ^held {"valid_from_story":3}
+"#;
+    for key in [ProjectionKey::pov("a"), ProjectionKey::author()] {
+        let seen = view(story, &at_story(3, key));
+        assert_eq!(seen.locations["b"], "attic");
+        assert_eq!(seen.locations["bag"], "attic");
+    }
+}
+
+#[test]
+fn visible_positions_stop_once_and_only_for_the_witness() {
+    let story = r#"
+:: a [Char] {"name":"Ada"}
+:: b [Char] {"name":"Ben"}
+:: c [Char] {"name":"Cy"}
+:: p [Place] {"name":"Pool"}
+:: q [Place] {"name":"Quay"}
+a -located_at-> p ^here {"valid_from_story":1}
+b -located_at-> p ^there {"valid_from_story":1}
+:: go [Event] {"summary":"Ada leaves","actors":["a"],"location_id":"q","t_story":2}
+:: r [Place] {"name":"Ridge"}
+a -located_at-> r ^back {"valid_from_story":6,"valid_until_story":7}
+"#;
+    let hidden = r#"
+:: s [Place] {"name":"Shed"}
+:: hide [Event] {"summary":"Ben walks out","participants":["b"],"location_id":"s","t_story":3}
+c -located_at-> p ^late {"valid_from_story":4,"valid_until_story":5}
+"#;
+    let full = format!("{story}{hidden}");
+    for time in [4, 5, 7] {
+        let key = at_story(time, ProjectionKey::pov("a"));
+        let seen = view(story, &key);
+        assert_eq!(seen, view(&full, &key));
+        assert_eq!(seen.locations["b"], "p");
+        assert_eq!(
+            seen.locations.get("a").map(String::as_str),
+            (time < 7).then_some("q")
+        );
+        assert!(seen.get("^here").is_none());
+        assert!(seen.get("r").is_none());
+    }
+    let actual = view(&full, &at_story(7, ProjectionKey::author()));
+    assert!(!actual.locations.contains_key("a"));
+    assert_eq!(actual.locations["b"], "s");
+    assert!(actual.get("^there").is_none());
+}
+
+#[test]
+fn departures_and_handoffs_stop_later_witnessing_without_closing_by_hand() {
+    let story = r#"
+:: ann [Char committed] {"name":"Ann"}
+:: bo [Char committed] {"name":"Bo"}
+:: cy [Char committed] {"name":"Cy"}
+:: kitchen [Place committed] {"name":"Kitchen"}
+:: garden [Place committed] {"name":"Garden"}
+:: knife [Object committed] {"name":"Knife","unique":true}
+:: ring [Object committed] {"name":"Ring","unique":true}
+bo -located_at-> kitchen ^bo_k [committed] {"valid_from_story":10}
+bo -holds-> ring ^bo_ring [committed] {"valid_from_story":10}
+bo -located_at-> garden ^bo_g [committed] {"valid_from_story":20}
+:: give [Event committed] {"summary":"Bo hands ring to Ann","actors":["bo","ann"],"location_id":"garden","mentions":["ring"],"t_story":20}
+ann -holds-> ring ^ann_ring [committed] {"valid_from_story":20}
+bo -holds-> knife ^bo_knife [committed] {"valid_from_story":25}
+cy -located_at-> kitchen ^cy_k [committed] {"valid_from_story":25}
+:: meet [Event committed] {"summary":"Cy meets Bo","actors":["cy","bo"],"location_id":"garden","t_story":30}
+"#;
+    let cy = view(story, &at_story(35, ProjectionKey::pov("cy")));
+    assert!(cy.get("^bo_k").is_none());
+    assert!(cy.get("^bo_ring").is_none());
+    assert!(cy.get("^bo_knife").is_some());
+}
+
+#[test]
+fn valid_until_ends_same_start_event_and_flashback_keeps_story_clock_and_tales_keep_history() {
+    let story = r#"
+:: ann [Char committed] {"name":"Ann"}
+:: bo [Char committed] {"name":"Bo"}
+:: hero [Char committed] {"name":"Hero"}
+:: london [Place committed] {"name":"London"}
+:: paris [Place committed] {"name":"Paris"}
+:: cafe [Place committed] {"name":"Cafe"}
+:: castle [Place committed] {"name":"Castle"}
+:: forest [Place committed] {"name":"Forest"}
+:: e_now [Event committed] {"summary":"Now","actors":["ann"],"location_id":"london","t_page":1,"t_story":100}
+ann -located_at-> cafe ^c [committed] {"valid_from_page":2}
+:: e_past [Event committed] {"summary":"Past","actors":["ann"],"location_id":"paris","t_page":20,"t_story":10}
+:: e_bo [Event committed] {"summary":"Bo here","actors":["bo"],"location_id":"london","t_page":1,"t_story":10}
+bo -located_at-> london ^bo_end [committed] {"valid_from_story":10,"valid_until_story":20}
+:: tale [Event committed] {"summary":"A tale","teller":"ann","actors":["ann","bo"],"location_id":"london","t_page":1,"t_story":10}
+hero -located_at-> castle ^t1 [committed] {"frame_id":"tale","valid_from_story":1,"valid_from_page":1}
+hero -located_at-> forest ^t2 [committed] {"frame_id":"tale","valid_from_story":2,"valid_from_page":2}
+"#;
+    let by_page = view(story, &at_page(20, ProjectionKey::author()));
+    assert_eq!(by_page.locations["ann"], "london");
+    let at_25 = view(story, &at_story(25, ProjectionKey::author()));
+    assert!(!at_25.locations.contains_key("bo"));
+    let bo = view(story, &at_page(5, ProjectionKey::pov("bo")));
+    assert!(bo.get("^t1").is_some());
+    assert!(bo.get("^t2").is_some());
+}
+
+#[test]
+fn tentative_traces_and_derived_locations_are_marked() {
+    let story = r#"
+:: ann [Char committed] {"name":"Ann"}
+:: bo [Char committed] {"name":"Bo"}
+:: kitchen [Place committed] {"name":"Kitchen"}
+:: garden [Place committed] {"name":"Garden"}
+:: f1 [Fact tentative] {"text":"Maybe a secret door","visibility":"common","observable_sign":"Draft under the bookcase"}
+:: e1 [Event committed] {"summary":"Bo in kitchen","actors":["bo"],"location_id":"kitchen","t_story":10}
+:: e2 [Event tentative] {"summary":"Maybe Bo walks out","actors":["bo"],"location_id":"garden","t_story":20}
+"#;
+    let maps = kb(story);
+    let packet =
+        build_world_packet(&maps, &ProjectionKey::pov("ann"), "kitchen", &[], false, 15).unwrap();
+    assert!(packet
+        .render(Detail::Compact)
+        .contains("observable [tentative]: Draft under the bookcase"));
+    let md = render_pov_markdown(
+        &ProjectionKey::pov("ann"),
+        packet.items.iter().map(|i| &i.record),
+        &packet.traces,
+        false,
+    );
+    assert!(md.contains("- [tentative] Draft under the bookcase"));
+    let rel = run_slice(&maps, Slice::Relations, Some("bo"), &Default::default()).unwrap();
+    assert_eq!(rel.notes["bo"]["located_at"], "garden");
+    assert_eq!(rel.notes["bo"]["located_at_tentative"], true);
+}
+
 fn at_story(story: i64, key: ProjectionKey) -> ProjectionKey {
     ProjectionKey {
         as_of_story: Some(story),
@@ -143,7 +283,7 @@ f:killer -about-> o:lamp ^killer [committed] {"valid_from_page":1}
 f:killer -about-> p:port ^killer_port [committed] {"valid_from_page":1}
 reader_knows(f:killer, 40, reliable) ^r_killer [committed] {}
 believes(c:ann, f:killer, suspects) ^guess [committed] {"acquisition":"assumed","valid_from_page":1}
-delivery(c:ann, initial_fact) ^told [committed] {"fact_id":"f:killer","summary":"UNSEEN","valid_from_page":1}
+delivery(c:ann, sensory_clue) ^told [committed] {"fact_id":"f:killer","summary":"UNSEEN","valid_from_page":1}
 says(c:bob, f:killer, asserts) ^told_say [committed] {"to":["c:ann"],"private":true,"words":"UNSEEN","t_page":50}
 "#,
     ),
@@ -851,16 +991,15 @@ fn a_replacement_hides_the_old_record_only_while_it_stands() {
         ids(&snap).join(" ")
     };
     let q = QueryContext::default;
-    assert_eq!(shown(q()), "f:old");
+    assert_eq!(shown(q()), "f:new");
     assert_eq!(
         shown(QueryContext {
-            include_tentative: true,
+            canon_only: true,
             ..q()
         }),
-        "f:new"
+        "f:old"
     );
     let all = QueryContext {
-        include_tentative: true,
         include_shelved: true,
         ..q()
     };
@@ -950,7 +1089,6 @@ fn a_redacted_record_breaks_the_same_rules() {
     );
     let fixtures: Fixtures = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let every_status = QueryContext {
-        include_tentative: true,
         include_hypothetical: true,
         include_superseded: true,
         include_rejected: true,
@@ -1313,7 +1451,7 @@ e:by_told -depends_on-> f:told ^x4 [committed] {}
 e:by_known -depends_on-> f:known ^x5 [committed] {}
 e:second_hand -depends_on-> e:by_told ^x6 [committed] {}
 says(c:bo, f:told, asserts) ^x7 [committed] {"event_id":"e:1","to":["c:ann"],"words":"x"}
-delivery(c:bo, initial_fact) ^x8 [committed] {"fact_id":"f:known","summary":"x"}
+delivery(c:bo, sensory_clue) ^x8 [committed] {"fact_id":"f:known","summary":"x"}
 says(c:ann, f:known, asserts) ^x9 [committed] {"event_id":"e:1","to":["c:bo"],"words":"x"}
 reader_knows(f:answer, 2, reliable) ^x10 [committed] {}
 reader_knows(part:a, 1, reliable) ^x11 [committed] {}
@@ -1814,7 +1952,6 @@ says(c:a, f:b, asserts) ^after [committed] {"t_story":3}
 "#);
     let options = SliceOptions {
         as_of_story: Some(5),
-        include_tentative: true,
         ..Default::default()
     };
     let report = run_slice(&maps, Slice::Voice, Some("c:a"), &options).unwrap();
@@ -2059,16 +2196,23 @@ f:debt -counts_against-> ^tent_pair ^tent_doubt [committed] {}
     assert!(late.order.contains(&"^plain_doubt".into()));
     assert!(late.order.contains(&"^plain_no".into()));
 
-    // Joint edge with a tentative premise is inactive in committed view and active with include_tentative.
-    let committed =
-        run_slice(&maps, Slice::TraceBack, Some("f:tent"), &Default::default()).unwrap();
+    // Joint edge with a tentative premise is inactive in committed view and active in the plan.
+    let committed = run_slice(
+        &maps,
+        Slice::TraceBack,
+        Some("f:tent"),
+        &SliceOptions {
+            canon_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(committed.order, vec!["f:tent"]);
     let with_tent = run_slice(
         &maps,
         Slice::Without,
         Some("f:wax"),
         &SliceOptions {
-            include_tentative: true,
             ..Default::default()
         },
     )
@@ -2109,8 +2253,9 @@ He slipped out through the yard.
         let rendered = render_record(way, detail);
         assert!(rendered.contains("key + hour"), "{detail:?}: {rendered}");
     }
-    let md = render_project_markdown_with_passages(maps, &parsed.passages, &parsed.documents, "")
-        .unwrap();
+    let md =
+        render_project_markdown_with_passages(maps, &parsed.passages, &parsed.documents, "", false)
+            .unwrap();
     assert!(md.contains("The brass key and The empty hour"), "{md}");
     let brief = render_pov_markdown(&ProjectionKey::author(), snap.records.values(), &[], true);
     assert!(
@@ -2119,7 +2264,7 @@ He slipped out through the yard.
     );
 
     // Passage shows one clean edge label and no duplicate props.and.
-    let pass = query_passage(&parsed, "ch1.md", Some(17), Detail::Compact, 15).unwrap();
+    let pass = query_passage(&parsed, "ch1.md", Some(17), Detail::Compact, 15, false).unwrap();
     assert!(pass
         .records
         .iter()
@@ -2461,8 +2606,9 @@ Bo locked it behind her.
             "{detail:?}: {line}"
         );
     }
-    let md = render_project_markdown_with_passages(maps, &parsed.passages, &parsed.documents, "")
-        .unwrap();
+    let md =
+        render_project_markdown_with_passages(maps, &parsed.passages, &parsed.documents, "", false)
+            .unwrap();
     assert!(md.contains("## Parallels"), "{md}");
     assert!(md.contains("Ann: First act"), "{md}");
     assert!(!md.contains("`-`"), "{md}");
@@ -2737,12 +2883,10 @@ says(c:bob, f:cabbages, asserts) ^private_inner [committed] {"frame_id":"e:tale"
     ] {
         let missing = project_snapshot(&full_maps, &inside_key(key_base.clone(), "e:missing"));
         assert_eq!(missing, Err(ProjectionError::NotFoundOrHidden));
-        for forbidden in [
-            "e:future_tale",
-            "e:draft_tale",
-            "e:not_a_tale",
-            "f:outer_common",
-        ] {
+        let mut canon = inside_key(key_base.clone(), "e:draft_tale");
+        canon.canon_only = true;
+        assert_eq!(project_snapshot(&full_maps, &canon), missing);
+        for forbidden in ["e:future_tale", "e:not_a_tale", "f:outer_common"] {
             let got = project_snapshot(&full_maps, &inside_key(key_base.clone(), forbidden));
             assert_eq!(got, missing, "oracle leak for {forbidden} on {key_base:?}");
         }
@@ -2913,8 +3057,8 @@ fn same_time_deliveries_use_sequence_before_id() {
     let maps = kb(r#"
 :: c [Char committed] {"name":"C"}
 :: f [Fact committed] {"text":"Rain","visibility":"common"}
-delivery(c, initial_fact) ^a [committed] {"summary":"last","fact_id":"f","seq":2}
-delivery(c, initial_fact) ^b [committed] {"summary":"first","fact_id":"f","seq":1}
+delivery(c, sensory_clue) ^a [committed] {"summary":"last","fact_id":"f","seq":2}
+delivery(c, sensory_clue) ^b [committed] {"summary":"first","fact_id":"f","seq":1}
 "#);
     let options = SliceOptions {
         limit: Some(2),

@@ -157,8 +157,8 @@ fn record_line(line: &str) -> Option<RecordLine<'_>> {
         let id = c.word(&[])?;
         c.gap()?;
         c.eat("[")?;
-        let kind = c.word(&[])?;
-        c.gap()?;
+        let kind = c.word(&[']'])?;
+        c.skip();
         ("nodes", vec![("id", id.into()), ("kind", kind.into())])
     } else {
         let (map, mut header): (_, Vec<(_, Value)>) = if c.eat("delivery(").is_some() {
@@ -170,14 +170,32 @@ fn record_line(line: &str) -> Option<RecordLine<'_>> {
                 ],
             )
         } else if c.eat("believes(").is_some() {
-            (
-                "beliefs",
-                vec![
-                    ("holder", c.argument(',')?.into()),
-                    ("target", c.argument(',')?.into()),
-                    ("epistemic_state", c.argument(')')?.into()),
-                ],
-            )
+            let holder = c.argument(',')?;
+            let target = c.argument(',')?;
+            c.skip();
+            let mut fields = vec![
+                ("holder", holder.into()),
+                ("target", target.into()),
+                ("epistemic_state", c.word(&[',', ')'])?.into()),
+            ];
+            if c.close(',').is_some() {
+                c.skip();
+                fields.push(("acquisition", c.word(&[',', ')'])?.into()));
+                if c.close(',').is_some() {
+                    let source = c.argument(')')?;
+                    let key = if source.starts_with('^') {
+                        "delivery_id"
+                    } else {
+                        "source_event"
+                    };
+                    fields.push((key, source.into()));
+                } else {
+                    c.close(')')?;
+                }
+            } else {
+                c.close(')')?;
+            }
+            ("beliefs", fields)
         } else if c.eat("reader_knows(").is_some() {
             let target = c.argument(',')?;
             let page = match c.argument(',')? {
@@ -250,18 +268,22 @@ fn record_line(line: &str) -> Option<RecordLine<'_>> {
         };
         c.gap()?;
         header.push(("id", c.word(&[]).filter(|id| id.starts_with('^'))?.into()));
-        c.gap()?;
-        c.eat("[")?;
         (map, header)
     };
-    header.push(("canon_status", c.word(&[']'])?.into()));
-    c.eat("]")?;
-    c.gap()?;
-    c.0.starts_with('{').then_some(RecordLine {
-        map,
-        header,
-        json: c.0,
-    })
+    let mut status = "tentative";
+    if map == "nodes" || c.gap().is_some() && c.eat("[").is_some() {
+        if map != "nodes" || !c.0.starts_with(']') {
+            status = c.word(&[']'])?;
+        }
+        c.eat("]")?;
+        if !c.0.is_empty() {
+            c.gap()?;
+        }
+    }
+    header.push(("canon_status", status.into()));
+    let json = if c.0.is_empty() { "{}" } else { c.0 };
+    json.starts_with('{')
+        .then_some(RecordLine { map, header, json })
 }
 
 fn normalize_ids(fields: &mut Map<String, Value>) {

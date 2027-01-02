@@ -2,6 +2,32 @@
   "version": "0.7.0",
   "cases": [
     {
+      "name": "thread_ends_are_fields",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "q": "{\"id\":\"q\",\"kind\":\"Thread\",\"summary\":\"Who?\"}",
+          "e": "{\"id\":\"e\",\"kind\":\"Event\",\"summary\":\"A knock\"}"
+        },
+        "edges": {
+          "^hint": "{\"id\":\"^hint\",\"src\":\"e\",\"rel\":\"foreshadows\",\"dst\":\"q\"}",
+          "^answer": "{\"id\":\"^answer\",\"src\":\"e\",\"rel\":\"payoff_for\",\"dst\":\"q\"}"
+        }
+      },
+      "expected_rule_ids": [
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "^answer"
+        ],
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "^hint"
+        ]
+      ]
+    },
+    {
       "name": "only_a_listener_can_learn_the_secret_of_the_tale",
       "pack": "fiction",
       "maps": {
@@ -692,7 +718,7 @@
       "notes": "Place containment cycle via parent_place_id + contains edge fires R4."
     },
     {
-      "name": "r4_multi_loc_overlap_same_frame",
+      "name": "r4_same_start_same_frame",
       "pack": "fiction",
       "maps": {
         "nodes": {
@@ -703,7 +729,7 @@
         },
         "edges": {
           "^l1": "{\"canon_status\":\"committed\",\"dst\":\"p:a\",\"frame_id\":\"inner\",\"id\":\"^l1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:lin\",\"valid_from_story\":1,\"valid_until_story\":5}",
-          "^l2": "{\"canon_status\":\"committed\",\"dst\":\"p:b\",\"frame_id\":\"inner\",\"id\":\"^l2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:lin\",\"valid_from_story\":4,\"valid_until_story\":8}"
+          "^l2": "{\"canon_status\":\"committed\",\"dst\":\"p:b\",\"frame_id\":\"inner\",\"id\":\"^l2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:lin\",\"valid_from_story\":1,\"valid_until_story\":8}"
         },
         "deliveries": {},
         "beliefs": {},
@@ -717,7 +743,7 @@
           "c:lin"
         ]
       ],
-      "notes": "Character located at two disjoint places with overlapping story time in same frame fires R4."
+      "notes": "Character located at two disjoint places with simultaneous starts in same frame fires R4."
     },
     {
       "name": "r4_multi_loc_distinct_frames_allowed",
@@ -814,7 +840,7 @@
           "k": "{\"id\":\"k\",\"kind\":\"Constraint\",\"name\":\"Toll\",\"statement\":\"Pay twice\",\"visibility\":\"secret\"}"
         },
         "beliefs": {
-          "^b": "{\"id\":\"^b\",\"holder\":\"a\",\"target\":\"k\",\"acquisition\":\"initial\",\"epistemic_state\":\"knows_true\"}"
+          "^b": "{\"id\":\"^b\",\"holder\":\"a\",\"target\":\"k\",\"acquisition\":\"inferred\",\"epistemic_state\":\"knows_true\"}"
         }
       },
       "expected_rule_ids": [["R6_EPISTEMIC_LEAK", "error", "^b"]],
@@ -1059,7 +1085,29 @@
       }
     },
     {
-      "name": "r8_duplicate_unique_custody_overlap",
+      "name": "observer_in_room_remote_witness_outside",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "ava": "{\"id\":\"ava\",\"kind\":\"Char\",\"name\":\"Ava\"}",
+          "ben": "{\"id\":\"ben\",\"kind\":\"Char\",\"name\":\"Ben\"}",
+          "in": "{\"id\":\"in\",\"kind\":\"Place\",\"name\":\"Inside\"}",
+          "out": "{\"id\":\"out\",\"kind\":\"Place\",\"name\":\"Outside\"}",
+          "ch": "{\"id\":\"ch\",\"kind\":\"Part\",\"summary\":\"The knock\",\"seen_by\":\"ava\",\"from_page\":1}",
+          "knock": "{\"id\":\"knock\",\"kind\":\"Event\",\"summary\":\"A knock\",\"observers\":[\"ben\"],\"location_id\":\"in\",\"t_page\":1}"
+        },
+        "edges": {
+          "^a": "{\"id\":\"^a\",\"src\":\"ava\",\"rel\":\"located_at\",\"dst\":\"out\",\"valid_from_page\":1}",
+          "^b": "{\"id\":\"^b\",\"src\":\"ben\",\"rel\":\"located_at\",\"dst\":\"out\",\"valid_from_page\":1}"
+        },
+        "deliveries": {
+          "^saw": "{\"id\":\"^saw\",\"recipient_id\":\"ava\",\"channel\":\"visual_action\",\"event_id\":\"knock\",\"summary\":\"She sees the knocker lift\"}"
+        }
+      },
+      "expected_rule_ids": [["R4_SPATIAL_CYCLE_AND_MULTI_LOC","error","ben"]]
+    },
+    {
+      "name": "r8_simultaneous_custody",
       "pack": "fiction",
       "maps": {
         "nodes": {
@@ -1069,7 +1117,7 @@
         },
         "edges": {
           "^h1": "{\"canon_status\":\"committed\",\"dst\":\"o:crown\",\"id\":\"^h1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"holds\",\"src\":\"c:a\",\"valid_from_story\":1,\"valid_until_story\":5}",
-          "^h2": "{\"canon_status\":\"committed\",\"dst\":\"o:crown\",\"id\":\"^h2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"holds\",\"src\":\"c:b\",\"valid_from_story\":3,\"valid_until_story\":7}"
+          "^h2": "{\"canon_status\":\"committed\",\"dst\":\"o:crown\",\"id\":\"^h2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"holds\",\"src\":\"c:b\",\"valid_from_story\":1,\"valid_until_story\":7}"
         },
         "deliveries": {},
         "beliefs": {},
@@ -1083,10 +1131,10 @@
           "o:crown"
         ]
       ],
-      "notes": "Two chars holding same unique=True object over overlapping story times fires R8."
+      "notes": "Two chars holding same unique=True object at once fires R8."
     },
     {
-      "name": "r8_unique_custody_adjacent_handoff_allowed",
+      "name": "r8_unique_custody_missing_handoff",
       "pack": "fiction",
       "maps": {
         "nodes": {
@@ -1103,8 +1151,8 @@
         "reader": {},
         "signals": {}
       },
-      "expected_rule_ids": [],
-      "notes": "Adjacent half-open custody handoff [1,5) -> [5,7) is valid."
+      "expected_rule_ids": [["R8_DUPLICATE_UNIQUE_CUSTODY","warning","o:crown"]],
+      "notes": "Even an explicit end does not explain a change of hands."
     },
     {
       "name": "r9_duplicate_successor",
@@ -1359,7 +1407,7 @@
       "maps": {
         "nodes": {
           "c:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"provenance\":\"author_stated\",\"tags\":[]}",
-          "g:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"dissolved\":true,\"id\":\"g:1\",\"kind\":\"Group\",\"name\":\"Guild\",\"provenance\":\"author_stated\",\"tags\":[],\"valid_from_story\":5}"
+          "g:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"g:1\",\"kind\":\"Group\",\"name\":\"Guild\",\"provenance\":\"author_stated\",\"tags\":[],\"valid_until_story\":5}"
         },
         "edges": {
           "^m": "{\"canon_status\":\"committed\",\"dst\":\"g:1\",\"id\":\"^m\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"member_of\",\"src\":\"c:b\",\"valid_until_story\":6}"
@@ -1376,7 +1424,7 @@
           "^m"
         ]
       ],
-      "notes": "member_of edge overlapping a dissolved group fires F3."
+      "notes": "The group ends at 5 and the membership lasts until 6."
     },
     {
       "name": "e2_invalid_span_missing_doc_or_quote",
@@ -3108,11 +3156,11 @@
         },
         "edges": {},
         "deliveries": {
-          "^told": "{\"id\": \"^told\", \"recipient_id\": \"c:ann\", \"fact_id\": \"f:heir\", \"channel\": \"initial_fact\", \"summary\": \"Told\", \"seq\": 2}"
+          "^told": "{\"id\": \"^told\", \"recipient_id\": \"c:ann\", \"fact_id\": \"f:heir\", \"channel\": \"sensory_clue\", \"summary\": \"Told\", \"seq\": 2}"
         },
         "beliefs": {
           "^before": "{\"id\": \"^before\", \"holder\": \"c:ann\", \"target\": \"f:heir\", \"epistemic_state\": \"suspects\", \"acquisition\": \"inferred\"}",
-          "^after": "{\"id\": \"^after\", \"holder\": \"c:ann\", \"target\": \"f:heir\", \"epistemic_state\": \"knows_true\", \"acquisition\": \"inferred\", \"delivery_id\": \"^told\"}",
+          "^after": "{\"id\": \"^after\", \"holder\": \"c:ann\", \"target\": \"f:heir\", \"epistemic_state\": \"knows_true\", \"acquisition\": \"initial\"}",
           "^bob": "{\"id\": \"^bob\", \"holder\": \"c:bob\", \"target\": \"f:heir\", \"epistemic_state\": \"suspects\", \"acquisition\": \"inferred\"}",
           "^lens": "{\"id\": \"^lens\", \"holder\": \"c:bob\", \"target\": \"f:heir\", \"epistemic_state\": \"knows_true\", \"acquisition\": \"assumed\", \"modality\": \"lens\", \"delivery_id\": null}"
         },
@@ -4243,7 +4291,7 @@
           "^q": "{\"id\":\"^q\",\"src\":\"b\",\"rel\":\"caused_by\",\"dst\":\"a\"}"
         },
         "sayings": {"^s":"{\"id\":\"^s\",\"speaker\":\"c\",\"target\":\"f\",\"how\":\"asserts\",\"words\":\"Full.\"}"},
-        "deliveries": {"^d":"{\"id\":\"^d\",\"recipient_id\":\"c\",\"channel\":\"initial_fact\",\"fact_id\":\"f\",\"summary\":\"Full\"}"}
+        "deliveries": {"^d":"{\"id\":\"^d\",\"recipient_id\":\"c\",\"channel\":\"sensory_clue\",\"fact_id\":\"f\",\"summary\":\"Full\"}"}
       },
       "expected": [
         ["R7_STALE_DEPENDENCY","stale-dependent","warning","^d","target"],
@@ -5342,6 +5390,19 @@
   ],
   "dsl": [
     {
+      "name": "belief_with_evidence_in_header",
+      "files": [["beliefs.ikb","believes(a, f, knows_true, told_by, ^line) ^one\nbelieves(a, f, suspects, inferred, e) ^two [committed] {\"value\":\"salt\"}"]],
+      "maps": {
+        "beliefs": {
+          "^one": "{\"acquisition\":\"told_by\",\"canon_status\":\"tentative\",\"delivery_id\":\"^line\",\"epistemic_state\":\"knows_true\",\"holder\":\"a\",\"id\":\"^one\",\"target\":\"f\"}",
+          "^two": "{\"acquisition\":\"inferred\",\"canon_status\":\"committed\",\"epistemic_state\":\"suspects\",\"holder\":\"a\",\"id\":\"^two\",\"source_event\":\"e\",\"target\":\"f\",\"value\":\"salt\"}"
+        }
+      },
+      "locations": {"^one":["beliefs.ikb",1],"^two":["beliefs.ikb",2]},
+      "allows": [],
+      "errors": []
+    },
+    {
       "name": "plays_and_quoted_step_name",
       "files": [
         [
@@ -5390,7 +5451,7 @@
       "files": [
         [
           "world.ikb",
-          "# every form\n:: c:林 [Char committed] {\"name\":\"林渊\"}\n:: p:hall [Place committed] {\"name\":\"Hall\"}\n:: f:oil [Fact committed] {\"text\":\"Lamp oil\",\"canon_status\":\"committed\"}\nc:林 -located_at-> p:hall ^at [tentative] {\"valid_from_story\":1,\"valid_until_story\":5}\ndelivery( c:林 , initial_fact ) ^d [committed] {\"fact_id\":\"f:oil\",\"summary\":\"Smelled it\"}\nbelieves(c:林, f:oil, suspects) ^b [committed] {\"acquisition\":\"inferred\"}\nreader_knows(f:oil, 12, reliable) ^r [committed] {}\nreader_knows(f:oil, -, ambiguous) ^r2 [committed] {}\nsignal(\"fear, \\\"cold\\\"\", -, 0.30000000000000004) ^s [committed] {\"t_page\":3}\nsignal(tension, c:林, 1) ^s2 [committed] {}\n"
+          "# every form\n:: c:林 [Char committed] {\"name\":\"林渊\"}\n:: p:hall [Place committed] {\"name\":\"Hall\"}\n:: f:oil [Fact committed] {\"text\":\"Lamp oil\",\"canon_status\":\"committed\"}\nc:林 -located_at-> p:hall ^at [tentative] {\"valid_from_story\":1,\"valid_until_story\":5}\ndelivery( c:林 , sensory_clue ) ^d [committed] {\"fact_id\":\"f:oil\",\"summary\":\"Smelled it\"}\nbelieves(c:林, f:oil, suspects) ^b [committed] {\"acquisition\":\"inferred\"}\nreader_knows(f:oil, 12, reliable) ^r [committed] {}\nreader_knows(f:oil, -, ambiguous) ^r2 [committed] {}\nsignal(\"fear, \\\"cold\\\"\", -, 0.30000000000000004) ^s [committed] {\"t_page\":3}\nsignal(tension, c:林, 1) ^s2 [committed] {}\n"
         ]
       ],
       "maps": {
@@ -5403,7 +5464,7 @@
           "^at": "{\"canon_status\":\"tentative\",\"dst\":\"p:hall\",\"id\":\"^at\",\"rel\":\"located_at\",\"src\":\"c:林\",\"valid_from_story\":1,\"valid_until_story\":5}"
         },
         "deliveries": {
-          "^d": "{\"canon_status\":\"committed\",\"channel\":\"initial_fact\",\"fact_id\":\"f:oil\",\"id\":\"^d\",\"recipient_id\":\"c:林\",\"summary\":\"Smelled it\"}"
+          "^d": "{\"canon_status\":\"committed\",\"channel\":\"sensory_clue\",\"fact_id\":\"f:oil\",\"id\":\"^d\",\"recipient_id\":\"c:林\",\"summary\":\"Smelled it\"}"
         },
         "beliefs": {
           "^b": "{\"acquisition\":\"inferred\",\"canon_status\":\"committed\",\"epistemic_state\":\"suspects\",\"holder\":\"c:林\",\"id\":\"^b\",\"target\":\"f:oil\"}"

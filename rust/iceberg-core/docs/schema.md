@@ -2,7 +2,7 @@
 
 ## Line-DSL
 
-One record per line; `#` starts a comment line. The JSON at the end holds every field the front of the line does not. Write `-` for an unknown reader page or a signal with no target. A line replaces the whole record.
+One record per line; `#` starts a comment line. Omit status for `tentative` (`[Event]` or bare `^id`), and omit empty `{}`. Write `-` for an unknown reader page or a signal with no target. A line replaces the whole record.
 
 ```dsl
 :: c:ann [Char committed] {"name":"Ann"}
@@ -24,9 +24,9 @@ e:toast -needs-> f:poison ^need [committed] {}
 c:ann -located_at-> p:hall ^at1 [committed] {"valid_from_story":1}
 p:hall -connected_to-> p:hall ^door [tentative] {"props":{"door":"locked"}}
 e:toast -evokes-> i:fire ^ev1 [committed] {}
-delivery(c:cook, initial_fact) ^d1 [committed] {"fact_id":"f:poison","summary":"The cook saw the vial"}
+believes(c:cook, f:poison, knows_true, initial) ^b0 [committed]
 says(c:cook, f:poison, asserts) ^s_warn [committed] {"event_id":"e:toast","to":["c:ann"],"private":true,"words":"Do not drink."}
-believes(c:ann, f:poison, knows_true) ^b1 [committed] {"acquisition":"told_by","delivery_id":"^s_warn"}
+believes(c:ann, f:poison, knows_true, told_by, ^s_warn) ^b1 [committed]
 reader_knows(f:poison, 12, reliable) ^r1 [committed] {"exposure":"prominent"}
 signal(tension, c:ann, 0.8) ^s1 [committed] {"t_page":3}
 :: escape [Fact committed] {"text":"The cook could slip out."}
@@ -86,9 +86,9 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 | `Event` | **`summary`** (all present see it, put hidden motives and lies in `description` or separate records), `t_story`, `t_page`, `location_id`, character lists `actors`, `participants`, `observers`, `kills`, `posthumous_actors`; `mentions` (list of node IDs, mentioned only), `role` (`turning_point`, `texture`), `turn_type` (`conflict`, `juxtaposition`, `revelation`, `decision`), `track`, `teller` (`Char` or `Voice` telling a tale to `observers`; `Voice` shows as `"narrator"` to readers and is omitted in POV), `staging_pos` |
 | `Fact` | **`text`**, `visibility` (`local` default, `common` everyone, `secret` needs disclosure), `role` (`background`, `clue`, `red_herring`, `secret`, `alibi`, `anomaly`, `claim`, `evidence`, `tombstone`), `truth_mode`, `observable_sign`, `mutability` (`invariant`, `evolving`, `conditional`), `decay_after_story` |
 | `Thread` | **`summary`**, `commitment` (`promised` nags in `open_setups`, `ambient`, `dropped`), `status` (`planted`, `open`, `advanced`, `resolved`, `blocked`, `refuted`, `parked`), `setup_event_id`, `payoff_event_id`, `target_payoff_page`, `needs_plant_before_page`, `last_touched_page`, `closed_by` (list of IDs), `parent_id`, `visibility` (`local` by default, setup alone grants no POV access), `stakes` (object with ID lists `at_risk`, `for_char`), `visible_sign`, `truth_mode`, `track`, `affect_type` (`promise`, `yearning`, `anticipation`, `comfort`), `mode` (`linear`, `recurring`, `ritual`) |
-| `Group` | **`name`**, `aliases` (list), `lang`, `group_kind`, `public_face`, `leader_id`, `home_place_id`, `dissolved` |
+| `Group` | **`name`**, `aliases` (list), `lang`, `group_kind`, `public_face`, `leader_id`, `home_place_id`. End the group with `valid_until_story` |
 | `Constraint` | **`name`**, **`statement`**, `visibility` (as for `Fact`), `layer` (`diegetic`, `norm`, `contract`, `style` author-only narration rule), `rigor` (`hard`, `soft`, `opaque`), `cost_or_consequence`, `enforced_by`, `forbids_tags` (list of strings), `observable_sign`, `exception_or_dissent` |
-| `Part` | **`summary`**, `level` (volume, chapter, beat, section), `parent_id`, `from_page` (runs until the next sibling starts), `before`, `change`, `after`, `voice` (`Voice`/`Char`), `seen_by` (`Char`), `distance` (`1`..`5`), `pace` (`scene`, `summary`, `pause`, `ellipsis`), `dominant`. Children inherit `voice`, `seen_by`, `distance`. Author only |
+| `Part` | **`summary`**, `level` (volume, chapter, beat, section), `parent_id`, `from_page` (runs until the next sibling starts), `before`, `change`, `after`, `voice` (`Voice`/`Char`), `seen_by` (`Char`), `distance` (`1`..`5`), `pace` (`scene`, `summary`, `pause`, `ellipsis`), `dominant`. Children inherit `level`, `voice`, `seen_by`, `distance` and `pace` unless overridden. Author only |
 | `Scheme` | **`name`**, **`steps`** (ordered `{name, means?, by?, optional?}`), `roles` (list of distinct names), `clock` (`page`, `story`, `none`). Author only |
 | `Parallel` | **`sides`** (list of 2+ distinct IDs at top level, or `{"side":"piece"}` map inside `in`; omit sides with no counterpart, a piece may appear on multiple sides), `in` (enclosing `Parallel`; nests), `match` (`same`, `opposite`, `changed`), `ground`, `through` (list of joining IDs), `measure` (standard ID), `unspoken` (flag implicit echoes; target the `Parallel` with a `Saying` when voiced). Author only |
 | `Voice` | **`name`**, `char_id`, `person` (`first`, `second`, `third`), `tense` (`past`, `present`), `knows` (`everything`, `own`; defaults `own` with `char_id`), `to` (`Char`/`Group`), `traits` (list of strings). Author only |
@@ -102,8 +102,8 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 | Record | Fields |
 |---|---|
 | Edge | **`src`**, **`rel`**, **`dst`** (or `a + b` on `depends_on`/`caused_by`), `props` (`public: true` for common knowledge) |
-| Delivery | **`recipient_id`**, **`channel`** (`visual_action`, `sensory_clue`, `initial_fact`), **`summary`**, `fact_id` (`Fact` or `Constraint`), `event_id` (a `sensory_clue` shares only its summary), `t_story`, `seq` (ties go highest first). For secret acts omit `delivery_id` and use `observed` + `source_event` instead of `visual_action` |
-| Belief | **`holder`**, **`target`**, **`epistemic_state`** (`knows_true`, `believes_false`, `suspects`, `unaware`, `uncertain`, `misremembers`), **`acquisition`** (`observed`, `told_by`, `inferred`, `assumed`, `lied_to`, `initial`), `delivery_id` (`Delivery`/`Saying`), `source_event`, `value` (scalar), `modality` (`factual`, `lens`) |
+| Delivery | **`recipient_id`**, **`channel`** (`visual_action`, `sensory_clue`), **`summary`**, `fact_id` (`Fact` or `Constraint`), `event_id` (a `sensory_clue` shares only its summary), `t_story`, `seq` (ties go highest first). Neither channel can tell a secret |
+| Belief | **`holder`**, **`target`**, **`epistemic_state`** (`knows_true`, `believes_false`, `suspects`, `unaware`, `uncertain`, `misremembers`), **`acquisition`** (`observed`, `told_by`, `inferred`, `assumed`, `lied_to`, `initial`: knew from the start, or from its own date if they learned it offstage), `delivery_id` (`Delivery`/`Saying`), `source_event`, `value` (scalar), `modality` (`factual`, `lens`). Optional last pair in `believes(…)` gives acquisition and evidence (`^id` for a Delivery or Saying, node ID for an Event) |
 | Reader | **`target`**, `revealed_at_page`, `exposure` (`withheld`, `buried`, `prominent`, `flagged`), `reliability` (`reliable`, `misreport`, `underreport`, `ambiguous`) |
 | Signal | **`concept`**, **`value`**, `target`, `t_page`, `t_story`, `note`, `secret` |
 | Play | `plays(WHAT, SCHEME, NAME)`: **`what`** (`Event`/`Part` for step; `Char`/`Group`/`Object`/`Fact` for role), **`scheme`**, **`name`** (quote spaces), `in` (`Thread`/`Part` storyline), `implied`, `reversed` (steps only). Author only |
@@ -115,12 +115,12 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 
 | `rel` | `src` | `dst` | `props` / notes |
 |---|---|---|---|
-| `located_at` | any | Place | |
+| `located_at` | any | Place | A Char stays until their next location or located Event. Observers count, mentions and posthumous actors do not. Use story time, or page order for page-only plans |
 | `contains` | any | any | |
 | `connected_to` | Place | Place | `door` (`open`, `closed`, `locked`), `travel_time`, `distance_band` (`adjacent`, `local`, `regional`, `distant`) |
 | `sightline_to` | Place | Place | |
 | `sound_bleeds_to` | Place | Place | |
-| `holds` | Char | Object | has it with them, wherever they are; to own it, use `controls` |
+| `holds` | Char | Object | A `unique` object travels with its keeper until the next `holds` or `located_at`. Name it in Event `mentions` after the old start and by the new one. For ownership use `controls` |
 | `caused_by` | any | any | effect is `src`; `+` joins co-required causes; `ground` |
 | `enables` | any | any | cause is `src`; `ground` |
 | `hinders` | Event, Part, Fact, Constraint, Char, Group, Object | Event, Part, Thread, Want | `severity` (`partial`, `full`) |
@@ -130,8 +130,8 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 | `ends` | Event, Part | Want | author only; stops wanting it |
 | `opposes` | Want | Want | author only; conflicts either way |
 | `needs` | Event, Part, Saying | any node | author only; assumes reader knows `dst` here |
-| `foreshadows` | any | any | setup is `src`; `ground` |
-| `payoff_for` | any | any | payoff is `src`; `ground` |
+| `foreshadows` | any | any | setup is `src`. For Event → Thread use `setup_event_id` instead. `ground` |
+| `payoff_for` | any | any | payoff is `src`. For Event → Thread use `payoff_event_id` instead. `ground` |
 | `depends_on` | any | any | `src` depends on `dst`; `+` joins co-required premises; `ground` |
 | `counts_against` | any | any | author only; `src` questions `dst` (claim, step, or objection); `ground` |
 | `relates_to` | Char, Group | Char, Group | `trust`, `power`, `warmth`, `intimacy`, `friction` (-2..2), `public`, `status_label`, `frame` (one-way in POV unless `public: true` or believed) |

@@ -1,82 +1,19 @@
 use super::*;
 use crate::parts::Layout;
+use crate::positions::Moves;
 use schema::*;
 use std::{cmp::Reverse, collections::BinaryHeap};
 type Interval = (Option<i64>, Option<i64>);
 const WAIVERS: &[&str] = &["Fact", "Constraint"];
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Exclusive {
-    Location,
-    Custody,
-    Control,
-}
+type Claim<'a> = (&'a str, Option<&'a str>, &'a str, &'a str, Interval);
 
-type Scope<'a> = (bool, Option<&'a str>);
-type Claim<'a> = (&'a str, Exclusive, Scope<'a>, &'a str, &'a str, Interval);
-
-/// Which place each place is inside.
-#[derive(Default)]
-struct Inside<'a>(HashMap<&'a str, Vec<&'a str>>);
-
-impl Inside<'_> {
-    /// Being in the kitchen and being in the house is being in one place.
-    fn same_place(&self, a: &str, b: &str) -> bool {
-        self.reaches(a, b) || self.reaches(b, a)
-    }
-
-    fn reaches(&self, from: &str, to: &str) -> bool {
-        let (mut seen, mut queue) = (HashSet::from([from]), vec![from]);
-        while let Some(place) = queue.pop() {
-            if place == to {
-                return true;
-            }
-            let outer = self.0.get(place).into_iter().flatten().copied();
-            queue.extend(outer.filter(|&p| seen.insert(p)));
-        }
-        false
-    }
-}
-
-/// A held thing is wherever its holder is. `scenes` place people by the Events they take part in.
-fn held_elsewhere(claims: &[Claim], scenes: &[Claim], inside: &Inside, report: &mut Report) {
-    let mut at: HashMap<_, Vec<_>> = HashMap::new();
-    for &(x, kind, scope, id, place, span) in claims.iter().chain(scenes) {
-        if kind == Exclusive::Location {
-            at.entry((x, scope)).or_default().push((id, place, span));
-        }
-    }
-    for &(x, kind, scope, hold, holder, span) in claims {
-        if kind != Exclusive::Custody {
-            continue;
-        }
-        let (Some(rests), Some(whereabouts)) = (at.get(&(x, scope)), at.get(&(holder, scope)))
-        else {
-            continue;
-        };
-        for &(rest, place, resting) in rests {
-            let both = intersect(span, resting);
-            let elsewhere = whereabouts
-                .iter()
-                .filter(|&&(_, other, when)| {
-                    overlaps(both, when) && overlaps(both, both) && !inside.same_place(place, other)
-                })
-                .min_by_key(|&&(id, _, (start, _))| (start, id));
-            if let Some(&(shown, other, _)) = elsewhere {
-                report.emit(TWO_LOCATIONS, x, "located_at", &[rest, hold, shown],
-                    format!("{x} lies in {place} while {holder} has it in {other}"),
-                    format!("Set valid_until_story on {rest} no later than {hold} begins, or date {hold} to when {holder} really has it"));
-            }
-        }
-    }
-}
-
-fn conflicts(mut claims: Vec<Claim<'_>>, inside: &Inside, report: &mut Report) {
-    claims.sort_unstable_by_key(|&(x, kind, scope, id, _, (start, _))| (x, kind, scope, start, id));
-    for group in claims.chunk_by(|a, b| (a.0, a.1, a.2) == (b.0, b.1, b.2)) {
+fn check_exclusive_control(mut claims: Vec<Claim<'_>>, report: &mut Report) {
+    claims.sort_unstable_by_key(|&(x, frame, id, _, (start, _))| (x, frame, start, id));
+    for group in claims.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
         let mut ends = BinaryHeap::new();
         let mut open: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
-        for (i, &(x, kind, _, id, owner, (start, end))) in group.iter().enumerate() {
+        for (i, &(x, _, id, owner, (start, end))) in group.iter().enumerate() {
             if !overlaps((start, end), (start, end)) {
                 continue;
             }
@@ -91,28 +28,12 @@ fn conflicts(mut claims: Vec<Claim<'_>>, inside: &Inside, report: &mut Report) {
                     open.remove(other);
                 }
             }
-            let rivals = open.iter().filter(|&(&other, _)| {
-                owner != other && !(kind == Exclusive::Location && inside.same_place(owner, other))
-            });
-            if kind == Exclusive::Control {
-                // F2 reports only the earliest rival still open, not every pair.
-                if let Some(&first) = rivals.filter_map(|(_, ids)| ids.first()).min() {
-                    let prior = group[first].3;
-                    report.emit(TWO_CONTROLLERS, x, "controls", &[prior, id],
-                        "Exclusive control overlaps",
-                        format!("End {prior} or {id} with valid_until_story, or drop props.exclusive from one"));
-                }
-            } else {
-                let (code, field, message) = if kind == Exclusive::Custody {
-                    (TWO_HOLDERS, "holds", "Overlapping custody")
-                } else {
-                    (TWO_LOCATIONS, "located_at", "Overlapping locations")
-                };
-                for &index in rivals.flat_map(|(_, ids)| ids) {
-                    let prior = group[index].3;
-                    report.emit(code, x, field, &[prior, id], message,
-                        format!("Set valid_until_story on {prior} no later than {id} begins, or reject one of them"));
-                }
+            let rivals = open.iter().filter(|&(&other, _)| owner != other);
+            if let Some(&first) = rivals.filter_map(|(_, ids)| ids.first()).min() {
+                let prior = group[first].2;
+                report.emit(TWO_CONTROLLERS, x, "controls", &[prior, id],
+                    "Exclusive control overlaps",
+                    format!("End {prior} or {id} with valid_until_story, or drop props.exclusive from one"));
             }
             open.entry(owner).or_default().insert(i);
             if let Some(t) = end {
@@ -218,7 +139,6 @@ impl<'a> Dag<'a> {
 #[derive(Default)]
 struct Perception<'a> {
     about_event: HashSet<(&'a str, &'a str)>,
-    at: HashMap<&'a str, Vec<(&'a str, Interval)>>,
     paths: HashMap<(&'a str, &'a str), Vec<Interval>>,
 }
 
@@ -230,6 +150,7 @@ impl<'a> Perception<'a> {
         b: &Belief,
         secret: bool,
         event: bool,
+        moves: &Moves,
     ) -> bool {
         // Hearing about a tale does not put a witness inside it.
         let foreign = |id: &str| live.get(id).is_some_and(|x| x.frame_id != r.frame_id);
@@ -244,7 +165,7 @@ impl<'a> Perception<'a> {
                 Body::Delivery(d) => {
                     !foreign(&b.target)
                         && !d.event_id.as_deref().is_some_and(foreign)
-                        && d.authorizes(b, secret, event, r.valid_from_story)
+                        && d.authorizes(b, secret, event)
                 }
                 Body::Saying(s) => s.authorizes(d, r, b, |id| live.get(id).copied()),
                 _ => false,
@@ -261,9 +182,14 @@ impl<'a> Perception<'a> {
             return false;
         };
         if secret && b.epistemic_state == Epistemic::KnowsTrue {
-            return b.acquisition == Acquisition::Observed
+            let shown = match b.acquisition {
+                Acquisition::Observed => self.about_event.contains(&(b.target.as_str(), source)),
+                // Working it out needs a scene to do it in, not one that gives it away.
+                Acquisition::Inferred => true,
+                _ => false,
+            };
+            return shown
                 && !matches!((ev.t_story, r.valid_from_story), (Some(et), Some(bt)) if et > bt)
-                && self.about_event.contains(&(b.target.as_str(), source))
                 && ev.witnesses_char(&b.holder);
         }
         if secret || (event && source != b.target) {
@@ -275,25 +201,15 @@ impl<'a> Perception<'a> {
         let Some(loc) = ev.location_id.as_deref() else {
             return false;
         };
-        let mut seen = HashSet::new();
-        for &(h, p) in self.at.get(b.holder.as_str()).into_iter().flatten() {
-            if !current(p, ev.t_story) || !seen.insert(h) {
-                continue;
-            }
-            if h == loc {
-                return true;
-            }
-            if self
-                .paths
-                .get(&(h, loc))
-                .into_iter()
-                .flatten()
-                .any(|&pp| current(pp, ev.t_story))
-            {
-                return true;
-            }
-        }
-        false
+        moves.at_scene(r, &b.holder, ev).is_some_and(|h| {
+            h == loc
+                || self
+                    .paths
+                    .get(&(h, loc))
+                    .into_iter()
+                    .flatten()
+                    .any(|&pp| current(pp, ev.t_story))
+        })
     }
 }
 
@@ -316,18 +232,6 @@ impl Record {
     pub(crate) fn secret_fact_or_rule(&self) -> bool {
         matches!(self.body, Body::Fact(_) | Body::Constraint(_))
             && self.visibility() == Some(Visibility::Secret)
-    }
-    pub(crate) fn overlaps(&self, other: &Record) -> bool {
-        let has_story = |r: &Record| r.valid_from_story.is_some() || r.valid_until_story.is_some();
-        if has_story(self) && has_story(other) {
-            overlaps(self.span(), other.span())
-        } else {
-            overlaps(self.span(), other.span())
-                && overlaps(
-                    (self.valid_from_page, self.valid_until_page),
-                    (other.valid_from_page, other.valid_until_page),
-                )
-        }
     }
 
     fn span(&self) -> Interval {
@@ -476,69 +380,29 @@ impl<'a> Graph<'a> {
 }
 
 impl Delivery {
-    pub(crate) fn authorizes(
-        &self,
-        b: &Belief,
-        secret: bool,
-        event: bool,
-        known: Option<i64>,
-    ) -> bool {
-        use Channel::*;
-        if self.recipient_id != b.holder {
+    pub(crate) fn authorizes(&self, b: &Belief, secret: bool, event: bool) -> bool {
+        // Neither a glimpse nor a clue says what a secret means.
+        if secret || self.recipient_id != b.holder {
             return false;
         }
         let same_event =
             self.event_id.is_none() || b.source_event.is_none() || self.event_id == b.source_event;
-        if secret && b.epistemic_state == Epistemic::KnowsTrue {
-            return self.fact_id.as_ref() == Some(&b.target)
-                && self.channel == InitialFact
-                && !matches!((self.t_story, known), (Some(t), Some(k)) if t > k)
-                && (b.acquisition != Acquisition::Observed || same_event);
-        }
         if !same_event
             || (event && self.event_id.as_ref() != Some(&b.target))
             || (!event && self.fact_id.is_some() && self.fact_id.as_ref() != Some(&b.target))
         {
             return false;
         }
-        match self.channel {
-            InitialFact => self.fact_id.as_ref() == Some(&b.target),
-            SensoryClue => !secret && b.epistemic_state != Epistemic::KnowsTrue,
-            VisualAction => !secret,
-        }
+        self.channel == Channel::VisualAction || b.epistemic_state != Epistemic::KnowsTrue
     }
 }
 
 impl<'a> Perception<'a> {
-    fn spatial(
-        &mut self,
-        live: &HashMap<&str, &Record>,
-        claims: &mut Vec<Claim<'a>>,
-        r: &'a Record,
-        e: &'a Edge,
-    ) {
+    fn spatial(&mut self, r: &'a Record, e: &'a Edge) {
         use Rel::*;
         let (src, dst) = (e.src.as_str(), e.dst.first());
-        let scope = (
-            r.canon_status == Status::Hypothetical,
-            r.frame_id.as_deref(),
-        );
         let span = r.span();
-        let exclusive = |x: &str, custody: bool| match live.get(x).map(|r| &r.body) {
-            Some(Body::Char(_)) => !custody,
-            Some(Body::Object(Object { unique: true, .. })) => true,
-            _ => false,
-        };
         match e.rel {
-            LocatedAt => {
-                if exclusive(src, false) {
-                    claims.push((src, Exclusive::Location, scope, &r.id, dst, span));
-                }
-                self.at.entry(src).or_default().push((dst, span));
-            }
-            Holds if exclusive(dst, true) => {
-                claims.push((dst, Exclusive::Custody, scope, &r.id, src, span))
-            }
             SightlineTo => self.paths.entry((src, dst)).or_default().push(span),
             SoundBleedsTo => self.paths.entry((dst, src)).or_default().push(span),
             _ => {}
@@ -558,9 +422,7 @@ pub(super) fn validate(
     let live = &graph.live;
     let mut perceptions: HashMap<_, Perception> = HashMap::new();
     let mut frames = Dag::default();
-    let mut claims = Vec::new();
-    let mut scenes: Vec<Claim> = Vec::new();
-    let mut inside = Inside::default();
+    let moves = Moves::new(live.values().copied(), |id| live.get(id).copied());
     let mut acting = Vec::new();
     let mut causal = Dag::default();
     let mut warrants = Dag::default();
@@ -607,7 +469,6 @@ pub(super) fn validate(
             }) => {
                 check("parent_place_id", parent, &["Place"]);
                 places.entry(frame).or_default().add(parent, id);
-                inside.0.entry(id).or_default().push(parent);
             }
             Body::Want(w) => {
                 check("owner", &w.owner, &["Char", "Group"]);
@@ -933,21 +794,6 @@ pub(super) fn validate(
                 if let Some(loc) = location_id {
                     check("location_id", loc, &["Place"]);
                 }
-                if let (Some(place), Some(t)) = (location_id, *t_story) {
-                    let scope = (r.canon_status == Status::Hypothetical, frame);
-                    let when = (Some(t), Some(t.saturating_add(1)));
-                    let there = actors.iter().chain(participants);
-                    scenes.extend(there.filter(|c| !posthumous_actors.contains(*c)).map(|c| {
-                        (
-                            c.as_str(),
-                            Exclusive::Location,
-                            scope,
-                            id,
-                            place.as_str(),
-                            when,
-                        )
-                    }));
-                }
                 if let Some(t) = *t_story {
                     for c in kills {
                         death(c, frame, t, r.canon_status);
@@ -1093,15 +939,56 @@ pub(super) fn validate(
                     continue;
                 }
                 let perception = perceptions.entry(frame).or_default();
-                perception.spatial(live, &mut claims, r, e);
+                perception.spatial(r, e);
                 let (Some(src), Some(dst)) = (live.get(a), live.get(b)) else {
                     continue;
                 };
                 match e.rel {
+                    MemberOf | Controls if pack == Pack::Fiction => {
+                        let group = if e.rel == Controls { src } else { dst };
+                        let Some(end) = group.valid_until_story else {
+                            continue;
+                        };
+                        if matches!(group.body, Body::Group(_))
+                            && group.frame_id == r.frame_id
+                            && r.valid_until_story.is_none_or(|t| t > end)
+                        {
+                            let advice = if r.valid_from_story.is_some_and(|t| t >= end) {
+                                format!("Move {id} before {end} or remove it")
+                            } else {
+                                format!("Set valid_until_story on {id} to {end} or earlier")
+                            };
+                            report.emit(
+                                GROUP_DISSOLVED,
+                                id,
+                                "valid_until_story",
+                                &[&group.id],
+                                format!("{id} outlasts {} which ends at {end}", group.id),
+                                advice,
+                            );
+                        }
+                    }
                     Enables if !exempt => causal.add(a, b),
                     Contains => {
                         places.entry(frame).or_default().add(a, b);
-                        inside.0.entry(b).or_default().push(a);
+                    }
+                    Foreshadows | PayoffFor
+                        if matches!(src.body, Body::Event(_))
+                            && matches!(dst.body, Body::Thread(_)) =>
+                    {
+                        let field = if e.rel == Foreshadows {
+                            "setup_event_id"
+                        } else {
+                            "payoff_event_id"
+                        };
+                        report.emit(
+                            REF_WRONG_KIND,
+                            id,
+                            "dst",
+                            &[a, b],
+                            "Record the setup or answer on the Thread itself",
+                            format!("Remove {id} and set {field} on {b} to {a}"),
+                        );
                     }
                     Foreshadows | PayoffFor if !exempt => {
                         let (setup, payoff) = if e.rel == Foreshadows {
@@ -1192,8 +1079,7 @@ pub(super) fn validate(
             dag.check(PLACE_CYCLE, "parent_place_id", live, report);
         }
         fiction(live, &canon_deaths, report);
-        held_elsewhere(&claims, &scenes, &inside, report);
-        conflicts(claims, &inside, report);
+        moves.check(live, report);
         for (e, c, field, frame, t) in acting {
             if all_deaths.get(&(c, frame)).is_some_and(|&d| t > d) {
                 report.emit(
@@ -1214,12 +1100,13 @@ pub(super) fn validate(
             let secret = target.is_some_and(Record::secret_fact_or_rule);
             let event = target.is_some_and(|t| matches!(t.body, Body::Event(_)));
             if b.modality == Modality::Lens
+                || b.acquisition == Acquisition::Initial
                 || !(b.acquisition == Acquisition::Observed
                     || (secret && b.epistemic_state == Epistemic::KnowsTrue))
                 || perceptions
                     .entry(r.frame_id.as_deref())
                     .or_default()
-                    .authorized(live, r, b, secret, event)
+                    .authorized(live, r, b, secret, event, &moves)
             {
                 continue;
             }
@@ -1231,8 +1118,8 @@ pub(super) fn validate(
             {
                 (
                     LEAK_SECRET,
-                    "Secret fact or rule requires an initial_fact Delivery (fact_id), a hearable Saying with non-empty words, or direct observation of an event it is about",
-                    format!("Record a Saying about {target_id} with words that {holder} can hear (or an initial_fact delivery to {holder}), and set delivery_id on {id}; or for direct observation (including visual_action) remove delivery_id, set acquisition='observed', and cite a source_event where {holder} is present and {target_id} is about it"),
+                    "Nothing shows how a secret was learned: it needs a hearable Saying with words, an event, or acquisition='initial'",
+                    format!("Record a Saying about {target_id} with words that {holder} can hear, and set delivery_id on {id}; or remove delivery_id and set acquisition='initial' if {holder} knew it from the start, 'inferred' with the source_event where {holder} works it out, or 'observed' with one that {target_id} is about"),
                 )
             } else {
                 (
@@ -1317,6 +1204,15 @@ pub(super) fn validate(
 
 /// A Part's `seen_by` character (own or inherited) is absent from an event shown on its pages.
 fn check_part_perspective(live: &HashMap<&str, &Record>, layout: &Layout<'_>, report: &mut Report) {
+    let remote: HashSet<_> = live
+        .values()
+        .filter_map(|r| match &r.body {
+            Body::Delivery(d) if d.channel == Channel::VisualAction && r.frame_id.is_none() => {
+                Some((d.event_id.as_deref()?, d.recipient_id.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
     for (&ev_id, &r) in live {
         let Body::Event(ev) = &r.body else { continue };
         if r.frame_id.is_some() {
@@ -1327,7 +1223,7 @@ fn check_part_perspective(live: &HashMap<&str, &Record>, layout: &Layout<'_>, re
             let Some((seen_by, owner)) = layout.effective_seen_by(part_id) else {
                 continue;
             };
-            if ev.present_chars().any(|c| c == seen_by) {
+            if ev.present_chars().any(|c| c == seen_by) || remote.contains(&(ev_id, seen_by)) {
                 continue;
             }
             let mut witnesses = vec![part_id, seen_by];
@@ -1341,7 +1237,7 @@ fn check_part_perspective(live: &HashMap<&str, &Record>, layout: &Layout<'_>, re
                 &witnesses,
                 format!("Part {part_id} is seen_by {seen_by}, who is not present in {ev_id}"),
                 format!(
-                    "Add {seen_by} to actors, participants or observers on {ev_id}, or change seen_by on {owner}"
+                    "List {seen_by} on {ev_id} if present, give them a visual_action delivery if watching remotely, or change seen_by on {owner}"
                 ),
             );
         }
@@ -1626,7 +1522,6 @@ fn fiction(
             }
             Body::Group(Group {
                 leader_id: Some(leader),
-                dissolved: false,
                 ..
             }) => {
                 if deaths
@@ -1659,46 +1554,13 @@ fn fiction(
                     breach(live, &index, r, e, src, dst, report);
                 }
                 if e.rel == Controls && e.flag("exclusive") {
-                    claims.push((
-                        b,
-                        Exclusive::Control,
-                        (false, r.frame_id.as_deref()),
-                        id,
-                        a,
-                        time,
-                    ));
-                }
-                let group = match e.rel {
-                    Controls => src,
-                    MemberOf => dst,
-                    _ => continue,
-                };
-                if matches!(
-                    group.body,
-                    Body::Group(Group {
-                        dissolved: true,
-                        ..
-                    })
-                ) && group.frame_id == r.frame_id
-                    && overlaps(time, group.span())
-                {
-                    report.emit(
-                        GROUP_DISSOLVED,
-                        id,
-                        if e.rel == Controls { "src" } else { "dst" },
-                        &[&group.id],
-                        "Relation overlaps group dissolution",
-                        format!(
-                            "Set valid_until_story on {id} to before {} dissolves",
-                            group.id
-                        ),
-                    );
+                    claims.push((b, r.frame_id.as_deref(), id, a, time));
                 }
             }
             _ => {}
         }
     }
-    conflicts(claims, &Inside::default(), report);
+    check_exclusive_control(claims, report);
 }
 
 /// F1 and F4 for one committed `violates` edge on a hard constraint.

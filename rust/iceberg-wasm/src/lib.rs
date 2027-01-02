@@ -41,7 +41,7 @@ struct MergeOptions {
 struct PovOptions {
     as_of_story: Option<i64>,
     as_of_page: Option<i64>,
-    include_tentative: bool,
+    canon_only: bool,
     include_undated_reveals: bool,
     max_content_rating: Option<ContentRating>,
     inside: Option<String>,
@@ -51,7 +51,7 @@ struct PovOptions {
 #[serde(default, deny_unknown_fields)]
 struct ReaderOptions {
     as_of_story: Option<i64>,
-    include_tentative: bool,
+    canon_only: bool,
     include_undated_reveals: bool,
     include_quotes: bool,
     max_content_rating: Option<ContentRating>,
@@ -69,6 +69,7 @@ struct FindOptions {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct PassageOptions {
+    canon_only: bool,
     detail: Option<Detail>,
     limit: Option<usize>,
 }
@@ -214,6 +215,7 @@ pub fn query_passage(
         line,
         o.detail.unwrap_or(Detail::Compact),
         o.limit.unwrap_or(MAX_LIMIT),
+        o.canon_only,
     )?)
 }
 
@@ -242,7 +244,7 @@ pub fn project_pov(
     let key = ProjectionKey {
         as_of_story: o.as_of_story,
         as_of_page: o.as_of_page,
-        include_tentative: o.include_tentative,
+        canon_only: o.canon_only,
         include_undated_reveals: o.include_undated_reveals,
         max_content_rating: o.max_content_rating,
         inside: o.inside,
@@ -262,7 +264,7 @@ pub fn project_reader(
     let o: ReaderOptions = options(opts)?;
     let key = ProjectionKey {
         as_of_story: o.as_of_story,
-        include_tentative: o.include_tentative,
+        canon_only: o.canon_only,
         include_undated_reveals: o.include_undated_reveals,
         include_quotes: o.include_quotes,
         max_content_rating: o.max_content_rating,
@@ -331,12 +333,14 @@ pub fn render_project_markdown(
     #[wasm_bindgen(js_name = sourceTexts, unchecked_optional_param_type = "Record<string, string>")]
     source_texts: &JsValue,
     #[wasm_bindgen(unchecked_optional_param_type = "Record<string, Passage>")] passages: &JsValue,
+    #[wasm_bindgen(unchecked_optional_param_type = "boolean")] canon_only: Option<bool>,
 ) -> Result<String, JsError> {
     Ok(core_lib::render_project_markdown_with_passages(
         &read("kb", kb)?,
         &optional::<BTreeMap<String, Passage>>("passages", passages)?,
         &optional::<Documents>("sourceTexts", source_texts)?,
         "",
+        canon_only.unwrap_or_default(),
     )?)
 }
 

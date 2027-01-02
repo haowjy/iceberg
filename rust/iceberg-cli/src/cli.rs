@@ -68,9 +68,9 @@ struct Cuts {
     /// Page cutoff (syuzhet)
     #[arg(long, value_name = "N", allow_negative_numbers = true)]
     page: Option<i64>,
-    /// Include tentative records
+    /// Show only committed records
     #[arg(long)]
-    include_tentative: bool,
+    canon_only: bool,
     /// With a cutoff: include what has no date
     #[arg(long)]
     include_undated: bool,
@@ -100,7 +100,7 @@ impl Cuts {
             pov_char_id: pov.cloned(),
             as_of_story: self.story,
             as_of_page: self.page,
-            include_tentative: self.include_tentative,
+            canon_only: self.canon_only,
             include_undated_reveals: self.include_undated,
             max_content_rating: self.max_content_rating,
             inside: self.inside.clone(),
@@ -181,6 +181,8 @@ enum Cmd {
     },
     /// Records on a passage (FILE.md or FILE.md:LINE) and those one step away
     Passage {
+        #[arg(long)]
+        canon_only: bool,
         /// Markdown file or FILE.md:LINE
         #[arg(value_name = "FILE.md[:LINE]")]
         target: String,
@@ -293,6 +295,8 @@ enum Cmd {
     },
     /// Write every record as a page to read, with links to the passages. It holds every secret
     Render {
+        #[arg(long)]
+        canon_only: bool,
         /// The page to write (default: print it)
         #[arg(long, value_name = "FILE.md")]
         out: Option<PathBuf>,
@@ -312,6 +316,9 @@ struct McpArgs {
     /// read serves the author; pov-read serves one view, which its callers can neither see nor change
     #[arg(long, default_value = "read", value_parser = ["read", "pov-read"])]
     profile: String,
+    /// Serve only committed records on pov-read
+    #[arg(long)]
+    canon_only: bool,
     /// pov-read: whose view
     #[arg(long, value_name = "MODE", value_parser = one_of::<ProjectionMode>(["pov", "reader"]))]
     lock_mode: Option<ProjectionMode>,
@@ -343,6 +350,7 @@ impl McpArgs {
             || self.lock_pov.is_some()
             || self.lock_story.is_some()
             || self.lock_page.is_some()
+            || self.canon_only
             || self.lock_inside.is_some()
             || self.include_quotes
             || self.max_content_rating.is_some();
@@ -376,6 +384,7 @@ impl McpArgs {
                     include_quotes: self.include_quotes,
                     max_content_rating: self.max_content_rating,
                     inside: self.lock_inside.clone(),
+                    canon_only: self.canon_only,
                     ..ProjectionKey::new(mode)
                 }))
             }
@@ -488,11 +497,12 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             answer(result, lines.join("\n"))
         }
         Cmd::Passage {
+            canon_only,
             target,
             limit,
             detail,
         } => {
-            let result = reads::passage(&reader()?, target, *detail, *limit)?;
+            let result = reads::passage(&reader()?, target, *detail, *limit, *canon_only)?;
             let text = passaged(&result);
             answer(result, text)
         }
@@ -549,7 +559,12 @@ fn run_command(cli: &Cli) -> Result<Answer> {
                 .map(|n| {
                     let [id, kind, label] =
                         ["id", "kind", "label"].map(|k| n[k].as_str().unwrap_or_default());
-                    format!("{id}\t[{kind}]\t{label}")
+                    let mark = if n["canon_status"] == "tentative" {
+                        " tentative"
+                    } else {
+                        ""
+                    };
+                    format!("{id}\t[{kind}{mark}]\t{label}")
                 })
                 .collect();
             if found["truncated"] == true {
@@ -621,8 +636,8 @@ fn run_command(cli: &Cli) -> Result<Answer> {
                 "mermaid",
             )
         }
-        Cmd::Render { out } => {
-            let result = text::render(&reader()?, out.as_deref())?;
+        Cmd::Render { out, canon_only } => {
+            let result = text::render(&reader()?, out.as_deref(), *canon_only)?;
             match out {
                 Some(out) => answer(
                     result,
@@ -686,8 +701,14 @@ fn recalled(result: &Value) -> String {
             .as_i64()
             .map_or("no page".into(), |page| format!("page {page}"));
         let via = strings(&plant["via"]).join(", ");
+        let status = text(&plant["canon_status"]);
+        let mark = if !status.is_empty() && status != "committed" {
+            format!(" [{status}]")
+        } else {
+            String::new()
+        };
         lines.push(format!(
-            "planted by {} ({page}, via {via}): {}",
+            "planted by {}{mark} ({page}, via {via}): {}",
             text(&plant["id"]),
             text(&plant["label"])
         ));
@@ -767,8 +788,13 @@ fn scheme_text(result: &Value, full: bool) -> String {
     let mut lines = vec![if full {
         str_of(&result["dsl"]).to_string()
     } else {
+        let mark = if str_of(&result["dsl"]).contains(" tentative]") {
+            " tentative"
+        } else {
+            ""
+        };
         format!(
-            "{id} [Scheme] {} (clock {})",
+            "{id} [Scheme{mark}] {} (clock {})",
             str_of(&note["name"]),
             str_of(&note["clock"])
         )

@@ -224,7 +224,13 @@ pub fn render_pov_markdown<'a>(
         .map(|r| bullet(r, &labels, names_only))
         .collect();
     push_section(&mut lines, "Inside tales", tale_rows);
-    let signs = traces.iter().map(|t| format!("- {}", one_line(&t.text)));
+    let signs = traces.iter().map(|t| {
+        if t.tentative {
+            format!("- [tentative] {}", one_line(&t.text))
+        } else {
+            format!("- {}", one_line(&t.text))
+        }
+    });
     push_section(&mut lines, "In plain sight", signs.collect());
     lines.join("\n")
 }
@@ -481,7 +487,7 @@ pub fn render_project_markdown(
     source_texts: &Documents,
     link_prefix: &str,
 ) -> Result<String, ProjectionError> {
-    render_project_markdown_with_passages(maps, &BTreeMap::new(), source_texts, link_prefix)
+    render_project_markdown_with_passages(maps, &BTreeMap::new(), source_texts, link_prefix, false)
 }
 
 /// Like `render_project_markdown`, also quoting paragraphs attached via hidden `<!-- ikb` blocks.
@@ -490,9 +496,10 @@ pub fn render_project_markdown_with_passages(
     passages: &BTreeMap<String, Passage>,
     source_texts: &Documents,
     link_prefix: &str,
+    canon_only: bool,
 ) -> Result<String, ProjectionError> {
     let q = QueryContext {
-        include_tentative: true,
+        canon_only,
         ..Default::default()
     };
     let snap = snapshot(maps, &q)?;
@@ -596,8 +603,10 @@ impl Page<'_> {
             let Some(r) = self.snap.get(id) else { continue };
             let Body::Part(p) = &r.body else { continue };
             out += &format!("{indent}- **{}** `{id}`", one_line(&p.summary));
-            let marks: Vec<_> = (!p.level.is_empty())
-                .then(|| one_line(&p.level))
+            let marks: Vec<_> = telling
+                .layout
+                .effective_level(id)
+                .map(one_line)
                 .into_iter()
                 .chain(r.marks())
                 .collect();

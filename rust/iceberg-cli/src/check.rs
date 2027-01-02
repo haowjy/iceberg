@@ -71,8 +71,8 @@ fn edit_notes(after: &ParseResult, before: &ParseResult) -> Result<Vec<EditNote>
     {
         return Ok(vec![]);
     }
-    let old_snap = passage_snapshot(&before.maps)?;
-    let snap = passage_snapshot(&after.maps)?;
+    let old_snap = passage_snapshot(&before.maps, false)?;
+    let snap = passage_snapshot(&after.maps, false)?;
     // Edited, removed or superseded.
     let changed: BTreeSet<&str> = old_snap
         .records
