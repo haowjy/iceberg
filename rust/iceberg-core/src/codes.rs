@@ -50,6 +50,8 @@ codes! {
     PART_PAGES = "R3_TEMPORAL_PARADOX" "part-pages-clash" "warning";
     PLACE_CYCLE = "R4_SPATIAL_CYCLE_AND_MULTI_LOC" "place-cycle" "error";
     TWO_LOCATIONS = "R4_SPATIAL_CYCLE_AND_MULTI_LOC" "simultaneous-locations" "error";
+    AGE_CLASH = "R14_AGES" "age-clash" "warning";
+    AGE_UNCHECKED = "R14_AGES" "age-unchecked" "warning";
     DEAD_ACTOR = "R5_DEAD_ACTOR_ACTING" "dead-actor-acting" "error";
     LEAK_SECRET = "R6_EPISTEMIC_LEAK" "epistemic-leak-secret" "error";
     LEAK_UNOBSERVED = "R6_EPISTEMIC_LEAK" "epistemic-leak-unobserved" "error";

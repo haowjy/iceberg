@@ -1334,6 +1334,11 @@ impl<'a> View<'a> {
                 } else {
                     self.reference(&x.teller)
                 },
+                ages: x
+                    .ages
+                    .into_iter()
+                    .filter(|(who, _)| self.own_char == Some(who))
+                    .collect(),
                 ..Default::default()
             }),
             Body::Thread(x) => {
@@ -1376,6 +1381,7 @@ impl<'a> View<'a> {
                 name: x.name,
                 statement: x.statement,
                 observable_sign: x.observable_sign,
+                year: x.year,
                 ..Default::default()
             }),
             Body::Edge(x) => {

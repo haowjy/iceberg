@@ -1,4 +1,5 @@
 #![doc = include_str!("../README.md")]
+mod ages;
 mod allow;
 mod codes;
 mod docs;
@@ -25,6 +26,7 @@ mod snapshot;
 mod telling;
 mod transaction;
 
+pub use ages::own_age;
 pub use allow::*;
 use codes::*;
 pub use codes::{Code, CODES};

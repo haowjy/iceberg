@@ -2,6 +2,80 @@
   "version": "0.7.0",
   "cases": [
     {
+      "name": "ages_follow_the_year",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "ann": "{\"id\":\"ann\",\"kind\":\"Char\",\"name\":\"Ann\"}",
+          "calendar": "{\"id\":\"calendar\",\"kind\":\"Constraint\",\"name\":\"Calendar\",\"statement\":\"One step is a month\",\"year\":12}",
+          "first": "{\"id\":\"first\",\"kind\":\"Event\",\"summary\":\"first\",\"t_story\":160,\"ages\":{\"ann\":13}}",
+          "second": "{\"id\":\"second\",\"kind\":\"Event\",\"summary\":\"second\",\"t_story\":163,\"ages\":{\"ann\":13}}",
+          "too_old": "{\"id\":\"too_old\",\"kind\":\"Event\",\"summary\":\"too_old\",\"t_story\":175,\"ages\":{\"ann\":15}}",
+          "grown": "{\"id\":\"grown\",\"kind\":\"Event\",\"summary\":\"grown\",\"t_story\":176,\"ages\":{\"ann\":14}}",
+          "tale": "{\"id\":\"tale\",\"kind\":\"Event\",\"summary\":\"A tale\",\"t_story\":5,\"teller\":\"ann\"}",
+          "inside": "{\"id\":\"inside\",\"kind\":\"Event\",\"summary\":\"inside\",\"t_story\":1,\"ages\":{\"ann\":90},\"frame_id\":\"tale\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R14_AGES",
+          "warning",
+          "too_old"
+        ]
+      ],
+      "notes": "13 at 160 and at 163 leaves a birth after -5, so 15 at 175 is a step too soon. Ages inside a tale keep their own clock."
+    },
+    {
+      "name": "ages_need_a_year_and_a_time",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "ann": "{\"id\":\"ann\",\"kind\":\"Char\",\"name\":\"Ann\"}",
+          "no_year": "{\"id\":\"no_year\",\"kind\":\"Event\",\"summary\":\"no_year\",\"t_story\":160,\"ages\":{\"ann\":13}}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R14_AGES",
+          "warning",
+          "no_year"
+        ]
+      ]
+    },
+    {
+      "name": "ages_need_a_story_time",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "ann": "{\"id\":\"ann\",\"kind\":\"Char\",\"name\":\"Ann\"}",
+          "calendar": "{\"id\":\"calendar\",\"kind\":\"Constraint\",\"name\":\"Calendar\",\"statement\":\"One step is a month\",\"year\":12}",
+          "no_time": "{\"id\":\"no_time\",\"kind\":\"Event\",\"summary\":\"no_time\",\"ages\":{\"ann\":13}}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R14_AGES",
+          "warning",
+          "no_time"
+        ]
+      ]
+    },
+    {
       "name": "thread_ends_are_fields",
       "pack": "fiction",
       "maps": {
@@ -4965,6 +5039,16 @@
     }
   ],
   "wire": [
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Event\",\"summary\":\"A\",\"ages\":{\"ann\":-1}}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Constraint\",\"name\":\"A\",\"statement\":\"B\",\"year\":0}",
+      "valid": false
+    },
     {
       "map": "nodes",
       "record": "{\"id\":\"x\",\"kind\":\"Part\",\"summary\":\"A\",\"pace\":\"scene\"}",
