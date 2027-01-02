@@ -78,7 +78,7 @@ reader_knows(silent,3,misreport) ^fake [committed] {}
 }
 
 #[test]
-fn a_tale_carries_the_page_of_its_telling_and_keeps_its_own_clock() {
+fn a_tale_needs_its_own_page_and_keeps_its_own_clock() {
     let dir = Dir::new(&[
         ("iceberg.toml", ""),
         (
@@ -95,7 +95,7 @@ fn a_tale_carries_the_page_of_its_telling_and_keeps_its_own_clock() {
         .ikb(&["slice", "tales", "frame", "--json"])
         .exits(0)
         .json();
-    assert_eq!(out["notes"]["once"]["page"], 8);
+    assert!(out["notes"]["once"]["page"].is_null());
     assert_eq!(out["notes"]["once"]["story"], 2);
     let cut = dir
         .ikb(&["slice", "without", "a", "--json"])

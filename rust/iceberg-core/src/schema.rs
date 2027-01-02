@@ -514,12 +514,11 @@ impl Prop {
     pub fn of(rel: Rel, key: &str) -> Option<Self> {
         use Rel::*;
         Some(match (rel, key) {
-            (_, "anachrony")
+            (_, "anachrony" | "public")
             | (BoundBy, "exempt")
-            | (Violates, "detected" | "cost_paid" | "public")
+            | (Violates, "detected" | "cost_paid")
             | (Controls, "exclusive")
             | (MemberOf, "covert")
-            | (RelatesTo, "public")
             | (Evokes, "real") => Prop::Flag,
             (ConnectedTo, "door") => Prop::OneOf(&["open", "closed", "locked"]),
             (ConnectedTo, "distance_band") => {
@@ -1350,6 +1349,22 @@ impl Saying {
             if addressed || (!self.private && e.witnesses_char(who)))
     }
 
+    /// An assertion at the telling can disclose one item from that tale.
+    /// Questions and denials give the listener the words alone.
+    pub(crate) fn tells_from<'a>(
+        &self,
+        target: &Record,
+        get: impl Fn(&str) -> Option<&'a Record>,
+    ) -> bool {
+        self.how == Some(SayingHow::Asserts)
+            && !self.words.trim().is_empty()
+            && self.target.as_ref() == Some(&target.id)
+            && self.event_id.as_ref().is_some_and(|id| {
+                target.frame_id.as_ref() == Some(id)
+                    && matches!(get(id).map(|r| &r.body), Some(Body::Event(e)) if e.teller.is_some())
+            })
+    }
+
     pub(crate) fn authorizes<'a>(
         &self,
         line: &'a Record,
@@ -1369,6 +1384,11 @@ impl Saying {
             .as_deref()
             .and_then(&get)
             .and_then(|e| e.frame_id.as_ref());
+        if get(&b.target).is_some_and(|target| {
+            target.frame_id != belief.frame_id && !self.tells_from(target, &get)
+        }) {
+            return false;
+        }
         let spoken = Floors::from_lookup(line, &get).story;
         if line.frame_id.as_ref().or(event_frame) != belief.frame_id.as_ref()
             || event_frame.is_some_and(|frame| Some(frame) != belief.frame_id.as_ref())
@@ -1772,7 +1792,27 @@ impl Record {
                 return Err("Unexpected kind on assertion".into());
             }
         }
-        let r: Record = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        let r = Record::deserialize(&value).map_err(|err| {
+            // Serde drops field paths inside flattened, tagged bodies.
+            // Reproduce the type error with just that field on bad input.
+            let message = err.to_string();
+            if message.starts_with("missing field") {
+                return message;
+            }
+            let mut probe = serde_json::json!({"kind": value["kind"], "id": id});
+            for (key, v) in value.as_object().unwrap() {
+                if key == "kind" || key == "id" {
+                    continue;
+                }
+                probe[key] = v.clone();
+                if matches!(Record::deserialize(&probe), Err(other) if other.to_string() == message)
+                {
+                    return format!("{key}: {message}");
+                }
+                probe.as_object_mut().unwrap().remove(key);
+            }
+            message
+        })?;
         if id != r.id
             || !valid_id(id, kind.is_some())
             || r.supersedes

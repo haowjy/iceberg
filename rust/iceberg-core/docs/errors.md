@@ -1,8 +1,8 @@
 # Rules and repairs
 
-`ikb check` puts the code of each problem in brackets, as in `world.ikb:7: error [epistemic-leak-secret]: …`, and ends the line with what to change. Look the code up here for the rule behind it and what a repair looks like. Most common first.
+`ikb check` gives a location, code in brackets, problem and repair. Look up the code here.
 
-An error fails the check. A warning does not: reread what it names, then correct it, or suppress it with the `@allow` line that `ikb warnings` prints.
+Errors fail the check. Reread warnings and correct or suppress with the `@allow` line from `ikb warnings`.
 
 The examples repair the story that starts `ikb skill show main`. An `ikb` block shows the lines as they should read: put each in place of the line with the same ID, or add it.
 
@@ -21,7 +21,7 @@ c:bo -located_at-> p:attic ^bo_at [committed] {}
 
 ## `R6_EPISTEMIC_LEAK`
 
-Someone knows what they had no way to learn. `epistemic-leak-secret`: `knows_true` on a `secret` fact needs an `initial_fact` delivery to that character with the same `fact_id`, a hearable `Saying` about that fact with its words in `words` (a different character speaking in the same frame, excluding `hides` and narration), or direct `observed` presence at a same-frame `source_event` that the secret fact is `about`. `epistemic-leak-unobserved`: an `observed` belief needs a delivery or saying, or a same-frame `source_event` where the character was present or within sight or hearing.
+For `epistemic-leak-secret`, cite a matching `initial_fact` or a line another character spoke in earshot with `words` (exclude `hides`). An `asserts` line at a telling can disclose a fact framed by that event. For a silent act use `observed` with a same-frame `source_event` the holder attended and the fact is `about`. Remove `delivery_id`, including `visual_action`. For `epistemic-leak-unobserved`, cite a delivery, speech or a same-frame event within sight or hearing.
 
 ```ikb
 says(c:bo, f:poison, asserts) ^told [committed] {"to":["c:ann"],"private":true,"words":"Do not drink."}

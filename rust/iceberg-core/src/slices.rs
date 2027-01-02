@@ -728,6 +728,18 @@ fn open_setups(
             None => tier.covers(Commitment::Promised),
         }
     };
+    let revealed: HashSet<_> = snap
+        .disclosures()
+        .filter(|(_, x, p)| {
+            x.reliability == Reliability::Reliable && page.is_none_or(|end| *p <= end)
+        })
+        .map(|(_, x, _)| x.target.as_str())
+        .chain(
+            snap.events()
+                .filter(|(_, e)| e.t_page.is_some())
+                .map(|(r, _)| r.id.as_str()),
+        )
+        .collect();
     let paid: HashSet<(&str, &str)> = snap
         .edges()
         .filter(|(_, e)| e.rel == Rel::PayoffFor && snap.node(&e.src).is_some())
@@ -736,7 +748,10 @@ fn open_setups(
     let mut found: Vec<_> = wanted.into_iter().map(|(.., r)| r).collect();
     for (r, e) in snap.edges().filter(|(_, e)| e.rel == Rel::Foreshadows) {
         if let Some(setup) = snap.node(&e.src) {
-            if !paid.contains(&(e.src.as_str(), e.dst.first())) && listed(e) {
+            if !revealed.contains(e.dst.first())
+                && !paid.contains(&(e.src.as_str(), e.dst.first()))
+                && listed(e)
+            {
                 found.extend([r, setup]);
             }
         }

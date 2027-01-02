@@ -176,7 +176,7 @@ impl<'a> Perception<'a> {
     ) -> bool {
         // Hearing about a tale does not put a witness inside it.
         let foreign = |id: &str| live.get(id).is_some_and(|x| x.frame_id != r.frame_id);
-        if foreign(&b.target) || b.source_event.as_deref().is_some_and(foreign) {
+        if b.source_event.as_deref().is_some_and(foreign) {
             return false;
         }
         if let Some(did) = &b.delivery_id {
@@ -185,12 +185,16 @@ impl<'a> Perception<'a> {
             }
             return live.get(did.as_str()).is_some_and(|d| match &d.body {
                 Body::Delivery(d) => {
-                    !d.event_id.as_deref().is_some_and(foreign)
+                    !foreign(&b.target)
+                        && !d.event_id.as_deref().is_some_and(foreign)
                         && d.authorizes(b, secret, event, r.valid_from_story)
                 }
                 Body::Saying(s) => s.authorizes(d, r, b, |id| live.get(id).copied()),
                 _ => false,
             });
+        }
+        if foreign(&b.target) {
+            return false;
         }
         let Some((source, Body::Event(ev))) = b
             .source_event
@@ -267,6 +271,14 @@ impl Record {
             })
         )
     }
+    pub(crate) fn overlaps(&self, other: &Record) -> bool {
+        overlaps(self.span(), other.span())
+            && overlaps(
+                (self.valid_from_page, self.valid_until_page),
+                (other.valid_from_page, other.valid_until_page),
+            )
+    }
+
     fn span(&self) -> Interval {
         (self.valid_from_story, self.valid_until_story)
     }
@@ -1173,7 +1185,7 @@ pub(super) fn validate(
                 (
                     LEAK_SECRET,
                     "Secret fact requires an initial_fact Delivery (fact_id), a hearable Saying about that fact with non-empty words, or direct observation of an event the secret fact is about",
-                    format!("Record a Saying about {target_id} with words that {holder} can hear (or an initial_fact delivery to {holder}), and set delivery_id on {id}; or set acquisition='observed' with a source_event where {holder} is present and {target_id} is about it"),
+                    format!("Record a Saying about {target_id} with words that {holder} can hear (or an initial_fact delivery to {holder}), and set delivery_id on {id}; or for direct observation (including visual_action) remove delivery_id, set acquisition='observed', and cite a source_event where {holder} is present and {target_id} is about it"),
                 )
             } else {
                 (

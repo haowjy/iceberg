@@ -96,6 +96,21 @@ impl Snapshot {
         sayings: Saying, events: Event, threads: Thread, parts: Part, voices: Voice, images: Image,
         problems: Problem, plays: Play, schemes: Scheme, parallels: Parallel, wants: Want, expectations: Expectation);
 
+    /// Reader disclosures with a known page, waiting for the target too.
+    pub(crate) fn disclosures(&self) -> impl Iterator<Item = (&Record, &Reader, i64)> {
+        self.reader_assertions().filter_map(|(r, x)| {
+            let target = self.get(&x.target)?;
+            if x.exposure == Exposure::Withheld
+                || x.revealed_at_page.is_none()
+                || (r.frame_id.is_some() && r.frame_id != target.frame_id)
+            {
+                return None;
+            }
+            let page = r.placed_page(|_| Floors::of(target, &self.records).page)?;
+            Some((r, x, page))
+        })
+    }
+
     pub fn nodes(&self) -> impl Iterator<Item = &Record> {
         self.records.values().filter(|r| r.is_node())
     }
@@ -164,7 +179,6 @@ impl Record {
         };
         refs.into_iter()
             .flatten()
-            .chain(self.frame_id.as_deref())
             .chain(causes.iter().map(String::as_str))
             .chain(
                 step.into_iter()
@@ -238,7 +252,7 @@ impl Floors {
         while let Some(r) = queue.pop() {
             let own = r.own_dates();
             floors.page = floors.page.max(own.page);
-            // The telling dates its contents on the page. Their story clock is independent.
+            // The enclosing telling gates entry in Cut, but supplies neither clock.
             if r.frame_id == rec.frame_id {
                 floors.story = floors.story.max(own.story);
             }

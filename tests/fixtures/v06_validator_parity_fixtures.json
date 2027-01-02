@@ -2,6 +2,27 @@
   "version": "0.7.0",
   "cases": [
     {
+      "name": "only_a_listener_can_learn_the_secret_of_the_tale",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "jo": "{\"id\":\"jo\",\"kind\":\"Char\",\"name\":\"Jo\"}",
+          "meg": "{\"id\":\"meg\",\"kind\":\"Char\",\"name\":\"Meg\"}",
+          "vic": "{\"id\":\"vic\",\"kind\":\"Char\",\"name\":\"Vic\"}",
+          "t": "{\"id\":\"t\",\"kind\":\"Event\",\"summary\":\"Story\",\"teller\":\"jo\",\"observers\":[\"meg\",\"vic\"]}",
+          "f": "{\"id\":\"f\",\"kind\":\"Fact\",\"text\":\"Stolen\",\"visibility\":\"secret\",\"frame_id\":\"t\"}"
+        },
+        "sayings": {
+          "^line": "{\"id\":\"^line\",\"speaker\":\"jo\",\"event_id\":\"t\",\"target\":\"f\",\"how\":\"asserts\",\"words\":\"I stole it\",\"private\":true,\"to\":[\"meg\"]}"
+        },
+        "beliefs": {
+          "^heard": "{\"id\":\"^heard\",\"holder\":\"meg\",\"target\":\"f\",\"epistemic_state\":\"knows_true\",\"acquisition\":\"told_by\",\"delivery_id\":\"^line\"}",
+          "^missed": "{\"id\":\"^missed\",\"holder\":\"vic\",\"target\":\"f\",\"epistemic_state\":\"knows_true\",\"acquisition\":\"told_by\",\"delivery_id\":\"^line\"}"
+        }
+      },
+      "expected_rule_ids": [["R6_EPISTEMIC_LEAK","error","^missed"]]
+    },
+    {
       "name": "parallels_with_a_gap",
       "pack": "fiction",
       "maps": {

@@ -217,27 +217,16 @@ impl<'a> Telling<'a> {
         let first_page = |r: &Record| Floors::of(r, &snap.records).page;
         let mut shown = HashMap::new();
         let mut reveals = HashMap::new();
-        for (r, x) in snap.reader_assertions() {
-            let Some(target) = snap.get(&x.target) else {
-                continue;
+        for (r, x, page) in snap.disclosures() {
+            let first = |map: &mut HashMap<_, i64>| {
+                let p = map.entry(x.target.as_str()).or_insert(page);
+                *p = page.min(*p);
             };
-            if (r.frame_id.is_some() && r.frame_id != target.frame_id)
-                || x.revealed_at_page.is_none()
-                || x.exposure == Exposure::Withheld
-            {
-                continue;
+            if x.reliability == Reliability::Reliable {
+                first(&mut reveals);
             }
-            if let Some(page) = r.placed_page(|id| snap.get(id).and_then(first_page)) {
-                let first = |map: &mut HashMap<_, i64>| {
-                    let p = map.entry(target.id.as_str()).or_insert(page);
-                    *p = page.min(*p);
-                };
-                if x.reliability == Reliability::Reliable {
-                    first(&mut reveals);
-                }
-                if !author.contains(&r.id) {
-                    first(&mut shown);
-                }
+            if !author.contains(&r.id) {
+                first(&mut shown);
             }
         }
         // Events and Threads are counted as what they are.
