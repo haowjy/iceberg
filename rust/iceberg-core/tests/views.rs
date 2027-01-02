@@ -34,7 +34,8 @@ fn visible_positions_stop_once_and_only_for_the_witness() {
 a -located_at-> p ^here {"valid_from_story":1}
 b -located_at-> p ^there {"valid_from_story":1}
 :: go [Event] {"summary":"Ada leaves","actors":["a"],"location_id":"q","t_story":2}
-a -located_at-> p ^back {"valid_from_story":6,"valid_until_story":7}
+:: r [Place] {"name":"Ridge"}
+a -located_at-> r ^back {"valid_from_story":6,"valid_until_story":7}
 "#;
     let hidden = r#"
 :: s [Place] {"name":"Shed"}
@@ -52,6 +53,7 @@ c -located_at-> p ^late {"valid_from_story":4,"valid_until_story":5}
             (time < 7).then_some("q")
         );
         assert!(seen.get("^here").is_none());
+        assert!(seen.get("r").is_none());
     }
     let actual = view(&full, &at_story(7, ProjectionKey::author()));
     assert!(!actual.locations.contains_key("a"));

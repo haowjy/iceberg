@@ -393,7 +393,11 @@ pub fn slice_records(
         q.as_of_page = None;
     }
     let records = crate::snapshot::enter_tale(load(maps)?, &q, true)?;
-    let (snap, dates) = crate::snapshot::cut_records(&records, &q, slice == Slice::Voice);
+    let (snap, dates) = if slice == Slice::Voice {
+        crate::snapshot::raw_cut(&records, &q, true)
+    } else {
+        crate::snapshot::cut_records(&records, &q, slice == Slice::Relations)
+    };
     Ok(match slice {
         Slice::WhatKnows => unreachable!("already projected"),
         Slice::Sightlines => sightlines(&snap, &target, options.max_hops.unwrap_or(2), limit),

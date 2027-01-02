@@ -18,6 +18,7 @@ Ann went on clapping after the curtain came down.
 
 <!-- expect
 {"checks":[
+  {"args":["slice","relations","viola","--json"],"assertions":[{"path":"notes.viola.located_at","eq":"shop"},{"raw_not_contains":"^solo"}]},
   {"args":["slice","relations","viola","--page","2","--json"],"assertions":[{"path":"notes.viola.located_at","eq":"tram"}]},
   {"args":["slice","relations","viola","--page","3","--json"],"assertions":[{"path":"notes.viola.located_at","eq":"shop"},{"path":"order","contains":"^sold"},{"raw_not_contains":"^solo"}]},
   {"args":["pov","bo","--page","3","--chars","jo","--json"],"assertions":[{"path":"packet.place_id","eq":"shop"}]},

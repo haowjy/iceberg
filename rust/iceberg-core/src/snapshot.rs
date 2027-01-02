@@ -508,16 +508,14 @@ pub(crate) fn cut(records: &Records, q: &QueryContext) -> (Snapshot, Dates) {
     cut_records(records, q, false)
 }
 
-pub(crate) fn cut_records(records: &Records, q: &QueryContext, history: bool) -> (Snapshot, Dates) {
-    let (mut snap, mut dates) = raw_cut(records, q, history);
-    if !history {
-        let current = q.as_of_story.is_some() || q.as_of_page.is_some();
-        let (places, past) = snap.positions(snap.edges(), q, current);
-        snap.locations = places;
-        for id in past {
-            snap.records.remove(&id);
-            dates.remove(&id);
-        }
+pub(crate) fn cut_records(records: &Records, q: &QueryContext, latest: bool) -> (Snapshot, Dates) {
+    let (mut snap, mut dates) = raw_cut(records, q, false);
+    let current = latest || q.as_of_story.is_some() || q.as_of_page.is_some();
+    let (places, past) = snap.positions(snap.edges(), q, current);
+    snap.locations = places;
+    for id in past {
+        snap.records.remove(&id);
+        dates.remove(&id);
     }
     (snap, dates)
 }

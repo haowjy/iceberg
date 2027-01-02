@@ -829,11 +829,16 @@ fn project_pov(
                 || matches!(e.rel, Rel::LocatedAt | Rel::Holds) && !is_private(e)
         },
     );
-    edges.retain(|(_, e)| {
-        real_visible.contains(e.src.as_str())
+    edges.retain(|(r, e)| {
+        let known = if q.expired(r) {
+            &allowed
+        } else {
+            &real_visible
+        };
+        known.contains(e.src.as_str())
             && e.dst
                 .iter()
-                .all(|d| d.starts_with('^') || real_visible.contains(d))
+                .all(|d| d.starts_with('^') || known.contains(d))
     });
     let mut visible = real_visible;
     // A named addressee may hear just this line, outside the room.
@@ -989,11 +994,12 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
     );
     let mut all_edges: Vec<_> = edges
         .into_iter()
-        .filter(|(_, e)| {
-            real_visible.contains(e.src.as_str())
-                && (e.dst.iter().all(|d| real_visible.contains(d))
-                    || (e.rel == Rel::Implies
-                        && e.dst.single().is_some_and(|d| snap.edge(d).is_some())))
+        .filter(|(r, e)| {
+            (q.expired(r) && entity(&e.src) && entity(e.dst.first()))
+                || real_visible.contains(e.src.as_str())
+                    && (e.dst.iter().all(|d| real_visible.contains(d))
+                        || (e.rel == Rel::Implies
+                            && e.dst.single().is_some_and(|d| snap.edge(d).is_some())))
         })
         .collect();
     all_edges.extend(framed.edges);
@@ -1050,17 +1056,15 @@ impl<'a> View<'a> {
     }
 
     fn add_edges(&mut self, edges: &[(&'a Record, &'a Edge)], q: &QueryContext) {
+        // A known position that ended prevents an older one from returning,
+        // even if its place is no longer reachable in this view.
+        let (places, past) = self.snap.positions(edges.iter().copied(), q, true);
+        self.snap.locations = places;
         let (mut warrants, plain): (Vec<_>, Vec<_>) = edges
             .iter()
-            .filter(|(_, e)| self.ids.contains(e.src.as_str()))
+            .filter(|(r, e)| self.ids.contains(e.src.as_str()) && !past.contains(&r.id))
             .partition(|(_, e)| !e.dst.iter().all(|d| self.ids.contains(d)));
-        let (places, past) = self.snap.positions(plain.iter().copied(), q, true);
-        self.snap.locations = places;
-        let mut kept: Vec<&'a Record> = plain
-            .into_iter()
-            .map(|(r, _)| r)
-            .filter(|r| !past.contains(&r.id))
-            .collect();
+        let mut kept: Vec<&'a Record> = plain.into_iter().map(|(r, _)| r).collect();
         let mut shown: Ids = kept.iter().map(|r| r.id.as_str()).collect();
         // A warrant can back another warrant, so each is shown once its target is.
         loop {

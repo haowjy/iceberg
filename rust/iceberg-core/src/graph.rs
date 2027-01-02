@@ -29,6 +29,25 @@ impl Inside<'_> {
     }
 }
 
+/// Only a position on the same clock (or an undated starting position)
+/// can witness a scene. An explicit end never revives a prior visit.
+fn at_time<'a>(
+    steps: &'a [Position<'a>],
+    story: bool,
+    when: Option<i64>,
+) -> impl Iterator<Item = &'a Position<'a>> {
+    let latest = steps
+        .iter()
+        .filter_map(|p| p.start(story))
+        .filter(|&at| Some(at) <= when)
+        .max();
+    steps.iter().filter(move |p| {
+        p.start(story) == latest
+            && (latest.is_some() || p.start(!story).is_none())
+            && current((latest, p.until(story)), when)
+    })
+}
+
 /// A pickup, handoff or move needs its own evidence. An earlier pickup
 /// explains that change only, even when the item was mentioned many times.
 fn check_moves(live: &HashMap<&str, &Record>, moves: &Moves, inside: &Inside, report: &mut Report) {
@@ -62,13 +81,10 @@ fn check_moves(live: &HashMap<&str, &Record>, moves: &Moves, inside: &Inside, re
                         // A room and its building are compatible. A concurrent
                         // location for a held object must agree with its keeper.
                         let place = if b.held {
-                            let Some(p) = moves.get(&(world, b.at)).and_then(|steps| {
-                                steps.iter().rev().find(|p| {
-                                    p.start(story) <= time
-                                        && p.until(story)
-                                            .is_none_or(|end| time.is_none_or(|t| t < end))
-                                })
-                            }) else {
+                            let Some(p) = moves
+                                .get(&(world, b.at))
+                                .and_then(|steps| at_time(steps, story, time).next())
+                            else {
                                 continue;
                             };
                             evidence.push(&p.record.id);
@@ -322,15 +338,7 @@ impl<'a> Perception<'a> {
         };
         let story = ev.t_story.is_some() && story_clock(steps);
         let when = if story { ev.t_story } else { ev.t_page };
-        let latest = steps
-            .iter()
-            .filter_map(|p| p.start(story))
-            .filter(|&at| when.is_some_and(|t| at <= t))
-            .max();
-        for p in steps {
-            if p.start(story) != latest || !current((latest, p.until(story)), when) {
-                continue;
-            }
+        for p in at_time(steps, story, when) {
             let h = p.at;
             if h == loc {
                 return true;
