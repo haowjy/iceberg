@@ -308,8 +308,7 @@ proptest! {
         if add_truth_change {
             extras.push_str(
                 "f:zz_refuter -refutes-> f:zz_secret ^ref [committed] {}\n\
-                 delivery(c:bo, initial_fact) ^d_bo [committed] {\"fact_id\":\"f:zz_secret\",\"summary\":\"ZZSECRET\"}\n\
-                 believes(c:bo, f:zz_secret, knows_true) ^b_bo [committed] {\"acquisition\":\"initial\",\"delivery_id\":\"^d_bo\"}\n",
+                 believes(c:bo, f:zz_secret, knows_true) ^b_bo [committed] {\"acquisition\":\"initial\"}\n",
             );
         }
         let mut pov_extras = extras.clone();
@@ -370,8 +369,7 @@ fn saying_non_interference_holds_on_cli_and_locked_mcp() {
         "o:zz_tube",
         "asserts",
         ",\"angle\":\"unknowing\",\"recognized_at\":7,\"colored_by\":\"c:ann\"",
-        "delivery(c:bo, initial_fact) ^d_bo [committed] {\"fact_id\":\"f:zz_secret\",\"summary\":\"ZZSECRET\"}\n\
-         believes(c:bo, f:zz_secret, knows_true) ^b_bo [committed] {\"acquisition\":\"initial\",\"delivery_id\":\"^d_bo\"}\n\
+        "believes(c:bo, f:zz_secret, knows_true) ^b_bo [committed] {\"acquisition\":\"initial\"}\n\
          says(c:bo, f:zz_secret, hides) ^hide_bo [committed] {\"event_id\":\"e:talk\"}\n\
          says(v:nar, f:zz_secret, hides) ^hide_nar [committed] {\"t_page\":3}\n\
          says(v:bo, f:zz_secret, asserts) ^bo_nar [committed] {\"event_id\":\"e:talk\",\"words\":\"ZZSECRET bo narration\"}\n\

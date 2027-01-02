@@ -368,6 +368,13 @@ fn undated_ids<'a>(snap: &'a Snapshot, dates: &Dates, q: &QueryContext) -> Ids<'
         .filter(|r| !timeless(r))
         .filter(|r| {
             let at = dates[&r.id];
+            // What someone knew from the start has no date to give.
+            if matches!(&r.body, Body::Belief(b) if b.acquisition == Acquisition::Initial)
+                && at.page.is_none()
+                && at.story.is_none()
+            {
+                return false;
+            }
             (q.as_of_page.is_some() && at.page.is_none())
                 || (r.frame_id.is_none() && q.as_of_story.is_some() && at.story.is_none())
         })
@@ -602,12 +609,7 @@ fn project_pov(
                 Body::Delivery(d) => {
                     source.frame_id.is_none()
                         && target.frame_id.is_none()
-                        && d.authorizes(
-                            b,
-                            secret,
-                            matches!(target.body, Body::Event(_)),
-                            r.valid_from_story,
-                        )
+                        && d.authorizes(b, secret, matches!(target.body, Body::Event(_)))
                 }
                 _ => false,
             }

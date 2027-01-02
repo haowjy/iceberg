@@ -8,8 +8,7 @@
 booth -connected_to-> stage ^door [committed] {"props":{"door":"closed"}}
 booth -sightline_to-> stage ^glass [committed] {}
 :: cue [Fact committed] {"text":"Wait for the cough","visibility":"secret"}
-delivery(lin, initial_fact) ^memo [committed] {"fact_id":"cue","summary":"Wait for the cough."}
-believes(lin, cue, knows_true) ^ready [committed] {"acquisition":"initial","delivery_id":"^memo"}
+believes(lin, cue, knows_true) ^ready [committed] {"acquisition":"initial"}
 says(lin, cue, asserts) ^line [committed] {"words":"Wait for the cough."}
 :: start [Event committed] {"actors":["lin","pat"],"summary":"They lift the curtain","t_page":6}
 start -depends_on-> cue ^why [committed] {}

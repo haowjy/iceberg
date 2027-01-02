@@ -179,14 +179,19 @@ fn record_line(line: &str) -> Option<RecordLine<'_>> {
                 ("epistemic_state", c.word(&[',', ')'])?.into()),
             ];
             if c.close(',').is_some() {
-                fields.push(("acquisition", c.argument(',')?.into()));
-                let source = c.argument(')')?;
-                let key = if source.starts_with('^') {
-                    "delivery_id"
+                c.skip();
+                fields.push(("acquisition", c.word(&[',', ')'])?.into()));
+                if c.close(',').is_some() {
+                    let source = c.argument(')')?;
+                    let key = if source.starts_with('^') {
+                        "delivery_id"
+                    } else {
+                        "source_event"
+                    };
+                    fields.push((key, source.into()));
                 } else {
-                    "source_event"
-                };
-                fields.push((key, source.into()));
+                    c.close(')')?;
+                }
             } else {
                 c.close(')')?;
             }

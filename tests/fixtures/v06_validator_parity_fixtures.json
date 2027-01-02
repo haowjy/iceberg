@@ -840,7 +840,7 @@
           "k": "{\"id\":\"k\",\"kind\":\"Constraint\",\"name\":\"Toll\",\"statement\":\"Pay twice\",\"visibility\":\"secret\"}"
         },
         "beliefs": {
-          "^b": "{\"id\":\"^b\",\"holder\":\"a\",\"target\":\"k\",\"acquisition\":\"initial\",\"epistemic_state\":\"knows_true\"}"
+          "^b": "{\"id\":\"^b\",\"holder\":\"a\",\"target\":\"k\",\"acquisition\":\"inferred\",\"epistemic_state\":\"knows_true\"}"
         }
       },
       "expected_rule_ids": [["R6_EPISTEMIC_LEAK", "error", "^b"]],
@@ -3156,11 +3156,11 @@
         },
         "edges": {},
         "deliveries": {
-          "^told": "{\"id\": \"^told\", \"recipient_id\": \"c:ann\", \"fact_id\": \"f:heir\", \"channel\": \"initial_fact\", \"summary\": \"Told\", \"seq\": 2}"
+          "^told": "{\"id\": \"^told\", \"recipient_id\": \"c:ann\", \"fact_id\": \"f:heir\", \"channel\": \"sensory_clue\", \"summary\": \"Told\", \"seq\": 2}"
         },
         "beliefs": {
           "^before": "{\"id\": \"^before\", \"holder\": \"c:ann\", \"target\": \"f:heir\", \"epistemic_state\": \"suspects\", \"acquisition\": \"inferred\"}",
-          "^after": "{\"id\": \"^after\", \"holder\": \"c:ann\", \"target\": \"f:heir\", \"epistemic_state\": \"knows_true\", \"acquisition\": \"inferred\", \"delivery_id\": \"^told\"}",
+          "^after": "{\"id\": \"^after\", \"holder\": \"c:ann\", \"target\": \"f:heir\", \"epistemic_state\": \"knows_true\", \"acquisition\": \"initial\"}",
           "^bob": "{\"id\": \"^bob\", \"holder\": \"c:bob\", \"target\": \"f:heir\", \"epistemic_state\": \"suspects\", \"acquisition\": \"inferred\"}",
           "^lens": "{\"id\": \"^lens\", \"holder\": \"c:bob\", \"target\": \"f:heir\", \"epistemic_state\": \"knows_true\", \"acquisition\": \"assumed\", \"modality\": \"lens\", \"delivery_id\": null}"
         },
@@ -4291,7 +4291,7 @@
           "^q": "{\"id\":\"^q\",\"src\":\"b\",\"rel\":\"caused_by\",\"dst\":\"a\"}"
         },
         "sayings": {"^s":"{\"id\":\"^s\",\"speaker\":\"c\",\"target\":\"f\",\"how\":\"asserts\",\"words\":\"Full.\"}"},
-        "deliveries": {"^d":"{\"id\":\"^d\",\"recipient_id\":\"c\",\"channel\":\"initial_fact\",\"fact_id\":\"f\",\"summary\":\"Full\"}"}
+        "deliveries": {"^d":"{\"id\":\"^d\",\"recipient_id\":\"c\",\"channel\":\"sensory_clue\",\"fact_id\":\"f\",\"summary\":\"Full\"}"}
       },
       "expected": [
         ["R7_STALE_DEPENDENCY","stale-dependent","warning","^d","target"],
@@ -5451,7 +5451,7 @@
       "files": [
         [
           "world.ikb",
-          "# every form\n:: c:林 [Char committed] {\"name\":\"林渊\"}\n:: p:hall [Place committed] {\"name\":\"Hall\"}\n:: f:oil [Fact committed] {\"text\":\"Lamp oil\",\"canon_status\":\"committed\"}\nc:林 -located_at-> p:hall ^at [tentative] {\"valid_from_story\":1,\"valid_until_story\":5}\ndelivery( c:林 , initial_fact ) ^d [committed] {\"fact_id\":\"f:oil\",\"summary\":\"Smelled it\"}\nbelieves(c:林, f:oil, suspects) ^b [committed] {\"acquisition\":\"inferred\"}\nreader_knows(f:oil, 12, reliable) ^r [committed] {}\nreader_knows(f:oil, -, ambiguous) ^r2 [committed] {}\nsignal(\"fear, \\\"cold\\\"\", -, 0.30000000000000004) ^s [committed] {\"t_page\":3}\nsignal(tension, c:林, 1) ^s2 [committed] {}\n"
+          "# every form\n:: c:林 [Char committed] {\"name\":\"林渊\"}\n:: p:hall [Place committed] {\"name\":\"Hall\"}\n:: f:oil [Fact committed] {\"text\":\"Lamp oil\",\"canon_status\":\"committed\"}\nc:林 -located_at-> p:hall ^at [tentative] {\"valid_from_story\":1,\"valid_until_story\":5}\ndelivery( c:林 , sensory_clue ) ^d [committed] {\"fact_id\":\"f:oil\",\"summary\":\"Smelled it\"}\nbelieves(c:林, f:oil, suspects) ^b [committed] {\"acquisition\":\"inferred\"}\nreader_knows(f:oil, 12, reliable) ^r [committed] {}\nreader_knows(f:oil, -, ambiguous) ^r2 [committed] {}\nsignal(\"fear, \\\"cold\\\"\", -, 0.30000000000000004) ^s [committed] {\"t_page\":3}\nsignal(tension, c:林, 1) ^s2 [committed] {}\n"
         ]
       ],
       "maps": {
@@ -5464,7 +5464,7 @@
           "^at": "{\"canon_status\":\"tentative\",\"dst\":\"p:hall\",\"id\":\"^at\",\"rel\":\"located_at\",\"src\":\"c:林\",\"valid_from_story\":1,\"valid_until_story\":5}"
         },
         "deliveries": {
-          "^d": "{\"canon_status\":\"committed\",\"channel\":\"initial_fact\",\"fact_id\":\"f:oil\",\"id\":\"^d\",\"recipient_id\":\"c:林\",\"summary\":\"Smelled it\"}"
+          "^d": "{\"canon_status\":\"committed\",\"channel\":\"sensory_clue\",\"fact_id\":\"f:oil\",\"id\":\"^d\",\"recipient_id\":\"c:林\",\"summary\":\"Smelled it\"}"
         },
         "beliefs": {
           "^b": "{\"acquisition\":\"inferred\",\"canon_status\":\"committed\",\"epistemic_state\":\"suspects\",\"holder\":\"c:林\",\"id\":\"^b\",\"target\":\"f:oil\"}"

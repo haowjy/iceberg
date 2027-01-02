@@ -8,10 +8,8 @@
 :: f:maid_locked [Fact committed] {"text":"The maid bolted the study door"}
 :: f:wind_locked [Fact committed] {"role":"claim","text":"A draft slammed the study latch"}
 f:maid_locked -refutes-> f:wind_locked ^ref_latch [committed] {}
-delivery(c:edgar, initial_fact) ^d_locket [committed] {"fact_id":"f:took_locket","summary":"Edgar took it himself"}
-delivery(c:edgar, initial_fact) ^d_letter [committed] {"fact_id":"f:burned_letter","summary":"Edgar burned it himself"}
-believes(c:edgar, f:took_locket, knows_true) ^b_locket [committed] {"acquisition":"initial","delivery_id":"^d_locket"}
-believes(c:edgar, f:burned_letter, knows_true) ^b_letter [committed] {"acquisition":"initial","delivery_id":"^d_letter"}
+believes(c:edgar, f:took_locket, knows_true) ^b_locket [committed] {"acquisition":"initial"}
+believes(c:edgar, f:burned_letter, knows_true) ^b_letter [committed] {"acquisition":"initial"}
 believes(c:edgar, f:wind_locked, knows_true) ^b_wind [committed] {"acquisition":"inferred"}
 -->
 You must believe me when I set this down, for my memory is clearer than any servant's gossip.

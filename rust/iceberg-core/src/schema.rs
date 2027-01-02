@@ -375,7 +375,6 @@ pub enum Exposure {
 pub enum Channel {
     VisualAction,
     SensoryClue,
-    InitialFact,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]

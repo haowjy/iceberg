@@ -5,8 +5,7 @@
 :: c:tomas [Char committed] {"name":"Tomas"}
 :: p:hall [Place committed] {"name":"Clock Hall"}
 :: f:cipher [Fact committed] {"text":"The vault opens on the third chime","visibility":"secret"}
-delivery(c:sable, initial_fact) ^d_cipher [committed] {"fact_id":"f:cipher","summary":"Sable memorized the vault mechanism"}
-believes(c:sable, f:cipher, knows_true) ^b_cipher [committed] {"acquisition":"initial","delivery_id":"^d_cipher","valid_from_story":1}
+believes(c:sable, f:cipher, knows_true) ^b_cipher [committed] {"acquisition":"initial","valid_from_story":1}
 -->
 Sable knew the lock's secret before she ever crossed the threshold of the Clock Hall.
 

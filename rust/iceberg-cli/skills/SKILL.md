@@ -91,7 +91,7 @@ ikb render --out notes.md                    # full author reference page (secre
 
 ## Secrets, beliefs, and POV limits
 
-Hearing is separate from believing. End `believes(…)` with acquisition and evidence. Use `told_by, ^line` for speech the listener hears, `initial, ^delivery` for backstory or `observed, event` for a silent act (witness present, fact `about` the Event). A tale’s `asserts` can show listeners a framed fact before they believe it.
+Hearing is separate from believing. End `believes(…)` with acquisition and evidence. Use `told_by, ^line` for speech the listener hears, `initial` alone for what they knew from the start (add a date if they learned it offstage), `inferred, event` for the scene where they work it out or `observed, event` for a silent act (witness present, fact `about` the Event). A tale’s `asserts` can show listeners a framed fact before they believe it.
 
 ```bash
 cat >> world.ikb <<'IKB'
@@ -100,8 +100,7 @@ cat >> world.ikb <<'IKB'
 :: g:staff [Group committed] {"name":"Hall staff","leader_id":"c:cook"}
 :: k:toast [Constraint committed] {"name":"Toast etiquette","statement":"The host drinks first","layer":"norm","rigor":"soft","forbids_tags":["guest_first"]}
 c:cook -member_of-> g:staff ^staff [committed] {"props":{"role":"head cook"}}
-delivery(c:cook, initial_fact) ^vial [committed] {"fact_id":"f:poison","summary":"The cook saw the vial"}
-believes(c:cook, f:poison, knows_true, initial, ^vial) ^knew [committed]
+believes(c:cook, f:poison, knows_true, initial) ^knew [committed]
 signal(tension, c:ann, 0.8) ^fear [committed] {"t_page":3}
 says(c:cook, f:poison, asserts) ^warning [committed] {"event_id":"e:toast","to":["c:ann"],"private":true,"words":"Do not drink."}
 believes(c:ann, f:poison, knows_true, told_by, ^warning) ^ann_knows [committed]
@@ -180,7 +179,54 @@ ikb check
 - **Triage against accepted prose:** fix wrong records; report prose contradictions without inventing deliveries; ask the author before retcons, waivers, or lowering `visibility`/`rigor`.
 - **Suppressing warnings:** `ikb warnings` prints `@allow(...)` lines; add a real `reason` (lapses when any named record changes; errors cannot be suppressed; `--suppressed` lists active allows).
 
-## Planning, outline, tales, and schemes
+## Plan small
+
+Write the outline in plain words first. Records don't retell it. They hold what you will need to ask about later, and most chapters need only a few:
+
+- a secret, and who knows it from the start
+- a question you promise to answer, with the Events that open and close it
+- why one chapter leads to the next
+- a thing that matters and changes hands
+- whose eyes a chapter is seen through
+
+Put each chapter's records above its paragraph. Leave out the rest until a question needs it: positions, motives, moods, and anything the paragraph already says.
+
+```bash
+cat > outline.md <<'MD'
+# The letter
+
+<!-- ikb
+:: o:letter [Object] {"name":"The letter","unique":true}
+:: f:forged [Fact] {"text":"The cook forged the letter","visibility":"secret"}
+believes(c:cook, f:forged, knows_true, initial) ^cook_forged
+:: t:letter [Thread] {"summary":"Who wrote it?","commitment":"promised","setup_event_id":"e:found","payoff_event_id":"e:owns_up"}
+:: part:one [Part] {"summary":"Found","level":"chapter","from_page":100}
+:: e:found [Event] {"summary":"Ann finds the letter","t_page":100,"actors":["c:ann"],"mentions":["o:letter"]}
+c:ann -holds-> o:letter ^ann_letter {"valid_from_page":100}
+-->
+A letter under Ann's plate says Bo stole the silver. She tells no one.
+
+<!-- ikb
+:: part:two [Part] {"summary":"Burned","level":"chapter","from_page":200}
+:: e:burns [Event] {"summary":"Bo burns the letter","t_page":200,"actors":["c:bo"]}
+c:bo -holds-> o:letter ^bo_letter {"valid_from_page":200}
+e:burns -caused_by-> e:found ^because
+-->
+Bo feeds the letter to the stove.
+
+<!-- ikb
+:: part:three [Part] {"summary":"Owned up","level":"chapter","from_page":300}
+:: e:owns_up [Event] {"summary":"The cook owns up","t_page":300,"actors":["c:cook","c:ann"]}
+-->
+The cook tells Ann who wrote it.
+MD
+ikb check            # the letter reached Bo with no scene for it
+ikb slice shape      # chapter three follows by "then": nothing makes her own up
+```
+
+A "then" or a warning is a question for the plan, not always a fault. `slice questions`, `open_setups` and `needs_plant` ask others. `ikb pov c:ann --page 200` is what Ann can know when you draft her scene.
+
+## Outline, tales, and schemes
 
 - A `promised` Thread opens at `setup_event_id` and closes at `payoff_event_id`. Put both on the Thread. Use `foreshadows` between scenes.
 - **Outline** A `Part` runs from `from_page` until the next sibling starts. Set `parent_id` to inherit `level`, `voice`, `seen_by`, `distance` and `pace`. Override any of them. `shape` counts turns, news, questions and sibling joins (`because`/`but`/`why later`/`then`). `questions` tracks suspense, curiosity and surprises.

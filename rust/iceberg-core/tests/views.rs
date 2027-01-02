@@ -283,7 +283,7 @@ f:killer -about-> o:lamp ^killer [committed] {"valid_from_page":1}
 f:killer -about-> p:port ^killer_port [committed] {"valid_from_page":1}
 reader_knows(f:killer, 40, reliable) ^r_killer [committed] {}
 believes(c:ann, f:killer, suspects) ^guess [committed] {"acquisition":"assumed","valid_from_page":1}
-delivery(c:ann, initial_fact) ^told [committed] {"fact_id":"f:killer","summary":"UNSEEN","valid_from_page":1}
+delivery(c:ann, sensory_clue) ^told [committed] {"fact_id":"f:killer","summary":"UNSEEN","valid_from_page":1}
 says(c:bob, f:killer, asserts) ^told_say [committed] {"to":["c:ann"],"private":true,"words":"UNSEEN","t_page":50}
 "#,
     ),
@@ -1451,7 +1451,7 @@ e:by_told -depends_on-> f:told ^x4 [committed] {}
 e:by_known -depends_on-> f:known ^x5 [committed] {}
 e:second_hand -depends_on-> e:by_told ^x6 [committed] {}
 says(c:bo, f:told, asserts) ^x7 [committed] {"event_id":"e:1","to":["c:ann"],"words":"x"}
-delivery(c:bo, initial_fact) ^x8 [committed] {"fact_id":"f:known","summary":"x"}
+delivery(c:bo, sensory_clue) ^x8 [committed] {"fact_id":"f:known","summary":"x"}
 says(c:ann, f:known, asserts) ^x9 [committed] {"event_id":"e:1","to":["c:bo"],"words":"x"}
 reader_knows(f:answer, 2, reliable) ^x10 [committed] {}
 reader_knows(part:a, 1, reliable) ^x11 [committed] {}
@@ -3057,8 +3057,8 @@ fn same_time_deliveries_use_sequence_before_id() {
     let maps = kb(r#"
 :: c [Char committed] {"name":"C"}
 :: f [Fact committed] {"text":"Rain","visibility":"common"}
-delivery(c, initial_fact) ^a [committed] {"summary":"last","fact_id":"f","seq":2}
-delivery(c, initial_fact) ^b [committed] {"summary":"first","fact_id":"f","seq":1}
+delivery(c, sensory_clue) ^a [committed] {"summary":"last","fact_id":"f","seq":2}
+delivery(c, sensory_clue) ^b [committed] {"summary":"first","fact_id":"f","seq":1}
 "#);
     let options = SliceOptions {
         limit: Some(2),

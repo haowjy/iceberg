@@ -165,7 +165,7 @@ impl<'a> Perception<'a> {
                 Body::Delivery(d) => {
                     !foreign(&b.target)
                         && !d.event_id.as_deref().is_some_and(foreign)
-                        && d.authorizes(b, secret, event, r.valid_from_story)
+                        && d.authorizes(b, secret, event)
                 }
                 Body::Saying(s) => s.authorizes(d, r, b, |id| live.get(id).copied()),
                 _ => false,
@@ -182,9 +182,14 @@ impl<'a> Perception<'a> {
             return false;
         };
         if secret && b.epistemic_state == Epistemic::KnowsTrue {
-            return b.acquisition == Acquisition::Observed
+            let shown = match b.acquisition {
+                Acquisition::Observed => self.about_event.contains(&(b.target.as_str(), source)),
+                // Working it out needs a scene to do it in, not one that gives it away.
+                Acquisition::Inferred => true,
+                _ => false,
+            };
+            return shown
                 && !matches!((ev.t_story, r.valid_from_story), (Some(et), Some(bt)) if et > bt)
-                && self.about_event.contains(&(b.target.as_str(), source))
                 && ev.witnesses_char(&b.holder);
         }
         if secret || (event && source != b.target) {
@@ -375,36 +380,20 @@ impl<'a> Graph<'a> {
 }
 
 impl Delivery {
-    pub(crate) fn authorizes(
-        &self,
-        b: &Belief,
-        secret: bool,
-        event: bool,
-        known: Option<i64>,
-    ) -> bool {
-        use Channel::*;
-        if self.recipient_id != b.holder {
+    pub(crate) fn authorizes(&self, b: &Belief, secret: bool, event: bool) -> bool {
+        // Neither a glimpse nor a clue says what a secret means.
+        if secret || self.recipient_id != b.holder {
             return false;
         }
         let same_event =
             self.event_id.is_none() || b.source_event.is_none() || self.event_id == b.source_event;
-        if secret && b.epistemic_state == Epistemic::KnowsTrue {
-            return self.fact_id.as_ref() == Some(&b.target)
-                && self.channel == InitialFact
-                && !matches!((self.t_story, known), (Some(t), Some(k)) if t > k)
-                && (b.acquisition != Acquisition::Observed || same_event);
-        }
         if !same_event
             || (event && self.event_id.as_ref() != Some(&b.target))
             || (!event && self.fact_id.is_some() && self.fact_id.as_ref() != Some(&b.target))
         {
             return false;
         }
-        match self.channel {
-            InitialFact => self.fact_id.as_ref() == Some(&b.target),
-            SensoryClue => !secret && b.epistemic_state != Epistemic::KnowsTrue,
-            VisualAction => !secret,
-        }
+        self.channel == Channel::VisualAction || b.epistemic_state != Epistemic::KnowsTrue
     }
 }
 
@@ -1111,6 +1100,7 @@ pub(super) fn validate(
             let secret = target.is_some_and(Record::secret_fact_or_rule);
             let event = target.is_some_and(|t| matches!(t.body, Body::Event(_)));
             if b.modality == Modality::Lens
+                || b.acquisition == Acquisition::Initial
                 || !(b.acquisition == Acquisition::Observed
                     || (secret && b.epistemic_state == Epistemic::KnowsTrue))
                 || perceptions
@@ -1128,8 +1118,8 @@ pub(super) fn validate(
             {
                 (
                     LEAK_SECRET,
-                    "Secret fact or rule requires an initial_fact Delivery (fact_id), a hearable Saying with non-empty words, or direct observation of an event it is about",
-                    format!("Record a Saying about {target_id} with words that {holder} can hear (or an initial_fact delivery to {holder}), and set delivery_id on {id}; or for direct observation (including visual_action) remove delivery_id, set acquisition='observed', and cite a source_event where {holder} is present and {target_id} is about it"),
+                    "Nothing shows how a secret was learned: it needs a hearable Saying with words, an event, or acquisition='initial'",
+                    format!("Record a Saying about {target_id} with words that {holder} can hear, and set delivery_id on {id}; or remove delivery_id and set acquisition='initial' if {holder} knew it from the start, 'inferred' with the source_event where {holder} works it out, or 'observed' with one that {target_id} is about"),
                 )
             } else {
                 (

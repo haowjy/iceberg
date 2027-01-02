@@ -813,8 +813,7 @@ says(v:ann, f:secret, asserts) ^s [committed] {"t_page":2,"t_story":2,"words":"B
 :: c:ann [Char committed] {"name":"Ann"}
 :: v:ann [Voice committed] {"name":"Ann narrating","char_id":"c:ann"}
 :: f:secret [Fact committed] {"text":"Bo took the ring","visibility":"secret"}
-delivery(c:ann, initial_fact) ^d [committed] {"fact_id":"f:secret","t_story":9,"summary":"Later"}
-believes(c:ann, f:secret, knows_true) ^b_later [committed] {"acquisition":"initial","delivery_id":"^d","valid_from_story":9}
+believes(c:ann, f:secret, knows_true) ^b_later [committed] {"acquisition":"initial","valid_from_story":9}
 says(v:ann, f:secret, asserts) ^s [committed] {"t_page":2,"t_story":2,"words":"Bo took the ring."}
 "#);
     let later_diags = check(&later);
@@ -831,8 +830,7 @@ says(v:ann, f:secret, asserts) ^s [committed] {"t_page":2,"t_story":2,"words":"B
 :: v:bo [Voice committed] {"name":"Bo's voice","char_id":"c:bo"}
 :: e:talk [Event committed] {"summary":"Talk","t_page":2,"t_story":2,"actors":["c:ann","c:bo"]}
 :: f:secret [Fact committed] {"text":"Bo took the ring","visibility":"secret"}
-delivery(c:bo, initial_fact) ^d_bo [committed] {"fact_id":"f:secret","summary":"Bo did it"}
-believes(c:bo, f:secret, knows_true) ^b_bo [committed] {"acquisition":"initial","delivery_id":"^d_bo"}
+believes(c:bo, f:secret, knows_true) ^b_bo [committed] {"acquisition":"initial"}
 says(v:bo, f:secret, asserts) ^nar [committed] {"event_id":"e:talk","words":"Bo took the ring."}
 believes(c:ann, f:secret, knows_true) ^b_ann [committed] {"acquisition":"told_by","delivery_id":"^nar"}
 "#);
@@ -901,7 +899,7 @@ c:ann -rationalizes-> t:crossing ^rat1 [committed] {}
     let before = dsl(r#"
 :: c:ann [Char committed] {"name":"Ann"}
 :: f:inv [Fact committed] {"text":"Iron burns","mutability":"invariant","provenance":"author_stated"}
-delivery(c:ann, initial_fact) ^d [committed] {"fact_id":"f:inv","summary":"Ann always knew"}
+delivery(c:ann, sensory_clue) ^d [committed] {"fact_id":"f:inv","summary":"Ann always knew"}
 "#);
     let mut after_author_keep = before.clone();
     update(&mut after_author_keep.nodes, "f:inv", json!({"keep": true}));

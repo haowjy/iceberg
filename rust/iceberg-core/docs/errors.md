@@ -21,7 +21,7 @@ c:bo -located_at-> p:attic ^bo_at [committed] {}
 
 ## `R6_EPISTEMIC_LEAK`
 
-For `epistemic-leak-secret`, cite a matching `initial_fact` or a line another character spoke in earshot with `words` (exclude `hides`). An `asserts` line at a telling can disclose a fact framed by that event. For a silent act use `observed` with a same-frame `source_event` the holder attended and the fact is `about`. Remove `delivery_id`, including `visual_action`. For `epistemic-leak-unobserved`, cite a delivery, speech or a same-frame event within sight or hearing.
+For `epistemic-leak-secret`, say how they learned it. Use `initial` if they knew from the start, or `inferred` with the `source_event` where they work it out. Otherwise cite a line another character spoke in earshot with `words` (exclude `hides`). An `asserts` line at a telling can disclose a fact framed by that event. For a silent act use `observed` with a same-frame `source_event` the holder attended and the fact is `about`. Remove `delivery_id`. For `epistemic-leak-unobserved`, cite a delivery, speech or a same-frame event within sight or hearing.
 
 ```ikb
 says(c:bo, f:poison, asserts) ^told [committed] {"to":["c:ann"],"private":true,"words":"Do not drink."}

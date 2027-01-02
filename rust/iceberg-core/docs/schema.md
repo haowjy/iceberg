@@ -24,7 +24,7 @@ e:toast -needs-> f:poison ^need [committed] {}
 c:ann -located_at-> p:hall ^at1 [committed] {"valid_from_story":1}
 p:hall -connected_to-> p:hall ^door [tentative] {"props":{"door":"locked"}}
 e:toast -evokes-> i:fire ^ev1 [committed] {}
-delivery(c:cook, initial_fact) ^d1 [committed] {"fact_id":"f:poison","summary":"The cook saw the vial"}
+believes(c:cook, f:poison, knows_true, initial) ^b0 [committed]
 says(c:cook, f:poison, asserts) ^s_warn [committed] {"event_id":"e:toast","to":["c:ann"],"private":true,"words":"Do not drink."}
 believes(c:ann, f:poison, knows_true, told_by, ^s_warn) ^b1 [committed]
 reader_knows(f:poison, 12, reliable) ^r1 [committed] {"exposure":"prominent"}
@@ -102,8 +102,8 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 | Record | Fields |
 |---|---|
 | Edge | **`src`**, **`rel`**, **`dst`** (or `a + b` on `depends_on`/`caused_by`), `props` (`public: true` for common knowledge) |
-| Delivery | **`recipient_id`**, **`channel`** (`visual_action`, `sensory_clue`, `initial_fact`), **`summary`**, `fact_id` (`Fact` or `Constraint`), `event_id` (a `sensory_clue` shares only its summary), `t_story`, `seq` (ties go highest first). For secret acts omit `delivery_id` and use `observed` + `source_event` instead of `visual_action` |
-| Belief | **`holder`**, **`target`**, **`epistemic_state`** (`knows_true`, `believes_false`, `suspects`, `unaware`, `uncertain`, `misremembers`), **`acquisition`** (`observed`, `told_by`, `inferred`, `assumed`, `lied_to`, `initial`), `delivery_id` (`Delivery`/`Saying`), `source_event`, `value` (scalar), `modality` (`factual`, `lens`). Optional last pair in `believes(…)` gives acquisition and evidence (`^id` for a Delivery or Saying, node ID for an Event) |
+| Delivery | **`recipient_id`**, **`channel`** (`visual_action`, `sensory_clue`), **`summary`**, `fact_id` (`Fact` or `Constraint`), `event_id` (a `sensory_clue` shares only its summary), `t_story`, `seq` (ties go highest first). Neither channel can tell a secret |
+| Belief | **`holder`**, **`target`**, **`epistemic_state`** (`knows_true`, `believes_false`, `suspects`, `unaware`, `uncertain`, `misremembers`), **`acquisition`** (`observed`, `told_by`, `inferred`, `assumed`, `lied_to`, `initial`: knew from the start, or from its own date if they learned it offstage), `delivery_id` (`Delivery`/`Saying`), `source_event`, `value` (scalar), `modality` (`factual`, `lens`). Optional last pair in `believes(…)` gives acquisition and evidence (`^id` for a Delivery or Saying, node ID for an Event) |
 | Reader | **`target`**, `revealed_at_page`, `exposure` (`withheld`, `buried`, `prominent`, `flagged`), `reliability` (`reliable`, `misreport`, `underreport`, `ambiguous`) |
 | Signal | **`concept`**, **`value`**, `target`, `t_page`, `t_story`, `note`, `secret` |
 | Play | `plays(WHAT, SCHEME, NAME)`: **`what`** (`Event`/`Part` for step; `Char`/`Group`/`Object`/`Fact` for role), **`scheme`**, **`name`** (quote spaces), `in` (`Thread`/`Part` storyline), `implied`, `reversed` (steps only). Author only |

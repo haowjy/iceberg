@@ -786,8 +786,8 @@ fn needs_plant(snap: &Snapshot, before_page: Option<i64>, limit: usize) -> Slice
     bounded(limit, threads.chain(setups)).with_notes(notes)
 }
 
-/// Whether a delivery or hearable saying has let this character know or suspect the fact by then.
-fn told(
+/// Whether this character knows or suspects the secret by then.
+fn knows_by(
     snap: &Snapshot,
     char_id: &str,
     fact_id: &str,
@@ -805,21 +805,17 @@ fn told(
         {
             return false;
         }
-        let Some(src) = b.delivery_id.as_deref().and_then(|id| snap.get(id)) else {
-            return false;
-        };
-        let (ok, when) = match &src.body {
-            Body::Delivery(d) => (
-                d.recipient_id == char_id && src.frame_id == r.frame_id,
-                r.valid_from_story.max(d.t_story),
+        let learned = match b.delivery_id.as_deref() {
+            None => !matches!(
+                b.acquisition,
+                Acquisition::ToldBy | Acquisition::LiedTo
             ),
-            Body::Saying(s) => (
-                s.authorizes(src, r, b, |id| snap.get(id)),
-                Floors::of(r, &snap.records).story,
-            ),
-            _ => (false, None),
+            Some(id) => snap.get(id).is_some_and(|src| {
+                matches!(&src.body, Body::Saying(s) if s.authorizes(src, r, b, |id| snap.get(id)))
+            }),
         };
-        ok && !matches!((when, by_story), (Some(when), Some(by)) if when > by)
+        let when = Floors::of(r, &snap.records).story;
+        learned && !matches!((when, by_story), (Some(when), Some(by)) if when > by)
     })
 }
 
@@ -877,7 +873,7 @@ fn readiness(snap: &Snapshot, what_if: &Snapshot, page: Option<i64>, limit: usiz
                     && !e
                         .actors
                         .iter()
-                        .any(|c| told(snap, c, id, e.t_story, beat.frame_id.as_deref()))
+                        .any(|c| knows_by(snap, c, id, e.t_story, beat.frame_id.as_deref()))
                 {
                     untold.insert(id.into(), json!(e.actors));
                 }
