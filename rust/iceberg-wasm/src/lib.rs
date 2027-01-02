@@ -1,6 +1,6 @@
 use core_lib::{
     AllowDirective, CommitContext, ContentRating, Detail, Documents, Historical, MermaidOptions,
-    Pack, Passage, ProjectionKey, RawKbMaps, Slice, SliceOptions, ABI_VERSION, CODES, MAX_LIMIT,
+    Pack, Passage, ProjectionKey, RawKbMaps, Slice, SliceOptions, ABI_VERSION, CODES, PAGE_SIZE,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -214,7 +214,7 @@ pub fn query_passage(
         file,
         line,
         o.detail.unwrap_or(Detail::Compact),
-        o.limit.unwrap_or(MAX_LIMIT),
+        o.limit,
         o.canon_only,
     )?)
 }
@@ -289,7 +289,7 @@ pub fn find_records(
         &read("key", key)?,
         query,
         o.kinds.as_deref(),
-        o.limit.unwrap_or(MAX_LIMIT),
+        o.limit.unwrap_or(PAGE_SIZE),
         o.offset,
     )?)
 }

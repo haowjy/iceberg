@@ -1216,7 +1216,7 @@ e:two -depends_on-> f:key ^needs [committed] {}
             Slice::OpenSetups,
             None,
             SliceOptions {
-                limit: Some(16),
+                limit: Some(0),
                 ..Default::default()
             },
         ),
@@ -2265,7 +2265,15 @@ He slipped out through the yard.
     );
 
     // Passage shows one clean edge label and no duplicate props.and.
-    let pass = query_passage(&parsed, "ch1.md", Some(17), Detail::Compact, 15, false).unwrap();
+    let pass = query_passage(
+        &parsed,
+        "ch1.md",
+        Some(17),
+        Detail::Compact,
+        Some(15),
+        false,
+    )
+    .unwrap();
     assert!(pass
         .records
         .iter()
@@ -3213,4 +3221,91 @@ fled -caused_by-> quarrel ^why [committed] {{"frame_id":"letter","valid_from_pag
     for id in ["^at_port", "^has_ring", "^lurks", "^envies", "^why"] {
         assert!(heard.records.contains_key(id), "missing {id}");
     }
+}
+
+#[test]
+fn a_slice_returns_a_whole_book_unless_limited() {
+    let outline: String = (1..=40)
+        .map(|n| {
+            format!(
+                ":: part:p{n} [Part committed] {{\"summary\":\"Chapter {n}\",\"from_page\":{n}}}\n"
+            )
+        })
+        .collect();
+    let maps = kb(&outline);
+    let all = run_slice(&maps, Slice::Shape, None, &SliceOptions::default()).unwrap();
+    assert_eq!((all.order.len(), all.truncated), (40, false));
+    let few = SliceOptions {
+        limit: Some(30),
+        ..Default::default()
+    };
+    let few = run_slice(&maps, Slice::Shape, None, &few).unwrap();
+    assert_eq!((few.order.len(), few.truncated), (30, true));
+}
+
+#[test]
+fn a_character_has_always_had_a_tie_with_no_date() {
+    let maps = kb(r#"
+:: c:ann [Char committed] {"name":"Ann"}
+:: c:bo [Char committed] {"name":"Bo"}
+:: c:cy [Char committed] {"name":"Cy"}
+:: g:guild [Group committed] {"name":"Guild"}
+c:ann -relates_to-> c:bo ^sister [committed] {}
+c:ann -member_of-> g:guild ^joined [committed] {"valid_from_story":10}
+c:ann -relates_to-> c:cy ^later [committed] {"valid_from_page":9}
+c:bo -relates_to-> c:cy ^private [committed] {}
+"#);
+    let ties = |key: &ProjectionKey| -> Vec<String> {
+        let view = project_snapshot(&maps, key).unwrap();
+        view.edges().map(|(r, _)| r.id.clone()).collect()
+    };
+    let ann = ProjectionKey {
+        pov_char_id: Some("c:ann".into()),
+        as_of_page: Some(5),
+        ..ProjectionKey::new(ProjectionMode::Pov)
+    };
+    let at = |story| ProjectionKey {
+        as_of_story: Some(story),
+        ..ann.clone()
+    };
+    assert_eq!(ties(&ann), ["^sister"]);
+    assert_eq!(ties(&at(9)), ["^sister"]);
+    assert_eq!(ties(&at(10)), ["^joined", "^sister"]);
+
+    // A reader learns of a tie only from the page.
+    let reader = ProjectionKey {
+        as_of_page: Some(5),
+        ..ProjectionKey::new(ProjectionMode::Reader)
+    };
+    assert!(ties(&reader).is_empty());
+}
+
+#[test]
+fn a_loose_date_shows_no_one_what_they_did_not_see() {
+    // Whether Bo's unseen departure has a story date must not change what Ann is told.
+    let story = |date: &str| {
+        kb(&format!(
+            r#"
+:: c:ann [Char committed] {{"name":"Ann"}}
+:: c:bo [Char committed] {{"name":"Bo"}}
+:: p:pool [Place committed] {{"name":"Pool"}}
+:: p:quay [Place committed] {{"name":"Quay"}}
+c:bo -located_at-> p:pool ^there [committed] {{}}
+p:pool -connected_to-> p:quay ^gate [committed] {{"valid_from_story":50}}
+:: e:leave [Event committed] {{"summary":"Bo leaves","actors":["c:bo"],"location_id":"p:quay","t_page":2{date}}}
+:: e:swim [Event committed] {{"summary":"Ann swims","actors":["c:ann"],"location_id":"p:pool","t_page":3}}
+"#
+        ))
+    };
+    let ann = ProjectionKey {
+        pov_char_id: Some("c:ann".into()),
+        as_of_page: Some(3),
+        ..ProjectionKey::new(ProjectionMode::Pov)
+    };
+    let seen = |date| {
+        let view = project_snapshot(&story(date), &ann).unwrap();
+        view.records.keys().cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(seen(""), ["c:ann", "e:swim", "p:pool"]);
+    assert_eq!(seen(r#","t_story":2"#), seen(""));
 }

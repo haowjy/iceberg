@@ -288,7 +288,7 @@ pub fn passage(
     project: &Project,
     target: &str,
     detail: Detail,
-    limit: usize,
+    limit: Option<usize>,
     canon_only: bool,
 ) -> Result<Value> {
     let (file, line) = parse_passage_target(target)?;

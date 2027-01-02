@@ -145,7 +145,7 @@ fn with(mut takes: Value, more: Value) -> Value {
 fn shared(mode: ProjectionMode) -> [Value; 5] {
     let text = json!({"type": "string"});
     let list = json!({"type": "array", "items": {"type": "string"}});
-    let few = json!({"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": MAX_LIMIT});
+    let few = json!({"type": "integer", "minimum": 1, "default": PAGE_SIZE});
     let kinds = json!({"type": "array", "items": {"type": "string", "enum": mode.record_kinds()}});
     let names: Vec<String> = Slice::for_mode(mode).into_iter().map(Slice::name).collect();
     let from_zero = json!({"type": "integer", "minimum": 0});
@@ -172,9 +172,7 @@ fn detail(levels: &[&str]) -> Value {
 
 fn slice_description(mode: ProjectionMode) -> String {
     let available = Slice::for_mode(mode);
-    let mut parts = vec![format!(
-        "Answer one question about the story, at most {MAX_LIMIT} records except trace_forward (all unless limited)."
-    )];
+    let mut parts = vec![String::from("Answer one question about the story.")];
     let group = |s: &Slice| {
         if mode == ProjectionMode::Author {
             s.spec().group
@@ -224,7 +222,6 @@ fn author_tools() -> Vec<Tool> {
         }),
     );
     let levels = detail(&["compact", "names_only", "full"]);
-    let few = json!({"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": MAX_LIMIT});
     let slice_only = json!({
         "before_page": number,
         "commitment": {"description":"open_setups: defaults to promised", "type": "string", "enum": ["promised", "ambient", "dropped", "all"]},
@@ -269,7 +266,7 @@ fn author_tools() -> Vec<Tool> {
             "Records on a passage (FILE.md or FILE.md:LINE) and the records one step away, each with the relation \
              linking them and the file:line of its own passage.",
             &["target"],
-            with(json!({"target": text, "limit": few, "canon_only": flag}), levels),
+            with(json!({"target": text, "limit": {"type": "integer", "minimum": 1}, "canon_only": flag}), levels),
         ),
         Tool::new(
             "ikb_mermaid",
@@ -475,9 +472,14 @@ impl Server {
                 "ikb_check" => check_all(&project, args.pack),
                 "ikb_passage" => {
                     let target = args.target.as_deref().unwrap_or_default();
-                    let limit = args.limit.unwrap_or(MAX_LIMIT);
                     let detail = args.detail.unwrap_or(Detail::Compact);
-                    reads::passage(&project.readable()?, target, detail, limit, args.canon_only)
+                    reads::passage(
+                        &project.readable()?,
+                        target,
+                        detail,
+                        args.limit,
+                        args.canon_only,
+                    )
                 }
                 _ => read(&project.readable()?, tool.name, &key, args, false),
             };
@@ -496,7 +498,6 @@ fn read(
     args: Args,
     locked: bool,
 ) -> Result<Value> {
-    let limit = args.limit.unwrap_or(MAX_LIMIT);
     let detail = args.detail.unwrap_or(Detail::Compact);
     match tool {
         "ikb_pov" => {
@@ -524,7 +525,7 @@ fn read(
             key,
             &args.query,
             args.kinds.as_deref(),
-            limit,
+            args.limit.unwrap_or(PAGE_SIZE),
             args.offset,
         ),
         "ikb_recall" => reads::recall(project, key, &args.record_id, Detail::Full),

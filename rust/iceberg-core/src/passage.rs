@@ -184,9 +184,10 @@ pub fn query_passage(
     file: &str,
     line: Option<usize>,
     detail: Detail,
-    limit: usize,
+    limit: Option<usize>,
     canon_only: bool,
 ) -> Result<PassageReport, ProjectionError> {
+    let limit = limit.unwrap_or(usize::MAX);
     check_limit(limit)?;
     let maps = &parsed.maps;
     let snap = passage_snapshot(maps, canon_only)?;

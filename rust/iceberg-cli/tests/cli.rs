@@ -560,9 +560,9 @@ fn find_filters_and_pages() {
         ids(&["toast", "--mode", "reader", "--page", "0"]),
         (json!([]), false)
     );
-    dir.ikb(&["find", "wine", "--limit", "16"])
+    dir.ikb(&["find", "wine", "--limit", "0"])
         .exits(1)
-        .has("[1, 15]");
+        .has("limit must be positive");
     dir.ikb(&["find", "bo", "--limit", "1"])
         .exits(0)
         .has("--offset 1");

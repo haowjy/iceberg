@@ -25,7 +25,7 @@ The author and the agent edit the text; Iceberg checks it. The CLI and the MCP s
     A new field that holds a record ID goes in the `record_refs!` table in `schema.rs` (it generates `Record::visit_refs` and `is_id_field`), or an NFD spelling of it dangles and `passage` won't walk it.
   - `passage.rs` — `ParseResult::attachments` resolves all spans and crossed paragraphs for edit notes and `query_passage`.
     The author sees records on `file` or `file:line`,
-    then records one step away (walking `Record::visit_refs` over the parsed `Snapshot`) and each record's own `file:line`, capped at `MAX_LIMIT`.
+    then records one step away (walking `Record::visit_refs` over the parsed `Snapshot`) and each record's own `file:line`.
   - `allow.rs` — `@allow` hashes and suppression. The hash covers records as written, so reading and formatting must not fill in
     defaults, and a new warning must list what it rests on in `witness_ids`, which `refs` is matched against.
   - `schema.rs` — every record type, typed, plus single-source descriptors: `Record::audience` (`Story`, `Telling`, `Editorial`), `PUBLIC_NODE_KINDS`, `Record::visit_refs`, non-empty `Targets`, and bounded `Distance` (`1..=5`). Fields are in the order a brief lists them.
@@ -96,14 +96,13 @@ of lines.
 - **A record holds from the latest of its dates** (`page_floor`, `story_floor`), its own and those of what it cites. In
   a restricted view cut at a page or story time, one with no date is left out, except `common` Facts and Constraints, paths between known places and the entities
   something visible leads to. A new reference that dates a record goes in the dependency list (`rests_on`).
-- **Restricted views reveal nothing by omission.** A `Want` is visible to its owner unless secret, to everyone if common, or by explicit knowledge; undated wants apply from the start. Keep `from` and all edges involving wants private. Restricted views never hold an `Expectation`, `needs` edge, `Scheme`, `plays`, `Parallel`, `Problem`, `rationalizes` or `counts_against` edge, joint or grounded edge, edge-targeting `Saying`, `style` `Constraint`, `Part` (including `pace`), `Voice`, `Image`, `keep` flag, or `true_in_story`, and nothing they return may vary
+- **Restricted views reveal nothing by omission.** A `Want` is visible to its owner unless secret, to everyone if common, or by explicit knowledge; undated wants, and a character's view of undated ties (not `located_at` or `holds`), apply from the start. Keep `from` and all edges involving wants private. Restricted views never hold an `Expectation`, `needs` edge, `Scheme`, `plays`, `Parallel`, `Problem`, `rationalizes` or `counts_against` edge, joint or grounded edge, edge-targeting `Saying`, `style` `Constraint`, `Part` (including `pace`), `Voice`, `Image`, `keep` flag, or `true_in_story`, and nothing they return may vary
   with hidden records, `budget` and `truncated` included. A telling and its non-secret framed records appear only when the viewer witnessed or read the telling (keeping `frame_id`, rewriting a `Voice` `teller` to `"narrator"` in reader views or omitting it in POV, and adding referenced real-world entities node-only so unreached edges never leak). Passing `inside` enters a telling before anything reads the records (clearing that `frame_id` and `true_in_story`, keeping nested tales framed, and carrying over only outer entities); an unseen `inside` fails identically to a missing ID (`NotFoundOrHidden`). In reader views, a `names` `Saying` with `recognized_at > page` hides that person from its `event_id` (and scrubs `target`/`how` on the saying) until that page. A field that can hold a record ID, inside a tag too, must be
   filtered by visibility rather than copied raw. A span names a chapter, so it is left out unless its quote is shown:
   only a reader with `include_quotes` sees one, the first span of a record that is itself dated by the page. Later spans
   may come from later chapters.
 - **Slices stay bounded.** A Thread nags (`open_setups`) only when its `commitment` is `promised`. `needs_plant`,
-  `readiness`, `shape`, `questions`, `tales`, `scheme`, `wants`, `expectations`, `needs`, `parallels`, `without` and `problems` read the whole plan (a page or story cutoff would remove what they look for). `trace_forward` returns every match within its hop bound unless given a limit. Other slices return at most 15
-  records, so filter before bounding, never after. `what_knows` is cut from `project_pov`, so it can never show more than
+  `readiness`, `shape`, `questions`, `tales`, `scheme`, `wants`, `expectations`, `needs`, `parallels`, `without` and `problems` read the whole plan (a page or story cutoff would remove what they look for). A slice returns every match unless given a limit, so filter before bounding, never after. `what_knows` is cut from `project_pov`, so it can never show more than
   `ikb pov`.
 - **A `pov-read` MCP server's callers are the ones it hides things from.** No tool, parameter, schema, or error may name
   the lock, take a view or page, or differ because of a hidden record. A `pov` lock offers no `ikb_recall` (a
