@@ -194,6 +194,11 @@ f:drunk -about-> c:bo ^of_bo [committed] {}"#,
             r#":: part:ch1 [Part committed] {"summary":"The toast","from_page":3,"seen_by":"c:ann"}"#,
             r#":: e:alone [Event committed] {"summary":"Bo pours the wine","t_page":4,"actors":["c:bo"]}"#,
         ),
+        (
+            "R14_AGES",
+            "",
+            r#":: e:birthday [Event committed] {"summary":"Ann turns nine","t_story":2,"ages":{"c:ann":9}}"#,
+        ),
     ];
     let mut breaks: Vec<_> = given
         .into_iter()

@@ -39,8 +39,22 @@ pub fn pov(
     markdown: bool,
 ) -> Result<Value> {
     let names = detail == Detail::NamesOnly;
+    let snap = project_snapshot(&project.parsed.maps, key)?;
+    let age = own_age(&snap, key);
+    let aged = |mut payload: Value| {
+        if let Some(age) = &age {
+            let line = format!("You are {age} years old.");
+            let rendered = payload["rendered"].as_str().unwrap_or_default();
+            payload["rendered"] = json!(if markdown {
+                rendered.replacen('\n', &format!("\n\n{line}\n"), 1)
+            } else {
+                format!("# {line}\n{rendered}")
+            });
+            payload["age"] = json!(age);
+        }
+        payload
+    };
     if scene.place.is_none() && scene.chars.is_empty() {
-        let snap = project_snapshot(&project.parsed.maps, key)?;
         let records = snap.records.values();
         let mut payload = json!({"mode": "snapshot", "rendered": match markdown {
             true => render_pov_markdown(key, records, &[], names),
@@ -49,14 +63,13 @@ pub fn pov(
         if detail == Detail::Full {
             payload["snapshot"] = json!(snap);
         }
-        return Ok(with_budget(payload, snap.records.len(), false));
+        return Ok(with_budget(aged(payload), snap.records.len(), false));
     }
     let place = match scene.place {
         Some(place) => place.to_string(),
         None => {
             let who = nfc(key.pov_char_id.as_deref().unwrap_or_default());
             // Their own view: a place it leaves out must be neither used nor hinted at.
-            let snap = project_snapshot(&project.parsed.maps, key)?;
             snap.locations.get(&who).cloned().ok_or_else(|| {
                 Error::new(
                     format!("The scene needs a place: {who} is nowhere in this view"),
@@ -91,7 +104,11 @@ pub fn pov(
     if detail == Detail::Full {
         payload["packet"] = json!(packet);
     }
-    Ok(with_budget(payload, packet.items.len(), packet.truncated))
+    Ok(with_budget(
+        aged(payload),
+        packet.items.len(),
+        packet.truncated,
+    ))
 }
 
 pub fn find(

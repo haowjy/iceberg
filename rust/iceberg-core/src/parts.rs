@@ -163,6 +163,7 @@ pub(crate) struct Telling<'a> {
     pub(crate) snap: &'a Snapshot,
     pub layout: Layout<'a>,
     steps: std::cell::OnceCell<HashMap<&'a str, Vec<Value>>>,
+    ages: std::cell::OnceCell<crate::ages::Ages<'a>>,
     /// The first page to tell the reader each fact, link or hidden object.
     news: Vec<i64>,
     /// Unpaged records and the pages on which the reader, or a character, first gets each.
@@ -384,6 +385,7 @@ impl<'a> Telling<'a> {
             snap,
             layout,
             steps: Default::default(),
+            ages: Default::default(),
             news,
             given,
             told_late,
@@ -786,6 +788,7 @@ impl<'a> Telling<'a> {
         let (mut first, mut last) = (None::<i64>, None::<i64>);
         let mut clock_frame: Option<Option<&str>> = None;
         let mut mixed_clocks = false;
+        let mut last_seen = BTreeMap::new();
         for (r, e) in self
             .snap
             .events()
@@ -798,6 +801,14 @@ impl<'a> Telling<'a> {
             late += usize::from(self.told_late.contains_key(r.id.as_str()));
             if let Some(at) = e.t_story {
                 let frame = r.frame_id.as_deref();
+                if frame.is_none() {
+                    for who in e.present_chars() {
+                        last_seen
+                            .entry(who)
+                            .and_modify(|t| *t = at.max(*t))
+                            .or_insert(at);
+                    }
+                }
                 match clock_frame {
                     None => clock_frame = Some(frame),
                     Some(prev) if prev != frame => mixed_clocks = true,
@@ -859,6 +870,16 @@ impl<'a> Telling<'a> {
         }
         if let (Some(first), Some(last)) = (first, last) {
             note.insert("story_time".into(), json!(last.abs_diff(first)));
+        }
+        let ages = self
+            .ages
+            .get_or_init(|| crate::ages::Ages::of(self.snap.records.values()));
+        let ages: Map<_, _> = last_seen
+            .into_iter()
+            .filter_map(|(who, at)| Some((who.to_string(), json!(ages.at(who, at)?))))
+            .collect();
+        if !ages.is_empty() {
+            note.insert("ages".into(), json!(ages));
         }
         note.insert("used_elsewhere".into(), json!(used));
         note

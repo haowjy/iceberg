@@ -85,6 +85,7 @@ fn body(body: Body) -> Body {
             mentions: x.mentions,
             teller: x.teller,
             staging_pos: x.staging_pos,
+            ages: x.ages,
             ..Default::default()
         }),
         Body::Thread(x) => Body::Thread(Thread {
@@ -157,6 +158,7 @@ fn body(body: Body) -> Body {
             cost_or_consequence: stub(&x.cost_or_consequence),
             enforced_by: x.enforced_by,
             forbids_tags: x.forbids_tags,
+            year: x.year,
             ..Default::default()
         }),
         Body::Part(x) => Body::Part(Part {

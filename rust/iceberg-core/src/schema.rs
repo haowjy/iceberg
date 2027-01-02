@@ -793,6 +793,9 @@ pub struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub teller: Option<String>,
     pub staging_pos: Option<i64>,
+    /// How old people are here, in years.
+    #[serde(default)]
+    pub ages: BTreeMap<String, u32>,
 }
 
 impl Event {
@@ -929,6 +932,8 @@ pub struct Constraint {
     pub exception_or_dissent: String,
     #[serde(default)]
     pub forbids_tags: Vec<String>,
+    /// How many steps of story time make a year.
+    pub year: Option<std::num::NonZeroU32>,
 }
 
 /// Psychic distance of a `Part`: always `1..=5`.
@@ -1611,7 +1616,7 @@ record_refs! {
         "location_id" => &e.location_id, "actors" => &e.actors,
         "participants" => &e.participants, "observers" => &e.observers,
         "kills" => &e.kills, "posthumous_actors" => &e.posthumous_actors,
-        "mentions" => &e.mentions, "teller" => &e.teller,
+        "mentions" => &e.mentions, "teller" => &e.teller, "ages" => e.ages.keys(),
     },
     Body::Thread(t) => {
         "parent_id" => &t.parent_id, "setup_event_id" => &t.setup_event_id,

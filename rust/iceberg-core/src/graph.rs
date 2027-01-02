@@ -765,8 +765,12 @@ pub(super) fn validate(
                 mentions,
                 location_id,
                 t_story,
+                ages,
                 ..
             }) => {
+                for c in ages.keys() {
+                    check("ages", c, &["Char"]);
+                }
                 if let Some(teller) = teller {
                     check("teller", teller, &["Char", "Voice"]);
                 }
@@ -1067,6 +1071,7 @@ pub(super) fn validate(
         }
         fiction(live, &canon_deaths, report);
         moves.check(live, report);
+        crate::ages::Ages::check(live.values().copied(), report);
         for (e, c, field, frame, t) in acting {
             if all_deaths.get(&(c, frame)).is_some_and(|&d| t > d) {
                 report.emit(
