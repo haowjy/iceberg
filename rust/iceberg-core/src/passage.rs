@@ -167,12 +167,12 @@ impl ParseResult {
     }
 }
 
-pub fn passage_snapshot(maps: &RawKbMaps) -> Result<Snapshot, ProjectionError> {
+pub fn passage_snapshot(maps: &RawKbMaps, canon_only: bool) -> Result<Snapshot, ProjectionError> {
     snapshot(
         maps,
         &QueryContext {
-            include_tentative: true,
-            include_hypothetical: true,
+            canon_only,
+            include_hypothetical: !canon_only,
             ..Default::default()
         },
     )
@@ -185,10 +185,11 @@ pub fn query_passage(
     line: Option<usize>,
     detail: Detail,
     limit: usize,
+    canon_only: bool,
 ) -> Result<PassageReport, ProjectionError> {
     check_limit(limit)?;
     let maps = &parsed.maps;
-    let snap = passage_snapshot(maps)?;
+    let snap = passage_snapshot(maps, canon_only)?;
     let doc = parsed
         .documents
         .get(file)

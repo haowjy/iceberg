@@ -199,14 +199,14 @@ fn plants<'a>(snap: &'a Snapshot, rec: &Record) -> Vec<(&'a Record, Vec<&'a str>
 pub fn recall(project: &Project, key: &ProjectionKey, id: &str, detail: Detail) -> Result<Value> {
     key.check()?;
     let author = key.mode == ProjectionMode::Author;
-    let snap = if author {
+    let snap = if author && !key.canon_only {
         let every = QueryContext {
             as_of_page: key.as_of_page,
             as_of_story: key.as_of_story,
             include_undated_reveals: key.include_undated_reveals,
             max_content_rating: key.max_content_rating,
             inside: key.inside.clone(),
-            include_tentative: true,
+            canon_only: false,
             include_hypothetical: true,
             include_superseded: true,
             include_shelved: true,
@@ -289,10 +289,16 @@ fn parse_passage_target(target: &str) -> Result<(&str, Option<usize>)> {
 }
 
 /// Author-only query: the records on `FILE.md` or `FILE.md:LINE`, and the records one step away.
-pub fn passage(project: &Project, target: &str, detail: Detail, limit: usize) -> Result<Value> {
+pub fn passage(
+    project: &Project,
+    target: &str,
+    detail: Detail,
+    limit: usize,
+    canon_only: bool,
+) -> Result<Value> {
     let (file, line) = parse_passage_target(target)?;
     let doc = find_markdown(project, Path::new(file))?;
-    let report = query_passage(&project.parsed, &doc, line, detail, limit)?;
+    let report = query_passage(&project.parsed, &doc, line, detail, limit, canon_only)?;
     let returned = report.records.len() + report.connected.len();
     Ok(with_budget(json!(report), returned, report.truncated))
 }

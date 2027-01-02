@@ -243,24 +243,24 @@ reader_knows(f:term, 4, reliable) ^r_term [committed] {"exposure":"prominent"}
     ]);
 
     // Expectation about a person stays open even though reader_knows(c:claire, 1) exists,
-    // and tentative cue e:tent_cue (page 99) does not taint page without --include-tentative.
+    // and tentative cue e:tent_cue (page 99) does not taint page with --canon-only.
     let open = dir
-        .ikb(&["slice", "expectations", "c:claire", "--json"])
+        .ikb(&[
+            "slice",
+            "expectations",
+            "c:claire",
+            "--canon-only",
+            "--json",
+        ])
         .exits(0)
         .json();
     assert_eq!(open["notes"]["x:open"]["outcome"], "open");
     assert_eq!(open["notes"]["x:open"]["page"], 2);
     assert!(open["notes"].get("^intro").is_none());
 
-    // With --include-tentative, the tentative cue moves x:open's page to 99.
+    // By default, the tentative cue moves x:open's page to 99.
     let open_tent = dir
-        .ikb(&[
-            "slice",
-            "expectations",
-            "c:claire",
-            "--include-tentative",
-            "--json",
-        ])
+        .ikb(&["slice", "expectations", "c:claire", "--json"])
         .exits(0)
         .json();
     assert_eq!(open_tent["notes"]["x:open"]["page"], 99);
@@ -276,14 +276,17 @@ reader_knows(f:term, 4, reliable) ^r_term [committed] {"exposure":"prominent"}
 
     // Whole-book expectations and needs
     let all_exp = dir
-        .ikb(&["slice", "expectations", "--json"])
+        .ikb(&["slice", "expectations", "--canon-only", "--json"])
         .exits(0)
         .json();
     assert_eq!(all_exp["order"], serde_json::json!(["x:open", "x:turn"]));
 
     // Needs: Saying counts for first_use, Event counts as explained on its own page,
-    // and tentative target ^need_tent is omitted without --include-tentative.
-    let all_needs = dir.ikb(&["slice", "needs", "--json"]).exits(0).json();
+    // and tentative target ^need_tent is omitted with --canon-only.
+    let all_needs = dir
+        .ikb(&["slice", "needs", "--canon-only", "--json"])
+        .exits(0)
+        .json();
     assert!(all_needs["notes"].get("^need_tent").is_none());
     assert_eq!(all_needs["notes"]["^need_term"]["first_use"], 1);
     assert_eq!(all_needs["notes"]["^need_term"]["explained"], 4);

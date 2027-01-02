@@ -851,16 +851,15 @@ fn a_replacement_hides_the_old_record_only_while_it_stands() {
         ids(&snap).join(" ")
     };
     let q = QueryContext::default;
-    assert_eq!(shown(q()), "f:old");
+    assert_eq!(shown(q()), "f:new");
     assert_eq!(
         shown(QueryContext {
-            include_tentative: true,
+            canon_only: true,
             ..q()
         }),
-        "f:new"
+        "f:old"
     );
     let all = QueryContext {
-        include_tentative: true,
         include_shelved: true,
         ..q()
     };
@@ -950,7 +949,6 @@ fn a_redacted_record_breaks_the_same_rules() {
     );
     let fixtures: Fixtures = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let every_status = QueryContext {
-        include_tentative: true,
         include_hypothetical: true,
         include_superseded: true,
         include_rejected: true,
@@ -1814,7 +1812,6 @@ says(c:a, f:b, asserts) ^after [committed] {"t_story":3}
 "#);
     let options = SliceOptions {
         as_of_story: Some(5),
-        include_tentative: true,
         ..Default::default()
     };
     let report = run_slice(&maps, Slice::Voice, Some("c:a"), &options).unwrap();
@@ -2059,16 +2056,23 @@ f:debt -counts_against-> ^tent_pair ^tent_doubt [committed] {}
     assert!(late.order.contains(&"^plain_doubt".into()));
     assert!(late.order.contains(&"^plain_no".into()));
 
-    // Joint edge with a tentative premise is inactive in committed view and active with include_tentative.
-    let committed =
-        run_slice(&maps, Slice::TraceBack, Some("f:tent"), &Default::default()).unwrap();
+    // Joint edge with a tentative premise is inactive in committed view and active in the plan.
+    let committed = run_slice(
+        &maps,
+        Slice::TraceBack,
+        Some("f:tent"),
+        &SliceOptions {
+            canon_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(committed.order, vec!["f:tent"]);
     let with_tent = run_slice(
         &maps,
         Slice::Without,
         Some("f:wax"),
         &SliceOptions {
-            include_tentative: true,
             ..Default::default()
         },
     )
@@ -2109,8 +2113,9 @@ He slipped out through the yard.
         let rendered = render_record(way, detail);
         assert!(rendered.contains("key + hour"), "{detail:?}: {rendered}");
     }
-    let md = render_project_markdown_with_passages(maps, &parsed.passages, &parsed.documents, "")
-        .unwrap();
+    let md =
+        render_project_markdown_with_passages(maps, &parsed.passages, &parsed.documents, "", false)
+            .unwrap();
     assert!(md.contains("The brass key and The empty hour"), "{md}");
     let brief = render_pov_markdown(&ProjectionKey::author(), snap.records.values(), &[], true);
     assert!(
@@ -2119,7 +2124,7 @@ He slipped out through the yard.
     );
 
     // Passage shows one clean edge label and no duplicate props.and.
-    let pass = query_passage(&parsed, "ch1.md", Some(17), Detail::Compact, 15).unwrap();
+    let pass = query_passage(&parsed, "ch1.md", Some(17), Detail::Compact, 15, false).unwrap();
     assert!(pass
         .records
         .iter()
@@ -2461,8 +2466,9 @@ Bo locked it behind her.
             "{detail:?}: {line}"
         );
     }
-    let md = render_project_markdown_with_passages(maps, &parsed.passages, &parsed.documents, "")
-        .unwrap();
+    let md =
+        render_project_markdown_with_passages(maps, &parsed.passages, &parsed.documents, "", false)
+            .unwrap();
     assert!(md.contains("## Parallels"), "{md}");
     assert!(md.contains("Ann: First act"), "{md}");
     assert!(!md.contains("`-`"), "{md}");
@@ -2737,12 +2743,10 @@ says(c:bob, f:cabbages, asserts) ^private_inner [committed] {"frame_id":"e:tale"
     ] {
         let missing = project_snapshot(&full_maps, &inside_key(key_base.clone(), "e:missing"));
         assert_eq!(missing, Err(ProjectionError::NotFoundOrHidden));
-        for forbidden in [
-            "e:future_tale",
-            "e:draft_tale",
-            "e:not_a_tale",
-            "f:outer_common",
-        ] {
+        let mut canon = inside_key(key_base.clone(), "e:draft_tale");
+        canon.canon_only = true;
+        assert_eq!(project_snapshot(&full_maps, &canon), missing);
+        for forbidden in ["e:future_tale", "e:not_a_tale", "f:outer_common"] {
             let got = project_snapshot(&full_maps, &inside_key(key_base.clone(), forbidden));
             assert_eq!(got, missing, "oracle leak for {forbidden} on {key_base:?}");
         }

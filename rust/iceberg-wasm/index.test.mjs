@@ -138,7 +138,7 @@ test("a view holds only what its audience may see", () => {
 
 test("search and diagrams read one view", () => {
   const found = iceberg.findRecords(story, { mode: "author" }, "SECRET key", { limit: 1 });
-  assert.deepEqual(found, { records: [{ id: "f:key", kind: "Fact", label: "SECRET key" }], truncated: true });
+  assert.deepEqual(found, { records: [{ canon_status: "committed", id: "f:key", kind: "Fact", label: "SECRET key" }], truncated: true });
   assert.deepEqual(iceberg.findRecords(story, bo, "key").records, []);
   assert.match(iceberg.toMermaid(story, bo, { direction: "TD" }), /^flowchart TD\n[^]*Bo waits/);
   const refusal = (id) => {

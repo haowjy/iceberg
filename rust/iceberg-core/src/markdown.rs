@@ -481,7 +481,7 @@ pub fn render_project_markdown(
     source_texts: &Documents,
     link_prefix: &str,
 ) -> Result<String, ProjectionError> {
-    render_project_markdown_with_passages(maps, &BTreeMap::new(), source_texts, link_prefix)
+    render_project_markdown_with_passages(maps, &BTreeMap::new(), source_texts, link_prefix, false)
 }
 
 /// Like `render_project_markdown`, also quoting paragraphs attached via hidden `<!-- ikb` blocks.
@@ -490,9 +490,10 @@ pub fn render_project_markdown_with_passages(
     passages: &BTreeMap<String, Passage>,
     source_texts: &Documents,
     link_prefix: &str,
+    canon_only: bool,
 ) -> Result<String, ProjectionError> {
     let q = QueryContext {
-        include_tentative: true,
+        canon_only,
         ..Default::default()
     };
     let snap = snapshot(maps, &q)?;

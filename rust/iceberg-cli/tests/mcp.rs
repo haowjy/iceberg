@@ -105,10 +105,7 @@ fn calls() -> Vec<(&'static str, Value)> {
             "ikb_find",
             json!({"query": "Bo", "max_content_rating": "explicit"}),
         ),
-        (
-            "ikb_find",
-            json!({"query": "Bo", "include_tentative": true}),
-        ),
+        ("ikb_find", json!({"query": "Bo", "canon_only": true})),
         (
             "ikb_recall",
             json!({"record_id": "e:meet", "mode": "author"}),

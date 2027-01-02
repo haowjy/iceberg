@@ -27,7 +27,7 @@ struct Args {
     pov: Option<String>,
     page: Option<i64>,
     story: Option<i64>,
-    include_tentative: bool,
+    canon_only: bool,
     include_undated: bool,
     include_quotes: bool,
     max_content_rating: Option<ContentRating>,
@@ -212,7 +212,7 @@ fn author_tools() -> Vec<Tool> {
     let number = json!({"type": "integer"});
     let flag = json!({"type": "boolean", "default": false});
     let cuts = json!({
-        "page": number, "story": number, "include_tentative": flag, "include_undated": flag,
+        "page": number, "story": number, "canon_only": flag, "include_undated": flag,
         "max_content_rating": {"type": "string", "enum": ["general", "teen", "mature", "explicit"]},
         "inside": text,
     });
@@ -269,7 +269,7 @@ fn author_tools() -> Vec<Tool> {
             "Records on a passage (FILE.md or FILE.md:LINE) and the records one step away, each with the relation \
              linking them and the file:line of its own passage.",
             &["target"],
-            with(json!({"target": text, "limit": few}), levels),
+            with(json!({"target": text, "limit": few, "canon_only": flag}), levels),
         ),
         Tool::new(
             "ikb_mermaid",
@@ -463,7 +463,7 @@ impl Server {
                 pov_char_id: args.pov.clone(),
                 as_of_story: args.story,
                 as_of_page: args.page,
-                include_tentative: args.include_tentative,
+                canon_only: args.canon_only,
                 include_undated_reveals: args.include_undated,
                 include_quotes: args.include_quotes,
                 max_content_rating: args.max_content_rating,
@@ -477,7 +477,7 @@ impl Server {
                     let target = args.target.as_deref().unwrap_or_default();
                     let limit = args.limit.unwrap_or(MAX_LIMIT);
                     let detail = args.detail.unwrap_or(Detail::Compact);
-                    reads::passage(&project.readable()?, target, detail, limit)
+                    reads::passage(&project.readable()?, target, detail, limit, args.canon_only)
                 }
                 _ => read(&project.readable()?, tool.name, &key, args, false),
             };

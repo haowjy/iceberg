@@ -13,7 +13,7 @@ Write one record per line in `*.ikb`, hidden `<!-- ikb ... -->` comments in chap
 - **Nodes (16):** `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Group`, `Constraint`, plus author-only `Part`, `Voice`, `Image`, `Scheme`, `Parallel`, `Want`, `Expectation`, `Problem`.
 - **Assertions (7, IDs start with `^`):** edges (`src -rel-> dst ^id`), `delivery(...)`, `believes(...)`, `reader_knows(...)`, `signal(...)`, `says(...)`, `plays(...)`.
 - **Two clocks:** integer `t_story` (in-world, fabula) and `t_page` (reader order, syuzhet). Use one `t_page` unit project-wide (e.g. `chapter * 100 + scene`).
-- **Status:** `committed` is canon; `--include-tentative` adds `tentative` ideas, not `hypothetical` alternatives (use `recall` for one of those); `shelved`/`rejected` are retired.
+- Reads include `tentative` plans. Use `--canon-only` for `committed` records. Author `recall` can also find `hypothetical`, `shelved` and `rejected` records by ID.
 - Record what other beats rely on, contradict, conceal, promise or echo.
 - See `ikb skill show schema <Kind|Section>` or `ikb skill show errors <code|rule>`. Any command takes `--json`.
 

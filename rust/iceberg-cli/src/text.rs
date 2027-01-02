@@ -193,12 +193,12 @@ fn generated_page(bytes: &[u8]) -> bool {
 }
 
 /// The whole project as a page, which `out` names the file of.
-pub fn render(project: &Project, out: Option<&Path>) -> Result<Value> {
+pub fn render(project: &Project, out: Option<&Path>, canon_only: bool) -> Result<Value> {
     let parsed = &project.parsed;
     let Some(out) = out else {
         return Ok(json!({
             "ok": true,
-            "markdown": render_project_markdown_with_passages(&parsed.maps, &parsed.passages, &parsed.documents, "")?,
+            "markdown": render_project_markdown_with_passages(&parsed.maps, &parsed.passages, &parsed.documents, "", canon_only)?,
         }));
     };
     let folder = match out.parent() {
@@ -212,6 +212,7 @@ pub fn render(project: &Project, out: Option<&Path>) -> Result<Value> {
         &parsed.passages,
         &parsed.documents,
         &prefix,
+        canon_only,
     )?;
     let old = match std::fs::read(out) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,

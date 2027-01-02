@@ -153,7 +153,7 @@ pub struct SliceOptions {
     pub as_of_story: Option<i64>,
     /// For `readiness`, where the draft stands.
     pub as_of_page: Option<i64>,
-    pub include_tentative: bool,
+    pub canon_only: bool,
     pub include_undated_reveals: bool,
     pub max_content_rating: Option<ContentRating>,
     /// Framed tale (an Event with a `teller`) to read from inside.
@@ -177,7 +177,7 @@ impl SliceOptions {
             pov_char_id: key.pov_char_id.clone(),
             as_of_story: key.as_of_story,
             as_of_page: key.as_of_page,
-            include_tentative: key.include_tentative,
+            canon_only: key.canon_only,
             include_undated_reveals: key.include_undated_reveals,
             max_content_rating: key.max_content_rating,
             inside: key.inside.clone(),
@@ -189,7 +189,7 @@ impl SliceOptions {
             pov_char_id: self.pov_char_id.clone(),
             as_of_story: self.as_of_story,
             as_of_page: self.as_of_page,
-            include_tentative: self.include_tentative,
+            canon_only: self.canon_only,
             include_undated_reveals: self.include_undated_reveals,
             max_content_rating: self.max_content_rating,
             inside: self.inside.clone(),
@@ -391,7 +391,6 @@ pub fn slice_records(
     if slice == Slice::Readiness {
         // The page says what counts as planned.
         q.as_of_page = None;
-        q.include_tentative = true;
     }
     let records = crate::snapshot::enter_tale(load(maps)?, &q, true)?;
     let (snap, dates) = crate::snapshot::cut_records(&records, &q, slice == Slice::Voice);
@@ -405,7 +404,7 @@ pub fn slice_records(
         Slice::NeedsPlant => needs_plant(&snap, options.before_page, limit),
         Slice::Readiness => {
             // Read apart: a hypothetical replacement must not hide the record it might replace.
-            q.include_hypothetical = true;
+            q.include_hypothetical = !q.canon_only;
             readiness(&snap, &cut(&records, &q).0, options.as_of_page, limit)
         }
         Slice::ReaderKnows => reader_knows(&snap, limit),

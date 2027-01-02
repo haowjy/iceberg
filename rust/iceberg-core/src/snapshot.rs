@@ -11,7 +11,7 @@ pub type Records = BTreeMap<String, Record>;
 pub struct QueryContext {
     pub as_of_story: Option<i64>,
     pub as_of_page: Option<i64>,
-    pub include_tentative: bool,
+    pub canon_only: bool,
     pub include_hypothetical: bool,
     pub include_superseded: bool,
     pub include_rejected: bool,
@@ -298,7 +298,7 @@ impl<'a> Cut<'a> {
     fn build(records: &'a Records, q: &'a QueryContext, history: bool, story_only: bool) -> Self {
         let mut statuses = vec![Status::Committed];
         statuses.extend(q.include_hypothetical.then_some(Status::Hypothetical));
-        statuses.extend(q.include_tentative.then_some(Status::Tentative));
+        statuses.extend((!q.canon_only).then_some(Status::Tentative));
         let mut cut = Self {
             records,
             q,

@@ -48,7 +48,7 @@ pub struct ProjectionKey {
     pub as_of_story: Option<i64>,
     pub as_of_page: Option<i64>,
     #[serde(default)]
-    pub include_tentative: bool,
+    pub canon_only: bool,
     #[serde(default)]
     pub include_undated_reveals: bool,
     /// Reader mode only: quote the records dated on or before the page.
@@ -67,7 +67,7 @@ impl ProjectionKey {
             pov_char_id: None,
             as_of_story: None,
             as_of_page: None,
-            include_tentative: false,
+            canon_only: false,
             include_undated_reveals: false,
             include_quotes: false,
             max_content_rating: None,
@@ -108,7 +108,7 @@ impl ProjectionKey {
         QueryContext {
             as_of_story: self.as_of_story,
             as_of_page: self.as_of_page,
-            include_tentative: self.include_tentative,
+            canon_only: self.canon_only,
             include_undated_reveals: self.include_undated_reveals,
             max_content_rating: self.max_content_rating,
             inside: self.inside.clone(),
@@ -1594,6 +1594,7 @@ pub fn build_world_packet(
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FoundRecord {
+    pub canon_status: Status,
     pub id: String,
     pub kind: &'static str,
     pub label: String,
@@ -1659,6 +1660,7 @@ pub fn find_records(
             .skip(offset)
             .take(limit)
             .map(|(_, r)| FoundRecord {
+                canon_status: r.canon_status,
                 id: r.id.clone(),
                 kind: r.kind(),
                 label: r

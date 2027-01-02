@@ -117,7 +117,7 @@ fn same_content(a: &str, b: &str, also_ignored: &[&str]) -> bool {
 }
 
 /// Each step hides the predecessor in another view. A hypothetical
-/// replacement promoted to tentative now hides it in --include-tentative.
+/// replacement promoted to tentative now hides it in the plan.
 fn displaces(r: &Record) -> u8 {
     match r.canon_status {
         Status::Committed => 3,
@@ -414,13 +414,13 @@ fn protect_support(before: &RawKbMaps, after: &Records, seeds: &[String], report
     let hypothetical = statuses.any(|s| s == Status::Hypothetical);
     // Canon, the author's tentative view, and the full plan. Skip identical cuts.
     let views = [
-        Some((false, false)),
-        tentative.then_some((true, false)),
-        hypothetical.then_some((true, true)),
+        Some((true, false)),
+        tentative.then_some((false, false)),
+        hypothetical.then_some((false, true)),
     ];
-    for (include_tentative, include_hypothetical) in views.into_iter().flatten() {
+    for (canon_only, include_hypothetical) in views.into_iter().flatten() {
         let q = QueryContext {
-            include_tentative,
+            canon_only,
             include_hypothetical,
             ..Default::default()
         };
