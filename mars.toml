@@ -1,6 +1,6 @@
 [package]
 name = "iceberg"
-version = "0.7.0"
+version = "0.8.0"
 schema = 1
 description = "Experimental skill (/ikb) for Iceberg: machine-checked story continuity, who-knows-what, and setups/payoffs"
 license = "Apache-2.0"
