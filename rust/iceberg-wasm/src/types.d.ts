@@ -211,6 +211,8 @@ export interface PovOptions {
   include_undated_reveals?: boolean;
   /** Records rated above this keep their structure and lose their prose. */
   max_content_rating?: ContentRating;
+  /** Framed tale (an Event with a `teller`) to read from inside. */
+  inside?: string;
 }
 
 export interface ReaderOptions extends Omit<PovOptions, "as_of_page"> {

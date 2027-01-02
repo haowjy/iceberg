@@ -194,6 +194,7 @@ pub fn recall(project: &Project, key: &ProjectionKey, id: &str, detail: Detail) 
             as_of_story: key.as_of_story,
             include_undated_reveals: key.include_undated_reveals,
             max_content_rating: key.max_content_rating,
+            inside: key.inside.clone(),
             include_tentative: true,
             include_hypothetical: true,
             include_superseded: true,

@@ -344,8 +344,10 @@ impl<'a> Reading<'a> {
         }) {
             let b_at = self.dates[&r.id];
             let knew_before = match reveal {
-                Some((_, t_at, _)) => match (b_at.story, t_at.story) {
-                    (Some(bs), Some(ts)) => bs < ts && r.valid_until_story.is_none_or(|u| u >= ts),
+                Some((_, t_at, t_rec)) => match (b_at.story, t_at.story) {
+                    (Some(bs), Some(ts)) if r.frame_id == t_rec.frame_id => {
+                        bs < ts && r.valid_until_story.is_none_or(|u| u >= ts)
+                    }
                     _ => match (b_at.page, t_at.page) {
                         (Some(bp), Some(tp)) => {
                             bp < tp && r.valid_until_page.is_none_or(|u| u >= tp)
@@ -485,7 +487,12 @@ pub(crate) fn read(
         let mut told = Reveals::new();
         let mut shown = Shown::new();
         for (r, x) in snap.reader_assertions() {
-            if x.exposure == Exposure::Withheld {
+            if x.exposure == Exposure::Withheld
+                || (r.frame_id.is_some()
+                    && snap
+                        .get(&x.target)
+                        .is_some_and(|t| t.frame_id != r.frame_id))
+            {
                 continue;
             }
             let Some(p) = r.placed_page(|id| reading.dates.get(id).and_then(|d| d.page)) else {

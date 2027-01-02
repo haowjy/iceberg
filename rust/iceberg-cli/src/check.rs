@@ -141,16 +141,39 @@ fn edit_notes(after: &ParseResult, before: &ParseResult) -> Result<Vec<EditNote>
     let deps = DependencyGraph::build(&snap);
     let mut notes = Vec::new();
     for ((file, line, record_change), (preview, records)) in groups {
-        let mut affected = BTreeSet::new();
+        let mut by_passage: BTreeMap<(&str, usize), BTreeMap<String, usize>> = BTreeMap::new();
         for id in records.iter().filter(|_| !record_change) {
-            for dep in deps.all_dependents(id) {
+            for (dep, depth) in deps.all_dependents(id) {
                 for site in current[dep.id.as_str()].iter().flat_map(|a| &a.sites) {
                     if site.file != file || Some(site.line) != line {
-                        affected.insert((site.file, site.line, dep.id.clone()));
+                        by_passage
+                            .entry((site.file, site.line))
+                            .or_default()
+                            .entry(dep.id.clone())
+                            .and_modify(|d| *d = (*d).min(depth))
+                            .or_insert(depth);
                     }
                 }
             }
         }
+        let mut rests_on_passages: Vec<AffectedPassage> = by_passage
+            .into_iter()
+            .map(|((file, line), recs)| {
+                let direct = recs.values().any(|&d| d == 1);
+                let mut ordered: Vec<_> = recs.into_iter().collect();
+                ordered.sort_by(|(a, da), (b, db)| {
+                    (*da > 1, a.starts_with('^'), a).cmp(&(*db > 1, b.starts_with('^'), b))
+                });
+                AffectedPassage {
+                    file: file.into(),
+                    line,
+                    direct,
+                    records: ordered.into_iter().map(|(id, _)| id).collect(),
+                }
+            })
+            .collect();
+        rests_on_passages
+            .sort_by(|a, b| (!a.direct, &a.file, a.line).cmp(&(!b.direct, &b.file, b.line)));
         let counterparts: BTreeSet<_> = records
             .iter()
             .filter_map(|id| counterparts.get(id.as_str()))
@@ -165,14 +188,7 @@ fn edit_notes(after: &ParseResult, before: &ParseResult) -> Result<Vec<EditNote>
             counterparts: counterparts.into_iter().collect(),
             preview,
             records: records.into_iter().collect(),
-            rests_on_passages: affected
-                .into_iter()
-                .map(|(file, line, record_id)| AffectedPassage {
-                    record_id,
-                    file: file.into(),
-                    line,
-                })
-                .collect(),
+            rests_on_passages,
         });
     }
     Ok(notes)

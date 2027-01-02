@@ -168,6 +168,7 @@ fn body(body: Body) -> Body {
             voice: x.voice,
             seen_by: x.seen_by,
             distance: x.distance,
+            pace: x.pace,
             dominant: x.dominant,
             ..Default::default()
         }),

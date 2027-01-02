@@ -57,7 +57,7 @@ ikb render --out notes.md                    # full author reference page (secre
 
 - `--detail compact` drops spans/bookkeeping; `names_only` is shorter. Slices and `passage` cap at 15 records and set `truncated`.
 - `--include-quotes` is reader-only and shows a dated record's first explicit quote (only the author reads live file paragraphs).
-- **MCP server:** `ikb mcp` serves author tools (`--profile read`) or a zero-leak locked view (`--profile pov-read --lock-mode pov --lock-pov c:ann --lock-page 3` or `--lock-mode reader --lock-page 3`).
+- **MCP server:** `ikb mcp` serves author tools (`--profile read`) or a zero-leak locked view (`--profile pov-read --lock-mode pov --lock-pov c:ann --lock-page 3` or `--lock-mode reader --lock-page 3`; add `--lock-inside EVENT_ID` to lock inside a tale).
 
 ## All 22 slices (`ikb slice <name> [target]`)
 
@@ -117,7 +117,7 @@ Use `signal(concept, target, number)` for a measured change, not a belief. Write
 
 ## Voices, sayings, images, and parallels
 
-- **`Saying`:** a `Char` speaks in-world; a `Voice` narrates (never heard in-world). Record a `Saying` when something rests on it, or it is a lie, mistake, withholding (`hides`; omit `words` for silence), delayed/shifting name (`names`/`angle`/`recognized_at`), recurring comparison (`likens` + `as`), or free indirect style (`colored_by`).
+- **`Saying`:** a `Char` speaks in-world; a `Voice` narrates (never heard in-world). Record a `Saying` when something rests on it, or it is a lie, mistake, withholding (`hides`; omit `words` for silence), delayed/shifting name (`names`/`angle`/`recognized_at`; in reader views, `recognized_at` keeps that person out of `event_id` until that page), recurring comparison (`likens` + `as`), or free indirect style (`colored_by`).
 - **`Image` & `evokes`:** nest images with `parent_id`; add `"props":{"real":true}` on `evokes` when the image is literal in-world.
 - **`Parallel`:** direct comparison of specific records (`sides` list at top level; `in` + `{"side":"piece"}` map for nested rows, omitting gaps; `unspoken: true` flags implicit echoes; target the `Parallel` with a `Saying` when voiced). See `ikb skill show schema Parallel`.
 
@@ -178,8 +178,8 @@ ikb check
 ## Planning, outline, tales, and schemes
 
 - **Payoffs & reader model:** `Thread` (`commitment: "promised"`), `Want` (`advances`/`hinders`/`grants`/`costs`/`ends`/`opposes`; `caused_by` for motivation), `Expectation` (`target`, `because_of`, `outcome`), and `needs` (prerequisite terms explained by `reader_knows`).
-- **Outline (`Part`):** nests via `parent_id`; `from_page` spans until the next sibling starts. `shape` counts turning points, `news`, questions, and sibling `join`s (`because`/`but`/`why later`/`then`). `questions` classifies suspense vs. curiosity and surprises. Low counts or `then` are questions, never faults.
-- **Framed tales:** an `Event` with `teller` (`Char`/`Voice`) and `observers` (or dreamer in `actors`). Inner records carry `frame_id` and optional author-only `true_in_story`.
+- **Outline (`Part`):** nests via `parent_id`; `from_page` spans until the next sibling starts; optional `pace` (`scene`/`summary`/`pause`/`ellipsis`). `shape` counts turning points, `news`, questions, and sibling `join`s (`because`/`but`/`why later`/`then`). `questions` classifies suspense vs. curiosity and surprises. Low counts or `then` are questions, never faults.
+- **Framed tales:** an `Event` with `teller` (`Char`/`Voice`) and `observers` (or dreamer in `actors`). Inner records carry `frame_id` and optional author-only `true_in_story`. Pass `--inside EVENT_ID` on any view or slice to stand inside the tale on its own `t_story` clock (people, places, things, groups and the outline carry over; nested tales stay tales).
 - **Schemes:** `Scheme` defines ordered `steps` and `roles`; `plays(WHAT, SCHEME, NAME)` assigns events/parts to steps and entities to roles (use `in` per storyline). See `ikb skill show schema Scheme` and `Play`.
 
 ```bash
@@ -198,9 +198,10 @@ f:custom -foreshadows-> f:poison ^hint [committed] {}
 e:toast -needs-> f:custom ^order [committed] {}
 :: part:feast [Part committed] {"summary":"The feast","level":"chapter","from_page":1,"before":"Ann trusts Bo","change":"she is warned","after":"she watches him"}
 :: part:arrival [Part committed] {"summary":"Ann arrives","level":"scene","parent_id":"part:feast","from_page":1}
-:: part:warning [Part committed] {"summary":"The toast and the warning","level":"scene","parent_id":"part:feast","from_page":3}
+:: part:warning [Part committed] {"summary":"The toast and the warning","level":"scene","parent_id":"part:feast","from_page":3,"pace":"scene"}
 :: tale [Event committed] {"summary":"Bo gives his account","teller":"c:bo","observers":["c:ann"],"t_page":8,"t_story":8}
-:: walk [Event committed] {"summary":"Bo walks home","frame_id":"tale","t_page":9,"t_story":2,"true_in_story":false}
+:: walk [Event committed] {"summary":"Bo walks home","frame_id":"tale","actors":["c:bo"],"t_page":9,"t_story":2,"true_in_story":false}
+:: gate [Event committed] {"summary":"The cook bars the gate","frame_id":"tale","actors":["c:cook"],"t_page":11,"t_story":4}
 believes(c:ann, walk, knows_true) ^taken [committed] {"acquisition":"lied_to","source_event":"tale"}
 :: welcome [Scheme committed] {"name":"Hospitality","steps":[{"name":"arrival"},{"name":"toast","by":"host"},{"name":"farewell","optional":true}],"roles":["host"]}
 plays(part:arrival, welcome, arrival) ^arrives [committed] {}
@@ -216,6 +217,7 @@ ikb slice needs e:toast
 ikb slice shape part:feast
 ikb slice questions t:cook
 ikb slice tales tale
+ikb pov c:cook --inside tale --page 11 --detail compact
 ikb slice scheme welcome
 ikb check
 ```

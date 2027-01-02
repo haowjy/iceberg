@@ -78,6 +78,9 @@ struct Cuts {
     /// Redact the prose of records rated above this
     #[arg(long, value_name = "RATING", value_parser = one_of::<ContentRating>(RATINGS))]
     max_content_rating: Option<ContentRating>,
+    /// Read from inside a framed tale (Event with a teller)
+    #[arg(long, value_name = "EVENT_ID")]
+    inside: Option<String>,
 }
 
 #[derive(Args)]
@@ -101,6 +104,7 @@ impl Cuts {
             include_tentative: self.include_tentative,
             include_undated_reveals: self.include_undated,
             max_content_rating: self.max_content_rating,
+            inside: self.inside.clone(),
             ..ProjectionKey::new(mode)
         }
     }
@@ -321,6 +325,9 @@ struct McpArgs {
     /// Last page the view may know of (syuzhet)
     #[arg(long, value_name = "N", allow_negative_numbers = true)]
     lock_page: Option<i64>,
+    /// Framed tale (Event with a teller) to lock the view inside
+    #[arg(long, value_name = "EVENT_ID")]
+    lock_inside: Option<String>,
     /// With --lock-mode reader: quote dated records
     #[arg(long)]
     include_quotes: bool,
@@ -337,6 +344,7 @@ impl McpArgs {
             || self.lock_pov.is_some()
             || self.lock_story.is_some()
             || self.lock_page.is_some()
+            || self.lock_inside.is_some()
             || self.include_quotes
             || self.max_content_rating.is_some();
         if self.profile == "read" {
@@ -368,6 +376,7 @@ impl McpArgs {
                     as_of_page: self.lock_page,
                     include_quotes: self.include_quotes,
                     max_content_rating: self.max_content_rating,
+                    inside: self.lock_inside.clone(),
                     ..ProjectionKey::new(mode)
                 }))
             }

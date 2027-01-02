@@ -46,6 +46,9 @@ pub struct ProjectionKey {
     #[serde(default)]
     pub include_quotes: bool,
     pub max_content_rating: Option<ContentRating>,
+    /// Framed tale (an Event with a `teller`) to read from inside.
+    #[serde(default)]
+    pub inside: Option<String>,
 }
 
 impl ProjectionKey {
@@ -59,6 +62,7 @@ impl ProjectionKey {
             include_undated_reveals: false,
             include_quotes: false,
             max_content_rating: None,
+            inside: None,
         }
     }
     pub fn author() -> Self {
@@ -98,6 +102,7 @@ impl ProjectionKey {
             include_tentative: self.include_tentative,
             include_undated_reveals: self.include_undated_reveals,
             max_content_rating: self.max_content_rating,
+            inside: self.inside.clone(),
             ..Default::default()
         }
     }
@@ -131,17 +136,18 @@ fn project(
 ) -> Result<Snapshot, ProjectionError> {
     key.check()?;
     let mut q = key.query();
-    let mut records = load(maps).map_err(|error| {
+    let records = load(maps).map_err(|error| {
         if key.mode == ProjectionMode::Author {
             error
         } else {
             ProjectionError::Invalid("The story cannot be read right now".into())
         }
     })?;
+    let mut records = crate::snapshot::enter_tale(records, &q, key.mode == ProjectionMode::Author)?;
     if key.mode != ProjectionMode::Author {
         keep_story(&mut records, key);
     }
-    let (snap, dates) = cut(&records, &q);
+    let (mut snap, dates) = cut(&records, &q);
     match (key.mode, &key.pov_char_id, key.as_of_page) {
         (ProjectionMode::Pov, Some(pov), _) => {
             project_pov(&snap, &nfc(pov), scene, &undated_ids(&snap, &dates, &q))
@@ -149,6 +155,7 @@ fn project(
         (ProjectionMode::Reader, _, Some(page)) => {
             // A reader follows the pages, so what has a page needs no story time.
             q.as_of_story = None;
+            mask_unrecognized(&mut snap, page);
             Ok(project_reader(
                 &snap,
                 &dates,
@@ -358,17 +365,6 @@ struct Framed<'a> {
     signals: Vec<(&'a Record, Option<&'a str>)>,
 }
 
-fn effective_frame<'a>(r: &'a Record, snap: &'a Snapshot) -> Option<&'a str> {
-    r.frame_id.as_deref().or_else(|| match &r.body {
-        Body::Saying(s) => s
-            .event_id
-            .as_deref()
-            .and_then(|id| snap.get(id))
-            .and_then(|e| e.frame_id.as_deref()),
-        _ => None,
-    })
-}
-
 /// Records inside tellings already visible in `roots` (transitively for nested tales).
 /// Referenced real-world entities are returned in `refs` as node-only context so no unreached real-world edges leak.
 fn framed_contents<'a>(
@@ -380,7 +376,7 @@ fn framed_contents<'a>(
 ) -> Framed<'a> {
     let mut by_frame: HashMap<&'a str, Vec<&'a Record>> = HashMap::new();
     for r in snap.records.values() {
-        if let Some(frame) = effective_frame(r, snap) {
+        if let Some(frame) = frame_of(r, &snap.records) {
             by_frame.entry(frame).or_default().push(r);
         }
     }
@@ -543,7 +539,7 @@ fn project_pov(
     let sayings: Vec<_> = snap
         .sayings()
         .filter(|(r, s)| {
-            effective_frame(r, snap).is_none()
+            frame_of(r, &snap.records).is_none()
                 && dated(r)
                 && (s.speaker == pov || s.heard_by(pov, |id| snap.get(id)))
         })
@@ -745,6 +741,46 @@ fn project_pov(
 ///
 /// `snap` is already cut at `page`, so its reader assertions are disclosed and dated
 /// (or undated when `include_undated_reveals` is set).
+/// Until the reader works out who someone is, leave them out of the event and its lines.
+fn mask_unrecognized(snap: &mut Snapshot, page: i64) {
+    let masked: Vec<_> = snap
+        .sayings()
+        .filter(|(_, s)| {
+            s.how == Some(SayingHow::Names) && s.recognized_at.is_some_and(|at| at > page)
+        })
+        .filter_map(|(r, s)| Some((r.id.clone(), s.event_id.clone()?, s.target.clone()?)))
+        .collect();
+    for (line, event, who) in masked {
+        snap.records.retain(|_, r| match &mut r.body {
+            Body::Event(e) if r.id == event => {
+                for list in [
+                    &mut e.actors,
+                    &mut e.participants,
+                    &mut e.observers,
+                    &mut e.kills,
+                    &mut e.posthumous_actors,
+                    &mut e.mentions,
+                ] {
+                    list.retain(|id| *id != who);
+                }
+                for one in [&mut e.location_id, &mut e.teller] {
+                    one.take_if(|id| *id == who);
+                }
+                true
+            }
+            Body::Saying(s) if s.event_id.as_ref() == Some(&event) => {
+                s.to.retain(|id| *id != who);
+                if r.id == line {
+                    s.target = None;
+                    s.how = None;
+                }
+                s.speaker != who
+            }
+            _ => true,
+        });
+    }
+}
+
 fn project_reader(
     snap: &Snapshot,
     dates: &Dates,
@@ -803,7 +839,7 @@ fn project_reader(
     }
     let sayings: Vec<_> = snap
         .sayings()
-        .filter(|(r, _)| effective_frame(r, snap).is_none() && !undated.contains(r.id.as_str()))
+        .filter(|(r, _)| frame_of(r, &snap.records).is_none() && !undated.contains(r.id.as_str()))
         .collect();
     for (_, s) in &sayings {
         if s.speaker != NARRATOR_SPEAKER && !s.words.trim().is_empty() {

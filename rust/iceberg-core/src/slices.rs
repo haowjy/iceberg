@@ -156,6 +156,8 @@ pub struct SliceOptions {
     pub include_tentative: bool,
     pub include_undated_reveals: bool,
     pub max_content_rating: Option<ContentRating>,
+    /// Framed tale (an Event with a `teller`) to read from inside.
+    pub inside: Option<String>,
     /// `sightlines` and the traces.
     pub max_hops: Option<usize>,
     /// `relations`: only edges of this relation, or whose props name this kind.
@@ -178,6 +180,7 @@ impl SliceOptions {
             include_tentative: key.include_tentative,
             include_undated_reveals: key.include_undated_reveals,
             max_content_rating: key.max_content_rating,
+            inside: key.inside.clone(),
             ..Default::default()
         }
     }
@@ -189,6 +192,7 @@ impl SliceOptions {
             include_tentative: self.include_tentative,
             include_undated_reveals: self.include_undated_reveals,
             max_content_rating: self.max_content_rating,
+            inside: self.inside.clone(),
             ..ProjectionKey::new(self.mode)
         }
     }
@@ -369,6 +373,9 @@ pub fn slice_records(
     }
 
     if slice == Slice::WhatKnows {
+        if key.inside.is_some() {
+            crate::snapshot::enter_tale(load(maps)?, &key.query(), true)?;
+        }
         let pov = ProjectionKey {
             mode: ProjectionMode::Pov,
             pov_char_id: Some(target.clone()),
@@ -380,13 +387,13 @@ pub fn slice_records(
             Err(e) => Err(e),
         };
     }
-    let records = load(maps)?;
     let mut q = key.query();
     if slice == Slice::Readiness {
         // The page says what counts as planned.
         q.as_of_page = None;
         q.include_tentative = true;
     }
+    let records = crate::snapshot::enter_tale(load(maps)?, &q, true)?;
     let (snap, dates) = crate::snapshot::cut_records(&records, &q, slice == Slice::Voice);
     Ok(match slice {
         Slice::WhatKnows => unreachable!("already projected"),
@@ -494,20 +501,20 @@ impl<'a> DependencyGraph<'a> {
         }
     }
 
-    /// Every record that transitively rests on `id` (excluding `id` itself), unbounded.
-    pub fn all_dependents(&self, id: &str) -> Vec<&'a Record> {
+    /// Every record that transitively rests on `id` (excluding `id` itself) with its hop distance, unbounded.
+    pub fn all_dependents(&self, id: &str) -> Vec<(&'a Record, usize)> {
         let Some(root) = self.snap.get(id) else {
             return vec![];
         };
         let mut seen: HashSet<&str> = HashSet::from([root.id.as_str()]);
-        let mut queue = VecDeque::from([root.id.as_str()]);
+        let mut queue = VecDeque::from([(root.id.as_str(), 0usize)]);
         let mut out = Vec::new();
-        while let Some(cur) = queue.pop_front() {
+        while let Some((cur, depth)) = queue.pop_front() {
             for &(to, _) in self.forward.get(cur).into_iter().flatten() {
                 if let Some(r) = self.snap.get(to) {
                     if seen.insert(r.id.as_str()) {
-                        out.push(r);
-                        queue.push_back(r.id.as_str());
+                        out.push((r, depth + 1));
+                        queue.push_back((r.id.as_str(), depth + 1));
                     }
                 }
             }

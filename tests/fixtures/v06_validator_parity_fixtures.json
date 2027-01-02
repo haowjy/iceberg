@@ -4869,6 +4869,16 @@
   "wire": [
     {
       "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Part\",\"summary\":\"A\",\"pace\":\"scene\"}",
+      "valid": true
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Part\",\"summary\":\"A\",\"pace\":\"fast\"}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
       "record": "{\"id\":\"x\",\"kind\":\"Part\",\"summary\":\"A\",\"words\":42}",
       "valid": false
     },
