@@ -5,7 +5,7 @@ use super::*;
 use crate::dsl::nfc;
 use crate::parts::Telling;
 use crate::projections::*;
-use crate::refactor::{problems_slice, visit_dependencies, without_slice};
+use crate::refactor::{problems_slice, without_slice, Dependencies};
 use crate::schema::*;
 use crate::snapshot::{cut, load};
 use crate::telling::{image_slice, told_slice, voice_slice};
@@ -413,7 +413,7 @@ pub fn slice_records(
             let links = dependency_links(&snap, slice == Slice::TraceForward);
             let hops = options.max_hops.unwrap_or(MAX_HOPS);
             let result = trace(&snap, &target, &links, hops, limit);
-            if hops == 0 {
+            if hops == 0 || slice == Slice::TraceForward {
                 result
             } else {
                 crate::refactor::with_reasons(&snap, result, limit, None, None)
@@ -580,26 +580,9 @@ fn sightlines(snap: &Snapshot, place_id: &str, max_hops: usize, limit: usize) ->
         .edges()
         .filter(|(_, e)| e.rel == Rel::ConnectedTo)
         .collect();
-    let blocked: HashSet<(&str, &str)> = doors
-        .iter()
-        .filter(|(_, e)| {
-            matches!(
-                e.props.get("door").and_then(|v| v.as_str()),
-                Some("closed" | "locked")
-            )
-        })
-        .flat_map(|(_, e)| {
-            [
-                (e.src.as_str(), e.dst.first()),
-                (e.dst.first(), e.src.as_str()),
-            ]
-        })
-        .collect();
     let mut outgoing: HashMap<&str, Vec<(&Record, &Edge)>> = HashMap::new();
     for (r, e) in snap.edges() {
-        if e.rel == Rel::SoundBleedsTo
-            || (e.rel == Rel::SightlineTo && !blocked.contains(&(e.src.as_str(), e.dst.first())))
-        {
+        if matches!(e.rel, Rel::SoundBleedsTo | Rel::SightlineTo) {
             outgoing.entry(&e.src).or_default().push((r, e));
         }
     }
@@ -837,8 +820,8 @@ fn told(
 /// Planned Events and Threads that are not ready to draft, then the scaffolding still standing.
 ///
 /// Planned means tentative, or later than `page`: an Event past that page, or an unresolved Thread whose payoff is.
-/// A beat is not ready while it depends on an unsettled Fact, or while someone acts on a secret Fact that no
-/// delivery has told them. `what_if` also holds the hypothetical records.
+/// A beat is not ready while it depends on an unsettled Fact, or while no actor has learned a secret Fact.
+/// `what_if` also holds the hypothetical records.
 fn readiness(snap: &Snapshot, what_if: &Snapshot, page: Option<i64>, limit: usize) -> SliceResult {
     let ahead = |at: Option<i64>| matches!((at, page), (Some(at), Some(page)) if at > page);
     let tentative = |r: &Record| r.canon_status == Status::Tentative;
@@ -882,23 +865,19 @@ fn readiness(snap: &Snapshot, what_if: &Snapshot, page: Option<i64>, limit: usiz
             if !settled {
                 unsettled.push(id);
             }
-            let mut unaware: Vec<&str> = Vec::new();
             if let (Visibility::Secret, Body::Event(e)) = (f.visibility, &beat.body) {
-                if beat.frame_id == r.frame_id {
-                    for c in &e.actors {
-                        if !unaware.contains(&c.as_str())
-                            && !told(snap, c, id, e.t_story, beat.frame_id.as_deref())
-                        {
-                            unaware.push(c);
-                        }
-                    }
+                if beat.frame_id == r.frame_id
+                    && !e.actors.is_empty()
+                    && !e
+                        .actors
+                        .iter()
+                        .any(|c| told(snap, c, id, e.t_story, beat.frame_id.as_deref()))
+                {
+                    untold.insert(id.into(), json!(e.actors));
                 }
             }
-            if !settled || !unaware.is_empty() {
+            if !settled || untold.contains_key(id) {
                 causes.push(r);
-            }
-            if !unaware.is_empty() {
-                untold.insert(id.into(), json!(unaware));
             }
         }
         let mut note = Map::new();
@@ -938,28 +917,8 @@ fn reader_knows(snap: &Snapshot, limit: usize) -> SliceResult {
     bounded(limit, found.flatten())
 }
 
-pub(crate) type Dependencies<'a> = HashMap<&'a str, Vec<(&'a str, Option<&'a Record>)>>;
-
-/// Each record's direct dependents (`forward`) or dependencies, with the edge that says so.
-pub(crate) fn dependency_links(snap: &Snapshot, forward: bool) -> Dependencies<'_> {
-    let mut links = Dependencies::new();
-    visit_dependencies(snap, |link| {
-        if !link.explains() {
-            return;
-        }
-        let (parent, child, edge) = (link.from, link.to, link.edge);
-        let (from, to) = if forward {
-            (parent, child)
-        } else {
-            (child, parent)
-        };
-        // Forward, the edge itself already appears as a dependent of each endpoint.
-        links
-            .entry(from)
-            .or_default()
-            .push((to, if forward { None } else { edge }));
-    });
-    links
+fn dependency_links(snap: &Snapshot, forward: bool) -> Dependencies<'_> {
+    refactor::dependency_links(snap.records.values(), |id| snap.get(id), |_| false, forward)
 }
 
 /// Follow `links` from one record.

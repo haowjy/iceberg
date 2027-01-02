@@ -219,8 +219,7 @@ impl<'a> Dag<'a> {
 struct Perception<'a> {
     about_event: HashSet<(&'a str, &'a str)>,
     at: HashMap<&'a str, Vec<(&'a str, Interval)>>,
-    paths: HashMap<(&'a str, &'a str), Vec<(bool, Interval)>>,
-    doors: HashMap<(&'a str, &'a str, bool), Vec<Interval>>,
+    paths: HashMap<(&'a str, &'a str), Vec<Interval>>,
 }
 
 impl<'a> Perception<'a> {
@@ -284,22 +283,14 @@ impl<'a> Perception<'a> {
             if h == loc {
                 return true;
             }
-            let mut checked = [false, false];
-            for &(audio, pp) in self.paths.get(&(h, loc)).into_iter().flatten() {
-                let channel = usize::from(audio);
-                if checked[channel] || !current(pp, ev.t_story) {
-                    continue;
-                }
-                checked[channel] = true;
-                let blocked = self
-                    .doors
-                    .get(&(h, loc, audio))
-                    .into_iter()
-                    .flatten()
-                    .any(|&dp| current(dp, ev.t_story));
-                if !blocked {
-                    return true;
-                }
+            if self
+                .paths
+                .get(&(h, loc))
+                .into_iter()
+                .flatten()
+                .any(|&pp| current(pp, ev.t_story))
+            {
+                return true;
             }
         }
         false
@@ -322,14 +313,9 @@ impl Record {
             None
         }
     }
-    pub(crate) fn secret_fact(&self) -> bool {
-        matches!(
-            self.body,
-            Body::Fact(Fact {
-                visibility: Visibility::Secret,
-                ..
-            })
-        )
+    pub(crate) fn secret_fact_or_rule(&self) -> bool {
+        matches!(self.body, Body::Fact(_) | Body::Constraint(_))
+            && self.visibility() == Some(Visibility::Secret)
     }
     pub(crate) fn overlaps(&self, other: &Record) -> bool {
         let has_story = |r: &Record| r.valid_from_story.is_some() || r.valid_until_story.is_some();
@@ -359,7 +345,7 @@ fn endpoints(rel: Rel) -> (&'static [&'static str], &'static [&'static str]) {
         ConnectedTo | SightlineTo | SoundBleedsTo => (PLACE, PLACE),
         RelatesTo => (ENTITY, ENTITY),
         About => (
-            &["Fact"],
+            &["Fact", "Constraint"],
             &["Char", "Group", "Constraint", "Place", "Object", "Event"],
         ),
         Hinders => (
@@ -553,24 +539,8 @@ impl<'a> Perception<'a> {
             Holds if exclusive(dst, true) => {
                 claims.push((dst, Exclusive::Custody, scope, &r.id, src, span))
             }
-            SightlineTo => self
-                .paths
-                .entry((src, dst))
-                .or_default()
-                .push((false, span)),
-            SoundBleedsTo => self.paths.entry((dst, src)).or_default().push((true, span)),
-            ConnectedTo => {
-                if let Some(door @ ("closed" | "locked")) =
-                    e.props.get("door").and_then(|v| v.as_str())
-                {
-                    for (a, b) in [(src, dst), (dst, src)] {
-                        self.doors.entry((a, b, false)).or_default().push(span);
-                        if door == "locked" {
-                            self.doors.entry((a, b, true)).or_default().push(span);
-                        }
-                    }
-                }
-            }
+            SightlineTo => self.paths.entry((src, dst)).or_default().push(span),
+            SoundBleedsTo => self.paths.entry((dst, src)).or_default().push(span),
             _ => {}
         }
     }
@@ -592,7 +562,6 @@ pub(super) fn validate(
     let mut scenes: Vec<Claim> = Vec::new();
     let mut inside = Inside::default();
     let mut acting = Vec::new();
-    let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut causal = Dag::default();
     let mut warrants = Dag::default();
     let mut parents = Dag::default();
@@ -1006,7 +975,7 @@ pub(super) fn validate(
                     graph.reference(report, id, "event_id", t, &["Event"], true);
                 }
                 if let Some(t) = &d.fact_id {
-                    graph.reference(report, id, "fact_id", t, &["Fact"], true);
+                    graph.reference(report, id, "fact_id", t, &["Fact", "Constraint"], true);
                 }
             }
             Body::Belief(b) => {
@@ -1022,14 +991,9 @@ pub(super) fn validate(
                         graph.reference(report, id, field, t, kinds, remembered);
                     }
                 }
-                dependents.entry(&b.target).or_default().push(id);
-                if let Some(source) = &b.source_event {
-                    dependents.entry(source).or_default().push(id);
-                }
             }
             Body::Reader(Reader { target, .. }) => {
                 graph.reference(report, id, "target", target, &[], true);
-                dependents.entry(target).or_default().push(id);
             }
             Body::Saying(s) => {
                 check("speaker", &s.speaker, &["Voice", "Char"]);
@@ -1058,7 +1022,6 @@ pub(super) fn validate(
                 target: Some(t), ..
             }) => {
                 check("target", t, &[]);
-                dependents.entry(t).or_default().push(id);
             }
             Body::Edge(e) => {
                 let (a, b) = (e.src.as_str(), e.dst.first());
@@ -1117,9 +1080,6 @@ pub(super) fn validate(
                     graph.reference(report, id, "dst", dst, to, e.rel == DependsOn);
                 }
                 if e.rel == DependsOn {
-                    for dst in e.dst.iter() {
-                        dependents.entry(dst).or_default().push(a);
-                    }
                     continue;
                 }
                 if e.rel == CausedBy {
@@ -1166,7 +1126,7 @@ pub(super) fn validate(
                         }
                     }
                     About
-                        if matches!(src.body, Body::Fact(_))
+                        if matches!(src.body, Body::Fact(_) | Body::Constraint(_))
                             && matches!(dst.body, Body::Event(_)) =>
                     {
                         perception.about_event.insert((a, b));
@@ -1251,7 +1211,7 @@ pub(super) fn validate(
         for (&id, &r) in live {
             let Body::Belief(b) = &r.body else { continue };
             let target = records.get(&b.target);
-            let secret = target.is_some_and(Record::secret_fact);
+            let secret = target.is_some_and(Record::secret_fact_or_rule);
             let event = target.is_some_and(|t| matches!(t.body, Body::Event(_)));
             if b.modality == Modality::Lens
                 || !(b.acquisition == Acquisition::Observed
@@ -1267,11 +1227,11 @@ pub(super) fn validate(
             let (code, message, advice) = if b.epistemic_state == Epistemic::KnowsTrue
                 && live
                     .get(target_id.as_str())
-                    .is_some_and(|r| r.secret_fact())
+                    .is_some_and(|r| r.secret_fact_or_rule())
             {
                 (
                     LEAK_SECRET,
-                    "Secret fact requires an initial_fact Delivery (fact_id), a hearable Saying about that fact with non-empty words, or direct observation of an event the secret fact is about",
+                    "Secret fact or rule requires an initial_fact Delivery (fact_id), a hearable Saying with non-empty words, or direct observation of an event it is about",
                     format!("Record a Saying about {target_id} with words that {holder} can hear (or an initial_fact delivery to {holder}), and set delivery_id on {id}; or for direct observation (including visual_action) remove delivery_id, set acquisition='observed', and cite a source_event where {holder} is present and {target_id} is about it"),
                 )
             } else {
@@ -1292,6 +1252,15 @@ pub(super) fn validate(
         }
         hidden_secrets(live, report);
     }
+    if seeds.is_empty() && graph.history.is_empty() {
+        return;
+    }
+    let dependents = refactor::dependency_links(
+        live.values().copied(),
+        |id| live.get(id).copied(),
+        |id| graph.history.contains_key(id),
+        true,
+    );
     // The bool marks a change that started in scaffolding, which only warns built (committed, non-scaffolding) records.
     let mut reached: HashSet<(&str, bool)> = HashSet::new();
     let mut causes: HashMap<&str, BTreeSet<&str>> = HashMap::new();
@@ -1301,8 +1270,14 @@ pub(super) fn validate(
         .chain(graph.history.keys().copied())
         .map(|id| (id, records.get(id).is_some_and(|r| r.scaffolding)))
         .collect();
+    let changed: HashSet<_> = seeds.iter().map(String::as_str).collect();
     while let Some((x, scaffolding)) = queue.pop() {
-        for &y in dependents.get(x).into_iter().flatten() {
+        for &(y, edge) in dependents.get(x).into_iter().flatten() {
+            // An edited reason directly affects the conclusion. From a premise,
+            // the direct link already names that conclusion and its witness.
+            if (edge.is_some() || changed.contains(y)) && !changed.contains(x) {
+                continue;
+            }
             causes.entry(y).or_default().insert(x);
             if reached.insert((y, scaffolding)) {
                 queue.push((y, scaffolding));
@@ -1310,6 +1285,10 @@ pub(super) fn validate(
         }
     }
     for (&id, &r) in live {
+        // A bare link has no wording to revise. Its conclusion gets the warning.
+        if matches!(&r.body, Body::Edge(e) if e.props.is_empty()) {
+            continue;
+        }
         let built = r.canon_status == Status::Committed && !r.scaffolding;
         if !(reached.contains(&(id, false)) || (built && reached.contains(&(id, true)))) {
             continue;
@@ -1321,7 +1300,7 @@ pub(super) fn validate(
                 STALE_BELIEF,
                 "REMEMBERED_SUPERSEDED_FACT: check belief",
                 format!(
-                    "Supersede {id} if {} no longer believes it now that {cause} changed",
+                    "Revise {id} if {} no longer believes it now that {cause} changed",
                     b.holder
                 ),
             )
@@ -1329,7 +1308,7 @@ pub(super) fn validate(
             (
                 STALE_DEPENDENT,
                 "STALE_WORLD_DEPENDENCY: check dependent",
-                format!("Supersede {id} if it no longer holds now that {cause} changed"),
+                format!("Revise {id} if it no longer holds now that {cause} changed"),
             )
         };
         report.emit(code, id, "target", &witnesses, message, advice);
@@ -1450,7 +1429,7 @@ fn hidden_secrets(live: &HashMap<&str, &Record>, report: &mut Report) {
             | Epistemic::Uncertain
             | Epistemic::BelievesFalse
             | Epistemic::Misremembers
-                if live.get(pair.1).is_some_and(|t| t.secret_fact()) =>
+                if live.get(pair.1).is_some_and(|t| t.secret_fact_or_rule()) =>
             {
                 guesses.push((id, pair));
             }

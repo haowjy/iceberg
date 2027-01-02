@@ -41,7 +41,7 @@ You tried to do what only the author, or the text, may. Your records are `model_
 - `memory-committed`, `memory-replaced-ungrounded`: a `from_memory` record stays `tentative` until the text or the author confirms it.
 - `anachrony-unconfirmed`: remove `anachrony`, or fix the times.
 - `protected-record-removed`: the author or the text said this. Put the line back; to retire it, propose that to the author.
-- `visibility-lowered`: only the author may open a fact, thread or want to more people (`secret` to `local` or `common`, `local` to `common`). If one character learned it, record a delivery and a `knows_true` belief instead.
+- `visibility-lowered`: only the author may open a fact, rule, thread or want to more people (`secret` to `local` or `common`, `local` to `common`). If one character learned it, record a delivery and a `knows_true` belief instead.
 - `keep-unauthored` means a model marked or changed a kept record, or took away its support. Restore the record and its links. Ask the author to make the change.
 - `cannot-suppress-error`: an `@allow` names an error, and only warnings can be suppressed. Delete it and repair the record.
 
@@ -92,7 +92,8 @@ A warning: something this rests on changed or left canon. `stale-belief`, `stale
 `suppression-stale`: a record that an `@allow` names changed or is gone, so the warning it covered is back. Reread the records, then set the hash the advice gives, or delete the `@allow`.
 
 ```ikb
-f:fear -depends_on-> f:clean ^rests [committed] {}
+f:fear -depends_on-> f:poison ^rests [rejected] {"disposition_reason":"The guests feared the clean wine"}
+f:fear -depends_on-> f:clean ^new [committed] {}
 ```
 
 ## `R7_REOPENABLE_BRANCH`
@@ -121,11 +122,11 @@ e:brew -caused_by-> e:toast ^back [rejected] {"disposition_reason":"The toast di
 
 ## `E4_KIND_IMMUTABILITY`
 
-A record keeps its kind for good. `id-in-two-maps`: two lines give the same ID, and the message names both; merge them, or give one a new ID. `kind-changed`: use a new ID. `delivery-rewritten`: what was delivered stays delivered, so put the line back and supersede it.
+A record keeps its kind for good. `id-in-two-maps`: two lines give the same ID, and the message names both; merge them, or give one a new ID. `kind-changed`: use a new ID.
 
 ```ikb
-delivery(c:ann, initial_fact) ^told [committed] {"fact_id":"f:poison","summary":"Ann knew beforehand"}
-delivery(c:ann, initial_fact) ^told_2 [committed] {"supersedes":"^told","fact_id":"f:poison","summary":"Ann knew from the start"}
+:: bell [Object committed] {"name":"Bell"}
+:: clerk [Char committed] {"name":"Bell"}
 ```
 
 ## `E3_INVALID_INTERVAL`

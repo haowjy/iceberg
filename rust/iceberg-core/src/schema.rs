@@ -55,7 +55,7 @@ impl Status {
     }
 }
 
-/// Who may know of a Fact or Thread, from the most guarded to the most open.
+/// Who may know a fact, rule, thread or want, from the most guarded to the most open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Visibility {
@@ -814,13 +814,12 @@ impl Event {
 
     /// Characters who directly witness an event.
     pub(crate) fn witnesses_char(&self, holder: &str) -> bool {
-        self.teller.as_deref() == Some(holder)
-            || self
-                .actors
-                .iter()
-                .chain(&self.participants)
-                .chain(&self.observers)
-                .any(|c| c == holder)
+        self.actors
+            .iter()
+            .chain(&self.participants)
+            .chain(&self.observers)
+            .any(|c| c == holder)
+            || self.teller.as_deref() == Some(holder)
     }
 }
 
@@ -922,6 +921,8 @@ pub struct Constraint {
     #[serde(default)]
     pub rigor: Rigor,
     pub statement: String,
+    #[serde(default)]
+    pub visibility: Visibility,
     #[serde(default)]
     pub cost_or_consequence: String,
     pub enforced_by: Option<String>,
@@ -1743,6 +1744,7 @@ impl Record {
     pub fn visibility(&self) -> Option<Visibility> {
         match self.body {
             Body::Fact(Fact { visibility, .. })
+            | Body::Constraint(Constraint { visibility, .. })
             | Body::Thread(Thread { visibility, .. })
             | Body::Want(Want { visibility, .. }) => Some(visibility),
             _ => None,

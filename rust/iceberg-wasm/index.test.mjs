@@ -130,16 +130,16 @@ const bo = { mode: "pov", pov_char_id: "c:bo" };
 
 test("a view holds only what its audience may see", () => {
   const pov = iceberg.projectPov(story, "c:bo", { as_of_page: 1 });
-  assert.deepEqual(Object.keys(pov.nodes), ["c:bo", "e:wait", "p:hall", "t:who"]);
+  assert.deepEqual(Object.keys(pov.nodes), ["c:bo", "e:wait", "p:hall"]);
   assert.ok(!JSON.stringify(pov).includes("SECRET"));
   assert.ok(!("f:key" in iceberg.projectReader(story, 4).nodes));
   assert.equal(iceberg.projectReader(story, 5).nodes["f:key"].text, "SECRET key");
 });
 
 test("search and diagrams read one view", () => {
-  const found = iceberg.findRecords(story, { mode: "author" }, "key hall", { limit: 1 });
-  assert.deepEqual(found, { nodes: [{ node_id: "f:key", kind: "Fact", label: "SECRET key" }], truncated: true });
-  assert.deepEqual(iceberg.findRecords(story, bo, "key").nodes, []);
+  const found = iceberg.findRecords(story, { mode: "author" }, "SECRET key", { limit: 1 });
+  assert.deepEqual(found, { records: [{ id: "f:key", kind: "Fact", label: "SECRET key" }], truncated: true });
+  assert.deepEqual(iceberg.findRecords(story, bo, "key").records, []);
   assert.match(iceberg.toMermaid(story, bo, { direction: "TD" }), /^flowchart TD\n[^]*Bo waits/);
   const refusal = (id) => {
     try {
@@ -493,7 +493,7 @@ says(v:old, c:cutts, names) ^mask [committed] {"frame_id":"e:tale","event_id":"e
     { mode: "pov", pov_char_id: "c:cutts", as_of_page: 70, inside: "e:tale" },
     "Chase",
   );
-  assert.ok(found.nodes.some((n) => n.node_id === "e:run"));
+  assert.ok(found.records.some((n) => n.id === "e:run"));
   const sliced = iceberg.runSlice(full, "what_knows", "c:cutts", {
     mode: "pov",
     pov_char_id: "c:cutts",

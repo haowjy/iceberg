@@ -129,8 +129,8 @@ e:brew -caused_by-> e:toast ^back [committed] {}"#,
         ),
         (
             "E4_KIND_IMMUTABILITY",
-            r#"delivery(c:ann, initial_fact) ^told [committed] {"fact_id":"f:poison","summary":"Ann knew beforehand"}"#,
-            r#"delivery(c:ann, initial_fact) ^told [committed] {"fact_id":"f:poison","summary":"Ann knew from the start"}"#,
+            r#":: bell [Object committed] {"name":"Bell"}"#,
+            r#":: bell [Char committed] {"name":"Bell"}"#,
         ),
         (
             "E3_INVALID_INTERVAL",

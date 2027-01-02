@@ -33,7 +33,7 @@ Of the second ledger locked beneath his floorboards, nothing was said that morni
     {
       "args": ["find", "forged", "--mode", "reader", "--page", "2", "--json"],
       "assertions": [
-        {"path": "nodes", "eq": []},
+        {"path": "records", "eq": []},
         {"raw_not_contains": "skip_ledger"}
       ]
     }

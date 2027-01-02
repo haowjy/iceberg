@@ -22,7 +22,12 @@ d -depends_on-> b ^cause [committed] {}
     dir.commit();
     for slice in ["without", "trace_forward", "trace_back"] {
         let result = dir.ikb(&["slice", slice, "a", "--json"]).exits(0).json();
-        assert_eq!(result["order"], json!(["a", "b"]));
+        let expected = if slice == "without" {
+            json!(["a", "b", "par:again", "par:one"])
+        } else {
+            json!(["a", "b"])
+        };
+        assert_eq!(result["order"], expected);
     }
     let check = || {
         let answer = dir.ikb(&["check", "--json"]).exits(0).json();

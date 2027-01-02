@@ -46,7 +46,7 @@ ikb check
 Put chapter records in hidden `<!-- ikb ... -->` comments (case-insensitive) above the paragraph they describe. They attach to the next paragraph with text below (explicit `spans` win). Other HTML comments are ignored; literal code is never parsed or stripped. Inside `<!-- ikb`, escape `-->` in JSON as `--\u003e`. Iceberg never edits `.md` files (`ikb fmt` formats `.ikb` files only).
 
 ```bash
-ikb find "poison wine"                       # search; reuse returned IDs (--kind Event narrows)
+ikb find "poison wine"                       # search all visible records, including speech, deliveries and edge notes (--kind Saying narrows)
 ikb recall e:toast                           # one record of any status, with quotes and plants
 ikb pov c:ann --page 3 --detail compact      # Ann's view at page 3 (--format md for a brief)
 ikb find wine --mode reader --page 3         # reader view at page 3
@@ -64,12 +64,12 @@ ikb render --out notes.md                    # full author reference page (secre
 | Group | Slice | Target | Answers |
 |---|---|---|---|
 | **World & POV** | `what_knows` | `char_id` | What one character knows (POV-safe) |
-| | `sightlines` | `place_id` | Places reachable by sight/sound (`--max-hops`) |
+| | `sightlines` | `place_id` | Sight and sound paths, even through closed doors (`--max-hops`) |
 | | `relations` | `entity_id` | Edges touching an entity (`--kind`) |
 | | `reader_knows` | — | What the reader has been shown (Reader-safe) |
 | **Planning & Pacing** | `open_setups` | — | Open `promised` threads & setups (`--commitment`) |
 | | `needs_plant` | — | Threads needing an earlier plant (`--before-page`) |
-| | `readiness` | — | Unready planned scenes (`--page` = draft frontier) |
+| | `readiness` | — | Unready scenes (`--page` = draft frontier). One informed actor per secret suffices |
 | | `shape` | `[part_id]` | Outline `Part`s, counts, and `because`/`but`/`then` joins |
 | | `questions` | `[thread_id]` | Openings, suspense/curiosity, surprises, scene movement |
 | | `scheme` | `scheme_id` | `Scheme` steps and roles by storyline |
@@ -108,10 +108,12 @@ ikb fmt
 ikb check
 ```
 
-- `common` facts reach everyone. For `local` facts and threads use `knows_true`, `suspects` or `uncertain`. A setup witness also sees a local thread. Use `knows_true` for secrets.
+- Facts, rules (`Constraint`) and Threads default to `local`. Use `knows_true`, `suspects` or `uncertain` to show one to a character. Seeing the setup alone never gives them the question. Set `visibility` to `common` for everyone or `secret` for knowledge only. A secret rule needs the same evidence as a secret Fact. `rigor` governs enforcement.
 - **`believes_false`, `misremembers`, `unaware`** never expose their target. For wrong guesses about a secret, write a separate `local` fact in the character's words.
-- Keep `Event.summary` safe for all present. Put lies and motives in `description` or separate records. Keep `public_role` safe across eras. `public_name` hides name and aliases. POV says `certain`/`disbelieves` and renders `lied_to` as `told_by`.
-- POV shows your own outgoing ties, positions and possessions you witness, paths between places, links marked `"props":{"public":true}` and links you know. `relates_to` is one-way (for shared ties like family, mark `public: true`, record both sides, or add a belief). For a cause or proof use `public` or a belief targeting the edge ID. A tale shows its listeners who was where with what, never feelings or causes unless marked the same way. `--place` or `--chars` puts the scene first. Only `--limit` shortens it.
+- Write names (`public_name` can replace a name), `public_role`, `public_face`, signs and `Event.summary` for everyone who sees them. Write `skills_and_limits` and `boundaries` as the character knows them. Keep private interpretations in `description`, `motive`, `wound` or `blind_spots`. POV says `certain`/`disbelieves` and renders `lied_to` as `told_by`.
+- Everyone listed on an Event knows the others are there, `observers` included. Leave off anyone unseen or elsewhere, and write what reaches them: `delivery(ada, visual_action)` with the `event_id` if she saw it, or `delivery(ada, sensory_clue) ^tap [committed] {"event_id":"e:below","summary":"Upstairs, Ada hears one clink."}` if she only heard. A clue gives away neither the room nor who made it.
+- Leave permanent `connected_to`, `sightline_to` and `sound_bleeds_to` links undated. They show even at a page cut once both places are known. Mark secret paths `"props":{"public":false}`.
+- POV shows your own outgoing ties, positions and possessions you witness, links marked `"props":{"public":true}` and links you know. `relates_to` is one-way (for shared ties like family, mark `public: true`, record both sides, or add a belief). For a cause or proof use `public` or a belief targeting the edge ID. A tale shows its listeners who was where with what, never feelings or causes unless marked the same way. `--place` or `--chars` puts the scene first. Only `--limit` shortens it.
 
 Use `signal(concept, target, number)` for a measured change, not a belief. Write `-` in place of a missing signal target or an unknown `reader_knows` page.
 
@@ -224,13 +226,13 @@ ikb check
 
 ## Changing the past & refactoring
 
-Trace dependents before editing (`ikb slice trace_forward ID`); edit on a git branch for what-ifs, or add a new ID with `"supersedes":"OLD_ID"` to keep history.
+`ikb slice trace_forward ID` follows a change to later effects, deliveries, beliefs and lines of speech. Edit lines in place, including deliveries. Git keeps earlier drafts. `ikb check` warns about records to reread. Use `supersedes` to keep an earlier version in the story.
 
 When fixes keep failing or excuses (`rationalizes`) pile up:
 1. Record each `Problem` (`text`, `on`, `tried`, `because_of`) and any `rationalizes` edges.
 2. Run `ikb slice problems [PART]` to see shared causes and enclosing premises.
-3. Run `ikb slice without ID` on a premise or `Part` to see what `falls`, is `shaken`, is `left_hanging`, and which author `"keep":true` records are touched. **Zero falls does not mean safe to cut** (unwritten links, mood, and voice aren't counted).
-4. Use joint `+` edges (`depends_on`/`caused_by`) for co-required reasons, `props.ground` to limit reach, `counts_against` to question a claim/edge, and `says(char, ^edge, denies)` for disagreement. Only the author may modify a `keep` record or remove its support.
+3. Run `ikb slice without ID` on a premise or `Part` to see what `falls`, is `shaken`, is `left_hanging`, and which author `"keep":true` records are touched. The slice names lost assertions up to the record limit. Counts cover the whole plan.
+4. Separate reasons can each support a scene. Use `+` on `depends_on` or `caused_by` for reasons needed together, `props.ground` to limit reach, `counts_against` to question a claim/edge, and `says(char, ^edge, denies)` for disagreement. Only the author may modify a `keep` record or remove its support.
 
 ```bash
 git add . && git commit -qm "Plan and outline"

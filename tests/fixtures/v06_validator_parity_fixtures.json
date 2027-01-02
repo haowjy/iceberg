@@ -806,6 +806,21 @@
       "notes": "Listing the dead char in posthumous_actors exempts the event from R5."
     },
     {
+      "name": "r6_secret_rule",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "a": "{\"id\":\"a\",\"kind\":\"Char\",\"name\":\"A\"}",
+          "k": "{\"id\":\"k\",\"kind\":\"Constraint\",\"name\":\"Toll\",\"statement\":\"Pay twice\",\"visibility\":\"secret\"}"
+        },
+        "beliefs": {
+          "^b": "{\"id\":\"^b\",\"holder\":\"a\",\"target\":\"k\",\"acquisition\":\"initial\",\"epistemic_state\":\"knows_true\"}"
+        }
+      },
+      "expected_rule_ids": [["R6_EPISTEMIC_LEAK", "error", "^b"]],
+      "notes": "A secret rule needs evidence just like a secret Fact."
+    },
+    {
       "name": "r6_epistemic_leak_secret_without_delivery",
       "pack": "fiction",
       "maps": {
@@ -918,7 +933,7 @@
       "notes": "Two-pass committed isolation: tentative Saying cannot authorize a committed BeliefAssertion."
     },
     {
-      "name": "r6_closed_door_blocks_direct_observation",
+      "name": "r6_glass_door",
       "pack": "fiction",
       "maps": {
         "nodes": {
@@ -941,14 +956,8 @@
         "reader": {},
         "signals": {}
       },
-      "expected_rule_ids": [
-        [
-          "R6_EPISTEMIC_LEAK",
-          "error",
-          "^b1"
-        ]
-      ],
-      "notes": "Locked door blocks both sightline and sound_bleed for direct observation without delivery."
+      "expected_rule_ids": [],
+      "notes": "An explicit sightline or sound path works through a locked door."
     },
     {
       "name": "r7_stale_dependency_on_superseded_and_rejected",
@@ -4219,7 +4228,32 @@
       "expected": []
     },
     {
-      "name": "delivery_rewritten",
+      "name": "fact_revision_reaches_dialogue_delivery_and_consequences",
+      "ctx": {},
+      "before": {"nodes":{"f":"{\"id\":\"f\",\"kind\":\"Fact\",\"text\":\"Full\"}"}},
+      "after": {
+        "nodes": {
+          "f": "{\"id\":\"f\",\"kind\":\"Fact\",\"text\":\"Empty\"}",
+          "c": "{\"id\":\"c\",\"kind\":\"Char\",\"name\":\"Cam\"}",
+          "a": "{\"id\":\"a\",\"kind\":\"Event\",\"summary\":\"Lift\"}",
+          "b": "{\"id\":\"b\",\"kind\":\"Event\",\"summary\":\"Spill\"}"
+        },
+        "edges": {
+          "^p": "{\"id\":\"^p\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":\"f\"}",
+          "^q": "{\"id\":\"^q\",\"src\":\"b\",\"rel\":\"caused_by\",\"dst\":\"a\"}"
+        },
+        "sayings": {"^s":"{\"id\":\"^s\",\"speaker\":\"c\",\"target\":\"f\",\"how\":\"asserts\",\"words\":\"Full.\"}"},
+        "deliveries": {"^d":"{\"id\":\"^d\",\"recipient_id\":\"c\",\"channel\":\"initial_fact\",\"fact_id\":\"f\",\"summary\":\"Full\"}"}
+      },
+      "expected": [
+        ["R7_STALE_DEPENDENCY","stale-dependent","warning","^d","target"],
+        ["R7_STALE_DEPENDENCY","stale-dependent","warning","^s","target"],
+        ["R7_STALE_DEPENDENCY","stale-dependent","warning","a","target"],
+        ["R7_STALE_DEPENDENCY","stale-dependent","warning","b","target"]
+      ]
+    },
+    {
+      "name": "delivery_edit_in_place",
       "ctx": {},
       "before": {
         "nodes": {
@@ -4245,15 +4279,7 @@
         "reader": {},
         "signals": {}
       },
-      "expected": [
-        [
-          "E4_KIND_IMMUTABILITY",
-          "delivery-rewritten",
-          "error",
-          "^d",
-          "content"
-        ]
-      ]
+      "expected": []
     },
     {
       "name": "memory_shelved_with_reason",

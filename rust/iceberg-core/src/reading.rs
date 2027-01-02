@@ -162,11 +162,12 @@ impl<'a> Reading<'a> {
             }
         }
         let selected = |id: &str| {
-            target.is_empty()
-                || chain.contains(id)
-                || wants
-                    .get(id)
-                    .is_some_and(|w| w.owner == target || w.for_who.as_deref() == Some(target))
+            wants.get(id).is_some_and(|w| {
+                target.is_empty()
+                    || chain.contains(id)
+                    || w.owner == target
+                    || w.for_who.as_deref() == Some(target)
+            })
         };
         for (r, w) in snap.wants().filter(|(r, _)| selected(&r.id)) {
             let mut note = json!({"owner": w.owner, "aim": w.aim});

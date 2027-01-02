@@ -52,7 +52,7 @@ The author and the agent edit the text; Iceberg checks it. The CLI and the MCP s
     each request. Call `Project::readable` before a read: a line that cannot be read may be the one that hides a record.
     `Config::is_kb_file` decides which files hold records, on disk and in git alike: a rule kept in only one of them
     shows up as records added or removed.
-  - `reads.rs`, `check.rs` — what the CLI and the MCP server share. `find` searches the projected nodes only. Restricted
+  - `reads.rs`, `check.rs` — what the CLI and the MCP server share. `find` searches the projected records only. Restricted
     views (`pov` and `reader`) return only the quote on a span, never anything read from the live file. `check` validates
     explicit span quotes against reader-visible text (`span-quote-missing`, `span-quote-ambiguous`, warnings suppressible
     via `@allow`), refusing absolute, `..`, hidden, and symlink-escaping `doc_id` paths.
@@ -90,11 +90,11 @@ of lines.
   `rust/iceberg-core/docs/errors.md` that names all its codes and repairs one (`tests/skill.rs` enforces it).
 - **Parity fixtures.** Schema or rule changes in `rust/iceberg-core` require matching updates in
   `tests/fixtures/v06_validator_parity_fixtures.json`, which both `rust/iceberg-core` and `rust/iceberg-wasm` test.
-- **POV is deny-by-default.** A Fact or Thread enters a character's view because it is `common`, they know it, or it is
+- **POV is deny-by-default.** A Fact, Constraint or Thread enters a character's view because it is `common`, they know it, or it is
   `local` and theirs to guess at. A belief that is `unaware`, `believes_false`, or `misremembers` never brings its target
   in, and its label is the author's verdict: POV text renders a stance (`certain`), not `knows_true`.
 - **A record holds from the latest of its dates** (`page_floor`, `story_floor`), its own and those of what it cites. In
-  a restricted view cut at a page or story time, one with no date is left out, except `common` Facts and the entities
+  a restricted view cut at a page or story time, one with no date is left out, except `common` Facts and Constraints, paths between known places and the entities
   something visible leads to. A new reference that dates a record goes in the dependency list (`rests_on`).
 - **Restricted views reveal nothing by omission.** They never hold a `Want`, `Expectation`, `needs` edge, `Scheme`, `plays`, `Parallel`, `Problem`, `rationalizes` or `counts_against` edge, joint or grounded edge, edge-targeting `Saying`, `style` `Constraint`, `Part` (including `pace`), `Voice`, `Image`, `keep` flag, or `true_in_story`, and nothing they return may vary
   with hidden records, `budget` and `truncated` included. A telling and its non-secret framed records appear only when the viewer witnessed or read the telling (keeping `frame_id`, rewriting a `Voice` `teller` to `"narrator"` in reader views or omitting it in POV, and adding referenced real-world entities node-only so unreached edges never leak). Passing `inside` enters a telling before anything reads the records (clearing that `frame_id` and `true_in_story`, keeping nested tales framed, and carrying over only outer entities); an unseen `inside` fails identically to a missing ID (`NotFoundOrHidden`). In reader views, a `names` `Saying` with `recognized_at > page` hides that person from its `event_id` (and scrubs `target`/`how` on the saying) until that page. A field that can hold a record ID, inside a tag too, must be

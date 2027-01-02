@@ -30,7 +30,6 @@ codes! {
     INTERVAL_INVERTED = "E3_INVALID_INTERVAL" "interval-inverted" "error";
     ID_DUPLICATED = "E4_KIND_IMMUTABILITY" "id-in-two-maps" "error";
     KIND_CHANGED = "E4_KIND_IMMUTABILITY" "kind-changed" "error";
-    DELIVERY_REWRITTEN = "E4_KIND_IMMUTABILITY" "delivery-rewritten" "error";
     RECORD_INVALID = "R1_DANGLING_REF" "record-invalid" "error";
     REF_MISSING = "R1_DANGLING_REF" "ref-missing" "error";
     REF_INACTIVE = "R1_DANGLING_REF" "ref-inactive" "error";

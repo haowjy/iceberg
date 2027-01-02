@@ -30,7 +30,7 @@ Until page 4, the reader view leaves `c:warden` out of `e:crossing` and out of `
     {
       "args": ["find", "Hale", "--mode", "reader", "--page", "2", "--json"],
       "assertions": [
-        {"path": "nodes", "eq": []}
+        {"path": "records", "eq": []}
       ]
     },
     {

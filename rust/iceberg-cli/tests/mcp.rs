@@ -19,6 +19,8 @@ believes(c:ann, f:open, knows_true) ^cold [committed] {"acquisition":"observed",
 reader_knows(f:open, 2, reliable) ^r_open [committed] {}
 "#;
 const HIDDEN: &str = r#"
+:: k:unseen [Constraint committed] {"name":"UNSEEN rule","statement":"UNSEEN penalty","visibility":"secret"}
+c:ann -bound_by-> k:unseen ^unseen_law [committed] {"valid_from_page":1,"valid_from_story":1}
 :: par:unseen_foils [Parallel committed] {"sides":["c:ann","c:bo"],"measure":"g:guild","through":["e:meet"],"valid_from_page":2}
 :: par:unseen_echo [Parallel committed] {"in":"par:unseen_foils","sides":{"c:ann":"e:meet","c:bo":"^cold"},"match":"changed","unspoken":true}
 says(c:bo,par:unseen_echo,asserts) ^unseen_line [committed] {"words":"UNSEEN argument","event_id":"e:meet"}
@@ -330,14 +332,14 @@ says(c:bo, f:rated, asserts) ^s_rated [committed] {"event_id":"e:rated","words":
 fn a_locked_caller_is_not_told_why_the_story_cannot_be_read() {
     let dir = Dir::new(&[("iceberg.toml", ""), ("story.ikb", SHOWN)]);
     let mut server = Server::locked(&dir, LOCKS[0]);
-    assert!(server.call("ikb_find", json!({"query": "Ann"}))["nodes"][0].is_object());
+    assert!(server.call("ikb_find", json!({"query": "Ann"}))["records"][0].is_object());
     dir.append("story.ikb", "broken UNSEEN\n");
     let answer = server.call("ikb_find", json!({"query": "Ann"}));
     assert_eq!(answer["error"], "The story cannot be read right now");
     assert!(!answer.to_string().contains("story.ikb"));
     // The next call reads the files again.
     dir.edit("story.ikb", "broken UNSEEN\n", "");
-    assert!(server.call("ikb_find", json!({"query": "Ann"}))["nodes"][0].is_object());
+    assert!(server.call("ikb_find", json!({"query": "Ann"}))["records"][0].is_object());
 }
 
 #[test]
