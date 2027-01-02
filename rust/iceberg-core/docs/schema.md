@@ -134,7 +134,7 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 | `payoff_for` | any | any | payoff is `src`; `ground` |
 | `depends_on` | any | any | `src` depends on `dst`; `+` joins co-required premises; `ground` |
 | `counts_against` | any | any | author only; `src` questions `dst` (claim, step, or objection); `ground` |
-| `relates_to` | Char, Group | Char, Group | `trust`, `power`, `warmth`, `intimacy`, `friction` (-2..2), `public`, `status_label`, `frame` |
+| `relates_to` | Char, Group | Char, Group | `trust`, `power`, `warmth`, `intimacy`, `friction` (-2..2), `public`, `status_label`, `frame` (one-way in POV unless `public: true` or believed) |
 | `about` | Fact | Char, Group, Constraint, Place, Object, Event | |
 | `implies` | Constraint, Fact | Fact, Constraint, Group, Event, or `implies`/`refutes` edge | |
 | `refutes` | Fact, Event, Object | Fact, Event | |

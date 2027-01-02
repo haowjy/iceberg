@@ -317,7 +317,7 @@ impl<'a> Cut<'a> {
                         return None;
                     }
                     // A line on a later page cannot remove something from this page.
-                    if matches!(r.body, Body::Saying(_)) {
+                    if story_only || matches!(r.body, Body::Saying(_)) {
                         let at = cut.visible(r)?;
                         if q.as_of_story.is_some()
                             && at.story.is_none()

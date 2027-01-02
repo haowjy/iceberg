@@ -136,9 +136,6 @@ fn project(
 ) -> Result<Snapshot, ProjectionError> {
     key.check()?;
     let mut q = key.query();
-    // A hidden replacement must not erase a visible record. Establish
-    // the audience first, then apply only replacements that it can see.
-    q.include_superseded = key.mode != ProjectionMode::Author;
     let records = load(maps).map_err(|error| {
         if key.mode == ProjectionMode::Author {
             error
@@ -150,15 +147,26 @@ fn project(
     if key.mode != ProjectionMode::Author {
         keep_story(&mut records, key);
     }
+    // A hidden replacement must not erase a visible record. Establish
+    // the audience first, then apply only replacements that stay visible.
+    q.include_superseded = key.mode != ProjectionMode::Author;
     let mut view = project_cut(&records, key, scene, q.clone())?;
     if q.include_superseded && records.values().any(|r| r.supersedes.is_some()) {
-        for r in records.values_mut() {
-            if view.get(&r.id).is_none() {
-                r.supersedes = None;
+        q.include_superseded = false;
+        loop {
+            for r in records.values_mut() {
+                if r.supersedes.is_some() && view.get(&r.id).is_none() {
+                    r.supersedes = None;
+                }
+            }
+            view = project_cut(&records, key, scene, q.clone())?;
+            if !records
+                .values()
+                .any(|r| r.supersedes.is_some() && view.get(&r.id).is_none())
+            {
+                break;
             }
         }
-        q.include_superseded = false;
-        view = project_cut(&records, key, scene, q)?;
     }
     Ok(view)
 }
@@ -335,24 +343,14 @@ fn undated_ids<'a>(snap: &'a Snapshot, dates: &Dates, q: &QueryContext) -> Ids<'
     if q.include_undated_reveals {
         return Ids::new();
     }
-    let timeless = |r: &Record| {
+    let timeless = |r: &Record| match &r.body {
         // Inside a telling, undated names enter only through a dated
         // record that mentions them. Outer entities likewise need a link.
-        if r.frame_id.is_some() && is_entity(r) {
-            return false;
+        Body::Char(_) | Body::Place(_) | Body::Object(_) | Body::Group(_) | Body::Constraint(_) => {
+            r.frame_id.is_none()
         }
-        matches!(
-            r.body,
-            Body::Char(_)
-                | Body::Place(_)
-                | Body::Object(_)
-                | Body::Group(_)
-                | Body::Constraint(_)
-                | Body::Fact(Fact {
-                    visibility: Visibility::Common,
-                    ..
-                })
-        )
+        Body::Fact(f) => f.visibility == Visibility::Common,
+        _ => false,
     };
     snap.records
         .values()
@@ -408,11 +406,12 @@ fn during(r: &Record, event: &Event) -> bool {
 }
 
 fn common(e: &Edge) -> bool {
-    e.flag("public")
-        || matches!(
-            e.rel,
-            Rel::ConnectedTo | Rel::SightlineTo | Rel::SoundBleedsTo
-        )
+    !is_private(e)
+        && (e.flag("public")
+            || matches!(
+                e.rel,
+                Rel::ConnectedTo | Rel::SightlineTo | Rel::SoundBleedsTo
+            ))
 }
 
 #[derive(Default)]
@@ -707,36 +706,28 @@ fn project_pov(
     let locations: Vec<_> = dated_edges
         .iter()
         .copied()
-        .filter(|(_, e)| {
+        .filter(|(r, e)| {
             e.rel == Rel::LocatedAt
                 && allowed.contains(e.dst.first())
                 && allowed.contains(e.src.as_str())
+                && (e.src == pov || known.contains(r.id.as_str()) || !is_private(e))
         })
         .collect();
-    let shared = |position: &Record, e: &Edge, possession: &Record| {
+    let same_place = |position: &Record, place: &str, possession: &Record| {
         locations.iter().any(|(ours, at)| {
             at.src == pov
-                && at.dst == e.dst
+                && at.dst.first() == place
                 && ours.overlaps(position)
                 && ours.overlaps(possession)
                 && position.overlaps(possession)
         }) || meetings.iter().any(|m| {
-            during(position, m)
-                && during(possession, m)
-                && m.location_id.as_deref().map_or_else(
-                    || m.present_chars().any(|c| c == e.src),
-                    |place| place == e.dst.first(),
-                )
+            m.location_id.as_deref() == Some(place) && during(position, m) && during(possession, m)
         })
     };
     let permitted_edge = |r: &Record, e: &Edge| {
         use Rel::*;
         if known.contains(r.id.as_str()) || common(e) {
             return true;
-        }
-        // An outer listener is not a participant in the story they hear.
-        if r.frame_id.is_some() {
-            return false;
         }
         if e.src == pov
             && matches!(
@@ -746,15 +737,18 @@ fn project_pov(
         {
             return true;
         }
+        if is_private(e) {
+            return false;
+        }
         match e.rel {
-            LocatedAt => shared(r, e, r),
+            LocatedAt => same_place(r, e.dst.first(), r),
             Holds => {
                 meetings
                     .iter()
                     .any(|m| during(r, m) && m.present_chars().any(|c| c == e.src))
                     || locations
                         .iter()
-                        .any(|(p, at)| at.src == e.src && shared(p, at, r))
+                        .any(|(p, at)| at.src == e.src && same_place(p, at.dst.first(), r))
             }
             _ => false,
         }
@@ -770,10 +764,7 @@ fn project_pov(
             continue;
         }
         if e.dst.iter().all(|d| allowed.contains(d)) {
-            if e.flag("public")
-                || known.contains(r.id.as_str())
-                || matches!(e.rel, Rel::LocatedAt | Rel::Holds)
-            {
+            if e.flag("public") || known.contains(r.id.as_str()) {
                 roots.insert(&e.src);
             }
             for d in e.dst.iter() {
@@ -819,7 +810,7 @@ fn project_pov(
         &real_visible,
         |r| dated(r) || known.contains(r.id.as_str()),
         |r| !is_secret(r) || known.contains(r.id.as_str()),
-        permitted_edge,
+        |r, e| known.contains(r.id.as_str()) || !is_private(e),
     );
     edges.retain(|(_, e)| {
         real_visible.contains(e.src.as_str())
@@ -1060,50 +1051,51 @@ impl<'a> View<'a> {
         self.ids.extend(shown);
     }
 
-    /// A delivery's summary can quote its fact, so the two are hidden together.
-    fn add_deliveries(&mut self, deliveries: &[(&'a Record, &'a Delivery)]) {
-        let kept: Vec<_> = deliveries
-            .iter()
-            .filter(|(_, d)| d.fact_id.as_deref().is_none_or(|f| self.ids.contains(f)))
-            .map(|(r, _)| *r)
-            .collect();
-        for r in &kept {
+    fn keep_all(&mut self, records: Vec<&'a Record>) {
+        for r in &records {
             self.keep(r);
         }
-        self.ids.extend(kept.iter().map(|r| r.id.as_str()));
+        self.ids.extend(records.into_iter().map(|r| r.id.as_str()));
+    }
+
+    /// A delivery's summary can quote its fact, so the two are hidden together.
+    fn add_deliveries(&mut self, deliveries: &[(&'a Record, &'a Delivery)]) {
+        self.keep_all(
+            deliveries
+                .iter()
+                .filter(|(_, d)| d.fact_id.as_deref().is_none_or(|f| self.ids.contains(f)))
+                .map(|(r, _)| *r)
+                .collect(),
+        );
     }
 
     /// Words heard or read are shown to everyone who could hear or read them; `target` and `how`
     /// stay only when the target is visible in this view (handled in `View::public`).
     fn add_sayings(&mut self, sayings: &[(&'a Record, &'a Saying)]) {
-        let kept: Vec<_> = sayings
-            .iter()
-            .filter(|(_, s)| {
-                let speaker_ok =
-                    s.speaker == NARRATOR_SPEAKER || self.ids.contains(s.speaker.as_str());
-                let content_ok = !s.words.trim().is_empty()
-                    || s.open_target()
-                        .is_some_and(|t| self.ids.contains(t.as_str()));
-                speaker_ok && content_ok
-            })
-            .map(|(r, _)| *r)
-            .collect();
-        for r in &kept {
-            self.keep(r);
-        }
-        self.ids.extend(kept.iter().map(|r| r.id.as_str()));
+        self.keep_all(
+            sayings
+                .iter()
+                .filter(|(_, s)| {
+                    let speaker_ok =
+                        s.speaker == NARRATOR_SPEAKER || self.ids.contains(s.speaker.as_str());
+                    let content_ok = !s.words.trim().is_empty()
+                        || s.open_target()
+                            .is_some_and(|t| self.ids.contains(t.as_str()));
+                    speaker_ok && content_ok
+                })
+                .map(|(r, _)| *r)
+                .collect(),
+        );
     }
 
     fn add_beliefs(&mut self, beliefs: &[(&'a Record, &'a Belief)]) {
-        let kept: Vec<_> = beliefs
-            .iter()
-            .filter(|(_, b)| self.ids.contains(b.target.as_str()))
-            .map(|(r, _)| *r)
-            .collect();
-        for r in &kept {
-            self.keep(r);
-        }
-        self.ids.extend(kept.iter().map(|r| r.id.as_str()));
+        self.keep_all(
+            beliefs
+                .iter()
+                .filter(|(_, b)| self.ids.contains(b.target.as_str()))
+                .map(|(r, _)| *r)
+                .collect(),
+        );
     }
 
     /// Records about a target. They follow it, never the reverse: a cycle cannot make itself visible.

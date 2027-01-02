@@ -2525,7 +2525,7 @@ c:duke -located_at-> p:lair ^duke_real [committed] {{"valid_from_page":1,"valid_
 :: e:later_beat [Event committed] {{"summary":"The tower falls","frame_id":"e:fire","t_page":8,"t_story":100}}
 :: f:lore [Fact committed] {{"text":"Iron binds the tower","frame_id":"e:fire","valid_from_page":2{truth}}}
 :: f:tale_secret [Fact committed] {{"text":"Secret inside tale","frame_id":"e:fire","visibility":"secret"}}
-c:duke -located_at-> p:tower ^duke_tale [committed] {{"frame_id":"e:fire","valid_from_page":2,"props":{{"public":true}}{truth}}}
+c:duke -located_at-> p:tower ^duke_tale [committed] {{"frame_id":"e:fire","valid_from_page":2{truth}}}
 :: e:letter [Event committed] {{"summary":"Ann reads the chronicle","teller":"v:chron","observers":["c:ann"],"t_page":3,"t_story":6}}
 :: e:letter_beat [Event committed] {{"summary":"The road flooded","frame_id":"e:letter","t_page":3,"t_story":1{truth}}}
 "#
@@ -2929,4 +2929,127 @@ delivery(c, initial_fact) ^b [committed] {"summary":"first","fact_id":"f","seq":
     };
     let result = run_slice(&maps, Slice::WhatKnows, Some("c"), &options).unwrap();
     assert_eq!(result.order, ["c", "^a"]);
+}
+
+#[test]
+fn private_edges_and_locationless_meetings_do_not_leak_in_pov() {
+    let base = r#"
+:: a [Char committed] {"name":"Ann"}
+:: b [Char committed] {"name":"Bo"}
+:: hall [Place committed] {"name":"Hall"}
+:: e:call [Event committed] {"summary":"Ann and Bo speak","actors":["a","b"],"t_page":1,"t_story":1}
+a -located_at-> hall ^a_at [committed] {"valid_from_page":1,"valid_from_story":1}
+"#;
+    let hidden = format!(
+        "{base}\n\
+:: vault [Place committed] {{\"name\":\"Secret Vault\"}}\n\
+:: hideout [Place committed] {{\"name\":\"Bo's Hideout\"}}\n\
+:: dagger [Object committed] {{\"name\":\"Dagger\"}}\n\
+hall -connected_to-> vault ^secret_door [committed] {{\"valid_from_page\":1,\"valid_from_story\":1,\"props\":{{\"public\":false}}}}\n\
+b -located_at-> hall ^hides_here [committed] {{\"valid_from_page\":1,\"valid_from_story\":1,\"props\":{{\"public\":false}}}}\n\
+b -located_at-> hideout ^hides_away [committed] {{\"valid_from_page\":1,\"valid_from_story\":1}}\n\
+b -holds-> dagger ^secret_hold [committed] {{\"valid_from_page\":1,\"valid_from_story\":1,\"props\":{{\"public\":false}}}}\n"
+    );
+    let key = at_story(1, at_page(1, ProjectionKey::pov("a")));
+    assert_same(&hidden, &transcript(&kb(base), &key), &key, "private edges");
+
+    // A covert located_at must not vouch for another character's non-private holds edge.
+    let base_room = r#"
+:: a [Char committed] {"name":"Ann"}
+:: hall [Place committed] {"name":"Hall"}
+a -located_at-> hall ^a_at [committed] {"valid_from_page":1,"valid_from_story":1}
+"#;
+    let covert_in_room = format!(
+        "{base_room}\n\
+:: b [Char committed] {{\"name\":\"Bo\"}}\n\
+:: knife [Object committed] {{\"name\":\"Knife\"}}\n\
+b -located_at-> hall ^rafters [committed] {{\"valid_from_page\":1,\"valid_from_story\":1,\"props\":{{\"public\":false}}}}\n\
+b -holds-> knife ^carries [committed] {{\"valid_from_page\":1,\"valid_from_story\":1}}\n"
+    );
+    assert_same(
+        &covert_in_room,
+        &transcript(&kb(base_room), &key),
+        &key,
+        "covert located_at -> holds",
+    );
+}
+
+#[test]
+fn hidden_replacement_after_own_move_does_not_erase_visible_record() {
+    let base = r#"
+:: a [Char committed] {"name":"Ann"}
+:: b [Char committed] {"name":"Bo"}
+:: hall [Place committed] {"name":"Hall"}
+:: den [Place committed] {"name":"Den"}
+:: pier [Place committed] {"name":"Pier"}
+a -located_at-> hall ^a1 [committed] {"valid_from_story":1,"valid_from_page":1}
+a -located_at-> den ^a2 [committed] {"valid_from_story":2,"valid_from_page":2,"supersedes":"^a1"}
+b -located_at-> pier ^b0 [committed] {"valid_from_story":1,"valid_from_page":1,"props":{"public":true}}
+"#;
+    let with_hidden = format!(
+        "{base}\nb -located_at-> hall ^b1 [committed] {{\"valid_from_story\":2,\"valid_from_page\":2,\"supersedes\":\"^b0\"}}\n"
+    );
+    let key = at_story(2, at_page(2, ProjectionKey::pov("a")));
+    assert_same(
+        &with_hidden,
+        &transcript(&kb(base), &key),
+        &key,
+        "chained supersedes",
+    );
+    assert!(view(&with_hidden, &key).get("^b0").is_some());
+}
+
+#[test]
+fn superseded_telling_cannot_be_entered_via_inside() {
+    let maps = kb(r#"
+:: bo [Char committed] {"name":"Bo"}
+:: hero [Char committed] {"name":"Hero","frame_id":"e:old"}
+:: e:old [Event committed] {"summary":"Old tale","teller":"bo","t_page":1,"t_story":1}
+:: e:new [Event committed] {"summary":"New tale","teller":"bo","t_page":5,"t_story":5,"supersedes":"e:old"}
+:: e:beat [Event committed] {"summary":"Hero wins","frame_id":"e:old","actors":["hero"],"t_page":1,"t_story":1}
+"#);
+    let at = |page| ProjectionKey {
+        inside: Some("e:old".into()),
+        ..at_page(page, ProjectionKey::pov("hero"))
+    };
+    // Before e:new appears on page 5, e:old is still enterable.
+    assert!(project_snapshot(&maps, &at(2)).is_ok());
+    // Once e:new replaces e:old on page 5, e:old fails identically to a missing tale.
+    assert_eq!(
+        project_snapshot(&maps, &at(5)),
+        Err(ProjectionError::NotFoundOrHidden)
+    );
+}
+
+#[test]
+fn listener_sees_non_private_edges_inside_a_letter_or_tale() {
+    let story = r#"
+:: ann [Char committed] {"name":"Ann"}
+:: bo [Char committed] {"name":"Bo"}
+:: cy [Char committed] {"name":"Cy"}
+:: port [Place committed] {"name":"Port"}
+:: letter [Event committed] {"summary":"Ann reads Bo's letter","teller":"bo","observers":["ann"],"t_page":3,"t_story":6}
+:: fled [Event committed] {"summary":"Cy boarded the ship","frame_id":"letter","actors":["cy"],"location_id":"port","t_page":3,"t_story":2}
+cy -located_at-> port ^at_port [committed] {"frame_id":"letter","valid_from_page":3}
+cy -relates_to-> bo ^owes [committed] {"frame_id":"letter","valid_from_page":3,"props":{"frame":"owes fifty pounds"}}
+cy -relates_to-> bo ^hidden [committed] {"frame_id":"letter","valid_from_page":3,"props":{"public":false,"frame":"secretly hates him"}}
+"#;
+    let ann = view(story, &at_story(6, at_page(3, ProjectionKey::pov("ann"))));
+    assert!(ann.get("^at_port").is_some());
+    assert!(ann.get("^owes").is_some());
+    assert!(ann.get("^hidden").is_none());
+}
+
+#[test]
+fn flashback_overlap_uses_story_time() {
+    let story = r#"
+:: ann [Char committed] {"name":"Ann"}
+:: bo [Char committed] {"name":"Bo"}
+:: hall [Place committed] {"name":"Hall"}
+ann -located_at-> hall ^a [committed] {"valid_from_story":1,"valid_from_page":1,"valid_until_page":2}
+bo -located_at-> hall ^b [committed] {"valid_from_story":1,"valid_from_page":5}
+"#;
+    // Without a page cutoff, both were in the hall at story time 1 even though told on separate pages.
+    let ann = view(story, &ProjectionKey::pov("ann"));
+    assert!(ann.get("^b").is_some());
 }
