@@ -25,6 +25,49 @@ test("scene, reader, and character remain distinct", () => {
   assert.equal(iceberg.runSlice(maps, "needs", "e").notes["^n"].told_by_then, false);
 });
 
+test("only the author follows joins, open questions and true_in_story", () => {
+  const base = `
+:: c [Char committed] {"name":"Kit"}
+:: ask [Event committed] {"summary":"Ask","actors":["c"],"t_page":1,"t_story":1}
+:: end [Event committed] {"summary":"Answer","actors":["c"],"t_page":2,"t_story":2}
+:: q [Thread committed] {"summary":"Who?","setup_event_id":"ask","payoff_event_id":"end"}
+`;
+  const parse = text => iceberg.parseDslFiles([["book.ikb", text]]).maps;
+  const book = parse(base);
+  const withParts = parse(base + `
+:: a [Part committed] {"summary":"A","from_page":1}
+:: b [Part committed] {"summary":"B","from_page":2}
+a -hinders-> b ^bar [committed] {}
+:: future [Event committed] {"summary":"Later","teller":"c","t_page":50}
+:: future_lie [Event committed] {"summary":"Later lie","frame_id":"future","true_in_story":false,"actors":["c"],"t_page":50}
+`);
+  assert.deepEqual(iceberg.projectReader(withParts, 5), iceberg.projectReader(book, 5));
+  assert.deepEqual(iceberg.projectPov(withParts, "c", { as_of_page: 5 }), iceberg.projectPov(book, "c", { as_of_page: 5 }));
+
+  const withTale = truth => parse(base + `
+:: a [Part committed] {"summary":"A","from_page":1}
+:: b [Part committed] {"summary":"B","from_page":2}
+a -hinders-> b ^bar [committed] {}
+:: yarn [Event committed] {"summary":"Account","teller":"c","t_page":1}
+:: lie [Event committed] {"summary":"Alibi","frame_id":"yarn"${truth},"actors":["c"],"t_page":2}
+`);
+  const maps = withTale(',"true_in_story":false');
+  const plain = withTale("");
+  assert.deepEqual(iceberg.validate(maps, {pack: "fiction"}).diagnostics, []);
+  assert.equal(iceberg.runSlice(maps, "shape").notes.b.join.links[0].kind, "but");
+  assert.equal(iceberg.runSlice(maps, "questions").notes.q.kind, "suspense");
+  assert.equal(iceberg.runSlice(maps, "tales", "yarn").notes.lie.true_in_story, false);
+  // Listeners and readers see the telling and framed record without true_in_story.
+  const reader = iceberg.projectReader(maps, 5);
+  const pov = iceberg.projectPov(maps, "c");
+  assert.equal(reader.nodes.lie.frame_id, "yarn");
+  assert.equal(pov.nodes.lie.frame_id, "yarn");
+  assert.ok(!("true_in_story" in reader.nodes.lie));
+  assert.ok(!("true_in_story" in pov.nodes.lie));
+  assert.deepEqual(reader, iceberg.projectReader(plain, 5));
+  assert.deepEqual(pov, iceberg.projectPov(plain, "c"));
+});
+
 test("transactions match the parity fixtures", () => {
   for (const { name, before, after, ctx, expected } of fixtures.transactions) {
     const result = iceberg.validateTransaction(before, after, { context: ctx });

@@ -168,9 +168,20 @@ impl<'a> Perception<'a> {
         secret: bool,
         event: bool,
     ) -> bool {
+        // Hearing about a tale does not put a witness inside it.
+        let foreign = |id: &str| live.get(id).is_some_and(|x| x.frame_id != r.frame_id);
+        if foreign(&b.target) || b.source_event.as_deref().is_some_and(foreign) {
+            return false;
+        }
         if let Some(did) = &b.delivery_id {
+            if foreign(did) {
+                return false;
+            }
             return live.get(did.as_str()).is_some_and(|d| match &d.body {
-                Body::Delivery(d) => d.authorizes(b, secret, event, r.valid_from_story),
+                Body::Delivery(d) => {
+                    !d.event_id.as_deref().is_some_and(foreign)
+                        && d.authorizes(b, secret, event, r.valid_from_story)
+                }
                 Body::Saying(s) => s.authorizes(d, r, b, |id| live.get(id).copied()),
                 _ => false,
             });
@@ -194,11 +205,7 @@ impl<'a> Perception<'a> {
         if ev.witnesses_char(&b.holder) {
             return true;
         }
-        let Some(loc) = ev
-            .location_id
-            .as_deref()
-            .filter(|_| ev.staging_mode != StagingMode::Dream)
-        else {
+        let Some(loc) = ev.location_id.as_deref() else {
             return false;
         };
         let mut seen = HashSet::new();
@@ -282,7 +289,7 @@ fn endpoints(rel: Rel) -> (&'static [&'static str], &'static [&'static str]) {
                 "Group",
                 "Object",
             ],
-            &["Event", "Thread", "Want"],
+            &["Event", "Part", "Thread", "Want"],
         ),
         Advances | Grants | Costs | Ends => (&["Event", "Part"], &["Want"]),
         Opposes => (&["Want"], &["Want"]),
@@ -292,7 +299,7 @@ fn endpoints(rel: Rel) -> (&'static [&'static str], &'static [&'static str]) {
             &["Constraint", "Fact"],
             &["Fact", "Constraint", "Group", "Event", "Edge"],
         ),
-        Refutes => (&["Fact", "Event", "Object"], &["Fact"]),
+        Refutes => (&["Fact", "Event", "Object"], &["Fact", "Event"]),
         BoundBy => (
             &["Char", "Group", "Place", "Object", "Event", "Voice", "Part"],
             &["Constraint"],
@@ -494,7 +501,8 @@ pub(super) fn validate(
     use Rel::*;
     let graph = Graph::new(records, history, report.pass);
     let live = &graph.live;
-    let mut perception = Perception::default();
+    let mut perceptions: HashMap<_, Perception> = HashMap::new();
+    let mut frames = Dag::default();
     let mut claims = Vec::new();
     let mut acting = Vec::new();
     let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -532,6 +540,10 @@ pub(super) fn validate(
         let mut check = |field: &str, target: &str, expected: &[&str]| {
             graph.reference(report, id, field, target, expected, false)
         };
+        if let Some(parent) = frame {
+            check("frame_id", parent, &["Event"]);
+            frames.add(parent, id);
+        }
         match &r.body {
             Body::Place(Place {
                 parent_place_id: Some(parent),
@@ -840,6 +852,7 @@ pub(super) fn validate(
                 }
             }
             Body::Event(Event {
+                teller,
                 actors,
                 participants,
                 observers,
@@ -848,9 +861,11 @@ pub(super) fn validate(
                 mentions,
                 location_id,
                 t_story,
-                staging_mode,
                 ..
             }) => {
+                if let Some(teller) = teller {
+                    check("teller", teller, &["Char", "Voice"]);
+                }
                 for (field, chars) in [
                     ("actors", actors),
                     ("participants", participants),
@@ -868,14 +883,23 @@ pub(super) fn validate(
                 if let Some(loc) = location_id {
                     check("location_id", loc, &["Place"]);
                 }
-                let staged = matches!(staging_mode, StagingMode::Dream | StagingMode::Frame);
-                if let (Some(t), false) = (*t_story, staged) {
+                if let Some(t) = *t_story {
                     for c in kills {
                         death(c, frame, t, r.canon_status);
                     }
                     for c in actors {
                         if !posthumous_actors.contains(c) {
-                            acting.push((id, c.as_str(), frame, t));
+                            acting.push((id, c.as_str(), "actors", frame, t));
+                        }
+                    }
+                    if let Some(t_id) = teller {
+                        if !posthumous_actors.contains(t_id)
+                            && matches!(
+                                live.get(t_id.as_str()).map(|r| &r.body),
+                                Some(Body::Char(_))
+                            )
+                        {
+                            acting.push((id, t_id.as_str(), "teller", frame, t));
                         }
                     }
                 }
@@ -1013,6 +1037,7 @@ pub(super) fn validate(
                     }
                     continue;
                 }
+                let perception = perceptions.entry(frame).or_default();
                 perception.spatial(live, &mut claims, r, e);
                 let (Some(src), Some(dst)) = (live.get(a), live.get(b)) else {
                     continue;
@@ -1078,6 +1103,7 @@ pub(super) fn validate(
         }
     }
     causal.check(CAUSAL_CYCLE, "rel", live, report);
+    frames.check(FRAME_CYCLE, "frame_id", live, report);
     parents.check(THREAD_CYCLE, "parent_id", live, report);
     parts.check(PART_CYCLE, "parent_id", live, report);
     images.check(IMAGE_CYCLE, "parent_id", live, report);
@@ -1109,16 +1135,16 @@ pub(super) fn validate(
         }
         fiction(live, &canon_deaths, report);
         conflicts(claims, report);
-        for (e, c, frame, t) in acting {
+        for (e, c, field, frame, t) in acting {
             if all_deaths.get(&(c, frame)).is_some_and(|&d| t > d) {
                 report.emit(
                     DEAD_ACTOR,
                     e,
-                    "actors",
+                    field,
                     &[c],
                     "Actor acts after death",
                     format!(
-                        "Move {c} from actors to mentions on {e}, or add {c} to posthumous_actors"
+                        "Move {c} from {field} to mentions on {e}, or add {c} to posthumous_actors"
                     ),
                 );
             }
@@ -1131,7 +1157,10 @@ pub(super) fn validate(
             if b.modality == Modality::Lens
                 || !(b.acquisition == Acquisition::Observed
                     || (secret && b.epistemic_state == Epistemic::KnowsTrue))
-                || perception.authorized(live, r, b, secret, event)
+                || perceptions
+                    .entry(r.frame_id.as_deref())
+                    .or_default()
+                    .authorized(live, r, b, secret, event)
             {
                 continue;
             }
@@ -1212,6 +1241,9 @@ pub(super) fn validate(
 fn check_part_perspective(live: &HashMap<&str, &Record>, layout: &Layout<'_>, report: &mut Report) {
     for (&ev_id, &r) in live {
         let Body::Event(ev) = &r.body else { continue };
+        if r.frame_id.is_some() {
+            continue;
+        }
         let Some(page) = ev.t_page else { continue };
         if let Some(part_id) = layout.innermost_at(page) {
             let Some((seen_by, owner)) = layout.effective_seen_by(part_id) else {
@@ -1263,9 +1295,20 @@ fn check_voice_knowledge(live: &HashMap<&str, &Record>, report: &mut Report) {
             };
             let is_secret = target_rec.visibility() == Some(Visibility::Secret)
                 || matches!(&target_rec.body, Body::Object(o) if o.concealed);
-            let absent = matches!(&target_rec.body, Body::Event(ev)
-                if ev.staging_mode != StagingMode::Dream &&
-                    !v.char_id.as_deref().is_some_and(|who| ev.witnesses_char(who)));
+            let absent = matches!(&target_rec.body, Body::Event(_))
+                && !v.char_id.as_deref().is_some_and(|who| {
+                    let (mut rec, mut seen) = (target_rec, HashSet::new());
+                    while let Some(parent) = rec.frame_id.as_deref() {
+                        if !seen.insert(rec.id.as_str()) {
+                            return false;
+                        }
+                        let Some(&next) = live.get(parent) else {
+                            return false;
+                        };
+                        rec = next;
+                    }
+                    matches!(&rec.body, Body::Event(ev) if ev.witnesses_char(who))
+                });
             let holding = index.speaker_holding(r, &s.speaker, target_id);
             let reason = match holding.kind {
                 HoldingKind::Unaware => "is unaware of it",
@@ -1417,7 +1460,7 @@ impl<'a> Canon<'a> {
                 c.tagged.entry(tag).or_default().push(&r.id);
             }
             if let Body::Event(e) = &r.body {
-                if let (Some(t), StagingMode::Diegetic) = (e.t_story, e.staging_mode) {
+                if let Some(t) = e.t_story {
                     let refs = e.present_chars().chain(e.location_id.as_deref());
                     for x in refs {
                         c.involved

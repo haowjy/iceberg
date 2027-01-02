@@ -50,6 +50,55 @@
       ]
     },
     {
+      "name": "tale_does_not_place_a_witness",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c": "{\"id\":\"c\",\"kind\":\"Char\",\"name\":\"Kit\"}",
+          "p": "{\"id\":\"p\",\"kind\":\"Place\",\"name\":\"Port\"}",
+          "t": "{\"id\":\"t\",\"kind\":\"Event\",\"summary\":\"My account\",\"teller\":\"c\",\"t_page\":3,\"t_story\":10}",
+          "actual": "{\"id\":\"actual\",\"kind\":\"Event\",\"summary\":\"The theft\",\"location_id\":\"p\",\"t_page\":1,\"t_story\":1}",
+          "im": "{\"id\":\"im\",\"kind\":\"Event\",\"summary\":\"I was there\",\"actors\":[\"c\"],\"frame_id\":\"t\",\"true_in_story\":false,\"t_story\":1,\"t_page\":4}"
+        },
+        "edges": {
+          "^there": "{\"id\":\"^there\",\"src\":\"c\",\"rel\":\"located_at\",\"dst\":\"p\",\"frame_id\":\"t\"}"
+        },
+        "beliefs": {
+          "^saw": "{\"id\":\"^saw\",\"holder\":\"c\",\"target\":\"actual\",\"acquisition\":\"observed\",\"source_event\":\"actual\",\"epistemic_state\":\"knows_true\"}",
+          "^visit": "{\"id\":\"^visit\",\"holder\":\"c\",\"target\":\"im\",\"acquisition\":\"observed\",\"source_event\":\"im\",\"epistemic_state\":\"knows_true\"}"
+        }
+      },
+      "expected_rule_ids": [
+        [
+          "R6_EPISTEMIC_LEAK",
+          "error",
+          "^saw"
+        ],
+        [
+          "R6_EPISTEMIC_LEAK",
+          "error",
+          "^visit"
+        ]
+      ]
+    },
+    {
+      "name": "cyclic_telling",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "c": "{\"id\":\"c\",\"kind\":\"Char\",\"name\":\"Kit\"}",
+          "t": "{\"id\":\"t\",\"kind\":\"Event\",\"summary\":\"Loop\",\"teller\":\"c\",\"frame_id\":\"t\"}"
+        }
+      },
+      "expected_rule_ids": [
+        [
+          "R2_CAUSAL_CYCLE",
+          "error",
+          "t"
+        ]
+      ]
+    },
+    {
       "name": "wants_expectations_and_terms",
       "pack": "fiction",
       "maps": {
@@ -298,7 +347,7 @@
         },
         "edges": {
           "^m": "{\"canon_status\":\"committed\",\"dst\":\"g:1\",\"id\":\"^m\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"member_of\",\"src\":\"p:keep\"}",
-          "^r": "{\"canon_status\":\"committed\",\"dst\":\"e:repro\",\"id\":\"^r\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"refutes\",\"src\":\"c:bob\"}"
+          "^r": "{\"canon_status\":\"committed\",\"dst\":\"p:keep\",\"id\":\"^r\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"refutes\",\"src\":\"c:bob\"}"
         },
         "deliveries": {},
         "beliefs": {},
@@ -626,6 +675,7 @@
       "pack": "fiction",
       "maps": {
         "nodes": {
+          "inner": "{\"id\":\"inner\",\"kind\":\"Event\",\"summary\":\"Tale\",\"teller\":\"c:lin\"}",
           "c:lin": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:lin\",\"kind\":\"Char\",\"name\":\"Lin\",\"provenance\":\"author_stated\",\"tags\":[]}",
           "p:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:a\",\"kind\":\"Place\",\"name\":\"A\",\"provenance\":\"author_stated\",\"tags\":[]}",
           "p:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:b\",\"kind\":\"Place\",\"name\":\"B\",\"provenance\":\"author_stated\",\"tags\":[]}"
@@ -653,6 +703,8 @@
       "pack": "fiction",
       "maps": {
         "nodes": {
+          "frame_a": "{\"id\":\"frame_a\",\"kind\":\"Event\",\"summary\":\"Tale\",\"teller\":\"c:lin\"}",
+          "frame_b": "{\"id\":\"frame_b\",\"kind\":\"Event\",\"summary\":\"Tale\",\"teller\":\"c:lin\"}",
           "c:lin": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:lin\",\"kind\":\"Char\",\"name\":\"Lin\",\"provenance\":\"author_stated\",\"tags\":[]}",
           "p:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:a\",\"kind\":\"Place\",\"name\":\"A\",\"provenance\":\"author_stated\",\"tags\":[]}",
           "p:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:b\",\"kind\":\"Place\",\"name\":\"B\",\"provenance\":\"author_stated\",\"tags\":[]}"
@@ -1739,170 +1791,17 @@
       "notes": "mentions take nodes, not assertions."
     },
     {
-      "name": "v06_staging_diegetic_acting_and_kills",
+      "name": "v06_frame_acting_and_kills",
       "pack": "fiction",
       "maps": {
         "nodes": {
           "c:a": "{\"id\": \"c:a\", \"kind\": \"Char\", \"name\": \"Char\"}",
-          "e:1": "{\"id\": \"e:1\", \"kills\": [\"c:a\"], \"kind\": \"Event\", \"staging_mode\": \"diegetic\", \"summary\": \"Event\", \"t_story\": 1}",
-          "e:2": "{\"actors\": [\"c:a\"], \"id\": \"e:2\", \"kind\": \"Event\", \"summary\": \"Event\", \"t_story\": 5}",
-          "e:3": "{\"actors\": [\"c:a\"], \"id\": \"e:3\", \"kind\": \"Event\", \"staging_mode\": \"diegetic\", \"summary\": \"Event\", \"t_story\": 6}"
-        },
-        "edges": {},
-        "deliveries": {},
-        "beliefs": {},
-        "reader": {},
-        "signals": {}
-      },
-      "expected_rule_ids": [
-        [
-          "R5_DEAD_ACTOR_ACTING",
-          "error",
-          "e:2"
-        ],
-        [
-          "R5_DEAD_ACTOR_ACTING",
-          "error",
-          "e:3"
-        ]
-      ],
-      "notes": "Dream and frame events neither act nor kill."
-    },
-    {
-      "name": "v06_staging_diegetic_observation",
-      "pack": "fiction",
-      "maps": {
-        "nodes": {
-          "c:a": "{\"id\": \"c:a\", \"kind\": \"Char\", \"name\": \"Char\"}",
-          "p:1": "{\"id\": \"p:1\", \"kind\": \"Place\", \"name\": \"Place\"}",
-          "e:1": "{\"id\": \"e:1\", \"kind\": \"Event\", \"location_id\": \"p:1\", \"staging_mode\": \"diegetic\", \"summary\": \"Event\", \"t_story\": 1}"
-        },
-        "edges": {
-          "^l": "{\"dst\": \"p:1\", \"id\": \"^l\", \"rel\": \"located_at\", \"src\": \"c:a\"}"
-        },
-        "deliveries": {},
-        "beliefs": {
-          "^b": "{\"acquisition\": \"observed\", \"epistemic_state\": \"knows_true\", \"holder\": \"c:a\", \"id\": \"^b\", \"source_event\": \"e:1\", \"target\": \"e:1\"}"
-        },
-        "reader": {},
-        "signals": {}
-      },
-      "expected_rule_ids": [],
-      "notes": "Nobody physically observes a dream."
-    },
-    {
-      "name": "v06_staging_flashback_acting_and_kills",
-      "pack": "fiction",
-      "maps": {
-        "nodes": {
-          "c:a": "{\"id\": \"c:a\", \"kind\": \"Char\", \"name\": \"Char\"}",
-          "e:1": "{\"id\": \"e:1\", \"kills\": [\"c:a\"], \"kind\": \"Event\", \"staging_mode\": \"flashback\", \"summary\": \"Event\", \"t_story\": 1}",
-          "e:2": "{\"actors\": [\"c:a\"], \"id\": \"e:2\", \"kind\": \"Event\", \"summary\": \"Event\", \"t_story\": 5}",
-          "e:3": "{\"actors\": [\"c:a\"], \"id\": \"e:3\", \"kind\": \"Event\", \"staging_mode\": \"flashback\", \"summary\": \"Event\", \"t_story\": 6}"
-        },
-        "edges": {},
-        "deliveries": {},
-        "beliefs": {},
-        "reader": {},
-        "signals": {}
-      },
-      "expected_rule_ids": [
-        [
-          "R5_DEAD_ACTOR_ACTING",
-          "error",
-          "e:2"
-        ],
-        [
-          "R5_DEAD_ACTOR_ACTING",
-          "error",
-          "e:3"
-        ]
-      ],
-      "notes": "Dream and frame events neither act nor kill."
-    },
-    {
-      "name": "v06_staging_flashback_observation",
-      "pack": "fiction",
-      "maps": {
-        "nodes": {
-          "c:a": "{\"id\": \"c:a\", \"kind\": \"Char\", \"name\": \"Char\"}",
-          "p:1": "{\"id\": \"p:1\", \"kind\": \"Place\", \"name\": \"Place\"}",
-          "e:1": "{\"id\": \"e:1\", \"kind\": \"Event\", \"location_id\": \"p:1\", \"staging_mode\": \"flashback\", \"summary\": \"Event\", \"t_story\": 1}"
-        },
-        "edges": {
-          "^l": "{\"dst\": \"p:1\", \"id\": \"^l\", \"rel\": \"located_at\", \"src\": \"c:a\"}"
-        },
-        "deliveries": {},
-        "beliefs": {
-          "^b": "{\"acquisition\": \"observed\", \"epistemic_state\": \"knows_true\", \"holder\": \"c:a\", \"id\": \"^b\", \"source_event\": \"e:1\", \"target\": \"e:1\"}"
-        },
-        "reader": {},
-        "signals": {}
-      },
-      "expected_rule_ids": [],
-      "notes": "Nobody physically observes a dream."
-    },
-    {
-      "name": "v06_staging_montage_acting_and_kills",
-      "pack": "fiction",
-      "maps": {
-        "nodes": {
-          "c:a": "{\"id\": \"c:a\", \"kind\": \"Char\", \"name\": \"Char\"}",
-          "e:1": "{\"id\": \"e:1\", \"kills\": [\"c:a\"], \"kind\": \"Event\", \"staging_mode\": \"montage\", \"summary\": \"Event\", \"t_story\": 1}",
-          "e:2": "{\"actors\": [\"c:a\"], \"id\": \"e:2\", \"kind\": \"Event\", \"summary\": \"Event\", \"t_story\": 5}",
-          "e:3": "{\"actors\": [\"c:a\"], \"id\": \"e:3\", \"kind\": \"Event\", \"staging_mode\": \"montage\", \"summary\": \"Event\", \"t_story\": 6}"
-        },
-        "edges": {},
-        "deliveries": {},
-        "beliefs": {},
-        "reader": {},
-        "signals": {}
-      },
-      "expected_rule_ids": [
-        [
-          "R5_DEAD_ACTOR_ACTING",
-          "error",
-          "e:2"
-        ],
-        [
-          "R5_DEAD_ACTOR_ACTING",
-          "error",
-          "e:3"
-        ]
-      ],
-      "notes": "Dream and frame events neither act nor kill."
-    },
-    {
-      "name": "v06_staging_montage_observation",
-      "pack": "fiction",
-      "maps": {
-        "nodes": {
-          "c:a": "{\"id\": \"c:a\", \"kind\": \"Char\", \"name\": \"Char\"}",
-          "p:1": "{\"id\": \"p:1\", \"kind\": \"Place\", \"name\": \"Place\"}",
-          "e:1": "{\"id\": \"e:1\", \"kind\": \"Event\", \"location_id\": \"p:1\", \"staging_mode\": \"montage\", \"summary\": \"Event\", \"t_story\": 1}"
-        },
-        "edges": {
-          "^l": "{\"dst\": \"p:1\", \"id\": \"^l\", \"rel\": \"located_at\", \"src\": \"c:a\"}"
-        },
-        "deliveries": {},
-        "beliefs": {
-          "^b": "{\"acquisition\": \"observed\", \"epistemic_state\": \"knows_true\", \"holder\": \"c:a\", \"id\": \"^b\", \"source_event\": \"e:1\", \"target\": \"e:1\"}"
-        },
-        "reader": {},
-        "signals": {}
-      },
-      "expected_rule_ids": [],
-      "notes": "Nobody physically observes a dream."
-    },
-    {
-      "name": "v06_staging_dream_acting_and_kills",
-      "pack": "fiction",
-      "maps": {
-        "nodes": {
-          "c:a": "{\"id\": \"c:a\", \"kind\": \"Char\", \"name\": \"Char\"}",
-          "e:1": "{\"id\": \"e:1\", \"kills\": [\"c:a\"], \"kind\": \"Event\", \"staging_mode\": \"dream\", \"summary\": \"Event\", \"t_story\": 1}",
-          "e:2": "{\"actors\": [\"c:a\"], \"id\": \"e:2\", \"kind\": \"Event\", \"summary\": \"Event\", \"t_story\": 5}",
-          "e:3": "{\"actors\": [\"c:a\"], \"id\": \"e:3\", \"kind\": \"Event\", \"staging_mode\": \"dream\", \"summary\": \"Event\", \"t_story\": 6}"
+          "c:b": "{\"id\": \"c:b\", \"kind\": \"Char\", \"name\": \"Other\"}",
+          "e:sleep": "{\"actors\": [\"c:a\"], \"id\": \"e:sleep\", \"kind\": \"Event\", \"summary\": \"Sleep\", \"t_story\": 1}",
+          "e:real_kill": "{\"id\": \"e:real_kill\", \"kills\": [\"c:b\"], \"kind\": \"Event\", \"summary\": \"Real death\", \"t_story\": 1}",
+          "e:dream_act": "{\"actors\": [\"c:b\"], \"frame_id\": \"e:sleep\", \"id\": \"e:dream_act\", \"kind\": \"Event\", \"summary\": \"Dead in dream\", \"t_story\": 6}",
+          "e:dream_kill": "{\"frame_id\": \"e:sleep\", \"id\": \"e:dream_kill\", \"kills\": [\"c:a\"], \"kind\": \"Event\", \"summary\": \"Dream death\", \"t_story\": 1}",
+          "e:real_act": "{\"actors\": [\"c:a\"], \"id\": \"e:real_act\", \"kind\": \"Event\", \"summary\": \"Awake\", \"t_story\": 5}"
         },
         "edges": {},
         "deliveries": {},
@@ -1911,16 +1810,17 @@
         "signals": {}
       },
       "expected_rule_ids": [],
-      "notes": "Dream and frame events neither act nor kill."
+      "notes": "Deaths and acts do not cross frame boundaries."
     },
     {
-      "name": "v06_staging_dream_observation",
+      "name": "v06_frame_observation",
       "pack": "fiction",
       "maps": {
         "nodes": {
           "c:a": "{\"id\": \"c:a\", \"kind\": \"Char\", \"name\": \"Char\"}",
           "p:1": "{\"id\": \"p:1\", \"kind\": \"Place\", \"name\": \"Place\"}",
-          "e:1": "{\"id\": \"e:1\", \"kind\": \"Event\", \"location_id\": \"p:1\", \"staging_mode\": \"dream\", \"summary\": \"Event\", \"t_story\": 1}"
+          "e:sleep": "{\"actors\": [\"c:a\"], \"id\": \"e:sleep\", \"kind\": \"Event\", \"summary\": \"Sleep\", \"t_story\": 1}",
+          "e:1": "{\"frame_id\": \"e:sleep\", \"id\": \"e:1\", \"kind\": \"Event\", \"location_id\": \"p:1\", \"summary\": \"Dream\", \"t_story\": 1}"
         },
         "edges": {
           "^l": "{\"dst\": \"p:1\", \"id\": \"^l\", \"rel\": \"located_at\", \"src\": \"c:a\"}"
@@ -1939,17 +1839,18 @@
           "^b"
         ]
       ],
-      "notes": "Nobody physically observes a dream."
+      "notes": "Nobody physically observes a framed event as outer-story observation."
     },
     {
-      "name": "v06_staging_frame_acting_and_kills",
+      "name": "v06_dead_teller_acting",
       "pack": "fiction",
       "maps": {
         "nodes": {
           "c:a": "{\"id\": \"c:a\", \"kind\": \"Char\", \"name\": \"Char\"}",
-          "e:1": "{\"id\": \"e:1\", \"kills\": [\"c:a\"], \"kind\": \"Event\", \"staging_mode\": \"frame\", \"summary\": \"Event\", \"t_story\": 1}",
-          "e:2": "{\"actors\": [\"c:a\"], \"id\": \"e:2\", \"kind\": \"Event\", \"summary\": \"Event\", \"t_story\": 5}",
-          "e:3": "{\"actors\": [\"c:a\"], \"id\": \"e:3\", \"kind\": \"Event\", \"staging_mode\": \"frame\", \"summary\": \"Event\", \"t_story\": 6}"
+          "c:b": "{\"id\": \"c:b\", \"kind\": \"Char\", \"name\": \"Listener\"}",
+          "e:1": "{\"id\": \"e:1\", \"kills\": [\"c:a\"], \"kind\": \"Event\", \"summary\": \"Death\", \"t_story\": 1}",
+          "e:2": "{\"id\": \"e:2\", \"kind\": \"Event\", \"observers\": [\"c:b\"], \"summary\": \"Tale\", \"t_story\": 5, \"teller\": \"c:a\"}",
+          "e:3": "{\"id\": \"e:3\", \"kind\": \"Event\", \"observers\": [\"c:b\"], \"posthumous_actors\": [\"c:a\"], \"summary\": \"Ghost tale\", \"t_story\": 6, \"teller\": \"c:a\"}"
         },
         "edges": {},
         "deliveries": {},
@@ -1957,30 +1858,35 @@
         "reader": {},
         "signals": {}
       },
-      "expected_rule_ids": [],
-      "notes": "Dream and frame events neither act nor kill."
+      "expected_rule_ids": [
+        [
+          "R5_DEAD_ACTOR_ACTING",
+          "error",
+          "e:2"
+        ]
+      ],
+      "notes": "A dead Char telling a tale fires R5_DEAD_ACTOR_ACTING unless in posthumous_actors."
     },
     {
-      "name": "v06_staging_frame_observation",
+      "name": "v06_voice_teller_and_event_refutes",
       "pack": "fiction",
       "maps": {
         "nodes": {
-          "c:a": "{\"id\": \"c:a\", \"kind\": \"Char\", \"name\": \"Char\"}",
-          "p:1": "{\"id\": \"p:1\", \"kind\": \"Place\", \"name\": \"Place\"}",
-          "e:1": "{\"id\": \"e:1\", \"kind\": \"Event\", \"location_id\": \"p:1\", \"staging_mode\": \"frame\", \"summary\": \"Event\", \"t_story\": 1}"
+          "v:1": "{\"id\": \"v:1\", \"kind\": \"Voice\", \"name\": \"Chronicler\"}",
+          "e:real": "{\"id\": \"e:real\", \"kind\": \"Event\", \"summary\": \"Real\", \"t_story\": 1}",
+          "e:tale": "{\"id\": \"e:tale\", \"kind\": \"Event\", \"summary\": \"Parable\", \"t_story\": 2, \"teller\": \"v:1\"}",
+          "e:false": "{\"frame_id\": \"e:tale\", \"id\": \"e:false\", \"kind\": \"Event\", \"summary\": \"False\", \"t_story\": 1, \"true_in_story\": false}"
         },
         "edges": {
-          "^l": "{\"dst\": \"p:1\", \"id\": \"^l\", \"rel\": \"located_at\", \"src\": \"c:a\"}"
+          "^ref": "{\"dst\": \"e:false\", \"id\": \"^ref\", \"rel\": \"refutes\", \"src\": \"e:real\"}"
         },
         "deliveries": {},
-        "beliefs": {
-          "^b": "{\"acquisition\": \"observed\", \"epistemic_state\": \"knows_true\", \"holder\": \"c:a\", \"id\": \"^b\", \"source_event\": \"e:1\", \"target\": \"e:1\"}"
-        },
+        "beliefs": {},
         "reader": {},
         "signals": {}
       },
       "expected_rule_ids": [],
-      "notes": "Nobody physically observes a dream."
+      "notes": "A Voice may tell a tale, and an Event may refute a framed Event."
     },
     {
       "name": "v06_decay_fires",
@@ -2055,7 +1961,8 @@
         "nodes": {
           "c:a": "{\"id\": \"c:a\", \"kind\": \"Char\", \"name\": \"Char\"}",
           "f:1": "{\"decay_after_story\": 5, \"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"valid_from_story\": 10}",
-          "e:1": "{\"actors\": [\"c:a\"], \"id\": \"e:1\", \"kind\": \"Event\", \"staging_mode\": \"dream\", \"summary\": \"Event\", \"t_story\": 16}"
+          "e:sleep": "{\"actors\": [\"c:a\"], \"id\": \"e:sleep\", \"kind\": \"Event\", \"summary\": \"Sleep\", \"t_story\": 11}",
+          "e:1": "{\"actors\": [\"c:a\"], \"frame_id\": \"e:sleep\", \"id\": \"e:1\", \"kind\": \"Event\", \"summary\": \"Dream\", \"t_story\": 16}"
         },
         "edges": {
           "^a": "{\"dst\": \"c:a\", \"id\": \"^a\", \"rel\": \"about\", \"src\": \"f:1\"}"
@@ -2066,13 +1973,14 @@
         "signals": {}
       },
       "expected_rule_ids": [],
-      "notes": "An evolving fact is due for a check once its target appears past its shelf life."
+      "notes": "A framed dream event does not advance outer-story decay."
     },
     {
       "name": "v06_decay_other_frame",
       "pack": "fiction",
       "maps": {
         "nodes": {
+          "w:2": "{\"id\":\"w:2\",\"kind\":\"Event\",\"summary\":\"Tale\",\"teller\":\"c:a\"}",
           "c:a": "{\"id\": \"c:a\", \"kind\": \"Char\", \"name\": \"Char\"}",
           "f:1": "{\"decay_after_story\": 5, \"id\": \"f:1\", \"kind\": \"Fact\", \"text\": \"Fact\", \"valid_from_story\": 10}",
           "e:1": "{\"actors\": [\"c:a\"], \"frame_id\": \"w:2\", \"id\": \"e:1\", \"kind\": \"Event\", \"summary\": \"Event\", \"t_story\": 16}"
@@ -3219,7 +3127,8 @@
           "c:a": "{\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"canon_status\":\"committed\"}",
           "c:b": "{\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"canon_status\":\"committed\"}",
           "c:c": "{\"id\":\"c:c\",\"kind\":\"Char\",\"name\":\"Cat\",\"canon_status\":\"committed\"}",
-          "e:say": "{\"id\":\"e:say\",\"kind\":\"Event\",\"summary\":\"Dream\",\"staging_mode\":\"dream\",\"t_story\":1,\"actors\":[\"c:b\",\"c:c\"],\"observers\":[\"c:a\"],\"canon_status\":\"committed\"}",
+          "e:sleep": "{\"id\":\"e:sleep\",\"kind\":\"Event\",\"summary\":\"Sleep\",\"t_story\":1,\"actors\":[\"c:a\"],\"canon_status\":\"committed\"}",
+          "e:say": "{\"id\":\"e:say\",\"kind\":\"Event\",\"summary\":\"Dream\",\"frame_id\":\"e:sleep\",\"t_story\":1,\"actors\":[\"c:b\",\"c:c\"],\"observers\":[\"c:a\"],\"canon_status\":\"committed\"}",
           "f:s": "{\"id\":\"f:s\",\"kind\":\"Fact\",\"text\":\"Secret\",\"visibility\":\"secret\",\"canon_status\":\"committed\"}"
         },
         "edges": {},
@@ -4953,6 +4862,21 @@
   "wire": [
     {
       "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Part\",\"summary\":\"A\",\"words\":42}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Event\",\"summary\":\"A\",\"true_in_story\":false}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\":\"x\",\"kind\":\"Thread\",\"summary\":\"A\",\"affect_type\":\"curiosity\"}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
       "record": "{\"id\":\"x\",\"kind\":\"Char\",\"name\":\"A\",\"wants\":[\"B\"]}",
       "valid": false
     },
@@ -5103,27 +5027,22 @@
     },
     {
       "map": "nodes",
-      "record": "{\"id\": \"x\", \"kind\": \"Event\", \"summary\": \"Event\", \"staging_mode\": \"diegetic\"}",
+      "record": "{\"id\": \"x\", \"kind\": \"Event\", \"summary\": \"Event\", \"teller\": \"c:a\"}",
       "valid": true
     },
     {
       "map": "nodes",
-      "record": "{\"id\": \"x\", \"kind\": \"Event\", \"summary\": \"Event\", \"staging_mode\": \"flashback\"}",
+      "record": "{\"id\": \"x\", \"kind\": \"Event\", \"summary\": \"Event\", \"frame_id\": \"e:1\", \"true_in_story\": false}",
       "valid": true
     },
     {
       "map": "nodes",
-      "record": "{\"id\": \"x\", \"kind\": \"Event\", \"summary\": \"Event\", \"staging_mode\": \"dream\"}",
+      "record": "{\"id\": \"x\", \"kind\": \"Fact\", \"text\": \"Fact\", \"frame_id\": \"e:1\", \"true_in_story\": true}",
       "valid": true
     },
     {
-      "map": "nodes",
-      "record": "{\"id\": \"x\", \"kind\": \"Event\", \"summary\": \"Event\", \"staging_mode\": \"montage\"}",
-      "valid": true
-    },
-    {
-      "map": "nodes",
-      "record": "{\"id\": \"x\", \"kind\": \"Event\", \"summary\": \"Event\", \"staging_mode\": \"frame\"}",
+      "map": "edges",
+      "record": "{\"id\": \"^x\", \"src\": \"c:a\", \"rel\": \"located_at\", \"dst\": \"p:1\", \"frame_id\": \"e:1\", \"true_in_story\": false}",
       "valid": true
     },
     {
@@ -5203,7 +5122,17 @@
     },
     {
       "map": "nodes",
-      "record": "{\"id\": \"x\", \"kind\": \"Event\", \"summary\": \"Event\", \"staging_mode\": \"Dream\"}",
+      "record": "{\"id\": \"x\", \"kind\": \"Event\", \"summary\": \"Event\", \"staging_mode\": \"dream\"}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Event\", \"summary\": \"Event\", \"true_in_story\": false}",
+      "valid": false
+    },
+    {
+      "map": "nodes",
+      "record": "{\"id\": \"x\", \"kind\": \"Fact\", \"text\": \"Fact\", \"true_in_story\": true}",
       "valid": false
     },
     {

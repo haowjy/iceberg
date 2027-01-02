@@ -160,6 +160,7 @@ fn project(
             q.as_of_story = None;
             Ok(project_reader(
                 &snap,
+                &dates,
                 page,
                 &undated_ids(&snap, &dates, &q),
                 key,
@@ -243,14 +244,29 @@ fn exclude_claims(records: &Records, hidden: &mut HashSet<String>) {
             Body::Reader(x) => add(&x.target),
             Body::Belief(b) => {
                 add(&b.target);
-                b.delivery_id.as_deref().into_iter().for_each(add);
+                for id in [&b.delivery_id, &b.source_event].into_iter().flatten() {
+                    add(id);
+                }
             }
-            Body::Delivery(d) => d.fact_id.as_deref().into_iter().for_each(add),
+            Body::Delivery(d) => {
+                for id in [&d.fact_id, &d.event_id].into_iter().flatten() {
+                    add(id);
+                }
+            }
+            Body::Thread(t) => t.setup_event_id.as_deref().into_iter().for_each(add),
             Body::Signal(s) => s.target.as_deref().into_iter().for_each(add),
             // A line about an editorial note (or a claim about one) is private too,
             // even its words. A line about an Image can be heard without the Image's name.
             Body::Saying(s) => {
-                for id in [&s.target, &s.liken_as].into_iter().flatten() {
+                for id in [
+                    Some(&s.speaker),
+                    s.target.as_ref(),
+                    s.liken_as.as_ref(),
+                    s.event_id.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                {
                     editorial_claims.entry(id.as_str()).or_default().push(&r.id);
                 }
             }
@@ -286,17 +302,36 @@ fn keep_story(records: &mut Records, key: &ProjectionKey) {
     let mut hidden = HashSet::new();
     let pov = key.pov_char_id.as_deref().map(nfc);
     let mut narration = Vec::new();
+    let mut voice_tellings = Vec::new();
     for r in records.values() {
-        let Body::Saying(s) = &r.body else { continue };
-        let speaker = records.get(&s.speaker).map(|r| &r.body);
-        let audible = match &pov {
-            Some(who) => s.speaker == *who || s.heard_by(who, |id| records.get(id)),
-            None => matches!(speaker, Some(Body::Char(_) | Body::Voice(_))),
-        };
-        if !audible {
-            hidden.insert(r.id.clone());
-        } else if matches!(speaker, Some(Body::Voice(_))) {
-            narration.push(r.id.clone());
+        match &r.body {
+            Body::Saying(s) => {
+                let speaker = records.get(&s.speaker).map(|r| &r.body);
+                let in_frame = r.frame_id.is_some()
+                    || s.event_id
+                        .as_deref()
+                        .and_then(|id| records.get(id))
+                        .is_some_and(|e| e.frame_id.is_some());
+                let audible = match &pov {
+                    Some(_) if in_frame => matches!(speaker, Some(Body::Char(_))),
+                    Some(who) => s.speaker == *who || s.heard_by(who, |id| records.get(id)),
+                    None => matches!(speaker, Some(Body::Char(_) | Body::Voice(_))),
+                };
+                if !audible {
+                    hidden.insert(r.id.clone());
+                } else if matches!(speaker, Some(Body::Voice(_))) {
+                    narration.push(r.id.clone());
+                }
+            }
+            Body::Event(e)
+                if e.teller
+                    .as_deref()
+                    .and_then(|id| records.get(id))
+                    .is_some_and(|r| matches!(r.body, Body::Voice(_))) =>
+            {
+                voice_tellings.push(r.id.clone());
+            }
+            _ => {}
         }
     }
     exclude_claims(records, &mut hidden);
@@ -308,6 +343,15 @@ fn keep_story(records: &mut Records, key: &ProjectionKey) {
         }) = records.get_mut(&id)
         {
             s.speaker = NARRATOR_SPEAKER.into();
+        }
+    }
+    for id in voice_tellings {
+        if let Some(Record {
+            body: Body::Event(e),
+            ..
+        }) = records.get_mut(&id)
+        {
+            e.teller = pov.is_none().then(|| NARRATOR_SPEAKER.into());
         }
     }
 }
@@ -338,7 +382,7 @@ fn undated_ids<'a>(snap: &'a Snapshot, dates: &Dates, q: &QueryContext) -> Ids<'
         .filter(|r| {
             let at = dates[&r.id];
             (q.as_of_page.is_some() && at.page.is_none())
-                || (q.as_of_story.is_some() && at.story.is_none())
+                || (r.frame_id.is_none() && q.as_of_story.is_some() && at.story.is_none())
         })
         .map(|r| r.id.as_str())
         .collect()
@@ -357,6 +401,140 @@ fn is_public_relation(e: &Edge, snap: &Snapshot) -> bool {
     } else {
         public != Some(false)
     }
+}
+
+#[derive(Default)]
+struct Framed<'a> {
+    nodes: Ids<'a>,
+    refs: Ids<'a>,
+    edges: Vec<(&'a Record, &'a Edge)>,
+    sayings: Vec<(&'a Record, &'a Saying)>,
+    signals: Vec<(&'a Record, Option<&'a str>)>,
+}
+
+fn effective_frame<'a>(r: &'a Record, snap: &'a Snapshot) -> Option<&'a str> {
+    r.frame_id.as_deref().or_else(|| match &r.body {
+        Body::Saying(s) => s
+            .event_id
+            .as_deref()
+            .and_then(|id| snap.get(id))
+            .and_then(|e| e.frame_id.as_deref()),
+        _ => None,
+    })
+}
+
+/// Records inside tellings already visible in `roots` (transitively for nested tales).
+/// Referenced real-world entities are returned in `refs` as node-only context so no unreached real-world edges leak.
+fn framed_contents<'a>(
+    snap: &'a Snapshot,
+    roots: &Ids<'a>,
+    undated: &Ids<'a>,
+    node_ok: impl Fn(&'a Record) -> bool,
+    edge_ok: impl Fn(&'a Record, &'a Edge) -> bool,
+) -> Framed<'a> {
+    let mut by_frame: HashMap<&'a str, Vec<&'a Record>> = HashMap::new();
+    for r in snap.records.values() {
+        if let Some(frame) = effective_frame(r, snap) {
+            by_frame.entry(frame).or_default().push(r);
+        }
+    }
+    if by_frame.is_empty() {
+        return Framed::default();
+    }
+    let mut open = Ids::new();
+    let mut queue = VecDeque::new();
+    for &id in roots {
+        if matches!(snap.get(id).map(|r| &r.body), Some(Body::Event(_)))
+            && by_frame.contains_key(id)
+            && open.insert(id)
+        {
+            queue.push_back(id);
+        }
+    }
+    let mut out = Framed::default();
+    while let Some(frame) = queue.pop_front() {
+        for &r in by_frame.get(frame).into_iter().flatten() {
+            if undated.contains(r.id.as_str()) {
+                continue;
+            }
+            if r.is_node() {
+                if node_ok(r) {
+                    out.nodes.insert(&r.id);
+                    if matches!(r.body, Body::Event(_))
+                        && by_frame.contains_key(r.id.as_str())
+                        && open.insert(&r.id)
+                    {
+                        queue.push_back(&r.id);
+                    }
+                }
+            } else {
+                match &r.body {
+                    Body::Edge(e) if edge_ok(r, e) => out.edges.push((r, e)),
+                    Body::Saying(s) => out.sayings.push((r, s)),
+                    Body::Signal(s) if !s.secret => out.signals.push((r, s.target.as_deref())),
+                    _ => {}
+                }
+            }
+        }
+    }
+    let is_entity = |id: &str| {
+        snap.get(id)
+            .filter(|r| r.frame_id.is_none())
+            .is_some_and(|r| match &r.body {
+                Body::Char(_) | Body::Place(_) | Body::Group(_) | Body::Constraint(_) => true,
+                Body::Object(o) => !o.concealed,
+                _ => false,
+            })
+    };
+    let mut add_ref = |id: &str| {
+        if id != NARRATOR_SPEAKER && !roots.contains(id) && !out.nodes.contains(id) && is_entity(id)
+        {
+            out.refs.insert(&snap.records[id].id);
+        }
+    };
+    for &id in &out.nodes {
+        match &snap.records[id].body {
+            Body::Event(e) => {
+                for who in e
+                    .present_chars()
+                    .chain(e.location_id.as_deref())
+                    .chain(e.mentions.iter().map(String::as_str))
+                {
+                    add_ref(who);
+                }
+            }
+            Body::Place(p) => {
+                if let Some(parent) = p.parent_place_id.as_deref() {
+                    add_ref(parent);
+                }
+            }
+            Body::Group(g) => {
+                for id in [&g.leader_id, &g.home_place_id].into_iter().flatten() {
+                    add_ref(id);
+                }
+            }
+            Body::Constraint(c) => {
+                if let Some(who) = c.enforced_by.as_deref() {
+                    add_ref(who);
+                }
+            }
+            _ => {}
+        }
+    }
+    let ok_end = |id: &str| roots.contains(id) || out.nodes.contains(id) || is_entity(id);
+    for (_, e) in &out.edges {
+        if ok_end(&e.src) && e.dst.iter().all(ok_end) {
+            add_ref(&e.src);
+            e.dst.iter().for_each(&mut add_ref);
+        }
+    }
+    for (_, s) in &out.sayings {
+        add_ref(&s.speaker);
+        for to in &s.to {
+            add_ref(to);
+        }
+    }
+    out
 }
 
 /// What character `pov` may see.
@@ -414,11 +592,15 @@ fn project_pov(
     let (known, guessed) = (targets(true), targets(false));
     let deliveries: Vec<_> = snap
         .deliveries()
-        .filter(|(r, d)| d.recipient_id == pov && dated(r))
+        .filter(|(r, d)| r.frame_id.is_none() && d.recipient_id == pov && dated(r))
         .collect();
     let sayings: Vec<_> = snap
         .sayings()
-        .filter(|(r, s)| dated(r) && (s.speaker == pov || s.heard_by(pov, |id| snap.get(id))))
+        .filter(|(r, s)| {
+            effective_frame(r, snap).is_none()
+                && dated(r)
+                && (s.speaker == pov || s.heard_by(pov, |id| snap.get(id)))
+        })
         .collect();
     let received: Ids = deliveries
         .iter()
@@ -445,7 +627,7 @@ fn project_pov(
     }
     let dated_edges: Vec<_> = snap
         .edges()
-        .filter(|(r, _)| dated(r) || disclosed.contains(r.id.as_str()))
+        .filter(|(r, _)| r.frame_id.is_none() && (dated(r) || disclosed.contains(r.id.as_str())))
         .collect();
     let held: Ids = dated_edges
         .iter()
@@ -459,9 +641,7 @@ fn project_pov(
     };
     let attended = |r: &Record| match &r.body {
         Body::Event(e) => {
-            // Turning up in someone's dream is not being there.
-            let present =
-                e.staging_mode != StagingMode::Dream && e.present_chars().any(|c| c == pov);
+            let present = e.present_chars().any(|c| c == pov);
             witnessed.contains(r.id.as_str()) || (present && dated(r))
         }
         _ => false,
@@ -475,6 +655,7 @@ fn project_pov(
                     .setup_event_id
                     .as_deref()
                     .and_then(|id| snap.get(id))
+                    .filter(|e| e.frame_id.is_none())
                     .is_some_and(attended),
                 Visibility::Secret => false,
             };
@@ -501,7 +682,7 @@ fn project_pov(
 
     let allowed: Ids = snap
         .nodes()
-        .filter(|r| permitted(r))
+        .filter(|r| r.frame_id.is_none() && permitted(r))
         .map(|r| r.id.as_str())
         .collect();
     let from_allowed = || {
@@ -516,7 +697,9 @@ fn project_pov(
     let warrant_edges = from_allowed().filter(|(_, e)| {
         e.rel == Rel::Implies && e.dst.single().is_some_and(|d| snap.edge(d).is_some())
     });
-    let edges: Vec<_> = node_edges.iter().copied().chain(warrant_edges).collect();
+    let assertion_edges: Vec<_> = from_allowed()
+        .filter(|(_, e)| e.dst.iter().any(|d| d.starts_with('^')))
+        .collect();
 
     // An entity shows up only if something visible leads from `pov` to it, so an unlinked secret place or group
     // leaves no trace. Everyone may know a rule, but sharing one with a hidden group must not reveal the group, so
@@ -564,17 +747,51 @@ fn project_pov(
         }
     }
     let reached = distances(roots.into_iter().filter(|id| allowed.contains(id)), &links);
-    let visible = allowed
+    let real_visible: Ids = allowed
         .iter()
         .copied()
         .filter(|id| reached.contains_key(id) || is_rule(id))
         .collect();
+    let framed = framed_contents(
+        snap,
+        &real_visible,
+        undated,
+        |r| match &r.body {
+            Body::Fact(f) => f.visibility != Visibility::Secret || known.contains(r.id.as_str()),
+            Body::Thread(t) => t.visibility != Visibility::Secret || known.contains(r.id.as_str()),
+            Body::Object(o) => !o.concealed || known.contains(r.id.as_str()),
+            _ => true,
+        },
+        edge_permitted,
+    );
+    let real_edges: Vec<_> = node_edges
+        .into_iter()
+        .filter(|(_, e)| {
+            real_visible.contains(e.src.as_str()) && e.dst.iter().all(|d| real_visible.contains(d))
+        })
+        .chain(warrant_edges.filter(|(_, e)| real_visible.contains(e.src.as_str())))
+        .collect();
+    let assertion_edges: Vec<_> = assertion_edges
+        .into_iter()
+        .filter(|(_, e)| real_visible.contains(e.src.as_str()))
+        .collect();
+    let mut visible = real_visible;
+    visible.extend(&framed.nodes);
+    visible.extend(&framed.refs);
+    let mut edges = real_edges;
+    edges.extend(framed.edges);
+    let mut all_sayings = sayings;
+    all_sayings.extend(framed.sayings);
+
     let mut view = View::new(Some(pov), None);
     view.add_nodes(snap, &visible);
     view.add_edges(&edges);
     view.add_deliveries(&deliveries);
-    view.add_sayings(&sayings);
+    view.add_sayings(&all_sayings);
     view.add_beliefs(&beliefs);
+    if !assertion_edges.is_empty() {
+        view.add_edges(&assertion_edges);
+    }
     Ok(view.snap)
 }
 
@@ -582,7 +799,13 @@ fn project_pov(
 ///
 /// `snap` is already cut at `page`, so its reader assertions are disclosed and dated
 /// (or undated when `include_undated_reveals` is set).
-fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey) -> Snapshot {
+fn project_reader(
+    snap: &Snapshot,
+    dates: &Dates,
+    page: i64,
+    undated: &Ids,
+    key: &ProjectionKey,
+) -> Snapshot {
     let revealed: Ids = snap
         .reader_assertions()
         .map(|(_, r)| r.target.as_str())
@@ -591,22 +814,38 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
         Some(at) => at <= page,
         None => key.include_undated_reveals,
     };
+    let edge_ok = |r: &Record, e: &Edge| {
+        let told = revealed.contains(r.id.as_str());
+        let open = match e.rel {
+            _ if is_covert(e) => false,
+            Rel::RelatesTo | Rel::Violates => is_public_relation(e, snap),
+            _ => true,
+        };
+        told || (open && !undated.contains(r.id.as_str()))
+    };
     let edges: Vec<_> = snap
         .edges()
-        .filter(|(r, e)| {
-            let told = revealed.contains(r.id.as_str());
-            let open = match e.rel {
-                _ if is_covert(e) => false,
-                Rel::RelatesTo | Rel::Violates => is_public_relation(e, snap),
-                _ => true,
-            };
-            told || (open && !undated.contains(r.id.as_str()))
-        })
+        .filter(|(r, e)| r.frame_id.is_none() && edge_ok(r, e))
         .collect();
-    let on_page = |id: &str| snap.event(id).is_some_and(|e| shown(e.t_page));
+    let on_page = |id: &str| {
+        snap.get(id)
+            .filter(|r| r.frame_id.is_none())
+            .and_then(|r| match &r.body {
+                Body::Event(e) => Some(shown(e.t_page)),
+                _ => None,
+            })
+            .unwrap_or(false)
+    };
     let mut named = revealed.clone();
-    for (_, e) in snap.events().filter(|(_, e)| shown(e.t_page)) {
-        named.extend(e.present_chars().chain(e.location_id.as_deref()));
+    for (_, e) in snap
+        .events()
+        .filter(|(r, e)| r.frame_id.is_none() && shown(e.t_page))
+    {
+        named.extend(
+            e.present_chars()
+                .filter(|&id| id != NARRATOR_SPEAKER)
+                .chain(e.location_id.as_deref()),
+        );
     }
     for (r, e) in &edges {
         if revealed.contains(r.id.as_str()) {
@@ -618,7 +857,7 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
     }
     let sayings: Vec<_> = snap
         .sayings()
-        .filter(|(r, _)| !undated.contains(r.id.as_str()))
+        .filter(|(r, _)| effective_frame(r, snap).is_none() && !undated.contains(r.id.as_str()))
         .collect();
     for (_, s) in &sayings {
         if s.speaker != NARRATOR_SPEAKER && !s.words.trim().is_empty() {
@@ -638,23 +877,56 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
             _ => named.contains(r.id.as_str()),
         }
     };
-    let visible = snap
+    let real_visible: Ids = snap
         .nodes()
-        .filter(|r| permitted(r))
+        .filter(|r| r.frame_id.is_none() && permitted(r))
         .map(|r| r.id.as_str())
         .collect();
+    let framed = framed_contents(
+        snap,
+        &real_visible,
+        undated,
+        |r| {
+            let told = revealed.contains(r.id.as_str());
+            match &r.body {
+                Body::Event(_) => shown(dates[&r.id].page),
+                Body::Fact(f) => f.visibility != Visibility::Secret || told,
+                Body::Thread(t) => t.visibility != Visibility::Secret || told,
+                Body::Object(o) => !o.concealed || told,
+                _ => true,
+            }
+        },
+        edge_ok,
+    );
+    let mut all_edges: Vec<_> = edges
+        .into_iter()
+        .filter(|(_, e)| {
+            real_visible.contains(e.src.as_str())
+                && (e.dst.iter().all(|d| real_visible.contains(d))
+                    || (e.rel == Rel::Implies
+                        && e.dst.single().is_some_and(|d| snap.edge(d).is_some())))
+        })
+        .collect();
+    all_edges.extend(framed.edges);
+    let mut visible = real_visible;
+    visible.extend(&framed.nodes);
+    visible.extend(&framed.refs);
+    let mut all_sayings = sayings;
+    all_sayings.extend(framed.sayings);
+
     let mut view = View::new(None, key.include_quotes.then_some(page));
     view.add_nodes(snap, &visible);
-    view.add_edges(&edges);
+    view.add_edges(&all_edges);
     let signals = snap
         .signals()
-        .filter(|(_, s)| !s.secret && shown(s.t_page))
-        .map(|(r, s)| (r, s.target.as_deref()));
+        .filter(|(r, s)| r.frame_id.is_none() && !s.secret && shown(s.t_page))
+        .map(|(r, s)| (r, s.target.as_deref()))
+        .chain(framed.signals);
     let readers = snap
         .reader_assertions()
         .map(|(r, x)| (r, Some(x.target.as_str())));
     view.add_claims(&signals.chain(readers).collect::<Vec<_>>());
-    view.add_sayings(&sayings);
+    view.add_sayings(&all_sayings);
     view.snap
 }
 
@@ -754,11 +1026,15 @@ impl<'a> View<'a> {
     }
 
     fn add_beliefs(&mut self, beliefs: &[(&'a Record, &'a Belief)]) {
-        for (r, b) in beliefs {
-            if self.ids.contains(b.target.as_str()) {
-                self.keep(r);
-            }
+        let kept: Vec<_> = beliefs
+            .iter()
+            .filter(|(_, b)| self.ids.contains(b.target.as_str()))
+            .map(|(r, _)| *r)
+            .collect();
+        for r in &kept {
+            self.keep(r);
         }
+        self.ids.extend(kept.iter().map(|r| r.id.as_str()));
     }
 
     /// Records about a target. They follow it, never the reverse: a cycle cannot make itself visible.
@@ -833,7 +1109,8 @@ impl<'a> View<'a> {
             valid_until_story: r.valid_until_story.filter(|_| !group),
             valid_from_page: r.valid_from_page.filter(|_| !group),
             valid_until_page: r.valid_until_page.filter(|_| !group),
-            frame_id: self.reference(&r.frame_id).filter(|_| !group),
+            frame_id: self.reference(&r.frame_id),
+            true_in_story: None,
             spans: spans.into_iter().collect(),
             disposition_reason: String::new(),
             scaffolding: false,
@@ -910,8 +1187,12 @@ impl<'a> View<'a> {
                 kills: self.references(&x.kills),
                 posthumous_actors: self.references(&x.posthumous_actors),
                 mentions: self.references(&x.mentions),
+                teller: if x.teller.as_deref() == Some(NARRATOR_SPEAKER) {
+                    x.teller
+                } else {
+                    self.reference(&x.teller)
+                },
                 staging_pos: x.staging_pos,
-                staging_mode: x.staging_mode,
                 temporal_rel: x.temporal_rel,
                 duration_mode: x.duration_mode,
                 external_id: x.external_id,

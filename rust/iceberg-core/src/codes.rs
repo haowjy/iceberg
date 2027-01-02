@@ -38,6 +38,7 @@ codes! {
     PREDECESSOR_UNUSABLE = "R1_DANGLING_REF" "predecessor-unusable" "error";
     CAUSAL_CYCLE = "R2_CAUSAL_CYCLE" "causal-cycle" "error";
     THREAD_CYCLE = "R2_CAUSAL_CYCLE" "thread-parent-cycle" "error";
+    FRAME_CYCLE = "R2_CAUSAL_CYCLE" "frame-cycle" "error";
     PART_CYCLE = "R2_CAUSAL_CYCLE" "part-parent-cycle" "error";
     IMAGE_CYCLE = "R2_CAUSAL_CYCLE" "image-parent-cycle" "error";
     WANT_CYCLE = "R2_CAUSAL_CYCLE" "want-from-cycle" "error";

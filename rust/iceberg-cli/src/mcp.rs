@@ -230,8 +230,8 @@ fn author_tools() -> Vec<Tool> {
              ready; page is where the draft stands), reader_knows, problems (open Problems and workarounds in a Part \
              or the whole book, what they lead back to, enclosing premises, and counts from without). About target_id: \
              what_knows (a character), sightlines (a place), trace_back and trace_forward (what it rests on, what \
-             rests on it), relations (kind), scheme (steps and roles by storyline), shape (an outline Part and those in it: how much each holds; no target \
-             for the top), without (what falls, is shaken, is left hanging, and which keeps are among them without a \
+             rests on it), relations (kind), scheme (steps and roles by storyline), shape (outline Parts, contents and joins; omit target for the top), \
+             questions (openings, answers and surprises; a Thread for scene movement), tales (tellings, or one telling and its contents), without (what falls, is shaken, is left hanging, and which keeps are among them without a \
              record or Part), voice (a Voice or Char: lies, mistakes, withholdings, names and likenings), image (an \
              Image: appearances in page order, real things, unlinked pairs), told (everything said about a record, \
              naming delay, unlabelled mentions, recognition), wants (scene, character, group, want or whole book), \

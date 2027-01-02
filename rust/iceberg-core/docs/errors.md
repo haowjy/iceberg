@@ -21,7 +21,7 @@ c:bo -located_at-> p:attic ^bo_at [committed] {}
 
 ## `R6_EPISTEMIC_LEAK`
 
-Someone knows what they had no way to learn. `epistemic-leak-secret`: `knows_true` on a `secret` fact needs an `initial_fact` delivery to that character with the same `fact_id`, a hearable `Saying` about that fact with its words in `words` (a different character speaking outside a dream in the same frame, excluding `hides` and narration), or direct `observed` presence at a non-dream `source_event` that the secret fact is `about`. `epistemic-leak-unobserved`: an `observed` belief needs a delivery or saying, or a `source_event` where the character was present or within sight or hearing.
+Someone knows what they had no way to learn. `epistemic-leak-secret`: `knows_true` on a `secret` fact needs an `initial_fact` delivery to that character with the same `fact_id`, a hearable `Saying` about that fact with its words in `words` (a different character speaking in the same frame, excluding `hides` and narration), or direct `observed` presence at a same-frame `source_event` that the secret fact is `about`. `epistemic-leak-unobserved`: an `observed` belief needs a delivery or saying, or a same-frame `source_event` where the character was present or within sight or hearing.
 
 ```ikb
 says(c:bo, f:poison, asserts) ^told [committed] {"to":["c:ann"],"private":true,"words":"Do not drink."}
@@ -51,7 +51,7 @@ You tried to do what only the author, or the text, may. Your records are `model_
 
 ## `R5_DEAD_ACTOR_ACTING`
 
-`dead-actor-acting`: a character is in `actors` after an event that kills them, or after they are `dead`. If others only talk about them, use `mentions`. If they truly act (a ghost, a letter), add them to `posthumous_actors`. If it is a dream, set `staging_mode`.
+`dead-actor-acting`: a character is in `actors` or `teller` after an event that kills them in the same frame, or after they are `dead`. If others only talk about them, use `mentions`. If they truly act (a ghost, a letter), add them to `posthumous_actors`. For a dream, memory, or play, place the event inside a frame with `frame_id`.
 
 ```ikb
 :: e:wake [Event committed] {"summary":"The wake","t_story":5,"actors":["c:ann"],"mentions":["c:bo"]}
@@ -113,7 +113,7 @@ A warning, `unresolved-refutation`: two live committed canon facts overlap in th
 
 ## `R2_CAUSAL_CYCLE`
 
-A chain leads back to its own start. `causal-cycle` through `caused_by` and `enables`, `thread-parent-cycle`, `part-parent-cycle` and `image-parent-cycle` through `parent_id`, `want-from-cycle` through `from`, `parallel-in-cycle` through `in`, `warrant-cycle` through `implies` edges. Remove the link that is not true, or reject it to keep the reason.
+A chain leads back to its own start. `causal-cycle` through `caused_by` and `enables`, `thread-parent-cycle`, `part-parent-cycle` and `image-parent-cycle` through `parent_id`, `frame-cycle` through `frame_id`, `want-from-cycle` through `from`, `parallel-in-cycle` through `in`, `warrant-cycle` through `implies` edges. Remove the link that is not true, or reject it to keep the reason.
 
 ```ikb
 e:brew -caused_by-> e:toast ^back [rejected] {"disposition_reason":"The toast did not cause the brewing"}

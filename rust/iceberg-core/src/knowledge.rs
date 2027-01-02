@@ -119,14 +119,14 @@ impl<'a> TellingIndex<'a> {
             Body::Fact(f) if f.role == Some(FactRole::Tombstone) => HoldsFalse,
             Body::Fact(f) if f.is_canon() => HoldsTrue,
             Body::Fact(_) => NotRecorded,
-            Body::Event(e) if e.staging_mode != StagingMode::Dream => HoldsTrue,
+            Body::Event(_) => HoldsTrue,
             Body::Want(_) => HoldsTrue,
             _ => return result,
         };
         for &(edge, source) in self.refuters.get(target).into_iter().flatten() {
             let evidence = match &source.body {
                 Body::Fact(f) => f.is_canon() && f.truth_mode == Truth::Settled,
-                Body::Event(e) => e.staging_mode != StagingMode::Dream,
+                Body::Event(_) => true,
                 Body::Object(_) => true,
                 _ => false,
             };
@@ -167,10 +167,7 @@ impl<'a> TellingIndex<'a> {
         };
         if who.canon_status != Status::Committed
             || line.canon_status != Status::Committed
-            || event.is_some_and(|e| {
-                !Self::in_frame(e, line)
-                    || matches!(&e.body, Body::Event(ev) if ev.staging_mode == StagingMode::Dream)
-            })
+            || event.is_some_and(|e| !Self::in_frame(e, line))
         {
             result.kind = Unsure;
             return result;

@@ -476,7 +476,8 @@ believes(c:a, f:s, knows_true) ^b [committed] {"source_event":"e:v","acquisition
 :: c:a [Char committed] {"name":"Ann"}
 :: f:p [Fact committed] {"text":"Plain"}
 :: f:s [Fact committed] {"text":"Secret","visibility":"secret"}
-:: e:v [Event committed] {"summary":"Dream","t_story":30,"actors":["c:a"],"staging_mode":"dream"}
+:: e:sleep [Event committed] {"summary":"Sleep","t_story":30,"actors":["c:a"]}
+:: e:v [Event committed] {"summary":"Dream","frame_id":"e:sleep","t_story":30,"actors":["c:a"]}
 f:s -about-> e:v ^about [committed] {}
 believes(c:a, f:s, knows_true) ^bs [committed] {"source_event":"e:v","acquisition":"observed","valid_from_story":30}
 believes(c:a, f:p, knows_true) ^bp [committed] {"source_event":"e:v","acquisition":"observed","valid_from_story":30}
@@ -545,6 +546,13 @@ f:1 -refutes-> f:2 ^ref [committed] {}
         update(&mut m.nodes, "f:2", json!({"valid_from_story":10}));
     });
     cleared(true, &|m| {
+        for frame in ["frame:a", "frame:b"] {
+            put(
+                &mut m.nodes,
+                frame,
+                json!({"kind":"Event","summary":"Tale"}),
+            );
+        }
         update(&mut m.nodes, "f:1", json!({"frame_id":"frame:a"}));
         update(&mut m.nodes, "f:2", json!({"frame_id":"frame:b"}));
     });
@@ -1115,4 +1123,30 @@ e:a -depends_on-> f:a ^d [tentative] {}
         .new_errors
         .iter()
         .any(|d| d.code == "keep-unauthored"));
+}
+
+#[test]
+fn tellings_voice_dead_teller_and_event_refutation() {
+    let valid = dsl(r#"
+:: v:chron [Voice committed] {"name":"Chronicler","person":"third","tense":"past"}
+:: c:ann [Char committed] {"name":"Ann"}
+:: c:dead [Char committed] {"name":"Dead","lifecycle":"dead","valid_from_story":1}
+:: e:real [Event committed] {"summary":"Real","t_story":2,"actors":["c:ann"]}
+:: e:parable [Event committed] {"summary":"Parable","t_story":3,"teller":"v:chron"}
+:: e:ghost_tale [Event committed] {"summary":"Letter","t_story":3,"teller":"c:dead","posthumous_actors":["c:dead"],"observers":["c:ann"]}
+:: e:bent [Event committed] {"summary":"Bent","frame_id":"e:parable","t_story":2,"true_in_story":false}
+:: f:bent [Fact committed] {"text":"Bent claim","frame_id":"e:parable","true_in_story":false}
+e:real -refutes-> e:bent ^ref [committed] {"frame_id":"e:parable","true_in_story":true}
+"#);
+    assert!(check(&valid).is_empty(), "{:?}", check(&valid));
+
+    let dead_teller = dsl(r#"
+:: c:dead [Char committed] {"name":"Dead","lifecycle":"dead","valid_from_story":1}
+:: c:ann [Char committed] {"name":"Ann"}
+:: e:tale [Event committed] {"summary":"Tale","t_story":3,"teller":"c:dead","observers":["c:ann"]}
+"#);
+    let diags = check(&dead_teller);
+    assert_eq!(diags.len(), 1);
+    assert_eq!(diags[0].code, "dead-actor-acting");
+    assert_eq!(diags[0].field.as_deref(), Some("teller"));
 }

@@ -202,15 +202,29 @@ pub fn render_pov_markdown<'a>(
     if !cuts.is_empty() {
         title += &format!(", as of {}", cuts.join(", "));
     }
+    let framed_ids: HashSet<&str> = records
+        .iter()
+        .filter(|r| r.frame_id.is_some())
+        .map(|r| r.id.as_str())
+        .collect();
+    let (story, framed): (Vec<_>, Vec<_>) = records.into_iter().partition(|r| {
+        r.frame_id.is_none()
+            && !matches!(&r.body, Body::Saying(s) if s.event_id.as_deref().is_some_and(|id| framed_ids.contains(id)))
+    });
     let mut lines = vec![title];
     for (heading, kinds) in BRIEF_SECTIONS {
-        let rows = records
+        let rows = story
             .iter()
             .filter(|r| kinds.contains(&r.kind()))
             .map(|r| bullet(r, &labels, names_only))
             .collect();
         push_section(&mut lines, heading, rows);
     }
+    let tale_rows = framed
+        .iter()
+        .map(|r| bullet(r, &labels, names_only))
+        .collect();
+    push_section(&mut lines, "Inside tales", tale_rows);
     let signs = traces.iter().map(|t| format!("- {}", one_line(&t.text)));
     push_section(&mut lines, "In plain sight", signs.collect());
     lines.join("\n")
@@ -479,17 +493,29 @@ impl Page<'_> {
             let mut found: Vec<_> = self
                 .snap
                 .nodes()
-                .filter(|r| kinds.contains(&r.kind()))
+                .filter(|r| r.frame_id.is_none() && kinds.contains(&r.kind()))
                 .collect();
             found.sort_by_key(|r| (kinds.iter().position(|k| *k == r.kind()), r.label(), &r.id));
             found
         };
-        let mut events: Vec<_> = self.snap.events().collect();
+        let mut framed: Vec<_> = self
+            .snap
+            .nodes()
+            .filter(|r| r.frame_id.is_some() && !matches!(r.body, Body::Event(_)))
+            .collect();
+        framed.sort_by_key(|r| (r.kind(), r.label(), &r.id));
+        let (mut events, mut tales): (Vec<_>, Vec<_>) =
+            self.snap.events().partition(|(r, _)| r.frame_id.is_none());
+        tales.sort_by_key(|(r, e)| (e.t_page.is_none(), e.t_page, &r.id));
         events.sort_by_key(|(r, e)| {
             let (story, page) = (e.t_story, e.t_page);
             (story.is_none(), story, page.is_none(), page, &r.id)
         });
-        let (open, closed): (Vec<_>, Vec<_>) = self.snap.threads().partition(|(_, t)| t.is_open());
+        let (open, closed): (Vec<_>, Vec<_>) = self
+            .snap
+            .threads()
+            .filter(|(r, _)| r.frame_id.is_none())
+            .partition(|(_, t)| t.is_open());
         let only = |found: Vec<(&Record, &Thread)>| -> String {
             found.into_iter().map(|(r, _)| self.node(r)).collect()
         };
@@ -512,6 +538,10 @@ impl Page<'_> {
                 events.into_iter().map(|(r, _)| self.node(r)).collect(),
             ),
             ("Facts & Secrets", all(nodes(&["Fact"]))),
+            (
+                "Inside tales",
+                all(tales.into_iter().map(|(r, _)| r).chain(framed).collect()),
+            ),
             ("Sayings", self.sayings()),
             ("Who Knows What", self.knowledge()),
             ("Open Threads", only(open)),
@@ -565,7 +595,6 @@ impl Page<'_> {
                 "description",
                 "level",
                 "parent_id",
-                "words",
                 "before",
                 "change",
                 "after",
@@ -579,10 +608,7 @@ impl Page<'_> {
             }
             let counts = telling.counts(id);
             let n = |name: &str| counts.get(name).and_then(Value::as_u64);
-            let mut said: Vec<_> = n("words")
-                .map(|n| format!("{n} words"))
-                .into_iter()
-                .collect();
+            let mut said = Vec::new();
             if let (Some(turns), Some(news)) = (n("turns"), n("news")) {
                 let moved: u64 = ["opens", "moves", "closes"].into_iter().filter_map(n).sum();
                 said.extend([

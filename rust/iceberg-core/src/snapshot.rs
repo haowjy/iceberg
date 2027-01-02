@@ -162,6 +162,7 @@ impl Record {
         };
         refs.into_iter()
             .flatten()
+            .chain(self.frame_id.as_deref())
             .chain(causes.iter().map(String::as_str))
             .chain(
                 step.into_iter()
@@ -215,7 +216,10 @@ impl Floors {
         while let Some(r) = queue.pop() {
             let own = r.own_dates();
             floors.page = floors.page.max(own.page);
-            floors.story = floors.story.max(own.story);
+            // The telling dates its contents on the page. Their story clock is independent.
+            if r.frame_id == rec.frame_id {
+                floors.story = floors.story.max(own.story);
+            }
             queue.extend(r.rests_on().filter_map(&get).filter(|r| seen.insert(&r.id)));
         }
         floors
@@ -303,10 +307,23 @@ impl<'a> Cut<'a> {
     }
 
     /// When the record can first be known, or `None` if this cut leaves it out.
-    fn visible(&self, r: &Record) -> Option<Floors> {
+    fn visible(&self, r: &'a Record) -> Option<Floors> {
+        self.visible_in(r, &mut HashSet::new())
+    }
+
+    fn visible_in(&self, r: &'a Record, seen: &mut HashSet<&'a str>) -> Option<Floors> {
         let q = self.q;
         if self.replaced.contains(r.id.as_str()) || !self.statuses.contains(&r.canon_status) {
             return None;
+        }
+        // A framed record belongs to its telling's story time, never its own inner clock.
+        if let Some(frame) = r.frame_id.as_deref() {
+            if !seen.insert(r.id.as_str()) {
+                return None;
+            }
+            if let Some(parent) = self.records.get(frame) {
+                self.visible_in(parent, seen)?;
+            }
         }
         let floors = Floors::of(r, self.records);
         // A voice is judged when the line was spoken, even if the evidence
@@ -319,7 +336,7 @@ impl<'a> Cut<'a> {
             })
         };
         if outside(q.as_of_page, floors.page, r.valid_until_page)
-            || outside(q.as_of_story, floors.story, r.valid_until_story)
+            || (r.frame_id.is_none() && outside(q.as_of_story, floors.story, r.valid_until_story))
             || self.unplaced(r)
         {
             return None;
