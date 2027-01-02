@@ -248,7 +248,7 @@ enum Cmd {
         #[arg(long, default_value = "full", value_parser = one_of::<Detail>(DETAILS))]
         detail: Detail,
     },
-    /// Answer one question about the story with a few records
+    /// Answer one question about the story
     Slice {
         #[arg(value_name = "SLICE_NAME", value_parser = one_of::<Slice>(slice_names()))]
         slice: Slice,
@@ -256,7 +256,7 @@ enum Cmd {
         target: Option<String>,
         #[command(flatten)]
         view: View,
-        /// Most records (15 maximum except trace_forward, which defaults to all)
+        /// Most records (default: all)
         #[arg(long)]
         limit: Option<usize>,
         /// How far sightlines and the traces reach, at most 4

@@ -3279,3 +3279,33 @@ c:bo -relates_to-> c:cy ^private [committed] {}
     };
     assert!(ties(&reader).is_empty());
 }
+
+#[test]
+fn a_loose_date_shows_no_one_what_they_did_not_see() {
+    // Whether Bo's unseen departure has a story date must not change what Ann is told.
+    let story = |date: &str| {
+        kb(&format!(
+            r#"
+:: c:ann [Char committed] {{"name":"Ann"}}
+:: c:bo [Char committed] {{"name":"Bo"}}
+:: p:pool [Place committed] {{"name":"Pool"}}
+:: p:quay [Place committed] {{"name":"Quay"}}
+c:bo -located_at-> p:pool ^there [committed] {{}}
+p:pool -connected_to-> p:quay ^gate [committed] {{"valid_from_story":50}}
+:: e:leave [Event committed] {{"summary":"Bo leaves","actors":["c:bo"],"location_id":"p:quay","t_page":2{date}}}
+:: e:swim [Event committed] {{"summary":"Ann swims","actors":["c:ann"],"location_id":"p:pool","t_page":3}}
+"#
+        ))
+    };
+    let ann = ProjectionKey {
+        pov_char_id: Some("c:ann".into()),
+        as_of_page: Some(3),
+        ..ProjectionKey::new(ProjectionMode::Pov)
+    };
+    let seen = |date| {
+        let view = project_snapshot(&story(date), &ann).unwrap();
+        view.records.keys().cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(seen(""), ["c:ann", "e:swim", "p:pool"]);
+    assert_eq!(seen(r#","t_story":2"#), seen(""));
+}

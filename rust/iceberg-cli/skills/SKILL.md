@@ -77,7 +77,7 @@ IKB
 ikb check
 ```
 
-Use integers: `t_page` for reading order (leave gaps), `t_story` for chronology. Sayings and beliefs inherit dates from evidence. **Draft from the page before the scene**: `ikb pov c:ann --page 2 --format md` for the toast. Page 3 includes its Events; use that to check afterwards. A tie with no date was always true, so date one that starts later. If it has only a story date, pass `--story` as well. Don't give a blind writer the author's outline.
+Use integers: `t_page` for reading order (leave gaps), `t_story` for chronology. Sayings and beliefs inherit dates from evidence. **Draft from the page before the scene**: `ikb pov c:ann --page 2 --format md` for the toast. Page 3 includes its Events; use that to check afterwards. A tie with no date was always true, so date one that starts later. If it has only a story date, pass `--story` as well. `located_at` and `holds` always need a date. Don't give a blind writer the author's outline.
 
 Everyone present stays until their next move (`ikb slice relations c:bo --kind located_at`). Use `located_at` between scenes. A `unique` object travels with its holder until another `holds` or `located_at`. Put it in Event `mentions` with the new holder present or at the new place. End intervals with `valid_until_story` or `valid_until_page` (exclusive), including memberships and control when a Group ends.
 

@@ -364,6 +364,9 @@ fn undated_ids<'a>(snap: &'a Snapshot, dates: &Dates, q: &QueryContext, for_pov:
     if q.include_undated_reveals {
         return Ids::new();
     }
+    // Being somewhere or holding something is proof of what was seen, so it always needs a date.
+    let lasting =
+        |e: &Edge| geography(e) || for_pov && !matches!(e.rel, Rel::LocatedAt | Rel::Holds);
     let timeless = |r: &Record| match &r.body {
         // Inside a telling, undated names enter only through a dated
         // record that mentions them. Outer entities likewise need a link.
@@ -372,7 +375,6 @@ fn undated_ids<'a>(snap: &'a Snapshot, dates: &Dates, q: &QueryContext, for_pov:
         Body::Want(_) => {
             r.frame_id.is_none() && r.valid_from_story.is_none() && r.valid_from_page.is_none()
         }
-        Body::Edge(e) => geography(e) && r.frame_id.is_none(),
         _ => false,
     };
     snap.records
@@ -387,16 +389,15 @@ fn undated_ids<'a>(snap: &'a Snapshot, dates: &Dates, q: &QueryContext, for_pov:
             {
                 return false;
             }
-            // A character has always had a tie with no date. One with only a story date needs a story cutoff to judge it.
-            if for_pov
-                && at.page.is_none()
-                && r.frame_id.is_none()
-                && matches!(r.body, Body::Edge(_))
-            {
-                return at.story.is_some() && q.as_of_story.is_none();
+            let unjudged = (q.as_of_page.is_some() && at.page.is_none())
+                || (r.frame_id.is_none() && q.as_of_story.is_some() && at.story.is_none());
+            // No date means always, and either date is enough to judge one that has some.
+            if matches!(&r.body, Body::Edge(e) if r.frame_id.is_none() && lasting(e)) {
+                let judged = (q.as_of_page.is_some() && at.page.is_some())
+                    || (q.as_of_story.is_some() && at.story.is_some());
+                return unjudged && !judged && (at.page.is_some() || at.story.is_some());
             }
-            (q.as_of_page.is_some() && at.page.is_none())
-                || (r.frame_id.is_none() && q.as_of_story.is_some() && at.story.is_none())
+            unjudged
         })
         .map(|r| r.id.as_str())
         .collect()
