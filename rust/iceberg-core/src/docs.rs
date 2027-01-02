@@ -3,34 +3,12 @@
 //! Pure Rust and `wasm32-unknown-unknown` clean: shared by the CLI (`ikb skill show`),
 //! the `read` MCP profile (`ikb_help`), and the WebAssembly package (`skillHelp`).
 use crate::codes::CODES;
+use crate::schema::{ASSERTION_KINDS, NODE_KINDS};
 
 pub const SCHEMA_MD: &str = include_str!("../docs/schema.md");
 pub const ERRORS_MD: &str = include_str!("../docs/errors.md");
 
-/// Canonical schema lookup topics listed in error hints.
-pub const SCHEMA_TOPICS: &[&str] = &[
-    "Char",
-    "Place",
-    "Object",
-    "Event",
-    "Fact",
-    "Thread",
-    "Group",
-    "Constraint",
-    "Part",
-    "Voice",
-    "Image",
-    "Problem",
-    "Scheme",
-    "Want",
-    "Expectation",
-    "Edge",
-    "Delivery",
-    "Belief",
-    "Reader",
-    "Signal",
-    "Saying",
-    "Play",
+const STATIC_SCHEMA_TOPICS: &[&str] = &[
     "line-dsl",
     "directives",
     "every-record",
@@ -40,6 +18,24 @@ pub const SCHEMA_TOPICS: &[&str] = &[
     "visibility",
     "spans",
 ];
+
+/// Canonical schema lookup topics listed in error hints, derived from `NODE_KINDS`.
+pub fn schema_topics() -> Vec<&'static str> {
+    NODE_KINDS
+        .iter()
+        .chain(ASSERTION_KINDS)
+        .chain(STATIC_SCHEMA_TOPICS)
+        .copied()
+        .collect()
+}
+
+/// Structured failure from `resolve_help`, shared by the CLI, MCP, and WASM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HelpError {
+    pub message: String,
+    pub advice: &'static str,
+    pub options: Vec<&'static str>,
+}
 
 /// Every rule ID in `ERRORS_MD`, in document order (most common first).
 pub fn error_rules() -> Vec<&'static str> {
@@ -84,7 +80,7 @@ fn table_first_cell(line: &str) -> Option<&str> {
     let rest = line.trim().strip_prefix('|')?;
     let (cell, _) = rest.split_once('|')?;
     let cell = cell.trim();
-    if cell.is_empty() || cell.chars().all(|c| c == '-') {
+    if cell.is_empty() || cell.chars().all(|c| matches!(c, '-' | ':')) {
         return None;
     }
     Some(cell)
@@ -198,10 +194,13 @@ pub fn lookup_schema(query: &str) -> Option<String> {
         };
         let mut out = vec![format!("## {heading}"), String::new()];
         if heading == "Nodes" {
-            out.extend([
-                "All also take `description` and `tags`. **Bold** is required.".into(),
-                String::new(),
-            ]);
+            out.extend(
+                section
+                    .lines()
+                    .skip(2)
+                    .take_while(|l| !l.starts_with('|'))
+                    .map(str::to_owned),
+            );
         }
         out.extend([cols.into(), row.into()]);
         if heading == "Nodes" && (row.contains("`track`") || row.contains("`truth_mode`")) {
@@ -215,9 +214,8 @@ pub fn lookup_schema(query: &str) -> Option<String> {
     None
 }
 
-/// Progressive-disclosure lookup for `"schema"`, `"schema:<query>"`, `"errors"`,
-/// or `"errors:<rule_or_code>"`.
-pub fn skill_help(topic: &str) -> Result<String, String> {
+/// Progressive-disclosure lookup with structured advice and valid options on failure.
+pub fn resolve_help(topic: &str) -> Result<String, HelpError> {
     let topic = topic.trim();
     if topic.eq_ignore_ascii_case("schema") {
         return Ok(SCHEMA_MD.replace("\r\n", "\n").trim_end().to_string());
@@ -228,23 +226,44 @@ pub fn skill_help(topic: &str) -> Result<String, String> {
     if let Some((prefix, rest)) = topic.split_once(':') {
         let query = rest.trim();
         if prefix.eq_ignore_ascii_case("schema") {
-            return lookup_schema(query).ok_or_else(|| {
-                format!(
+            let options = schema_topics();
+            return lookup_schema(query).ok_or_else(|| HelpError {
+                message: format!(
                     "Unknown schema topic `{query}`. Valid options: {}",
-                    SCHEMA_TOPICS.join(", ")
-                )
+                    options.join(", ")
+                ),
+                advice: "Use one of the valid options",
+                options,
             });
         }
         if prefix.eq_ignore_ascii_case("errors") {
-            return lookup_error(query).ok_or_else(|| {
-                format!(
+            let options = error_rules();
+            return lookup_error(query).ok_or_else(|| HelpError {
+                message: format!(
                     "Unknown error rule or code `{query}`. Valid rules: {}",
-                    error_rules().join(", ")
-                )
+                    options.join(", ")
+                ),
+                advice: "Use one of the valid rule IDs (or any diagnostic code from ikb check)",
+                options,
             });
         }
     }
-    Err(format!(
-        "Unknown help topic `{topic}`. Use \"schema\", \"schema:<kind>\", \"errors\", or \"errors:<rule_or_code>\"."
-    ))
+    Err(HelpError {
+        message: format!(
+            "Unknown help topic `{topic}`. Use \"schema\", \"schema:<kind>\", \"errors\", or \"errors:<rule_or_code>\"."
+        ),
+        advice: "Use \"schema\", \"schema:<kind>\", \"errors\", or \"errors:<rule_or_code>\"",
+        options: vec![
+            "schema",
+            "schema:<kind>",
+            "errors",
+            "errors:<rule_or_code>",
+        ],
+    })
+}
+
+/// Progressive-disclosure lookup for `"schema"`, `"schema:<query>"`, `"errors"`,
+/// or `"errors:<rule_or_code>"`.
+pub fn skill_help(topic: &str) -> Result<String, String> {
+    resolve_help(topic).map_err(|e| e.message)
 }

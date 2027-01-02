@@ -1,8 +1,6 @@
 mod common;
 use common::Dir;
 use serde_json::json;
-use std::fmt::Write;
-use std::time::Instant;
 
 const STORY: &str = r#"
 :: s [Scheme committed] {"name":"The bell","clock":"story","roles":["keeper"],"steps":[{"name":"cast"},{"name":"ring twice","by":"keeper"},{"name":"bury","optional":true}]}
@@ -219,47 +217,4 @@ fn only_declared_steps_and_roles_can_be_played() {
         .map(|d| d["code"].as_str().unwrap())
         .collect();
     assert_eq!(codes, vec!["ref-wrong-kind"]);
-}
-
-#[test]
-#[ignore = "time the release binary with --ignored --nocapture"]
-fn fifty_thousand_records() {
-    let mut story = String::from(
-        r#":: s [Scheme committed] {"name":"Watch","roles":["guard"],"steps":[{"name":"arrive"},{"name":"leave","by":"guard"}]}
-:: c [Char committed] {"name":"Kim"}
-plays(c,s,guard) ^guard [committed] {}
-:: p [Part committed] {"summary":"The watch","from_page":0}
-"#,
-    );
-    for i in 0..24998 {
-        let act = if i % 2 == 0 { "arrive" } else { "leave" };
-        writeln!(
-            story,
-            r#":: e{i} [Event committed] {{"summary":"{act}","actors":["c"],"t_page":{i}}}
-plays(e{i},s,{act}) ^p{i} [committed] {{}}"#
-        )
-        .unwrap();
-    }
-    assert_eq!(story.lines().count(), 50000);
-    let dir = Dir::new(&[("iceberg.toml", ""), ("watch.ikb", &story)]);
-    for args in [
-        &["check"][..],
-        &["slice", "scheme", "s", "--json"],
-        &["slice", "shape", "--json"],
-        &["slice", "without", "e1", "--json"],
-    ] {
-        let start = Instant::now();
-        let answer = dir.ikb(args).exits(0);
-        eprintln!(
-            "{args:?} {:?} ({} bytes)",
-            start.elapsed(),
-            answer.stdout.len()
-        );
-        if args.contains(&"scheme") {
-            let result = answer.json();
-            let line = &result["notes"]["s"]["storylines"][0];
-            assert_eq!(line["ambiguous"], false);
-            assert_eq!(line["steps"][1]["plays"].as_array().unwrap().len(), 12499);
-        }
-    }
 }

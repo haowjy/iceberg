@@ -1,25 +1,14 @@
 use super::*;
 use serde_json::Value;
 
-/// In the order that rendered text lists them.
-pub const NODE_KINDS: &[&str] = &[
-    "Char",
-    "Place",
-    "Object",
-    "Event",
-    "Thread",
-    "Fact",
-    "Group",
-    "Constraint",
-    "Part",
-    "Voice",
-    "Image",
-    "Problem",
-    "Scheme",
-    "Parallel",
-    "Want",
-    "Expectation",
-];
+/// Who may see a record: characters and readers (`Story`), the author's craft and telling (`Telling`),
+/// or the author's private planning and editorial notes (`Editorial`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Audience {
+    Story,
+    Telling,
+    Editorial,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -147,8 +136,6 @@ pub struct SourceSpan {
     pub doc_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub uri: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Default)]
@@ -158,10 +145,6 @@ pub struct Stakes {
     pub at_risk: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub for_char: Vec<String>,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub cost_if_fail: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub gain_if_succeed: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -192,8 +175,6 @@ pub struct Record {
     pub content_rating: ContentRating,
     #[serde(default)]
     pub provenance: Provenance,
-    #[serde(default)]
-    pub variance: Variance,
     pub attestation: Option<Attestation>,
     pub valid_from_story: Option<i64>,
     pub valid_until_story: Option<i64>,
@@ -207,14 +188,6 @@ pub struct Record {
     pub id: String,
     #[serde(flatten)]
     pub body: Body,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Variance {
-    #[default]
-    Canonical,
-    Perspectival,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize, Serialize)]
@@ -403,7 +376,6 @@ pub enum Channel {
     VisualAction,
     SensoryClue,
     InitialFact,
-    SystemNotice,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -504,13 +476,10 @@ pub enum Rel {
     Foreshadows,
     PayoffFor,
     DependsOn,
-    SimultaneousWith,
     RelatesTo,
     About,
-    DisposedBy,
     BoundBy,
     MemberOf,
-    ShapedBy,
     Rationalizes,
     Enables,
     Holds,
@@ -561,7 +530,6 @@ impl Prop {
             (RelatesTo, "trust" | "power" | "warmth" | "intimacy" | "friction") => Prop::Scale,
             (RelatesTo, "status_label" | "frame")
             | (MemberOf, "role")
-            | (DisposedBy, "reason")
             | (Violates, "waiver_scope" | "cost_note")
             | (
                 Evokes | DependsOn | CausedBy | Enables | Foreshadows | PayoffFor | CountsAgainst
@@ -570,7 +538,6 @@ impl Prop {
             )
             | (Costs, "price") => Prop::Text,
             (Violates, "waiver_ref") => Prop::NodeId,
-            (DisposedBy, "decision") => Prop::OneOf(&["adopt", "reject"]),
             _ => return None,
         })
     }
@@ -586,13 +553,13 @@ impl Prop {
     }
 }
 
-/// One destination ID on an edge, or two or more required together.
+/// One destination ID on an edge, or two or more required together. Always non-empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Targets(Vec<String>);
 
 impl Targets {
-    pub(crate) fn empty() -> Self {
-        Self(vec![String::new()])
+    pub fn one(id: String) -> Self {
+        Self(vec![id])
     }
     pub fn as_slice(&self) -> &[String] {
         &self.0
@@ -644,7 +611,7 @@ impl<'de> Deserialize<'de> for Targets {
             Many(Vec<String>),
         }
         match Raw::deserialize(d)? {
-            Raw::One(one) => Ok(Self(vec![one])),
+            Raw::One(one) => Ok(Self::one(one)),
             Raw::Many(many) if many.len() >= 2 => Ok(Self(many)),
             Raw::Many(_) => Err(serde::de::Error::custom(
                 "joint dst requires at least two IDs",
@@ -728,7 +695,6 @@ pub struct Belief {
     pub acquisition: Acquisition,
     #[serde(default)]
     pub modality: Modality,
-    pub origin_event_id: Option<String>,
     pub source_event: Option<String>,
     pub delivery_id: Option<String>,
 }
@@ -758,12 +724,9 @@ pub struct Char {
     #[serde(default)]
     pub wound: String,
     #[serde(default)]
-    pub social_role: String,
-    #[serde(default)]
     pub public_role: String,
     #[serde(default)]
     pub blind_spots: Vec<String>,
-    pub external_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
@@ -779,7 +742,6 @@ pub struct Place {
     #[serde(default)]
     pub lang: Lang,
     pub parent_place_id: Option<String>,
-    pub external_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
@@ -801,7 +763,6 @@ pub struct Object {
     #[serde(default)]
     pub condition: Condition,
     pub quantity: Option<i64>,
-    pub external_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
@@ -834,9 +795,6 @@ pub struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub teller: Option<String>,
     pub staging_pos: Option<i64>,
-    pub temporal_rel: Option<String>,
-    pub duration_mode: Option<String>,
-    pub external_id: Option<String>,
 }
 
 impl Event {
@@ -886,15 +844,12 @@ pub struct Thread {
     pub parent_id: Option<String>,
     pub setup_event_id: Option<String>,
     pub payoff_event_id: Option<String>,
-    pub deadline: Option<i64>,
     #[serde(default)]
     pub visible_sign: String,
     #[serde(default)]
     pub visibility: Visibility,
     #[serde(default)]
     pub closed_by: Vec<String>,
-    #[serde(default)]
-    pub closure_note: String,
     pub stakes: Option<Stakes>,
     #[serde(default)]
     pub commitment: Commitment,
@@ -949,8 +904,6 @@ pub struct Group {
     pub group_kind: String,
     #[serde(default)]
     pub public_face: String,
-    #[serde(default)]
-    pub impulse: String,
     pub leader_id: Option<String>,
     pub home_place_id: Option<String>,
     #[serde(default)]
@@ -981,6 +934,30 @@ pub struct Constraint {
     pub forbids_tags: Vec<String>,
 }
 
+/// Psychic distance of a `Part`: always `1..=5`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub struct Distance(u8);
+
+impl Distance {
+    pub fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for Distance {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let value = u8::deserialize(d)?;
+        if (1..=5).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err(serde::de::Error::custom(
+                "Invalid part distance (must be 1..=5)",
+            ))
+        }
+    }
+}
+
 /// A stretch of the telling: a volume, a chapter, a beat, a section of a paper. Parts nest to any depth.
 ///
 /// It starts at `from_page` and runs until the next one starts, so what it holds is never written down twice.
@@ -1004,7 +981,7 @@ pub struct Part {
     pub after: String,
     pub voice: Option<String>,
     pub seen_by: Option<String>,
-    pub distance: Option<u8>,
+    pub distance: Option<Distance>,
     pub dominant: Option<String>,
 }
 
@@ -1445,86 +1422,104 @@ pub struct Signal {
     pub t_page: Option<i64>,
     pub t_story: Option<i64>,
     pub value: f64,
-    pub phase: Option<f64>,
-    #[serde(default)]
-    pub phase_label: String,
-    pub cycle: Option<u64>,
     #[serde(default)]
     pub note: String,
     #[serde(default)]
     pub secret: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(tag = "kind")]
-pub enum Body {
-    Char(Char),
-    Place(Place),
-    Object(Object),
-    Event(Event),
-    Thread(Thread),
-    Fact(Fact),
-    Group(Group),
-    Constraint(Constraint),
-    Part(Part),
-    Voice(Voice),
-    Image(Image),
-    Problem(Problem),
-    Scheme(Scheme),
-    Parallel(Parallel),
-    Want(Want),
-    Expectation(Expectation),
-    Play(Play),
-    Edge(Edge),
-    Delivery(Delivery),
-    Belief(Belief),
-    Reader(Reader),
-    Signal(Signal),
-    Saying(Saying),
+// Only nodes store their kind. An assertion's map supplies it on read.
+#[derive(Serialize)]
+struct Node<'a, T> {
+    kind: &'static str,
+    #[serde(flatten)]
+    fields: &'a T,
 }
 
-/// As it is stored: only a node says its kind.
-impl Serialize for Body {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Node<'a, T> {
-            kind: &'static str,
-            #[serde(flatten)]
-            fields: &'a T,
+macro_rules! record_kinds {
+    (story: $($public:ident),*;
+     author: $($private:ident => $audience:ident),*;
+     assertions: $($assertion:ident => $map:literal),*;) => {
+        pub const PUBLIC_NODE_KINDS: &[&str] = &[$(stringify!($public)),*];
+        pub const NODE_KINDS: &[&str] = &[$(stringify!($public),)* $(stringify!($private)),*];
+        pub const ASSERTION_KINDS: &[&str] = &[$(stringify!($assertion)),*];
+
+        #[derive(Debug, Clone, PartialEq, Deserialize)]
+        #[serde(tag = "kind")]
+        pub enum Body {
+            $($public($public),)*
+            $($private($private),)*
+            $($assertion($assertion),)*
         }
-        fn node<T: Serialize, S: serde::Serializer>(
-            kind: &'static str,
-            fields: &T,
-            s: S,
-        ) -> Result<S::Ok, S::Error> {
-            Node { kind, fields }.serialize(s)
+
+        impl Serialize for Body {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                match self {
+                    $(Self::$public(fields) => Node { kind: stringify!($public), fields }.serialize(s),)*
+                    $(Self::$private(fields) => Node { kind: stringify!($private), fields }.serialize(s),)*
+                    $(Self::$assertion(x) => x.serialize(s),)*
+                }
+            }
         }
-        match self {
-            Body::Char(x) => node("Char", x, s),
-            Body::Place(x) => node("Place", x, s),
-            Body::Object(x) => node("Object", x, s),
-            Body::Event(x) => node("Event", x, s),
-            Body::Thread(x) => node("Thread", x, s),
-            Body::Fact(x) => node("Fact", x, s),
-            Body::Group(x) => node("Group", x, s),
-            Body::Constraint(x) => node("Constraint", x, s),
-            Body::Part(x) => node("Part", x, s),
-            Body::Voice(x) => node("Voice", x, s),
-            Body::Image(x) => node("Image", x, s),
-            Body::Problem(x) => node("Problem", x, s),
-            Body::Scheme(x) => node("Scheme", x, s),
-            Body::Parallel(x) => node("Parallel", x, s),
-            Body::Want(x) => node("Want", x, s),
-            Body::Expectation(x) => node("Expectation", x, s),
-            Body::Play(x) => x.serialize(s),
-            Body::Edge(x) => x.serialize(s),
-            Body::Delivery(x) => x.serialize(s),
-            Body::Belief(x) => x.serialize(s),
-            Body::Reader(x) => x.serialize(s),
-            Body::Signal(x) => x.serialize(s),
-            Body::Saying(x) => x.serialize(s),
+
+        fn assertion_kind(map: &str) -> Option<&'static str> {
+            match map {
+                "nodes" => None,
+                $($map => Some(stringify!($assertion)),)*
+                _ => unreachable!(),
+            }
         }
-    }
+
+        impl Record {
+            pub fn kind(&self) -> &'static str {
+                match self.body {
+                    $(Body::$public(_) => stringify!($public),)*
+                    $(Body::$private(_) => stringify!($private),)*
+                    $(Body::$assertion(_) => stringify!($assertion),)*
+                }
+            }
+
+            pub fn map(&self) -> &'static str {
+                match self.body {
+                    $(Body::$assertion(_) => $map,)*
+                    _ => "nodes",
+                }
+            }
+
+            fn default_audience(&self) -> Audience {
+                match self.body {
+                    $(Body::$private(_) => Audience::$audience,)*
+                    _ => Audience::Story,
+                }
+            }
+
+            pub fn tags(&self) -> &[String] {
+                match &self.body {
+                    $(Body::$public(x) => &x.tags,)*
+                    $(Body::$private(x) => &x.tags,)*
+                    _ => &[],
+                }
+            }
+
+            pub fn description(&self) -> &str {
+                match &self.body {
+                    $(Body::$public(x) => &x.description,)*
+                    $(Body::$private(x) => &x.description,)*
+                    _ => "",
+                }
+            }
+        }
+    };
+}
+
+// Node order is the order in rendered text.
+record_kinds! {
+    story: Char, Place, Object, Event, Thread, Fact, Group, Constraint;
+    author: Part => Telling, Voice => Telling, Image => Telling,
+        Problem => Editorial, Scheme => Editorial, Parallel => Editorial,
+        Want => Editorial, Expectation => Editorial;
+    assertions: Edge => "edges", Delivery => "deliveries", Belief => "beliefs",
+        Reader => "reader", Signal => "signals", Saying => "sayings", Play => "plays";
 }
 
 fn valid_id(id: &str, assertion: bool) -> bool {
@@ -1547,49 +1542,85 @@ fn valid_id(id: &str, assertion: bool) -> bool {
         })
 }
 
-impl Record {
-    pub fn kind(&self) -> &'static str {
-        match &self.body {
-            Body::Char(_) => "Char",
-            Body::Place(_) => "Place",
-            Body::Object(_) => "Object",
-            Body::Group(_) => "Group",
-            Body::Event(_) => "Event",
-            Body::Thread(_) => "Thread",
-            Body::Fact(_) => "Fact",
-            Body::Constraint(_) => "Constraint",
-            Body::Part(_) => "Part",
-            Body::Voice(_) => "Voice",
-            Body::Image(_) => "Image",
-            Body::Problem(_) => "Problem",
-            Body::Scheme(_) => "Scheme",
-            Body::Parallel(_) => "Parallel",
-            Body::Want(_) => "Want",
-            Body::Expectation(_) => "Expectation",
-            Body::Play(_) => "Play",
-            Body::Edge(_) => "Edge",
-            Body::Delivery(_) => "Delivery",
-            Body::Belief(_) => "Belief",
-            Body::Reader(_) => "Reader",
-            Body::Signal(_) => "Signal",
-            Body::Saying(_) => "Saying",
+// The DSL normalizes IDs before deserialization. Derive the field names it needs
+// from the same typed references that passage lookup follows.
+macro_rules! record_refs {
+    ($r:ident { $($common:literal => $field:expr),* }
+     $($pattern:pat => { $($( [$prefix:literal] )? $name:literal => $ids:expr),* $(,)? }),* $(,)?) => {
+        pub(crate) fn is_id_field(name: &str) -> bool {
+            ["id", $($common,)* $($($name,)*)*].contains(&name)
+        }
+
+        impl Record {
+            pub(crate) fn visit_refs<'a>(&'a self, mut visit: impl FnMut(&'static str, &'a str)) {
+                let $r = self;
+                $(if let Some(id) = $field { visit($common, id); })*
+                match &self.body {
+                    $($pattern => {
+                        $(for id in $ids {
+                            visit(concat!($($prefix,)? $name), id);
+                        })*
+                    })*
+                }
+            }
         }
     }
+}
+
+record_refs! {
+    r { "frame_id" => &r.frame_id, "supersedes" => &r.supersedes }
+    Body::Char(_) | Body::Object(_) | Body::Fact(_) | Body::Scheme(_) => {},
+    Body::Place(p) => {"parent_place_id" => &p.parent_place_id},
+    Body::Event(e) => {
+        "location_id" => &e.location_id, "actors" => &e.actors,
+        "participants" => &e.participants, "observers" => &e.observers,
+        "kills" => &e.kills, "posthumous_actors" => &e.posthumous_actors,
+        "mentions" => &e.mentions, "teller" => &e.teller,
+    },
+    Body::Thread(t) => {
+        "parent_id" => &t.parent_id, "setup_event_id" => &t.setup_event_id,
+        "payoff_event_id" => &t.payoff_event_id, "closed_by" => &t.closed_by,
+        ["stakes."] "at_risk" => t.stakes.iter().flat_map(|s| &s.at_risk),
+        ["stakes."] "for_char" => t.stakes.iter().flat_map(|s| &s.for_char),
+    },
+    Body::Group(g) => {"leader_id" => &g.leader_id, "home_place_id" => &g.home_place_id},
+    Body::Constraint(c) => {"enforced_by" => &c.enforced_by},
+    Body::Part(p) => {
+        "parent_id" => &p.parent_id, "voice" => &p.voice,
+        "seen_by" => &p.seen_by, "dominant" => &p.dominant,
+    },
+    Body::Voice(v) => {"char_id" => &v.char_id, "to" => &v.to},
+    Body::Image(i) => {"parent_id" => &i.parent_id},
+    Body::Problem(p) => {"on" => &p.on, "because_of" => &p.because_of},
+    Body::Parallel(p) => {
+        "sides" => p.pieces(), "sides" => p.sides.by_side().into_iter().flat_map(|m| m.keys()),
+        "in" => &p.parent, "measure" => &p.measure, "through" => &p.through,
+    },
+    Body::Want(w) => {"owner" => [&w.owner], "for" => &w.for_who, "from" => &w.from},
+    Body::Expectation(x) => {"target" => [&x.target], "because_of" => &x.because_of},
+    Body::Play(p) => {"what" => [&p.what], "scheme" => [&p.scheme], "in" => &p.storyline},
+    Body::Edge(e) => {
+        "src" => [&e.src], "dst" => e.dst.iter(),
+        ["props."] "waiver_ref" => e.props.get("waiver_ref").and_then(Value::as_str).into_iter(),
+    },
+    Body::Delivery(d) => {
+        "recipient_id" => [&d.recipient_id], "event_id" => &d.event_id, "fact_id" => &d.fact_id,
+    },
+    Body::Belief(b) => {
+        "holder" => [&b.holder], "target" => [&b.target],
+        "source_event" => &b.source_event, "delivery_id" => &b.delivery_id,
+    },
+    Body::Reader(x) => {"target" => [&x.target]},
+    Body::Signal(s) => {"target" => &s.target},
+    Body::Saying(s) => {
+        "speaker" => [&s.speaker], "target" => &s.target, "to" => &s.to,
+        "event_id" => &s.event_id, "as" => &s.liken_as, "colored_by" => &s.colored_by,
+    },
+}
+
+impl Record {
     pub fn is_node(&self) -> bool {
         self.map() == "nodes"
-    }
-    /// The map of `RawKbMaps` that holds it.
-    pub fn map(&self) -> &'static str {
-        match &self.body {
-            Body::Edge(_) => "edges",
-            Body::Delivery(_) => "deliveries",
-            Body::Belief(_) => "beliefs",
-            Body::Reader(_) => "reader",
-            Body::Signal(_) => "signals",
-            Body::Saying(_) => "sayings",
-            Body::Play(_) => "plays",
-            _ => "nodes",
-        }
     }
     /// A node's name, text or summary. An expectation without `text` borrows its target's ID.
     pub fn label(&self) -> Option<&str> {
@@ -1619,48 +1650,6 @@ impl Record {
             _ => return None,
         })
     }
-    pub fn description(&self) -> &str {
-        match &self.body {
-            Body::Char(x) => &x.description,
-            Body::Place(x) => &x.description,
-            Body::Object(x) => &x.description,
-            Body::Event(x) => &x.description,
-            Body::Thread(x) => &x.description,
-            Body::Fact(x) => &x.description,
-            Body::Group(x) => &x.description,
-            Body::Constraint(x) => &x.description,
-            Body::Part(x) => &x.description,
-            Body::Voice(x) => &x.description,
-            Body::Image(x) => &x.description,
-            Body::Problem(x) => &x.description,
-            Body::Scheme(x) => &x.description,
-            Body::Parallel(x) => &x.description,
-            Body::Want(x) => &x.description,
-            Body::Expectation(x) => &x.description,
-            _ => "",
-        }
-    }
-    pub fn tags(&self) -> &[String] {
-        match &self.body {
-            Body::Char(x) => &x.tags,
-            Body::Place(x) => &x.tags,
-            Body::Object(x) => &x.tags,
-            Body::Event(x) => &x.tags,
-            Body::Thread(x) => &x.tags,
-            Body::Fact(x) => &x.tags,
-            Body::Group(x) => &x.tags,
-            Body::Constraint(x) => &x.tags,
-            Body::Part(x) => &x.tags,
-            Body::Voice(x) => &x.tags,
-            Body::Image(x) => &x.tags,
-            Body::Problem(x) => &x.tags,
-            Body::Scheme(x) => &x.tags,
-            Body::Parallel(x) => &x.tags,
-            Body::Want(x) => &x.tags,
-            Body::Expectation(x) => &x.tags,
-            _ => &[],
-        }
-    }
     pub fn aliases(&self) -> &[String] {
         match &self.body {
             Body::Char(x) => &x.aliases,
@@ -1676,27 +1665,50 @@ impl Record {
             _ => None,
         }
     }
-    pub fn view(&self) -> &'static str {
-        if self.canon_status == Status::Hypothetical {
-            return "H";
-        }
-        match self.body {
-            Body::Delivery(_) | Body::Belief(_) => "B",
-            Body::Reader(_) | Body::Expectation(_) => "R",
-            Body::Want(_) => "B",
-            Body::Thread(_)
-            | Body::Signal(_)
-            | Body::Part(_)
-            | Body::Voice(_)
-            | Body::Image(_)
-            | Body::Problem(_)
-            | Body::Scheme(_)
-            | Body::Parallel(_)
-            | Body::Play(_)
-            | Body::Saying(_) => "D",
-            _ => "W",
+    /// Who may see this record. Every view, filter and validation rule derives privacy from here.
+    pub fn audience(&self) -> Audience {
+        match &self.body {
+            Body::Play(_) => Audience::Editorial,
+            Body::Edge(e)
+                if matches!(
+                    e.rel,
+                    Rel::Rationalizes
+                        | Rel::Needs
+                        | Rel::Advances
+                        | Rel::Grants
+                        | Rel::Costs
+                        | Rel::Ends
+                        | Rel::Opposes
+                ) || e.annotated() =>
+            {
+                Audience::Editorial
+            }
+            Body::Constraint(c) if c.layer == Layer::Style => Audience::Editorial,
+            Body::Saying(s) if s.target.as_deref().is_some_and(|id| id.starts_with('^')) => {
+                Audience::Editorial
+            }
+            Body::Edge(Edge {
+                rel: Rel::Evokes, ..
+            }) => Audience::Telling,
+            Body::Saying(s) if s.how == Some(SayingHow::Hides) && s.words.trim().is_empty() => {
+                Audience::Telling
+            }
+            _ => self.default_audience(),
         }
     }
+
+    pub fn is_story(&self) -> bool {
+        self.audience() == Audience::Story
+    }
+
+    pub fn is_editorial(&self) -> bool {
+        self.audience() == Audience::Editorial
+    }
+
+    pub fn is_author_only(&self) -> bool {
+        !self.is_story()
+    }
+
     pub fn visibility(&self) -> Option<Visibility> {
         match self.body {
             Body::Fact(Fact { visibility, .. })
@@ -1743,17 +1755,7 @@ impl Record {
     pub fn parse(map: &str, id: &str, json: &str) -> Result<Self, String> {
         let mut value: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
         let fields = value.as_object_mut().ok_or("Expected a JSON object")?;
-        let kind = match map {
-            "nodes" => None,
-            "edges" => Some("Edge"),
-            "deliveries" => Some("Delivery"),
-            "beliefs" => Some("Belief"),
-            "reader" => Some("Reader"),
-            "signals" => Some("Signal"),
-            "sayings" => Some("Saying"),
-            "plays" => Some("Play"),
-            _ => unreachable!(),
-        };
+        let kind = assertion_kind(map);
         if let Some(k) = kind {
             if fields.insert("kind".into(), Value::from(k)).is_some() {
                 return Err("Unexpected kind on assertion".into());
@@ -1781,12 +1783,7 @@ impl Record {
                 return Err("Expected scalar belief value".into())
             }
             Body::Delivery(d) => &d.summary,
-            Body::Signal(s) => {
-                if s.phase.is_some_and(|p| !(0.0..1.0).contains(&p)) {
-                    return Err("Invalid signal phase".into());
-                }
-                &s.concept
-            }
+            Body::Signal(s) => &s.concept,
             Body::Scheme(s) => {
                 s.check()?;
                 &s.name
@@ -1796,12 +1793,7 @@ impl Record {
                 id
             }
             Body::Play(p) => &p.name,
-            Body::Part(p) => {
-                if p.distance.is_some_and(|d| !(1..=5).contains(&d)) {
-                    return Err("Invalid part distance (must be 1..=5)".into());
-                }
-                &p.summary
-            }
+            Body::Part(p) => &p.summary,
             Body::Saying(s) => {
                 let (Some(target), Some(how)) = (&s.target, s.how) else {
                     return Err("Saying requires 'target' and 'how'".into());

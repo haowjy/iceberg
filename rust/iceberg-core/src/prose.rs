@@ -535,7 +535,6 @@ mod tests {
             let span = SourceSpan {
                 doc_id: "a.md".into(),
                 quote: Some(quote.into()),
-                uri: None,
             };
             match resolve_span(&doc, &span) {
                 SpanResolution::Unique(hit) => hit.line,
@@ -582,7 +581,6 @@ mod tests {
         let span = SourceSpan {
             doc_id: "a.md".into(),
             quote: Some("river   cup\nlamp smoke\tknife".into()),
-            uri: None,
         };
         let SpanResolution::Unique(res) = resolve_span(&doc, &span) else {
             panic!("expected unique match");
@@ -598,7 +596,6 @@ mod tests {
         let span = SourceSpan {
             doc_id: "a.md".into(),
             quote: Some("Cup fell.".into()),
-            uri: None,
         };
         assert_eq!(
             resolve_span(&doc, &span),

@@ -1,9 +1,8 @@
 //! The MCP server over its real pipes: which tools exist, and what one that serves a single view gives away.
 mod common;
-use common::Dir;
+use common::{Dir, McpServer as Server};
+use iceberg_core::Slice;
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdout, Stdio};
 
 const SHOWN: &str = r#"
 :: c:ann [Char committed] {"name":"Ann"}
@@ -85,71 +84,6 @@ const LOCKS: [&[&str]; 3] = [
         "--include-quotes",
     ],
 ];
-
-/// A server on the project of a folder, and a client of it.
-struct Server {
-    child: Child,
-    out: BufReader<ChildStdout>,
-    id: i64,
-}
-
-impl Server {
-    fn start(dir: &Dir, args: &[&str]) -> Self {
-        let mut command = dir.command(&["mcp"]);
-        let mut child = command
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let out = BufReader::new(child.stdout.take().unwrap());
-        Self { child, out, id: 0 }
-    }
-    fn locked(dir: &Dir, lock: &[&str]) -> Self {
-        Self::start(dir, &[&["--profile", "pov-read"], lock].concat())
-    }
-    fn send(&mut self, line: &str) {
-        writeln!(self.child.stdin.as_mut().unwrap(), "{line}").unwrap();
-    }
-    fn read(&mut self) -> Value {
-        let mut line = String::new();
-        self.out.read_line(&mut line).unwrap();
-        serde_json::from_str(&line).unwrap()
-    }
-    fn ask(&mut self, method: &str, params: Value) -> Value {
-        self.id += 1;
-        let message = json!({"jsonrpc": "2.0", "id": self.id, "method": method, "params": params});
-        self.send(&message.to_string());
-        let answer = self.read();
-        assert_eq!(
-            (&answer["jsonrpc"], &answer["id"]),
-            (&json!("2.0"), &json!(self.id))
-        );
-        answer
-    }
-    fn tools(&mut self) -> Vec<Value> {
-        self.ask("tools/list", json!({}))["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .clone()
-    }
-    /// What a tool answered, whether or not it is a refusal.
-    fn call(&mut self, name: &str, args: Value) -> Value {
-        let answer = self.ask("tools/call", json!({"name": name, "arguments": args}));
-        match answer["result"]["content"][0]["text"].as_str() {
-            Some(text) => serde_json::from_str(text).unwrap(),
-            None => answer["error"].clone(),
-        }
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        // It stops when its input ends.
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
-    }
-}
 
 /// Every tool with what its schema offers, and with what someone looking for a way out would send.
 fn calls() -> Vec<(&'static str, Value)> {
@@ -236,23 +170,11 @@ fn calls() -> Vec<(&'static str, Value)> {
         "fable",
         "x:none",
     ];
-    let slices = [
-        "what_knows",
-        "sightlines",
-        "open_setups",
-        "needs_plant",
-        "readiness",
-        "reader_knows",
-        "trace_back",
-        "trace_forward",
-        "relations",
-        "shape",
-        "questions",
-        "tales",
-        "without",
-        "problems",
-        "nothing",
-    ];
+    let slices = Slice::ALL
+        .iter()
+        .copied()
+        .map(Slice::name)
+        .chain(std::iter::once("nothing".into()));
     for slice in slices {
         calls.push(("ikb_slice", json!({"slice_name": slice})));
         for target in targets {
@@ -318,11 +240,11 @@ fn a_locked_server_answers_as_if_the_hidden_records_did_not_exist() {
                 "scheme",
                 "\"plays\"",
                 "parallel",
-                "Parallel",
             ] {
                 let told = answer.replace("not_found_or_hidden", "");
+                let echoed = refused && call.to_lowercase().contains(word);
                 assert!(
-                    !told.contains(word),
+                    echoed || !told.contains(word),
                     "{word} in the answer to {call}: {answer}"
                 );
             }

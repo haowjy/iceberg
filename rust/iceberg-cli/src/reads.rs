@@ -129,6 +129,15 @@ pub fn mermaid(
     Ok(json!({"ok": true, "mermaid": to_mermaid(&project.parsed.maps, key, &options)?}))
 }
 
+// Recall points to the page of the plant itself, not when its claim takes
+// effect, when the reader learns it, or where its enclosing Part starts.
+fn plant_page(r: &Record) -> Option<i64> {
+    match r.body {
+        Body::Part(_) | Body::Reader(_) => None,
+        _ => r.body_page(),
+    }
+}
+
 /// What sets a record up: a Thread's setup, and whatever foreshadows it or its payoff.
 fn plants<'a>(snap: &'a Snapshot, rec: &Record) -> Vec<(&'a Record, Vec<&'a str>)> {
     const SETUP: &str = "setup_event_id";
@@ -165,17 +174,11 @@ fn plants<'a>(snap: &'a Snapshot, rec: &Record) -> Vec<(&'a Record, Vec<&'a str>
                 .map(|plant| (plant, links))
         })
         .collect();
-    plants.sort_by_key(|(r, _)| (page(r).is_none(), page(r), &r.id));
+    plants.sort_by_key(|(r, _)| {
+        let page = plant_page(r);
+        (page.is_none(), page, &r.id)
+    });
     plants
-}
-
-fn page(r: &Record) -> Option<i64> {
-    match &r.body {
-        Body::Event(e) => e.t_page,
-        Body::Signal(s) => s.t_page,
-        Body::Saying(s) => s.t_page,
-        _ => None,
-    }
 }
 
 /// One record with its source quotes, and the quotes that planted it.
@@ -242,7 +245,7 @@ pub fn recall(project: &Project, key: &ProjectionKey, id: &str, detail: Detail) 
         spans.extend(via.iter().filter_map(|link| snap.get(link)).flat_map(quotes));
         json!({
             "id": plant.id, "kind": plant.kind(), "label": label(plant), "canon_status": plant.canon_status,
-            "page": page(plant), "via": via, "spans": spans,
+            "page": plant_page(plant), "via": via, "spans": spans,
         })
     });
     Ok(json!({

@@ -15,99 +15,111 @@ use std::collections::VecDeque;
 
 const MAX_HOPS: usize = 4;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Slice {
-    WhatKnows,
-    Sightlines,
-    OpenSetups,
-    NeedsPlant,
-    Readiness,
-    ReaderKnows,
-    TraceBack,
-    TraceForward,
-    Relations,
-    Shape,
-    Questions,
-    Tales,
-    Scheme,
-    Without,
-    Problems,
-    Voice,
-    Image,
-    Told,
-    Wants,
-    Expectations,
-    Needs,
-    Parallels,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SliceTarget {
+    None,
+    Optional(&'static str),
+    Required(&'static str),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Shared,
+    Pov,
+    Reader,
+    Author,
+    WholePlan,
+}
+
+pub struct SliceSpec {
+    pub group: &'static str,
+    pub target: SliceTarget,
+    pub summary: &'static str,
+    scope: Scope,
+}
+
+// Every variant appears in the CLI and the author menu. Locked menus draw
+// from the same rows, so shared summaries must not mention author options.
+macro_rules! slices {
+    ($($group:literal { $($slice:ident: $scope:ident, $target:expr, $summary:literal;)* })*) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum Slice { $($($slice,)*)* }
+
+        impl Slice {
+            pub const ALL: &'static [Slice] = &[$($(Self::$slice,)*)*];
+
+            pub fn spec(self) -> SliceSpec {
+                use SliceTarget::*;
+                match self {
+                    $($(Self::$slice => SliceSpec {
+                        group: $group, scope: Scope::$scope, target: $target, summary: $summary,
+                    },)*)*
+                }
+            }
+        }
+    };
+}
+
+slices! {
+    "World & POV" {
+        WhatKnows: Pov, Required("char_id"), "what the character knows";
+        Sightlines: Shared, Required("place_id"), "places reachable by sight or sound (max_hops)";
+        Relations: Shared, Required("entity_id"), "edges touching an entity (kind)";
+        ReaderKnows: Reader, None, "what the reader has been shown";
+    }
+    "Planning & Pacing" {
+        OpenSetups: Shared, None, "what is still open";
+        NeedsPlant: WholePlan, None, "threads needing an earlier plant (before_page)";
+        Readiness: WholePlan, None, "planned scenes not yet ready (page is where the draft stands)";
+        Shape: WholePlan, Optional("part_id"), "outline Parts, contents, and joins (omit target for the top)";
+        Questions: WholePlan, Optional("thread_id"), "openings, answers, surprises, and scene movement";
+        Scheme: WholePlan, Required("scheme_id"), "steps and roles by storyline";
+        Wants: WholePlan, Optional("target_id"), "wants and changes (scene, owner, want, or whole book)";
+        Expectations: WholePlan, Optional("target_id"), "reader guesses, clues, reveals, and who knew";
+        Needs: WholePlan, Optional("target_id"), "prerequisites and when each was explained";
+    }
+    "Craft & Telling" {
+        Tales: WholePlan, Optional("telling_id"), "framed tellings, or one telling and its contents";
+        Voice: Author, Required("voice_id"), "lies, mistakes, withholdings, names, and likenings for a Voice or Char";
+        Image: Author, Required("image_id"), "appearances in page order, real things, and unlinked pairs";
+        Told: Author, Required("target_id"), "everything said about a record, naming delay, and recognition";
+        Parallels: WholePlan, Required("target_id"), "sides, corresponding pieces, page order, gaps, and spoken lines";
+    }
+    "Refactoring" {
+        TraceBack: Shared, Required("target_id"), "what it rests on (max_hops)";
+        TraceForward: Shared, Required("target_id"), "what rests on it (max_hops)";
+        Without: WholePlan, Required("target_id"), "what falls, is shaken, is left hanging, and which keeps are touched";
+        Problems: WholePlan, Optional("part_id"), "open Problems and workarounds, roots, premises, and counts from without";
+    }
 }
 
 impl Slice {
-    pub const ALL: [Slice; 22] = [
-        Slice::WhatKnows,
-        Slice::Sightlines,
-        Slice::OpenSetups,
-        Slice::NeedsPlant,
-        Slice::Readiness,
-        Slice::ReaderKnows,
-        Slice::TraceBack,
-        Slice::TraceForward,
-        Slice::Relations,
-        Slice::Shape,
-        Slice::Questions,
-        Slice::Tales,
-        Slice::Scheme,
-        Slice::Without,
-        Slice::Problems,
-        Slice::Voice,
-        Slice::Image,
-        Slice::Told,
-        Slice::Wants,
-        Slice::Expectations,
-        Slice::Needs,
-        Slice::Parallels,
-    ];
     pub fn name(self) -> String {
         word(&self)
     }
-    /// It reads how the telling is planned, so it is the author's and takes no cutoff in story time.
-    fn whole_plan(self) -> bool {
-        use Slice::*;
-        matches!(
-            self,
-            NeedsPlant
-                | Readiness
-                | Shape
-                | Questions
-                | Tales
-                | Scheme
-                | Without
-                | Problems
-                | Wants
-                | Expectations
-                | Needs
-                | Parallels
-        )
+
+    pub fn available_in(self, mode: ProjectionMode) -> bool {
+        match mode {
+            ProjectionMode::Author => true,
+            ProjectionMode::Pov => matches!(self.spec().scope, Scope::Shared | Scope::Pov),
+            ProjectionMode::Reader => matches!(self.spec().scope, Scope::Shared | Scope::Reader),
+        }
     }
-    fn author_only(self) -> bool {
-        use Slice::*;
-        self.whole_plan() || matches!(self, Voice | Image | Told)
+
+    pub fn for_mode(mode: ProjectionMode) -> Vec<Slice> {
+        Self::ALL
+            .iter()
+            .copied()
+            .filter(|s| s.available_in(mode))
+            .collect()
     }
-    /// The argument that names the record to start from, if the slice needs one.
+
+    /// The argument that names the record to start from, if the slice requires one.
     pub fn target(self) -> Option<&'static str> {
-        match self {
-            Slice::WhatKnows => Some("char_id"),
-            Slice::Sightlines => Some("place_id"),
-            Slice::TraceBack
-            | Slice::TraceForward
-            | Slice::Without
-            | Slice::Told
-            | Slice::Parallels => Some("target_id"),
-            Slice::Relations => Some("entity_id"),
-            Slice::Scheme => Some("scheme_id"),
-            Slice::Voice => Some("voice_id"),
-            Slice::Image => Some("image_id"),
-            _ => None,
+        match self.spec().target {
+            SliceTarget::Required(arg) => Some(arg),
+            SliceTarget::Optional(_) | SliceTarget::None => None,
         }
     }
 }
@@ -264,25 +276,12 @@ pub fn run_slice(
         };
         *counts.entry(map).or_default() += 1;
     }
-    let dsl = if matches!(
-        slice,
-        Slice::Problems
-            | Slice::Without
-            | Slice::Wants
-            | Slice::Expectations
-            | Slice::Needs
-            | Slice::Parallels
-            | Slice::Questions
-            | Slice::Tales
-    ) {
-        res.order
-            .iter()
-            .map(|id| render_record(&res.snapshot.records[id], options.detail))
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        render_dsl(res.snapshot.records.values(), options.detail)
-    };
+    let dsl = res
+        .order
+        .iter()
+        .map(|id| render_record(&res.snapshot.records[id], options.detail))
+        .collect::<Vec<_>>()
+        .join("\n");
     Ok(SliceReport {
         slice,
         order: res.order,
@@ -302,35 +301,27 @@ pub fn slice_records(
     options: &SliceOptions,
 ) -> Result<SliceResult, ProjectionError> {
     let name = slice.name();
-    let target = match (slice.target(), target.filter(|t| !t.is_empty())) {
-        (Some(arg), None) => {
+    let spec = slice.spec();
+    let target = match (spec.target, target.filter(|t| !t.is_empty())) {
+        (SliceTarget::Required(arg), None) => {
             return invalid(format!(
                 "slice '{name}' needs {arg}, the record to start from"
             ))
         }
-        // Without one, start at the top of the outline or scan the whole book.
-        (None, Some(_))
-            if !matches!(
-                slice,
-                Slice::Shape
-                    | Slice::Problems
-                    | Slice::Wants
-                    | Slice::Expectations
-                    | Slice::Needs
-                    | Slice::Questions
-                    | Slice::Tales
-            ) =>
-        {
+        (SliceTarget::None, Some(_)) => {
             return invalid(format!("slice '{name}' takes no record to start from"))
         }
         (_, target) => target.map(nfc).unwrap_or_default(),
     };
-    let hops = matches!(
-        slice,
-        Slice::Sightlines | Slice::TraceBack | Slice::TraceForward
-    );
     for (option, given, taken) in [
-        ("max_hops", options.max_hops.is_some(), hops),
+        (
+            "max_hops",
+            options.max_hops.is_some(),
+            matches!(
+                slice,
+                Slice::Sightlines | Slice::TraceBack | Slice::TraceForward
+            ),
+        ),
         ("kind", options.kind.is_some(), slice == Slice::Relations),
         (
             "commitment",
@@ -352,16 +343,18 @@ pub fn slice_records(
     if let Some(hops) = options.max_hops.filter(|h| *h > MAX_HOPS) {
         return invalid(format!("max_hops must be in [0, {MAX_HOPS}], got {hops}"));
     }
-    if slice.author_only() && options.mode != ProjectionMode::Author {
+    if matches!(spec.scope, Scope::Author | Scope::WholePlan)
+        && options.mode != ProjectionMode::Author
+    {
         return invalid(format!("{name} is for author mode only"));
     }
     // A cutoff would remove what these look for.
-    if slice.whole_plan() && options.as_of_story.is_some() {
+    if spec.scope == Scope::WholePlan && options.as_of_story.is_some() {
         return invalid(format!(
             "{name} reads the whole plan, so it takes no story-time cutoff"
         ));
     }
-    if slice.whole_plan() && slice != Slice::Readiness && options.as_of_page.is_some() {
+    if spec.scope == Scope::WholePlan && slice != Slice::Readiness && options.as_of_page.is_some() {
         let instead = match slice {
             Slice::NeedsPlant => "; use before_page instead of a page cutoff",
             _ => ", so it takes no page cutoff",
@@ -478,23 +471,7 @@ fn slice_view(
             trace(&view, target, &links, hops.unwrap_or(MAX_HOPS), limit)
         }
         Slice::Relations => relations(&view, target, options.kind.as_deref(), limit),
-        Slice::NeedsPlant
-        | Slice::Readiness
-        | Slice::Shape
-        | Slice::Questions
-        | Slice::Tales
-        | Slice::Scheme
-        | Slice::Without
-        | Slice::Problems
-        | Slice::Voice
-        | Slice::Image
-        | Slice::Wants
-        | Slice::Expectations
-        | Slice::Needs
-        | Slice::Parallels
-        | Slice::Told => {
-            unreachable!("refused above")
-        }
+        _ => unreachable!("author-only slice refused above"),
     })
 }
 
@@ -700,7 +677,7 @@ fn open_setups(
     limit: usize,
 ) -> SliceResult {
     let mut set_up_by: HashMap<&str, Vec<&str>> = HashMap::new();
-    for (r, t) in snap.threads().filter(|(r, _)| r.view() == "D") {
+    for (r, t) in snap.threads() {
         if let Some(setup) = &t.setup_event_id {
             set_up_by.entry(setup).or_default().push(&r.id);
         }
@@ -710,7 +687,7 @@ fn open_setups(
     let mut wanted = Vec::new();
     for (r, t) in snap
         .threads()
-        .filter(|(r, t)| r.view() == "D" && tier.covers(t.commitment) && t.is_open())
+        .filter(|(_, t)| tier.covers(t.commitment) && t.is_open())
     {
         let note = notes.entry(r.id.clone()).or_default();
         let last = touched.get(r.id.as_str());
@@ -767,7 +744,7 @@ fn open_setups(
 fn needs_plant(snap: &Snapshot, before_page: Option<i64>, limit: usize) -> SliceResult {
     let mut queue = Vec::new();
     let mut notes = Notes::new();
-    for (r, t) in snap.threads().filter(|(r, _)| r.view() == "D") {
+    for (r, t) in snap.threads() {
         let Some(cutoff) = t.needs_plant_before_page else {
             continue;
         };
@@ -930,7 +907,7 @@ fn reader_knows(snap: &Snapshot, limit: usize) -> SliceResult {
     let mut disclosed: Vec<_> = snap
         .reader_assertions()
         .filter(|(_, x)| x.exposure != Exposure::Withheld)
-        .filter(|(_, x)| !snap.get(&x.target).is_some_and(author_only))
+        .filter(|(_, x)| !snap.get(&x.target).is_some_and(Record::is_author_only))
         .collect();
     disclosed.sort_by_key(|(r, x)| (x.revealed_at_page.is_none(), x.revealed_at_page, &r.id));
     let found = disclosed

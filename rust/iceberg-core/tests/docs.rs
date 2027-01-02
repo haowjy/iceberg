@@ -1,5 +1,5 @@
 //! Progressive-disclosure lookups over the embedded `schema.md` and `errors.md` guides.
-use iceberg_core::schema::NODE_KINDS;
+use iceberg_core::schema::{ASSERTION_KINDS, NODE_KINDS};
 use iceberg_core::{
     error_rules, lookup_error, lookup_schema, skill_help, CODES, ERRORS_MD, SCHEMA_MD,
 };
@@ -62,10 +62,7 @@ fn lookup_schema_covers_all_nodes_assertions_and_sections() {
     assert!(lookup_schema("Thread").unwrap().contains("`track`:"));
     assert!(!lookup_schema("Place").unwrap().contains("`track`:"));
 
-    // All 7 assertion kinds
-    for kind in [
-        "Edge", "Delivery", "Belief", "Reader", "Signal", "Saying", "Play",
-    ] {
+    for kind in ASSERTION_KINDS {
         let section = lookup_schema(kind)
             .unwrap_or_else(|| panic!("missing schema lookup for assertion {kind}"));
         assert!(
@@ -131,7 +128,11 @@ fn skill_help_routes_full_and_filtered_topics() {
     );
 
     let bad_schema = skill_help("schema:Bogus").unwrap_err();
-    assert!(bad_schema.contains("Event") && bad_schema.contains("relations"));
+    assert!(
+        bad_schema.contains("Event")
+            && bad_schema.contains("Parallel")
+            && bad_schema.contains("relations")
+    );
 
     let bad_error = skill_help("errors:no-such-code").unwrap_err();
     assert!(bad_error.contains("R6_EPISTEMIC_LEAK"));

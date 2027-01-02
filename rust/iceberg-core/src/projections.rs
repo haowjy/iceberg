@@ -25,16 +25,7 @@ impl ProjectionMode {
     pub fn node_kinds(self) -> &'static [&'static str] {
         match self {
             Self::Author => NODE_KINDS,
-            Self::Pov | Self::Reader => &[
-                "Char",
-                "Place",
-                "Object",
-                "Event",
-                "Thread",
-                "Fact",
-                "Group",
-                "Constraint",
-            ],
+            Self::Pov | Self::Reader => PUBLIC_NODE_KINDS,
         }
     }
 }
@@ -173,51 +164,6 @@ fn project(
 type Ids<'a> = HashSet<&'a str>;
 pub(crate) type Links<'a> = HashMap<&'a str, BTreeSet<&'a str>>;
 
-fn editorial(rec: &Record) -> bool {
-    match &rec.body {
-        Body::Problem(_)
-        | Body::Want(_)
-        | Body::Expectation(_)
-        | Body::Scheme(_)
-        | Body::Parallel(_)
-        | Body::Play(_) => true,
-        Body::Edge(e) => {
-            matches!(
-                e.rel,
-                Rel::Rationalizes
-                    | Rel::Needs
-                    | Rel::Advances
-                    | Rel::Grants
-                    | Rel::Costs
-                    | Rel::Ends
-                    | Rel::Opposes
-            ) || e.annotated()
-        }
-        Body::Constraint(c) => c.layer == Layer::Style,
-        Body::Saying(s) => s.target.as_deref().is_some_and(|id| id.starts_with('^')),
-        _ => false,
-    }
-}
-
-/// Author-only notes and how the telling is built.
-pub(crate) fn author_only(rec: &Record) -> bool {
-    // Something passed over in silence. With words, it is a line like any other.
-    let silence = matches!(&rec.body, Body::Saying(s)
-        if s.how == Some(SayingHow::Hides) && s.words.trim().is_empty());
-    silence
-        || editorial(rec)
-        || matches!(
-            rec.body,
-            Body::Part(_)
-                | Body::Voice(_)
-                | Body::Image(_)
-                | Body::Edge(Edge {
-                    rel: Rel::Evokes,
-                    ..
-                })
-        )
-}
-
 /// What is only for the author, and every claim about it.
 pub(crate) fn author_ids(records: &Records) -> HashSet<String> {
     let mut hidden = HashSet::new();
@@ -230,10 +176,10 @@ fn exclude_claims(records: &Records, hidden: &mut HashSet<String>) {
     let mut editorial_claims: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut ed: HashSet<&str> = HashSet::new();
     for r in records.values() {
-        if editorial(r) {
+        if r.is_editorial() {
             ed.insert(&r.id);
         }
-        if author_only(r) {
+        if r.is_author_only() {
             hidden.insert(r.id.clone());
         }
         let mut add = |id| claims.entry(id).or_default().push(r.id.as_str());
@@ -940,14 +886,7 @@ struct View<'a> {
 
 /// Whether a record itself is dated on or before `page`, so a reader view with `include_quotes` may quote it.
 pub fn is_quotable_for_reader(rec: &Record, page: i64) -> bool {
-    let at = match &rec.body {
-        Body::Event(e) => e.t_page,
-        Body::Signal(s) => s.t_page,
-        Body::Reader(r) => r.revealed_at_page,
-        Body::Saying(s) => s.t_page,
-        _ => None,
-    };
-    matches!(at, Some(at) if at <= page)
+    !matches!(rec.body, Body::Part(_)) && matches!(rec.body_page(), Some(at) if at <= page)
 }
 
 impl<'a> View<'a> {
@@ -1091,7 +1030,6 @@ impl<'a> View<'a> {
                 SourceSpan {
                     doc_id: s.doc_id.clone(),
                     quote: clean_quote,
-                    uri: s.uri.clone(),
                 }
             });
         let public = Record {
@@ -1099,11 +1037,6 @@ impl<'a> View<'a> {
             canon_status: r.canon_status,
             content_rating: r.content_rating,
             provenance: r.provenance,
-            variance: if group {
-                Default::default()
-            } else {
-                r.variance
-            },
             attestation: r.attestation.filter(|_| !group),
             valid_from_story: r.valid_from_story.filter(|_| !group),
             valid_until_story: r.valid_until_story.filter(|_| !group),
@@ -1136,7 +1069,6 @@ impl<'a> View<'a> {
                     lang: x.lang,
                     lifecycle: x.lifecycle,
                     public_role: x.public_role,
-                    external_id: x.external_id,
                     ..Default::default()
                 };
                 Body::Char(if own {
@@ -1158,7 +1090,6 @@ impl<'a> View<'a> {
                 aliases: x.aliases,
                 lang: x.lang,
                 parent_place_id: self.reference(&x.parent_place_id),
-                external_id: x.external_id,
                 ..Default::default()
             }),
             Body::Object(x) => Body::Object(Object {
@@ -1170,7 +1101,6 @@ impl<'a> View<'a> {
                 concealed: x.concealed,
                 condition: x.condition,
                 quantity: x.quantity,
-                external_id: x.external_id,
                 ..Default::default()
             }),
             Body::Event(x) => Body::Event(Event {
@@ -1193,9 +1123,6 @@ impl<'a> View<'a> {
                     self.reference(&x.teller)
                 },
                 staging_pos: x.staging_pos,
-                temporal_rel: x.temporal_rel,
-                duration_mode: x.duration_mode,
-                external_id: x.external_id,
                 ..Default::default()
             }),
             Body::Thread(x) => {
@@ -1211,7 +1138,6 @@ impl<'a> View<'a> {
                     parent_id: self.reference(&x.parent_id),
                     setup_event_id: self.reference(&x.setup_event_id),
                     payoff_event_id: self.reference(&x.payoff_event_id),
-                    deadline: x.deadline,
                     visible_sign: x.visible_sign,
                     visibility: x.visibility,
                     closed_by: if unseen { Vec::new() } else { x.closed_by },
@@ -1243,17 +1169,6 @@ impl<'a> View<'a> {
                 exception_or_dissent: x.exception_or_dissent,
                 ..Default::default()
             }),
-            Body::Part(_)
-            | Body::Voice(_)
-            | Body::Image(_)
-            | Body::Problem(_)
-            | Body::Want(_)
-            | Body::Expectation(_)
-            | Body::Scheme(_)
-            | Body::Parallel(_)
-            | Body::Play(_) => {
-                unreachable!("author-only record")
-            }
             Body::Edge(x) => {
                 let waiver_shown = x
                     .props
@@ -1295,7 +1210,6 @@ impl<'a> View<'a> {
                     other => other,
                 },
                 modality: x.modality,
-                origin_event_id: self.reference(&x.origin_event_id),
                 source_event: self.reference(&x.source_event),
                 delivery_id: self.reference(&x.delivery_id),
             }),
@@ -1312,9 +1226,6 @@ impl<'a> View<'a> {
                 t_page: x.t_page,
                 t_story: x.t_story,
                 value: x.value,
-                phase: x.phase,
-                phase_label: x.phase_label,
-                cycle: x.cycle,
                 note: x.note,
                 secret: x.secret,
             }),
@@ -1340,6 +1251,7 @@ impl<'a> View<'a> {
                     recognized_at: None,
                 })
             }
+            _ => unreachable!("author-only record"),
         }
     }
 }
@@ -1358,47 +1270,19 @@ pub(crate) fn node_links(snap: &Snapshot) -> Links<'_> {
         }
     }
     for n in snap.nodes() {
-        let named: Vec<&Option<String>> = match &n.body {
-            Body::Event(e) => {
-                for c in e.present_chars() {
-                    link(&mut links, &n.id, c);
-                }
-                vec![&e.location_id]
-            }
-            Body::Thread(t) => vec![&t.setup_event_id, &t.payoff_event_id, &t.parent_id],
-            Body::Group(g) => vec![&g.leader_id, &g.home_place_id],
-            Body::Constraint(c) => vec![&c.enforced_by],
-            Body::Part(p) => vec![&p.parent_id],
-            Body::Voice(v) => vec![&v.char_id, &v.to],
-            Body::Image(i) => vec![&i.parent_id],
-            Body::Want(w) => {
-                link(&mut links, &n.id, &w.owner);
-                vec![&w.for_who, &w.from]
-            }
-            Body::Expectation(x) => {
-                link(&mut links, &n.id, &x.target);
-                for cause in &x.because_of {
-                    link(&mut links, &n.id, cause);
-                }
-                vec![]
-            }
-            Body::Problem(p) => {
-                for id in p.on.iter().chain(&p.because_of) {
-                    link(&mut links, &n.id, id);
-                }
-                vec![]
-            }
-            Body::Parallel(p) => {
-                for id in p.pieces().chain(p.refs().map(|(_, id)| id)) {
-                    link(&mut links, &n.id, id);
-                }
-                vec![]
-            }
-            Body::Place(p) => vec![&p.parent_place_id],
-            _ => vec![],
-        };
-        for id in named.into_iter().flatten() {
-            link(&mut links, &n.id, id);
+        // Proximity is narrower than passage lookup: no mentions, planning
+        // fields or parent side labels in a parallel row.
+        let mut connect = |id| link(&mut links, &n.id, id);
+        match &n.body {
+            Body::Parallel(p) => p
+                .pieces()
+                .chain(p.refs().map(|(_, id)| id))
+                .for_each(connect),
+            _ => n.visit_refs(|field, id| match field {
+                "frame_id" | "supersedes" | "mentions" | "closed_by" | "stakes.at_risk"
+                | "stakes.for_char" | "voice" | "seen_by" | "dominant" => {}
+                _ => connect(id),
+            }),
         }
     }
     links

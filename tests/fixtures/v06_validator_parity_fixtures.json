@@ -281,7 +281,7 @@
           "^r1": "{\"canon_status\":\"committed\",\"exposure\":\"prominent\",\"id\":\"^r1\",\"provenance\":\"author_stated\",\"reliability\":\"reliable\",\"revealed_at_page\":null,\"target\":\"e:初见\"}"
         },
         "signals": {
-          "^s1": "{\"canon_status\":\"committed\",\"concept\":\"tension\",\"cycle\":0,\"id\":\"^s1\",\"phase\":0.25,\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:hlm\",\"quote\":\"黛玉初入贾府\"}],\"t_page\":1000,\"t_story\":1000000000000,\"target\":\"t:木石前盟\",\"value\":0.75}"
+          "^s1": "{\"canon_status\":\"committed\",\"concept\":\"tension\",\"id\":\"^s1\",\"provenance\":\"author_stated\",\"spans\":[{\"doc_id\":\"doc:hlm\",\"quote\":\"黛玉初入贾府\"}],\"t_page\":1000,\"t_story\":1000000000000,\"target\":\"t:木石前盟\",\"value\":0.75}"
         },
         "sayings": {
           "^d1": "{\"canon_status\":\"committed\",\"event_id\":\"e:初见\",\"how\":\"asserts\",\"id\":\"^d1\",\"private\":true,\"provenance\":\"author_stated\",\"speaker\":\"c:贾宝玉\",\"t_story\":1000000000000,\"target\":\"f:藏玉\",\"to\":[\"c:林黛玉\"],\"words\":\"此玉非凡物\"}"
@@ -1001,8 +1001,8 @@
       "pack": "core",
       "maps": {
         "nodes": {
-          "t:1": "{\"canon_status\":\"committed\",\"closed_by\":[\"f:1\"],\"closure_note\":\"blocked by f:1\",\"description\":\"\",\"id\":\"t:1\",\"kind\":\"Thread\",\"provenance\":\"author_stated\",\"status\":\"blocked\",\"summary\":\"Blocked thread\",\"tags\":[]}",
-          "t:2": "{\"canon_status\":\"committed\",\"closed_by\":[\"e:proof\"],\"closure_note\":\"refuted by proof\",\"description\":\"\",\"id\":\"t:2\",\"kind\":\"Thread\",\"provenance\":\"author_stated\",\"status\":\"refuted\",\"summary\":\"Refuted thread\",\"tags\":[]}"
+          "t:1": "{\"canon_status\":\"committed\",\"closed_by\":[\"f:1\"],\"description\":\"blocked by f:1\",\"id\":\"t:1\",\"kind\":\"Thread\",\"provenance\":\"author_stated\",\"status\":\"blocked\",\"summary\":\"Blocked thread\",\"tags\":[]}",
+          "t:2": "{\"canon_status\":\"committed\",\"closed_by\":[\"e:proof\"],\"description\":\"refuted by proof\",\"id\":\"t:2\",\"kind\":\"Thread\",\"provenance\":\"author_stated\",\"status\":\"refuted\",\"summary\":\"Refuted thread\",\"tags\":[]}"
         },
         "edges": {},
         "deliveries": {},
@@ -1251,11 +1251,13 @@
         "nodes": {
           "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"Alice\",\"provenance\":\"author_stated\",\"tags\":[]}",
           "c:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"provenance\":\"author_stated\",\"tags\":[]}",
+          "c:c": "{\"id\":\"c:c\",\"kind\":\"Char\",\"name\":\"Carl\"}",
           "p:keep": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"p:keep\",\"kind\":\"Place\",\"name\":\"Keep\",\"provenance\":\"author_stated\",\"tags\":[]}"
         },
         "edges": {
           "^x1": "{\"canon_status\":\"committed\",\"dst\":\"p:keep\",\"id\":\"^x1\",\"props\":{\"exclusive\":true},\"provenance\":\"author_stated\",\"rel\":\"controls\",\"src\":\"c:a\",\"valid_from_story\":1,\"valid_until_story\":5}",
-          "^x2": "{\"canon_status\":\"committed\",\"dst\":\"p:keep\",\"id\":\"^x2\",\"props\":{\"exclusive\":true},\"provenance\":\"author_stated\",\"rel\":\"controls\",\"src\":\"c:b\",\"valid_from_story\":3,\"valid_until_story\":7}"
+          "^x2": "{\"canon_status\":\"committed\",\"dst\":\"p:keep\",\"id\":\"^x2\",\"props\":{\"exclusive\":true},\"provenance\":\"author_stated\",\"rel\":\"controls\",\"src\":\"c:b\",\"valid_from_story\":3,\"valid_until_story\":7}",
+          "^x3": "{\"id\":\"^x3\",\"src\":\"c:c\",\"dst\":\"p:keep\",\"rel\":\"controls\",\"props\":{\"exclusive\":true},\"valid_from_story\":4}"
         },
         "deliveries": {},
         "beliefs": {},
@@ -1267,9 +1269,14 @@
           "F2_EXCLUSIVE_CONTROL_CONFLICT",
           "error",
           "p:keep"
+        ],
+        [
+          "F2_EXCLUSIVE_CONTROL_CONFLICT",
+          "error",
+          "p:keep"
         ]
       ],
-      "notes": "Overlapping controls(exclusive=True) claims on the same asset fire F2."
+      "notes": "Each later controller conflicts once with the earliest rival still open."
     },
     {
       "name": "f2_non_exclusive_control_allowed",
@@ -3071,7 +3078,7 @@
         },
         "edges": {},
         "deliveries": {
-          "^told": "{\"id\": \"^told\", \"recipient_id\": \"c:ann\", \"fact_id\": \"f:heir\", \"channel\": \"initial_fact\", \"summary\": \"Told\"}"
+          "^told": "{\"id\": \"^told\", \"recipient_id\": \"c:ann\", \"fact_id\": \"f:heir\", \"channel\": \"initial_fact\", \"summary\": \"Told\", \"seq\": 2}"
         },
         "beliefs": {
           "^before": "{\"id\": \"^before\", \"holder\": \"c:ann\", \"target\": \"f:heir\", \"epistemic_state\": \"suspects\", \"acquisition\": \"inferred\"}",
@@ -4170,7 +4177,7 @@
         },
         "edges": {},
         "deliveries": {
-          "^d": "{\"channel\": \"system_notice\", \"id\": \"^d\", \"recipient_id\": \"c:a\", \"summary\": \"S\"}"
+          "^d": "{\"channel\": \"visual_action\", \"id\": \"^d\", \"recipient_id\": \"c:a\", \"summary\": \"S\"}"
         },
         "beliefs": {},
         "reader": {},
@@ -4182,7 +4189,7 @@
         },
         "edges": {},
         "deliveries": {
-          "^d": "{\"canon_status\": \"shelved\", \"channel\": \"system_notice\", \"content_rating\": \"mature\", \"disposition_reason\": \"cut\", \"id\": \"^d\", \"recipient_id\": \"c:a\", \"scaffolding\": true, \"summary\": \"S\"}"
+          "^d": "{\"canon_status\": \"shelved\", \"channel\": \"visual_action\", \"content_rating\": \"mature\", \"disposition_reason\": \"cut\", \"id\": \"^d\", \"recipient_id\": \"c:a\", \"scaffolding\": true, \"summary\": \"S\"}"
         },
         "beliefs": {},
         "reader": {},
@@ -4199,7 +4206,7 @@
         },
         "edges": {},
         "deliveries": {
-          "^d": "{\"channel\": \"system_notice\", \"id\": \"^d\", \"recipient_id\": \"c:a\", \"summary\": \"S\"}"
+          "^d": "{\"channel\": \"visual_action\", \"id\": \"^d\", \"recipient_id\": \"c:a\", \"summary\": \"S\"}"
         },
         "beliefs": {},
         "reader": {},
@@ -4211,7 +4218,7 @@
         },
         "edges": {},
         "deliveries": {
-          "^d": "{\"channel\": \"system_notice\", \"id\": \"^d\", \"recipient_id\": \"c:a\", \"summary\": \"T\"}"
+          "^d": "{\"channel\": \"visual_action\", \"id\": \"^d\", \"recipient_id\": \"c:a\", \"summary\": \"T\"}"
         },
         "beliefs": {},
         "reader": {},

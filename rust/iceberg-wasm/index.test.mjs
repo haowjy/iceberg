@@ -118,7 +118,7 @@ test("a merge keeps both sides and reports a conflict", () => {
 });
 
 const story = iceberg.parseDslFiles([["story.ikb", `
-:: c:bo [Char committed] {"name":"Bo","social_role":"SECRET","spans":[{"doc_id":"story/ch01.md","quote":"Bo waited"}]}
+:: c:bo [Char committed] {"name":"Bo","description":"SECRET","spans":[{"doc_id":"story/ch01.md","quote":"Bo waited"}]}
 :: p:hall [Place committed] {"name":"Hall"}
 :: e:wait [Event committed] {"summary":"Bo waits","t_page":1,"location_id":"p:hall","actors":["c:bo"]}
 :: t:who [Thread committed] {"summary":"Who is late?","setup_event_id":"e:wait","commitment":"promised"}

@@ -1,7 +1,5 @@
 mod common;
 use common::Dir;
-use std::fmt::Write;
-use std::time::Instant;
 
 #[test]
 fn what_was_shown_before_the_turn() {
@@ -415,43 +413,4 @@ believes(ann, lamp, knows_true) ^ann_learns [committed] {"acquisition":"told_by"
     assert_eq!(exp["notes"]["^reveal"]["turn"], "lamp");
     assert_eq!(exp["notes"]["^reveal"]["page"], 10);
     assert!(exp["notes"].get("^ann_learns").is_none());
-}
-
-#[test]
-#[ignore = "time the release binary with --ignored --nocapture"]
-fn fifty_thousand_records() {
-    let mut story = String::new();
-    for i in 0..5000 {
-        writeln!(
-            story,
-            r#":: c{i} [Char committed] {{"name":"Lee"}}
-:: w{i} [Want committed] {{"owner":"c{i}","text":"The house"}}
-:: e{i} [Event committed] {{"summary":"Auction","t_page":{i}}}
-:: f{i} [Fact committed] {{"text":"The bank owns it"}}
-:: x{i} [Expectation committed] {{"target":"f{i}","because_of":["e{i}"]}}
-e{i} -needs-> f{i} ^need{i} [committed] {{}}
-e{i} -grants-> w{i} ^grant{i} [committed] {{}}
-e{i} -caused_by-> w{i} ^cause{i} [committed] {{}}
-e{i} -foreshadows-> f{i} ^hint{i} [committed] {{}}
-reader_knows(f{i}, 5001, reliable) ^turn{i} [committed] {{}}"#
-        )
-        .unwrap();
-    }
-    assert_eq!(story.lines().count(), 50000);
-    let dir = Dir::new(&[("iceberg.toml", ""), ("story.ikb", &story)]);
-    for args in [
-        &["check"][..],
-        &["slice", "wants", "--json"],
-        &["slice", "wants", "w4999", "--json"],
-        &["slice", "expectations", "f4999", "--json"],
-        &["slice", "needs", "e4999", "--json"],
-        &["slice", "without", "w4999", "--json"],
-    ] {
-        let start = Instant::now();
-        let result = dir.ikb(args).exits(0);
-        eprintln!("{args:?} {:?}", start.elapsed());
-        if args[0] == "slice" {
-            assert!(!result.json()["notes"].as_object().unwrap().is_empty());
-        }
-    }
 }

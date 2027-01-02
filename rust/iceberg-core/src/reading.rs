@@ -21,10 +21,6 @@ impl<'a> Reading<'a> {
         self.rows.push((page, r, note));
     }
 
-    fn reveal_page(&self, r: &Record, target: &str) -> Option<i64> {
-        Some(r.own_dates().page?).max(self.dates.get(target).and_then(|d| d.page))
-    }
-
     fn turn_of(&self, id: &str, told: &Reveals<'a>) -> Option<(i64, Floors, &'a Record)> {
         let rec = self.snap.get(id)?;
         let event = |eid: &str, ev: &'a Record| {
@@ -384,9 +380,10 @@ impl<'a> Reading<'a> {
                 (Some(page), Some(exposure))
             } else {
                 match &source.body {
-                    Body::Reader(x) if x.exposure != Exposure::Withheld => {
-                        (self.reveal_page(source, &x.target), Some(x.exposure))
-                    }
+                    Body::Reader(x) if x.exposure != Exposure::Withheld => (
+                        source.placed_page(|id| self.dates.get(id).and_then(|d| d.page)),
+                        Some(x.exposure),
+                    ),
                     Body::Event(_) | Body::Saying(_) | Body::Part(_) => {
                         (self.dates[hint].page, None)
                     }
@@ -491,7 +488,7 @@ pub(crate) fn read(
             if x.exposure == Exposure::Withheld {
                 continue;
             }
-            let Some(p) = reading.reveal_page(r, &x.target) else {
+            let Some(p) = r.placed_page(|id| reading.dates.get(id).and_then(|d| d.page)) else {
                 continue;
             };
             if slice == Slice::Expectations {

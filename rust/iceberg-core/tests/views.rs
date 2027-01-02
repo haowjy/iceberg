@@ -391,7 +391,7 @@ fn transcript(maps: &RawKbMaps, key: &ProjectionKey) -> Vec<String> {
         "x:missing",
     ];
     let probes = || probes.iter().chain(HIDDEN_IDS);
-    for slice in Slice::ALL {
+    for &slice in Slice::ALL {
         let target = slice.target().map(|_| match slice {
             Slice::WhatKnows => "c:ann",
             Slice::Scheme => "s:unseen",
@@ -528,10 +528,10 @@ fn every_hidden_class_would_show_up_if_it_leaked() {
 fn rewording_what_only_the_author_sees_changes_nothing() {
     let story = |word: &str| {
         let private = r#"
-:: c:zed [Char committed] {"name":"@@","public_name":"Zed","aliases":["@@"],"social_role":"@@","description":"@@","tags":["@@"],"wound":"@@","disposition_reason":"@@","meta":{"n":"@@"}}
+:: c:zed [Char committed] {"name":"@@","public_name":"Zed","aliases":["@@"],"description":"@@","tags":["@@"],"wound":"@@","disposition_reason":"@@","meta":{"n":"@@"}}
 c:zed -located_at-> p:hall ^at_zed [committed] {"valid_from_page":1,"props":{"custom":"@@"},"spans":[{"doc_id":"@@","quote":"@@"}]}
 :: k:law [Constraint committed] {"name":"Law","statement":"No fire","forbids_tags":["@@"]}
-:: t:open [Thread committed] {"summary":"Who is Zed?","visibility":"common","valid_from_page":1,"closure_note":"@@","stakes":{"cost_if_fail":"@@"}}
+:: t:open [Thread committed] {"summary":"Who is Zed?","visibility":"common","valid_from_page":1,"description":"@@","stakes":{"at_risk":["c:zed"]}}
 says(c:bob, f:oil, likens) ^say_reword [committed] {"event_id":"e:meet","as":"o:lamp","form":"simile","ground":"@@","angle":"sense","colored_by":"c:ann","recognized_at":9,"words":"Like a lamp"}
 reader_knows(c:zed, 1, reliable) ^r_zed [committed] {}
 "#;
@@ -559,7 +559,8 @@ fn a_reference_to_a_hidden_record_reads_as_none() {
 :: e:again [Event committed] {"summary":"Again","t_page":3,"location_id":"p:yard","actors":["c:ann"]@{,"mentions":["c:ghost"]}}
 c:ann -member_of-> g:guild ^guild [committed] {"valid_from_page":1}
 e:again -violates-> k:law ^breach [committed] {"valid_from_page":1,"props":{"detected":true@{,"waiver_ref":"f:killer","waiver_scope":"UNSEEN","cost_note":"UNSEEN"}}}
-believes(c:ann, e:again, knows_true) ^b_again [committed] {"acquisition":"observed","valid_from_page":1@{,"origin_event_id":"e:late"}}
+:: e:unseen_p2 [Event committed] {"summary":"Bob alone","t_page":2,"location_id":"p:yard","actors":["c:bob"]}
+believes(c:ann, e:again, knows_true) ^b_again [committed] {"acquisition":"inferred","valid_from_page":1@{,"source_event":"e:unseen_p2"}}
 says(c:bob, o:lamp, asserts) ^say_ref [committed] {"event_id":"e:meet","words":"Bright lamp"@{,"to":["c:ghost"],"colored_by":"c:ghost"}}
 reader_knows(g:guild, 3, reliable) ^r_guild [committed] {}
 "#;
@@ -636,7 +637,7 @@ fn a_character_knows_more_of_themselves_than_others_do() {
     let text = r#"
 :: p:hall [Place committed] {"name":"Hall"}
 :: c:bob [Char committed] {"name":"Bob"}
-:: c:amber [Char committed] {"name":"UNSEEN","aliases":["UNSEEN"],"public_name":"Amber","public_role":"Clerk","social_role":"UNSEEN","skills_and_limits":["Forges"],"boundaries":["No blood"]}
+:: c:amber [Char committed] {"name":"UNSEEN","aliases":["UNSEEN"],"public_name":"Amber","public_role":"Clerk","description":"UNSEEN","skills_and_limits":["Forges"],"boundaries":["No blood"]}
 c:amber -located_at-> p:hall ^a [committed] {}
 c:bob -located_at-> p:hall ^b [committed] {}
 "#;
@@ -792,7 +793,7 @@ fn a_rating_ceiling_clears_prose_and_keeps_structure() {
     let text = r#"
 :: c:ann [Char committed] {"name":"Ann","content_rating":"mature","wound":"GORE","description":"GORE","tags":["t"]}
 :: e:fight [Event committed] {"summary":"GORE","content_rating":"mature","t_page":2,"actors":["c:ann"],"spans":[{"doc_id":"ch1","quote":"GORE"}],"meta":{"n":"GORE"}}
-:: t:end [Thread committed] {"summary":"GORE","content_rating":"mature","visible_sign":"GORE","stakes":{"at_risk":["c:ann"],"cost_if_fail":"GORE"}}
+:: t:end [Thread committed] {"summary":"GORE","content_rating":"mature","visible_sign":"GORE","description":"GORE","stakes":{"at_risk":["c:ann"]}}
 c:ann -relates_to-> c:ann ^e [committed] {"content_rating":"mature","props":{"trust":1,"status_label":"GORE","custom":"GORE"}}
 delivery(c:ann, visual_action) ^d [committed] {"summary":"GORE","content_rating":"mature"}
 says(c:ann, e:fight, likens) ^s [committed] {"as":"e:fight","form":"simile","ground":"GORE","words":"GORE","content_rating":"mature"}
@@ -2466,4 +2467,43 @@ c:duke -located_at-> p:tower ^duke_tale [committed] {{"frame_id":"e:fire"{truth}
         Some("narrator")
     );
     assert!(reader.records.contains_key("e:letter_beat"));
+}
+
+#[test]
+fn closing_a_thread_does_not_make_it_a_scene_neighbor() {
+    let maps = kb(r#"
+:: c [Char committed] {"name":"C"}
+:: a [Fact committed] {"text":"Rain","visibility":"common"}
+:: z [Thread committed] {"summary":"Where?","visibility":"common","status":"resolved","closed_by":["c"]}
+"#);
+    let options = SliceOptions {
+        limit: Some(2),
+        ..Default::default()
+    };
+    let result = run_slice(&maps, Slice::WhatKnows, Some("c"), &options).unwrap();
+    assert_eq!(result.order, ["c", "a"]);
+    let diagram = MermaidOptions {
+        center_id: Some("c".into()),
+        hops: 1,
+        ..Default::default()
+    };
+    assert!(to_mermaid(&maps, &ProjectionKey::author(), &diagram)
+        .unwrap()
+        .contains("Where?"));
+}
+
+#[test]
+fn same_time_deliveries_use_sequence_before_id() {
+    let maps = kb(r#"
+:: c [Char committed] {"name":"C"}
+:: f [Fact committed] {"text":"Rain","visibility":"common"}
+delivery(c, initial_fact) ^a [committed] {"summary":"last","fact_id":"f","seq":2}
+delivery(c, initial_fact) ^b [committed] {"summary":"first","fact_id":"f","seq":1}
+"#);
+    let options = SliceOptions {
+        limit: Some(2),
+        ..Default::default()
+    };
+    let result = run_slice(&maps, Slice::WhatKnows, Some("c"), &options).unwrap();
+    assert_eq!(result.order, ["c", "^a"]);
 }

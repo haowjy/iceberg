@@ -1,7 +1,7 @@
 //! Author-only slices over voices, images and what is told of a node.
 use super::*;
 use crate::knowledge::{HoldingKind, TellingIndex};
-use crate::projections::{author_only, folded, node_links};
+use crate::projections::{folded, node_links};
 use crate::schema::*;
 use crate::slices::{bounded, Notes, SliceResult};
 use serde_json::{json, Value};
@@ -218,7 +218,7 @@ pub(crate) fn image_slice(
     let mut notes = Notes::new();
     let mut found = vec![root];
     let mut real = Vec::new();
-    if !author_only(root) {
+    if !root.is_author_only() {
         real.push(json!({"record_id": root.id, "via": root.id}));
     }
     let mut likened: BTreeMap<&str, Vec<&str>> = BTreeMap::new();

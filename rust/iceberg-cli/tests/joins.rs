@@ -1,7 +1,5 @@
 mod common;
 use common::Dir;
-use std::fmt::Write;
-use std::time::Instant;
 
 #[test]
 fn read_the_same_join_at_both_levels() {
@@ -189,44 +187,4 @@ e:arrest -caused_by-> ^caught ^from_slip [committed] {}
         tale["notes"]["e:arrest"]["because_of"],
         serde_json::json!(["^caught"])
     );
-}
-
-#[test]
-#[ignore = "time the release binary with --ignored --nocapture"]
-fn fifty_thousand_records() {
-    let mut story = String::new();
-    for i in 0..5000 {
-        let next = i + 1;
-        writeln!(
-            story,
-            r#":: c{i} [Char committed] {{"name":"Kit"}}
-:: p{i} [Part committed] {{"summary":"Day","from_page":{i}}}
-:: e{i} [Event committed] {{"summary":"Flood","t_page":{i},"t_story":{i},"actors":["c{i}"]}}
-:: a{i} [Event committed] {{"summary":"Rescue","t_page":{next},"t_story":{next}}}
-:: q{i} [Thread committed] {{"summary":"Who gets out?","setup_event_id":"e{i}","payoff_event_id":"a{i}"}}
-a{i} -caused_by-> e{i} ^why{i} [committed] {{}}
-reader_knows(^why{i}, 5001, reliable) ^later{i} [committed] {{}}
-:: yarn{i} [Event committed] {{"summary":"The escape","teller":"c{i}","t_page":{i}}}
-:: f{i} [Event committed] {{"summary":"A swim","frame_id":"yarn{i}","t_page":{i}}}
-:: g{i} [Event committed] {{"summary":"Dry land","frame_id":"yarn{i}","t_page":{next}}}"#
-        ).unwrap();
-    }
-    assert_eq!(story.lines().count(), 50000);
-    let dir = Dir::new(&[("iceberg.toml", ""), ("book.ikb", &story)]);
-    for args in [
-        &["check"][..],
-        &["slice", "shape", "--json"],
-        &["slice", "questions", "--json"],
-        &["slice", "questions", "q4999", "--json"],
-        &["slice", "tales", "--json"],
-        &["slice", "tales", "yarn4999", "--json"],
-        &["slice", "without", "yarn4999", "--json"],
-    ] {
-        let start = Instant::now();
-        let out = dir.ikb(args).exits(0);
-        eprintln!("{args:?} {:?}", start.elapsed());
-        if args[0] == "slice" {
-            assert!(!out.json()["notes"].as_object().unwrap().is_empty());
-        }
-    }
 }

@@ -142,7 +142,6 @@ impl Record {
             keep: false,
             content_rating: Default::default(),
             provenance: Default::default(),
-            variance: Default::default(),
             attestation: None,
             valid_from_story: None,
             valid_until_story: None,
@@ -174,7 +173,7 @@ impl Record {
                 Body::Edge(e) => Body::Edge(Edge {
                     src: String::new(),
                     rel: e.rel,
-                    dst: Targets::empty(),
+                    dst: Targets::one(String::new()),
                     props: Default::default(),
                 }),
                 Body::Delivery(d) => Body::Delivery(Delivery {
@@ -193,7 +192,6 @@ impl Record {
                     value: Value::Null,
                     acquisition: b.acquisition,
                     modality: Default::default(),
-                    origin_event_id: None,
                     source_event: None,
                     delivery_id: None,
                 }),
@@ -247,12 +245,10 @@ impl Record {
                         | "spans"
                         | "meta"
                         | "provenance"
-                        | "variance"
                         | "attestation"
                         | "supersedes"
                         | "content_rating"
                         | "lang"
-                        | "external_id"
                 )
         });
         fields

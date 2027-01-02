@@ -2,6 +2,7 @@
 //! or a visible fenced `ikb` block of a `.md` file.
 use super::*;
 use crate::prose::parse_markdown;
+use crate::schema::is_id_field;
 use serde_json::{Map, Value};
 use unicode_normalization::UnicodeNormalization;
 
@@ -64,65 +65,6 @@ pub struct ParseResult {
     pub passages: BTreeMap<String, Passage>,
     pub allows: Vec<AllowDirective>,
     pub errors: Vec<ParseDiagnostic>,
-}
-
-/// Fields that hold a record ID or a list of them. IDs are NFC everywhere, or a reference would miss its target.
-const ID_FIELDS: &[&str] = &[
-    "id",
-    "actors",
-    "as",
-    "at_risk",
-    "because_of",
-    "char_id",
-    "closed_by",
-    "colored_by",
-    "delivery_id",
-    "dominant",
-    "dst",
-    "enforced_by",
-    "event_id",
-    "fact_id",
-    "for",
-    "for_char",
-    "frame_id",
-    "from",
-    "holder",
-    "home_place_id",
-    "in",
-    "kills",
-    "leader_id",
-    "location_id",
-    "measure",
-    "mentions",
-    "observers",
-    "on",
-    "origin_event_id",
-    "owner",
-    "parent_id",
-    "parent_place_id",
-    "participants",
-    "payoff_event_id",
-    "posthumous_actors",
-    "recipient_id",
-    "scheme",
-    "seen_by",
-    "setup_event_id",
-    "sides",
-    "source_event",
-    "speaker",
-    "src",
-    "supersedes",
-    "target",
-    "teller",
-    "through",
-    "to",
-    "voice",
-    "what",
-    "waiver_ref",
-];
-
-pub(crate) fn is_id_field(name: &str) -> bool {
-    ID_FIELDS.contains(&name)
 }
 
 const RECORD_ADVICE: &str =

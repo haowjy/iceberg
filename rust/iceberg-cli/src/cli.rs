@@ -58,7 +58,7 @@ const RATINGS: [&str; 4] = ["general", "teen", "mature", "explicit"];
 const FORMATS: [&str; 3] = ["text", "md", "json"];
 
 fn slice_names() -> Vec<String> {
-    Slice::ALL.map(Slice::name).into()
+    Slice::ALL.iter().copied().map(Slice::name).collect()
 }
 
 #[derive(Args)]
@@ -627,22 +627,14 @@ fn run_command(cli: &Cli) -> Result<Answer> {
             command: SkillCmd::Show { page, filter },
         } => {
             let content = match (page.as_str(), filter.as_deref()) {
-                ("errors", None) => ERRORS_MD.replace("\r\n", "\n").trim_end().to_string(),
-                ("errors", Some(query)) => lookup_error(query).ok_or_else(|| {
-                    Error::new(
-                        format!("Unknown error rule or code: {query}"),
-                        "Use one of the valid rule IDs (or any diagnostic code from ikb check)",
-                    )
-                    .options(error_rules())
-                })?,
-                ("schema", None) => SCHEMA_MD.replace("\r\n", "\n").trim_end().to_string(),
-                ("schema", Some(query)) => lookup_schema(query).ok_or_else(|| {
-                    Error::new(
-                        format!("Unknown schema topic: {query}"),
-                        "Use one of the valid options",
-                    )
-                    .options(SCHEMA_TOPICS.iter().copied())
-                })?,
+                ("errors" | "schema", query) => {
+                    let topic = match query {
+                        Some(q) => format!("{page}:{q}"),
+                        None => page.to_string(),
+                    };
+                    resolve_help(&topic)
+                        .map_err(|e| Error::new(e.message, e.advice).options(e.options))?
+                }
                 (_, None) => include_str!("../skills/SKILL.md")
                     .replace("\r\n", "\n")
                     .trim_end()
