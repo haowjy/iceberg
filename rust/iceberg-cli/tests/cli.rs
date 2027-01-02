@@ -173,14 +173,15 @@ fn disk_and_git_skip_links_and_excluded_folders() {
 }
 
 #[test]
-fn a_rewrite_reaches_speech_delivery_and_indirect_effects() {
+fn a_rewrite_reaches_speech_delivery_and_direct_effects_only() {
     let story = include_str!("../../../tests/ideas/56-pink.md");
     let dir = Dir::new(&[("iceberg.toml", ""), ("scene.md", story)]);
     dir.commit();
     dir.edit("scene.md", "shift is cancelled", "shift starts at six");
     let answer = dir.ikb(&["check", "--json"]).exits(0).json();
     let warnings = answer["diagnostics"].as_array().unwrap();
-    for id in ["^line", "^notice", "^read", "^reason", "leave", "meet"] {
+    assert_eq!(warnings.len(), 5);
+    for id in ["^line", "^notice", "^read", "^reason", "leave"] {
         assert!(
             warnings.iter().any(|d| d["subject_id"] == id),
             "{id}: {warnings:?}"

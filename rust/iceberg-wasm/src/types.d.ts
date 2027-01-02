@@ -338,7 +338,7 @@ export interface SliceOptions extends PovOptions {
   /** `needs_plant`: only Threads that need their plant by this page. */
   before_page?: number;
   detail?: Detail;
-  /** 1 to 15, the default. */
+  /** 1 to 15 (default 15), except trace_forward: any positive count, default all. */
   limit?: number;
 }
 

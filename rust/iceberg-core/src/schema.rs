@@ -1170,6 +1170,13 @@ pub struct Want {
     pub tags: Vec<String>,
 }
 
+impl Want {
+    pub(crate) fn known_to(&self, who: &str) -> bool {
+        self.visibility == Visibility::Common
+            || self.visibility == Visibility::Local && self.owner == who
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Outcome {
@@ -1543,10 +1550,10 @@ macro_rules! record_kinds {
 
 // Node order is the order in rendered text.
 record_kinds! {
-    story: Char, Place, Object, Event, Thread, Fact, Group, Constraint;
+    story: Char, Place, Object, Event, Thread, Fact, Group, Constraint, Want;
     author: Part => Telling, Voice => Telling, Image => Telling,
         Problem => Editorial, Scheme => Editorial, Parallel => Editorial,
-        Want => Editorial, Expectation => Editorial;
+        Expectation => Editorial;
     assertions: Edge => "edges", Delivery => "deliveries", Belief => "beliefs",
         Reader => "reader", Signal => "signals", Saying => "sayings", Play => "plays";
 }

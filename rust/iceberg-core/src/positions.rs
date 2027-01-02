@@ -254,7 +254,7 @@ impl<'a> Moves<'a> {
                     mentions
                         .entry((scope(r), item.as_str()))
                         .or_default()
-                        .push(r.own_dates());
+                        .push((r.own_dates(), e));
                 }
             }
         }
@@ -312,10 +312,23 @@ impl<'a> Moves<'a> {
                         } else {
                             !self.inside.same_place(world, old.at, current.at)
                         };
-                    let explained = mentions.get(&(world, who)).into_iter().flatten().any(|d| {
-                        let at = if story { d.story } else { d.page };
-                        old.start(story) < at && at <= time
-                    });
+                    let explained =
+                        mentions
+                            .get(&(world, who))
+                            .into_iter()
+                            .flatten()
+                            .any(|(d, event)| {
+                                let at = if story { d.story } else { d.page };
+                                old.start(story) < at
+                                    && at <= time
+                                    && if current.held {
+                                        event.witnesses_char(current.at)
+                                    } else {
+                                        event.location_id.as_deref().is_some_and(|place| {
+                                            self.inside.same_place(world, place, current.at)
+                                        })
+                                    }
+                            });
                     if object && changed && !explained {
                         let (a, b) = (&old.record.id, &current.record.id);
                         report.emit(
@@ -327,7 +340,11 @@ impl<'a> Moves<'a> {
                                 "{who} changes from {} to {} without a scene",
                                 old.at, current.at
                             ),
-                            format!("Name {who} in an Event's mentions after {a} and by {b}"),
+                            format!(
+                                "Name {who} in an Event's mentions after {a} and by {b}, {} {}",
+                                if current.held { "with" } else { "at" },
+                                current.at
+                            ),
                         );
                     }
                 }

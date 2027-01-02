@@ -479,6 +479,14 @@ pub fn validate_transaction(
         protect_support(before, &records, &seeds, &mut report);
     }
     check_graph(&records, pack, historical_status, &seeds, &mut report);
+    // A new record was written against the new version, not the old one.
+    report.items.retain(|(_, d)| {
+        (d.code != STALE_BELIEF.code && d.code != STALE_DEPENDENT.code)
+            || before
+                .maps()
+                .iter()
+                .any(|(_, map)| map.contains_key(&d.subject_id))
+    });
     let mut base = Report::default();
     if report.items.iter().any(|(_, d)| d.severity == "error") {
         let records = ingest(before, None, &mut base);

@@ -350,7 +350,7 @@ fn three_way_merge() {
 }
 
 #[test]
-fn remembered_history_and_signal_propagation() {
+fn a_changed_target_does_not_change_the_signal_on_its_disclosure() {
     let mut m = setup();
     put(&mut m.reader, "^r", json!({"target":"old"}));
     put(
@@ -360,7 +360,8 @@ fn remembered_history_and_signal_propagation() {
     );
     let history = [("old".into(), Historical::Superseded)].into();
     let result = validate_raw_maps(&m, Pack::Core, None, Some(&history), None);
-    assert_eq!(result.diagnostics.len(), 2);
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(result.diagnostics[0].subject_id, "^r");
     assert!(result
         .diagnostics
         .iter()
@@ -368,7 +369,8 @@ fn remembered_history_and_signal_propagation() {
     update(&mut m.reader, "^r", json!({"target":"f"}));
     assert!(check(&m).is_empty());
     let result = validate_raw_maps(&m, Pack::Core, None, None, Some(&["f".into()]));
-    assert_eq!(result.diagnostics.len(), 2);
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(result.diagnostics[0].subject_id, "^r");
 }
 
 #[test]
@@ -415,7 +417,6 @@ fn direct_presence_and_silent_secret_observation() {
 :: f:plain [Fact committed] {{"text":"Plain"}}
 :: f:secret [Fact committed] {{"text":"Torn ledger","visibility":"secret"}}
 :: e:vault [Event committed] {{"summary":"Vault entry","t_story":30,"{role}":["c:alice"]}}
-f:secret -about-> e:vault ^about [committed] {{}}
 believes(c:alice, f:secret, knows_true) ^bs [committed] {{"source_event":"e:vault","acquisition":"observed","valid_from_story":30}}
 believes(c:alice, f:plain, knows_true) ^bp [committed] {{"source_event":"e:vault","acquisition":"observed","valid_from_story":30}}
 "#
@@ -423,14 +424,14 @@ believes(c:alice, f:plain, knows_true) ^bp [committed] {{"source_event":"e:vault
         assert!(check(&m).is_empty(), "direct presence via {role}");
     }
 
-    // Bypasses: (a) unrelated event without `about`, (b) overheard via `sound_bleeds_to`,
+    // Bypasses: (a) absent witness, (b) overheard via `sound_bleeds_to`,
     // (c) `told_by` with `visual_action` delivery, (d) belief predates event, (e) dream event.
     let cases: &[(&str, &[&str])] = &[
         (
             r#"
 :: c:bob [Char committed] {"name":"Bob"}
 :: f:s [Fact committed] {"text":"Secret","visibility":"secret"}
-:: e:ev [Event committed] {"summary":"Other","t_story":30,"actors":["c:bob"]}
+:: e:ev [Event committed] {"summary":"Other","t_story":30}
 believes(c:bob, f:s, knows_true) ^b [committed] {"source_event":"e:ev","acquisition":"observed","valid_from_story":30}
 "#,
             &["R6_EPISTEMIC_LEAK"],
@@ -1187,12 +1188,12 @@ fn each_change_of_hands_needs_a_new_scene() {
 :: inn [Place] {"name":"Inn"}
 cup -located_at-> inn ^shelf {"valid_from_story":1}
 a -holds-> cup ^take {"valid_from_story":2}
-:: lift [Event] {"summary":"Anna takes it","t_story":2,"mentions":["cup"]}
+:: lift [Event] {"summary":"Anna takes it","actors":["a"],"t_story":2,"mentions":["cup"]}
 b -holds-> cup ^receive {"valid_from_story":5}
 "#;
     for time in [1, 2, 4, 5, 6] {
         let handoff = format!(
-            r#":: pass [Event] {{"summary":"Anna passes it","t_story":{time},"mentions":["cup"]}}"#
+            r#":: pass [Event] {{"summary":"Anna passes it","actors":["a","b"],"t_story":{time},"mentions":["cup"]}}"#
         );
         let found = check(&dsl(&format!("{story}{handoff}")));
         if (3..=5).contains(&time) {

@@ -21,7 +21,7 @@ c:bo -located_at-> p:attic ^bo_at [committed] {}
 
 ## `R6_EPISTEMIC_LEAK`
 
-For `epistemic-leak-secret`, say how they learned it. Use `initial` if they knew from the start, or `inferred` with the `source_event` where they work it out. Otherwise cite a line another character spoke in earshot with `words` (exclude `hides`). An `asserts` line at a telling can disclose a fact framed by that event. For a silent act use `observed` with a same-frame `source_event` the holder attended and the fact is `about`. Remove `delivery_id`. For `epistemic-leak-unobserved`, cite a delivery, speech or a same-frame event within sight or hearing.
+For `epistemic-leak-secret`, say how they learned it. Use `initial` if they knew from the start, or `inferred` with the `source_event` where they work it out. Otherwise cite a line another character spoke in earshot with `words` (exclude `hides`). An `asserts` line at a telling can disclose a fact framed by that event. For a direct observation (including reading a letter), use `observed` with the same-frame `source_event` the holder attended. Remove `delivery_id`. For `epistemic-leak-unobserved`, cite a delivery, speech or a same-frame event within sight or hearing.
 
 ```ikb
 says(c:bo, f:poison, asserts) ^told [committed] {"to":["c:ann"],"private":true,"words":"Do not drink."}
@@ -76,17 +76,17 @@ c:ann -located_at-> p:cellar ^ann_down [committed] {"valid_from_story":5}
 
 ## `R8_DUPLICATE_UNIQUE_CUSTODY`
 
-`simultaneous-custody` means two people take one `unique` object at once. `unexplained-move` warns when it changes hands or place without a new Event naming it.
+`simultaneous-custody` means two people take one `unique` object at once. `unexplained-move` warns when it changes hands or place without an Event naming it in `mentions` with the new keeper present or at the new place.
 
 ```ikb
 :: o:cup [Object committed] {"name":"Silver cup","unique":true}
-:: pass [Event committed] {"summary":"Bo hands Ann the cup","mentions":["o:cup"],"t_story":3}
+:: pass [Event committed] {"summary":"Bo hands Ann the cup","actors":["c:bo","c:ann"],"mentions":["o:cup"],"t_story":3}
 c:ann -holds-> o:cup ^ann_cup [committed] {"valid_from_story":3}
 ```
 
 ## `R7_STALE_DEPENDENCY`
 
-A warning: something this rests on changed or left canon. `stale-belief`, `stale-dependent` and `stale-warrant` name the record to reread. If it still holds, point it at what replaced the old record, or suppress the warning with `@allow`. If not, correct or supersede it. These last until you commit, so settle them first.
+A warning: a direct dependency changed or left canon. Use `slice trace_forward` for more distant effects. `stale-belief`, `stale-dependent` and `stale-warrant` name the record to reread. If it still holds, point it at what replaced the old record, or suppress the warning with `@allow`. If not, correct or supersede it. These last until you commit, so settle them first.
 
 `suppression-stale`: a record that an `@allow` names changed or is gone, so the warning it covered is back. Reread the records, then set the hash the advice gives, or delete the `@allow`.
 

@@ -157,14 +157,18 @@
           "e": "{\"id\":\"e\",\"kind\":\"Event\",\"summary\":\"Storm\",\"t_page\":2}",
           "f": "{\"id\":\"f\",\"kind\":\"Fact\",\"text\":\"The roof holds\"}",
           "x": "{\"id\":\"x\",\"kind\":\"Expectation\",\"target\":\"f\",\"because_of\":[\"e\"]}",
-          "x2": "{\"id\":\"x2\",\"kind\":\"Expectation\",\"target\":\"c\",\"text\":\"B will stay\",\"because_of\":[\"e\"]}"
+          "x2": "{\"id\":\"x2\",\"kind\":\"Expectation\",\"target\":\"c\",\"text\":\"B will stay\",\"because_of\":[\"e\"]}",
+          "v": "{\"id\":\"v\",\"kind\":\"Voice\",\"name\":\"B\",\"char_id\":\"c\"}"
+        },
+        "sayings": {
+          "^slip": "{\"id\":\"^slip\",\"speaker\":\"v\",\"target\":\"w\",\"how\":\"asserts\",\"words\":\"I want to go home.\"}"
         },
         "edges": {
           "^g": "{\"id\":\"^g\",\"src\":\"e\",\"rel\":\"grants\",\"dst\":\"w\"}",
           "^n": "{\"id\":\"^n\",\"src\":\"e\",\"rel\":\"needs\",\"dst\":\"f\"}"
         }
       },
-      "expected_rule_ids": []
+      "expected_rule_ids": [["R12_VOICE_KNOWLEDGE","warning","^slip"]]
     },
     {
       "name": "wrong_owner_and_truth",
@@ -1138,6 +1142,7 @@
       "pack": "fiction",
       "maps": {
         "nodes": {
+          "sight": "{\"id\":\"sight\",\"kind\":\"Event\",\"canon_status\":\"committed\",\"summary\":\"A polishes the crown\",\"actors\":[\"c:a\"],\"mentions\":[\"o:crown\"],\"t_story\":2}",
           "c:a": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:a\",\"kind\":\"Char\",\"name\":\"A\",\"provenance\":\"author_stated\",\"tags\":[]}",
           "c:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"B\",\"provenance\":\"author_stated\",\"tags\":[]}",
           "o:crown": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"o:crown\",\"kind\":\"Object\",\"name\":\"Crown\",\"provenance\":\"author_stated\",\"tags\":[],\"unique\":true}"
@@ -1152,7 +1157,7 @@
         "signals": {}
       },
       "expected_rule_ids": [["R8_DUPLICATE_UNIQUE_CUSTODY","warning","o:crown"]],
-      "notes": "Even an explicit end does not explain a change of hands."
+      "notes": "An explicit end and a scene without the new keeper do not explain a handoff."
     },
     {
       "name": "r9_duplicate_successor",
@@ -3016,14 +3021,9 @@
           "R6_EPISTEMIC_LEAK",
           "error",
           "^b_early"
-        ],
-        [
-          "R6_EPISTEMIC_LEAK",
-          "error",
-          "^b_no_about"
         ]
       ],
-      "notes": "Direct presence authorizes secret observation only when Fact -about-> Event holds and valid_from_story >= event t_story."
+      "notes": "A witness can observe a secret without an about link, but not before the scene."
     },
     {
       "name": "r7_unresolved_contradiction_on_committed_canon_facts",
@@ -4276,9 +4276,15 @@
       "expected": []
     },
     {
-      "name": "fact_revision_reaches_dialogue_delivery_and_consequences",
+      "name": "fact_revision_only_warns_unchanged_direct_dependents",
       "ctx": {},
-      "before": {"nodes":{"f":"{\"id\":\"f\",\"kind\":\"Fact\",\"text\":\"Full\"}"}},
+      "before": {
+        "nodes": {
+          "f": "{\"id\":\"f\",\"kind\":\"Fact\",\"text\":\"Full\"}",
+          "a": "{\"id\":\"a\",\"kind\":\"Event\",\"summary\":\"Lift\"}",
+          "b": "{\"id\":\"b\",\"kind\":\"Event\",\"summary\":\"Spill\"}"
+        }
+      },
       "after": {
         "nodes": {
           "f": "{\"id\":\"f\",\"kind\":\"Fact\",\"text\":\"Empty\"}",
@@ -4294,10 +4300,7 @@
         "deliveries": {"^d":"{\"id\":\"^d\",\"recipient_id\":\"c\",\"channel\":\"sensory_clue\",\"fact_id\":\"f\",\"summary\":\"Full\"}"}
       },
       "expected": [
-        ["R7_STALE_DEPENDENCY","stale-dependent","warning","^d","target"],
-        ["R7_STALE_DEPENDENCY","stale-dependent","warning","^s","target"],
-        ["R7_STALE_DEPENDENCY","stale-dependent","warning","a","target"],
-        ["R7_STALE_DEPENDENCY","stale-dependent","warning","b","target"]
+        ["R7_STALE_DEPENDENCY","stale-dependent","warning","a","target"]
       ]
     },
     {

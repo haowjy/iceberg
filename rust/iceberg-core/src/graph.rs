@@ -138,7 +138,6 @@ impl<'a> Dag<'a> {
 
 #[derive(Default)]
 struct Perception<'a> {
-    about_event: HashSet<(&'a str, &'a str)>,
     paths: HashMap<(&'a str, &'a str), Vec<Interval>>,
 }
 
@@ -182,13 +181,7 @@ impl<'a> Perception<'a> {
             return false;
         };
         if secret && b.epistemic_state == Epistemic::KnowsTrue {
-            let shown = match b.acquisition {
-                Acquisition::Observed => self.about_event.contains(&(b.target.as_str(), source)),
-                // Working it out needs a scene to do it in, not one that gives it away.
-                Acquisition::Inferred => true,
-                _ => false,
-            };
-            return shown
+            return matches!(b.acquisition, Acquisition::Observed | Acquisition::Inferred)
                 && !matches!((ev.t_story, r.valid_from_story), (Some(et), Some(bt)) if et > bt)
                 && ev.witnesses_char(&b.holder);
         }
@@ -1012,12 +1005,6 @@ pub(super) fn validate(
                             }
                         }
                     }
-                    About
-                        if matches!(src.body, Body::Fact(_) | Body::Constraint(_))
-                            && matches!(dst.body, Body::Event(_)) =>
-                    {
-                        perception.about_event.insert((a, b));
-                    }
                     Refutes => {
                         if let (Body::Fact(left), Body::Fact(right)) = (&src.body, &dst.body) {
                             if r.canon_status == Status::Committed
@@ -1119,7 +1106,7 @@ pub(super) fn validate(
                 (
                     LEAK_SECRET,
                     "Nothing shows how a secret was learned: it needs a hearable Saying with words, an event, or acquisition='initial'",
-                    format!("Record a Saying about {target_id} with words that {holder} can hear, and set delivery_id on {id}; or remove delivery_id and set acquisition='initial' if {holder} knew it from the start, 'inferred' with the source_event where {holder} works it out, or 'observed' with one that {target_id} is about"),
+                    format!("Record a Saying about {target_id} with words that {holder} can hear, and set delivery_id on {id}; or remove delivery_id and set acquisition='initial' if {holder} knew it from the start, 'inferred' with the source_event where {holder} works it out, or 'observed' with the source_event where {holder} sees it"),
                 )
             } else {
                 (
@@ -1148,39 +1135,29 @@ pub(super) fn validate(
         |id| graph.history.contains_key(id),
         true,
     );
-    // The bool marks a change that started in scaffolding, which only warns built (committed, non-scaffolding) records.
-    let mut reached: HashSet<(&str, bool)> = HashSet::new();
-    let mut causes: HashMap<&str, BTreeSet<&str>> = HashMap::new();
-    let mut queue: Vec<(&str, bool)> = seeds
-        .iter()
-        .map(String::as_str)
-        .chain(graph.history.keys().copied())
-        .map(|id| (id, records.get(id).is_some_and(|r| r.scaffolding)))
-        .collect();
+    // A change calls for rereading its immediate dependents. Follow more
+    // distant possibilities only on request (trace_forward).
     let changed: HashSet<_> = seeds.iter().map(String::as_str).collect();
-    while let Some((x, scaffolding)) = queue.pop() {
-        for &(y, edge) in dependents.get(x).into_iter().flatten() {
-            // An edited reason directly affects the conclusion. From a premise,
-            // the direct link already names that conclusion and its witness.
-            if (edge.is_some() || changed.contains(y)) && !changed.contains(x) {
+    let mut causes: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+    for x in changed.iter().copied().chain(graph.history.keys().copied()) {
+        let scaffold = records.get(x).is_some_and(|r| r.scaffolding);
+        for &(y, _) in dependents.get(x).into_iter().flatten() {
+            let r = live[y];
+            if changed.contains(y)
+                || scaffold && (r.canon_status != Status::Committed || r.scaffolding)
+            {
                 continue;
             }
             causes.entry(y).or_default().insert(x);
-            if reached.insert((y, scaffolding)) {
-                queue.push((y, scaffolding));
-            }
         }
     }
-    for (&id, &r) in live {
+    for (id, inputs) in causes {
+        let r = live[id];
         // A bare link has no wording to revise. Its conclusion gets the warning.
         if matches!(&r.body, Body::Edge(e) if e.props.is_empty()) {
             continue;
         }
-        let built = r.canon_status == Status::Committed && !r.scaffolding;
-        if !(reached.contains(&(id, false)) || (built && reached.contains(&(id, true)))) {
-            continue;
-        }
-        let witnesses: Vec<_> = causes[id].iter().copied().collect();
+        let witnesses: Vec<_> = inputs.into_iter().collect();
         let cause = witnesses.join(", ");
         let (code, message, advice) = if let Body::Belief(b) = &r.body {
             (

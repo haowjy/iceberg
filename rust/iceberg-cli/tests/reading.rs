@@ -299,7 +299,7 @@ reader_knows(f:term, 4, reliable) ^r_term [committed] {"exposure":"prominent"}
         .ikb(&["slice", "without", "f:term", "--json"])
         .exits(0)
         .json();
-    assert_eq!(no_term["notes"]["p:body"]["status"], "shaken");
+    assert_eq!(no_term["notes"]["p:body"]["status"], "left_hanging");
 }
 
 #[test]
@@ -360,7 +360,7 @@ reader_knows(f:alibi, 4, reliable) ^r_alibi [committed] {}
 }
 
 #[test]
-fn secret_want_denied_expected_and_revealed() {
+fn private_want_denied_expected_and_revealed() {
     let dir = Dir::new(&[
         ("iceberg.toml", ""),
         (
@@ -371,6 +371,7 @@ fn secret_want_denied_expected_and_revealed() {
 :: v:bo [Voice committed] {"name":"Bo","char_id":"bo","person":"first","tense":"past"}
 :: v:ann [Voice committed] {"name":"Ann","char_id":"ann","person":"first","tense":"past"}
 :: lamp [Want committed] {"owner":"bo","text":"The keeper's job","visibility":"secret","valid_from_story":1}
+believes(bo, lamp, knows_true, initial) ^admit [committed]
 says(bo, lamp, denies) ^deny [committed] {"t_page":2,"t_story":2,"words":"I'm only here on holiday."}
 says(v:bo, lamp, asserts) ^own_thought [committed] {"t_page":3,"t_story":3,"words":"I came for the lamp."}
 says(v:ann, lamp, asserts) ^ann_leak [committed] {"t_page":4,"t_story":4,"words":"He wants the keeper's job."}
@@ -381,7 +382,7 @@ believes(ann, lamp, knows_true) ^ann_learns [committed] {"acquisition":"told_by"
 "#,
         ),
     ]);
-    // Bo's own knows=own voice can speak of his secret want without warning; Ann's cannot.
+    // Bo's own knows=own voice can speak of a want he admits to himself; Ann's cannot.
     let checked = dir.ikb(&["check", "--json"]).exits(0).json();
     let voice_warns: Vec<_> = checked["diagnostics"]
         .as_array()
@@ -401,7 +402,7 @@ believes(ann, lamp, knows_true) ^ann_learns [committed] {"acquisition":"told_by"
     assert_eq!(wants["notes"]["^deny"]["how"], "denies");
     assert_eq!(wants["notes"]["^ann_learns"]["state"], "knows_true");
 
-    // `voice` judges Bo's denial of his own want a lie without an extra belief.
+    // `voice` judges Bo's denial of his own want a lie.
     let voice = dir.ikb(&["slice", "voice", "bo", "--json"]).exits(0).json();
     assert_eq!(voice["notes"]["^deny"]["verdict"], "lie");
 

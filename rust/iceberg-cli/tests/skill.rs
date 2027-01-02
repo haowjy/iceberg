@@ -229,9 +229,10 @@ fn put(dir: &Dir, lines: &str) {
     dir.write("world.ikb", &(world.join("\n") + "\n"));
 }
 
-/// The story that the guide starts with.
+/// The story that the guide's shell blocks build on.
 fn opening() -> String {
-    let block = blocks(MAIN, "bash")[0];
+    let all = blocks(MAIN, "bash");
+    let block = all.iter().find(|b| b.contains("> world.ikb")).unwrap();
     let lines: Vec<&str> = block.lines().collect();
     let start = lines.iter().position(|l| l.ends_with("<<'IKB'")).unwrap() + 1;
     let end = lines[start..].iter().position(|l| *l == "IKB").unwrap() + start;

@@ -256,9 +256,9 @@ enum Cmd {
         target: Option<String>,
         #[command(flatten)]
         view: View,
-        /// Most records, at most 15
-        #[arg(long, default_value_t = MAX_LIMIT)]
-        limit: usize,
+        /// Most records (15 maximum except trace_forward, which defaults to all)
+        #[arg(long)]
+        limit: Option<usize>,
         /// How far sightlines and the traces reach, at most 4
         #[arg(long, value_name = "N")]
         max_hops: Option<usize>,
@@ -604,7 +604,7 @@ fn run_command(cli: &Cli) -> Result<Answer> {
                 commitment: *commitment,
                 before_page: *before_page,
                 detail: detail.unwrap_or_default(),
-                limit: Some(*limit),
+                limit: *limit,
                 ..SliceOptions::for_key(&view.key())
             };
             let result = reads::slice(&for_view(view.mode)?, *slice, target.as_deref(), &options)?;
