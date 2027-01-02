@@ -812,17 +812,14 @@ impl Event {
         .chain(self.teller.as_deref())
     }
 
-    pub(crate) fn on_scene(&self, who: &str) -> bool {
+    /// Characters who directly witness an event.
+    pub(crate) fn witnesses_char(&self, holder: &str) -> bool {
         self.actors
             .iter()
             .chain(&self.participants)
-            .any(|c| c == who)
-            || self.teller.as_deref() == Some(who)
-    }
-
-    /// Characters who directly witness an event.
-    pub(crate) fn witnesses_char(&self, holder: &str) -> bool {
-        self.on_scene(holder) || self.observers.iter().any(|c| c == holder)
+            .chain(&self.observers)
+            .any(|c| c == holder)
+            || self.teller.as_deref() == Some(holder)
     }
 }
 

@@ -327,27 +327,6 @@ fn keep_story(records: &mut Records, key: &ProjectionKey) {
     }
     exclude_claims(records, &mut hidden);
     records.retain(|id, _| !hidden.contains(id));
-    // An observer gets the summary and can hear speech, but has no seat in the room.
-    if let Some(who) = pov.as_deref() {
-        for r in records.values_mut() {
-            let Body::Event(e) = &mut r.body else {
-                continue;
-            };
-            if r.frame_id.is_some() {
-                continue;
-            }
-            // The people on stage need not know who is watching.
-            e.observers.retain(|c| c == who);
-            if !e.observers.is_empty() && !e.on_scene(who) {
-                e.actors.clear();
-                e.participants.clear();
-                e.kills.clear();
-                e.posthumous_actors.clear();
-                e.mentions.clear();
-                e.location_id = None;
-            }
-        }
-    }
     for id in narration {
         if let Some(Record {
             body: Body::Saying(s),
@@ -713,7 +692,7 @@ fn project_pov(
         .collect();
     let meetings: Vec<_> = snap
         .events()
-        .filter(|(r, e)| allowed.contains(r.id.as_str()) && e.on_scene(pov))
+        .filter(|(r, e)| allowed.contains(r.id.as_str()) && e.witnesses_char(pov))
         .map(|(_, e)| e)
         .collect();
     // A road into the room does not put us there. Even without a
