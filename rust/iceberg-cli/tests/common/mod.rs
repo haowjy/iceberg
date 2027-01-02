@@ -1,8 +1,9 @@
 //! A project in a temporary folder, and the compiled program run on it.
 #![allow(dead_code)] // each test file uses a part of it
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, ChildStdout, Command, Output, Stdio};
 use tempfile::TempDir;
 
 pub struct Dir(TempDir);
@@ -141,5 +142,77 @@ impl Dir {
             .env("PATH", std::env::join_paths(paths).unwrap())
             .output()
             .unwrap())
+    }
+}
+
+/// An `ikb mcp` child process driven over its real stdin/stdout pipes.
+pub struct McpServer {
+    child: Child,
+    out: BufReader<ChildStdout>,
+    id: i64,
+}
+
+impl McpServer {
+    pub fn start(dir: &Dir, args: &[&str]) -> Self {
+        let mut command = dir.command(&["mcp"]);
+        let mut child = command
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        Self { child, out, id: 0 }
+    }
+
+    pub fn locked(dir: &Dir, lock: &[&str]) -> Self {
+        Self::start(dir, &[&["--profile", "pov-read"], lock].concat())
+    }
+
+    pub fn send(&mut self, line: &str) {
+        let stdin = self.child.stdin.as_mut().unwrap();
+        writeln!(stdin, "{line}").unwrap();
+        stdin.flush().unwrap();
+    }
+
+    pub fn read(&mut self) -> Value {
+        let mut line = String::new();
+        self.out.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    pub fn ask(&mut self, method: &str, params: Value) -> Value {
+        self.id += 1;
+        let message = json!({"jsonrpc": "2.0", "id": self.id, "method": method, "params": params});
+        self.send(&message.to_string());
+        let answer = self.read();
+        assert_eq!(
+            (&answer["jsonrpc"], &answer["id"]),
+            (&json!("2.0"), &json!(self.id))
+        );
+        answer
+    }
+
+    pub fn tools(&mut self) -> Vec<Value> {
+        self.ask("tools/list", json!({}))["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+
+    /// What a tool answered, whether or not it is a refusal.
+    pub fn call(&mut self, name: &str, args: Value) -> Value {
+        let answer = self.ask("tools/call", json!({"name": name, "arguments": args}));
+        match answer["result"]["content"][0]["text"].as_str() {
+            Some(text) => serde_json::from_str(text).unwrap(),
+            None => answer["error"].clone(),
+        }
+    }
+}
+
+impl Drop for McpServer {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let _ = self.child.wait();
     }
 }

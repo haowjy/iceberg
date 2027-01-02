@@ -52,7 +52,7 @@ struct Args {
 
 struct Tool {
     name: &'static str,
-    description: &'static str,
+    description: String,
     required: Vec<&'static str>,
     /// Each argument's JSON schema.
     takes: Map<String, Value>,
@@ -61,7 +61,7 @@ struct Tool {
 impl Tool {
     fn new(
         name: &'static str,
-        description: &'static str,
+        description: impl Into<String>,
         required: &[&'static str],
         takes: Value,
     ) -> Self {
@@ -70,7 +70,7 @@ impl Tool {
         };
         Self {
             name,
-            description,
+            description: description.into(),
             required: required.to_vec(),
             takes,
         }
@@ -146,12 +146,14 @@ fn shared(mode: ProjectionMode) -> [Value; 5] {
     let list = json!({"type": "array", "items": {"type": "string"}});
     let few = json!({"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": MAX_LIMIT});
     let kinds = json!({"type": "array", "items": {"type": "string", "enum": mode.node_kinds()}});
+    let names: Vec<String> = Slice::for_mode(mode).into_iter().map(Slice::name).collect();
     let from_zero = json!({"type": "integer", "minimum": 0});
     [
         json!({"query": text, "kinds": kinds, "limit": few, "offset": from_zero}),
         json!({"place_id": text, "char_ids": list, "limit": few}),
         json!({"record_id": text}),
         json!({
+            "slice_name": {"type": "string", "enum": names},
             "target_id": text, "limit": few, "kind": text,
             "max_hops": {"type": "integer", "minimum": 0, "maximum": 4},
         }),
@@ -167,8 +169,41 @@ fn detail(levels: &[&str]) -> Value {
     json!({"detail": {"type": "string", "enum": levels, "default": "compact"}})
 }
 
-const MERMAID: &str =
-    "Draw the story as a Mermaid diagram, or with center_id what is within hops of that node.";
+fn slice_description(mode: ProjectionMode) -> String {
+    let available = Slice::for_mode(mode);
+    let mut parts = vec![format!(
+        "Answer one question about the story, with at most {MAX_LIMIT} records."
+    )];
+    let group = |s: &Slice| {
+        if mode == ProjectionMode::Author {
+            s.spec().group
+        } else {
+            "Slices"
+        }
+    };
+    for items in available.chunk_by(|a, b| group(a) == group(b)) {
+        let descriptions = items
+            .iter()
+            .map(|s| {
+                let spec = s.spec();
+                let target = match spec.target {
+                    SliceTarget::None => String::new(),
+                    SliceTarget::Optional("target_id") => " [target_id]".into(),
+                    SliceTarget::Required("target_id") => " target_id".into(),
+                    SliceTarget::Optional(arg) => format!(" [target_id: {arg}]"),
+                    SliceTarget::Required(arg) => format!(" target_id: {arg}"),
+                };
+                format!("{}{target} ({})", s.name(), spec.summary)
+            })
+            .collect::<Vec<_>>();
+        parts.push(format!(
+            "{}: {}.",
+            group(&items[0]),
+            descriptions.join("; ")
+        ));
+    }
+    parts.join(" ")
+}
 
 fn author_tools() -> Vec<Tool> {
     let [find, pov, recall, slice, mermaid] = shared(ProjectionMode::Author);
@@ -188,10 +223,9 @@ fn author_tools() -> Vec<Tool> {
     );
     let levels = detail(&["compact", "names_only", "full"]);
     let few = json!({"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": MAX_LIMIT});
-    let slices: Vec<_> = Slice::ALL.map(Slice::name).into();
     let slice_only = json!({
-        "slice_name": {"type": "string", "enum": slices}, "before_page": number,
-        "commitment": {"type": "string", "enum": ["promised", "ambient", "dropped", "all"]},
+        "before_page": number,
+        "commitment": {"description":"open_setups: defaults to promised", "type": "string", "enum": ["promised", "ambient", "dropped", "all"]},
     });
     vec![
         Tool::new(
@@ -225,19 +259,7 @@ fn author_tools() -> Vec<Tool> {
         ),
         Tool::new(
             "ikb_slice",
-            "Answer one question about the story, with at most 15 records. Planning: open_setups (promises not yet \
-             paid off; commitment for other tiers), needs_plant (before_page), readiness (planned scenes that are not \
-             ready; page is where the draft stands), reader_knows, problems (open Problems and workarounds in a Part \
-             or the whole book, what they lead back to, enclosing premises, and counts from without). About target_id: \
-             what_knows (a character), sightlines (a place), trace_back and trace_forward (what it rests on, what \
-             rests on it), relations (kind), scheme (steps and roles by storyline), shape (outline Parts, contents and joins; omit target for the top), \
-             questions (openings, answers and surprises; a Thread for scene movement), tales (tellings, or one telling and its contents), without (what falls, is shaken, is left hanging, and which keeps are among them without a \
-             record or Part), voice (a Voice or Char: lies, mistakes, withholdings, names and likenings), image (an \
-             Image: appearances in page order, real things, unlinked pairs), told (everything said about a record, \
-             naming delay, unlabelled mentions, recognition), wants (scene, character, group, want or whole book), \
-             expectations (a target, expectation or whole book: guesses, clues, reveal and who knew), \
-             parallels (sides, corresponding pieces, page order, gaps and who says it aloud), \
-             needs (a passage, term or whole book and when each was explained).",
+            slice_description(ProjectionMode::Author),
             &["slice_name"],
             with(with(slice, slice_only), with(view.clone(), levels.clone())),
         ),
@@ -248,7 +270,12 @@ fn author_tools() -> Vec<Tool> {
             &["target"],
             with(json!({"target": text, "limit": few}), levels),
         ),
-        Tool::new("ikb_mermaid", MERMAID, &[], with(mermaid, view)),
+        Tool::new(
+            "ikb_mermaid",
+            "Draw the story as a Mermaid diagram, or with center_id what is within hops of that node.",
+            &[],
+            with(mermaid, view),
+        ),
         Tool::new(
             "ikb_help",
             "Look up a section of the Iceberg schema or error repair guide on demand. Examples: \"schema\", \
@@ -265,60 +292,40 @@ fn view_tools(mode: ProjectionMode) -> Vec<Tool> {
     let [find, pov, recall, slice, mermaid] = shared(mode);
     // `full` would add source spans, which name the files a record comes up in later.
     let levels = detail(&["compact", "names_only"]);
-    let slices = |names: &[&str]| json!({"slice_name": {"type": "string", "enum": names}});
     let find = Tool::new(
         "ikb_find",
         "Search the story by words; returns IDs. offset skips the first matches.",
         &["query"],
         find,
     );
-    let mermaid = Tool::new("ikb_mermaid", MERMAID, &[], mermaid);
-    let slice = |about: &'static str, names: &[&str]| {
-        Tool::new(
-            "ikb_slice",
-            about,
-            &["slice_name"],
-            with(slice.clone(), with(slices(names), levels.clone())),
-        )
-    };
+    let mermaid = Tool::new(
+        "ikb_mermaid",
+        "Draw the story as a Mermaid diagram, or with center_id what is within hops of that node.",
+        &[],
+        mermaid,
+    );
+    let slice = Tool::new(
+        "ikb_slice",
+        slice_description(mode),
+        &["slice_name"],
+        with(slice, levels.clone()),
+    );
     if mode == ProjectionMode::Reader {
-        let about = "Answer one question about the story, with at most 15 records: open_setups (what is still open), \
-                     reader_knows. About target_id: sightlines (a place), trace_back and trace_forward (what it rests \
-                     on, what rests on it), relations (kind).";
-        let names = [
-            "open_setups",
-            "reader_knows",
-            "sightlines",
-            "trace_back",
-            "trace_forward",
-            "relations",
-        ];
         let recall = Tool::new(
             "ikb_recall",
             "One record with its source quotes, and what planted it.",
             &["record_id"],
             recall,
         );
-        return vec![find, recall, slice(about, &names), mermaid];
+        return vec![find, recall, slice, mermaid];
     }
-    let about = "Answer one question about the story, with at most 15 records: open_setups (what is still open). About \
-                 target_id: what_knows (the character), sightlines (a place), trace_back and trace_forward (what it \
-                 rests on, what rests on it), relations (kind).";
-    let names = [
-        "open_setups",
-        "what_knows",
-        "sightlines",
-        "trace_back",
-        "trace_forward",
-        "relations",
-    ];
     let pov = Tool::new(
         "ikb_pov",
         "Everything the character knows, or with a place or people, the limit things nearest them.",
         &[],
-        with(pov, levels.clone()),
+        with(pov, levels),
     );
-    vec![pov, find, slice(about, &names), mermaid]
+    vec![pov, find, slice, mermaid]
 }
 
 struct Server {
@@ -548,20 +555,8 @@ fn check_all(project: &Project, pack: Option<Pack>) -> Result<Value> {
 }
 
 fn help(topic: &str) -> Result<Value> {
-    match skill_help(topic) {
+    match resolve_help(topic) {
         Ok(content) => Ok(json!({"ok": true, "topic": topic, "content": content})),
-        Err(problem) => {
-            let err = Error::new(
-                problem,
-                "Use \"schema\", \"schema:<kind>\", \"errors\", or \"errors:<rule_or_code>\"",
-            );
-            Err(match topic.trim().split_once(':') {
-                Some((p, _)) if p.eq_ignore_ascii_case("schema") => {
-                    err.options(SCHEMA_TOPICS.iter().copied())
-                }
-                Some((p, _)) if p.eq_ignore_ascii_case("errors") => err.options(error_rules()),
-                _ => err.options(["schema", "schema:<kind>", "errors", "errors:<rule_or_code>"]),
-            })
-        }
+        Err(e) => Err(Error::new(e.message, e.advice).options(e.options)),
     }
 }

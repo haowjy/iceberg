@@ -26,7 +26,6 @@ pub fn redact_for_rating(rec: &Record, ceiling: ContentRating) -> Record {
         keep: rec.keep,
         content_rating: rec.content_rating,
         provenance: rec.provenance,
-        variance: rec.variance,
         attestation: rec.attestation,
         valid_from_story: rec.valid_from_story,
         valid_until_story: rec.valid_until_story,
@@ -48,7 +47,6 @@ fn body(body: Body) -> Body {
             aliases: x.aliases,
             lang: x.lang,
             lifecycle: x.lifecycle,
-            external_id: x.external_id,
             ..Default::default()
         }),
         Body::Place(x) => Body::Place(Place {
@@ -57,7 +55,6 @@ fn body(body: Body) -> Body {
             aliases: x.aliases,
             lang: x.lang,
             parent_place_id: x.parent_place_id,
-            external_id: x.external_id,
             ..Default::default()
         }),
         Body::Object(x) => Body::Object(Object {
@@ -69,7 +66,6 @@ fn body(body: Body) -> Body {
             concealed: x.concealed,
             condition: x.condition,
             quantity: x.quantity,
-            external_id: x.external_id,
             ..Default::default()
         }),
         Body::Event(x) => Body::Event(Event {
@@ -89,7 +85,6 @@ fn body(body: Body) -> Body {
             mentions: x.mentions,
             teller: x.teller,
             staging_pos: x.staging_pos,
-            external_id: x.external_id,
             ..Default::default()
         }),
         Body::Thread(x) => Body::Thread(Thread {
@@ -103,13 +98,11 @@ fn body(body: Body) -> Body {
             parent_id: x.parent_id,
             setup_event_id: x.setup_event_id,
             payoff_event_id: x.payoff_event_id,
-            deadline: x.deadline,
             visibility: x.visibility,
             closed_by: x.closed_by,
             stakes: x.stakes.map(|s| Stakes {
                 at_risk: s.at_risk,
                 for_char: s.for_char,
-                ..Default::default()
             }),
             commitment: x.commitment,
             target_payoff_page: x.target_payoff_page,
@@ -275,7 +268,6 @@ fn body(body: Body) -> Body {
             },
             acquisition: x.acquisition,
             modality: x.modality,
-            origin_event_id: x.origin_event_id,
             source_event: x.source_event,
             delivery_id: x.delivery_id,
         }),
@@ -291,8 +283,6 @@ fn body(body: Body) -> Body {
             t_page: x.t_page,
             t_story: x.t_story,
             value: x.value,
-            phase: x.phase,
-            cycle: x.cycle,
             secret: x.secret,
             ..Default::default()
         }),

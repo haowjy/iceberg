@@ -227,7 +227,6 @@ export type ProjectionKey =
 export interface SourceSpan {
   doc_id: string;
   quote?: string;
-  uri?: string;
 }
 
 /** A record with every field, defaults included. The fields beyond these depend on its kind. */

@@ -1,8 +1,6 @@
 //! Author-side passage lookup: the records on a passage (`FILE.md` or `FILE.md:LINE`), and those one step away.
 use super::*;
-use crate::dsl::is_id_field;
 use crate::schema::*;
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -180,51 +178,6 @@ pub fn passage_snapshot(maps: &RawKbMaps) -> Result<Snapshot, ProjectionError> {
     )
 }
 
-/// Walk a record's JSON with the single `ID_FIELDS` list to extract every `(field_path, target_id)` link.
-fn collect_json_refs(
-    value: &Value,
-    prefix: &str,
-    skip_edge_ends: bool,
-    out: &mut Vec<(String, String)>,
-) {
-    let Some(obj) = value.as_object() else { return };
-    for (k, v) in obj {
-        if k == "id" || (skip_edge_ends && matches!(k.as_str(), "src" | "dst")) {
-            continue;
-        }
-        let path = if prefix.is_empty() {
-            k.clone()
-        } else {
-            format!("{prefix}.{k}")
-        };
-        if is_id_field(k) {
-            match v {
-                Value::String(s) if !s.is_empty() => out.push((path, s.clone())),
-                Value::Array(arr) => {
-                    for item in arr {
-                        if let Some(s) = item.as_str().filter(|s| !s.is_empty()) {
-                            out.push((path.clone(), s.to_string()));
-                        }
-                    }
-                }
-                Value::Object(map) => {
-                    for (mk, mv) in map {
-                        if !mk.is_empty() {
-                            out.push((path.clone(), mk.clone()));
-                        }
-                        if let Some(s) = mv.as_str().filter(|s| !s.is_empty()) {
-                            out.push((path.clone(), s.to_string()));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        } else if v.is_object() {
-            collect_json_refs(v, &path, false, out);
-        }
-    }
-}
-
 /// Author-side query for the records on `file` (or `file:line`), and the records one step away.
 pub fn query_passage(
     parsed: &ParseResult,
@@ -291,7 +244,7 @@ pub fn query_passage(
     }
     on_passage.sort_unstable();
 
-    // Collect every record one step away from `on_passage_ids` using `ID_FIELDS` over record JSON.
+    // Collect every record one step away from `on_passage_ids`.
     let mut neighbor_via: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut link = |neighbor: &str, via: String| {
         if !on_passage_ids.contains(neighbor) && snap.get(neighbor).is_some() {
@@ -323,27 +276,20 @@ pub fn query_passage(
         }
     }
 
-    for (map_name, map) in maps.maps() {
-        let is_edges = map_name == "edges";
-        for (id, raw_json) in map {
-            if snap.get(id).is_none() {
-                continue;
+    for (id, r) in &snap.records {
+        let is_edge = matches!(r.body, Body::Edge(_));
+        r.visit_refs(|field, target| {
+            if target.is_empty() || (is_edge && matches!(field, "src" | "dst")) {
+                return;
             }
-            let Ok(val) = serde_json::from_str::<Value>(raw_json) else {
-                continue;
-            };
-            let mut refs = Vec::new();
-            collect_json_refs(&val, "", is_edges, &mut refs);
-            for (field, target) in refs {
-                let via = format!("{id}.{field} -> {target}");
-                if on_passage_ids.contains(id) {
-                    link(&target, via.clone());
-                }
-                if on_passage_ids.contains(&target) {
-                    link(id, via);
-                }
+            let via = format!("{id}.{field} -> {target}");
+            if on_passage_ids.contains(id) {
+                link(target, via.clone());
             }
-        }
+            if on_passage_ids.contains(target) {
+                link(id, via);
+            }
+        });
     }
 
     let is_static_entity = |r: &Record| {

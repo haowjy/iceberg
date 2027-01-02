@@ -151,7 +151,7 @@ impl<'a> Layout<'a> {
         self.inherit(id, |p| p.seen_by.as_deref())
     }
 
-    pub fn effective_distance(&self, id: &'a str) -> Option<(u8, &'a str)> {
+    pub fn effective_distance(&self, id: &'a str) -> Option<(Distance, &'a str)> {
         self.inherit(id, |p| p.distance)
     }
 
@@ -159,19 +159,6 @@ impl<'a> Layout<'a> {
         let (_, &id) = self.pages.range(..=page).next_back()?;
         (!id.is_empty()).then_some(id)
     }
-}
-
-/// Only an explicit date puts a record on a page. A reveal must also wait
-/// until the reader can see its target.
-fn page_of(r: &Record, snap: &Snapshot) -> Option<i64> {
-    let page = r.own_dates().page?;
-    let Body::Reader(x) = &r.body else {
-        return Some(page);
-    };
-    let target = snap
-        .get(&x.target)
-        .and_then(|t| Floors::of(t, &snap.records).page);
-    Some(page).max(target)
 }
 
 /// The Parts of a snapshot, with what its other records put on their pages.
@@ -240,7 +227,7 @@ impl<'a> Telling<'a> {
             {
                 continue;
             }
-            if let Some(page) = page_of(r, snap) {
+            if let Some(page) = r.placed_page(|id| snap.get(id).and_then(first_page)) {
                 let first = |map: &mut HashMap<_, i64>| {
                     let p = map.entry(target.id.as_str()).or_insert(page);
                     *p = page.min(*p);
@@ -445,7 +432,14 @@ impl<'a> Telling<'a> {
                     .snap
                     .records
                     .values()
-                    .filter_map(|r| Some((page_of(r, self.snap)?, r.id.as_str())))
+                    .filter_map(|r| {
+                        let p = r.placed_page(|id| {
+                            self.snap
+                                .get(id)
+                                .and_then(|t| Floors::of(t, &self.snap.records).page)
+                        })?;
+                        Some((p, r.id.as_str()))
+                    })
                     .collect();
                 rows.sort_unstable_by_key(|r| r.0);
                 rows

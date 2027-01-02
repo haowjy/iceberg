@@ -119,7 +119,6 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
                 needs(Some(&b.target), Must, "target");
                 needs(Some(&b.holder), Must, "holder");
                 needs(b.source_event.as_ref(), Reason, "source");
-                needs(b.origin_event_id.as_ref(), Reason, "origin");
                 needs(b.delivery_id.as_ref(), Reason, "delivery");
             }
             Body::Delivery(d) => {

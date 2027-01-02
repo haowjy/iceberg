@@ -28,7 +28,8 @@ pub use allow::*;
 use codes::*;
 pub use codes::{Code, CODES};
 pub use docs::{
-    error_rules, lookup_error, lookup_schema, skill_help, ERRORS_MD, SCHEMA_MD, SCHEMA_TOPICS,
+    error_rules, lookup_error, lookup_schema, resolve_help, schema_topics, skill_help, HelpError,
+    ERRORS_MD, SCHEMA_MD,
 };
 pub use dsl::{
     nfc, parse_dsl_files, AllowDirective, AllowedBy, ParseDiagnostic, ParseResult, Passage,

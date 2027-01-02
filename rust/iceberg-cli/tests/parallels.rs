@@ -2,8 +2,6 @@ mod common;
 
 use common::Dir;
 use serde_json::json;
-use std::fmt::Write;
-use std::time::Instant;
 
 #[test]
 fn a_change_crosses_each_parallel_once_and_stops() {
@@ -421,48 +419,4 @@ fn alignment_catches_inversion_behind_a_tie_and_rejects_disjoint_sides() {
         disjoint["notes"]["par:disjoint"]["order_matches"],
         json!(null)
     );
-}
-
-#[test]
-#[ignore = "time the release binary with --ignored --nocapture"]
-fn fifty_thousand_records() {
-    let mut book = String::new();
-    for n in 0..5000 {
-        writeln!(book,r#":: a{n} [Char committed] {{"name":"Mae"}}
-:: b{n} [Char committed] {{"name":"Jo"}}
-:: x{n} [Event committed] {{"summary":"Ask","t_page":1}}
-:: y{n} [Event committed] {{"summary":"Ask","t_page":4}}
-:: p{n} [Event committed] {{"summary":"Pay","t_page":2}}
-:: q{n} [Event committed] {{"summary":"Flee","t_page":5}}
-:: par:pair{n} [Parallel committed] {{"sides":["a{n}","b{n}"]}}
-:: par:first{n} [Parallel committed] {{"in":"par:pair{n}","sides":{{"a{n}":"x{n}","b{n}":"y{n}"}},"match":"same"}}
-:: par:last{n} [Parallel committed] {{"in":"par:pair{n}","sides":{{"a{n}":"p{n}","b{n}":"q{n}"}},"match":"opposite","unspoken":true}}
-says(a{n}, par:last{n}, asserts) ^line{n} [committed] {{}}"#).unwrap();
-    }
-    assert_eq!(book.lines().count(), 50_000);
-    let dir = Dir::new(&[("iceberg.toml", ""), ("book.ikb", &book)]);
-    dir.commit();
-    dir.edit(
-        "book.ikb",
-        "\"summary\":\"Pay\",\"t_page\":2}\n:: q0 ",
-        "\"summary\":\"Pay up\",\"t_page\":2}\n:: q0 ",
-    );
-    for args in [
-        &["check", "--no-base", "--json"][..],
-        &["check", "--json"],
-        &["slice", "parallels", "a0", "--json"],
-        &["slice", "without", "p0", "--json"],
-        &["slice", "trace_forward", "p0", "--json"],
-    ] {
-        let start = Instant::now();
-        let answer = dir.ikb(args).exits(0);
-        eprintln!("{args:?} {:?}", start.elapsed());
-        let report = answer.json();
-        match args[1] {
-            "parallels" => assert_eq!(report["notes"]["par:last0"]["said_anyway"], true),
-            "without" | "trace_forward" => assert_eq!(report["order"], json!(["p0", "q0"])),
-            "--json" => assert_eq!(report["edit_notes"][0]["counterparts"], json!(["q0"])),
-            _ => assert_eq!(report["warning_count"], 0),
-        }
-    }
 }

@@ -13,7 +13,7 @@ The author and the agent edit the text; Iceberg checks it. The CLI and the MCP s
   merge planner, projections, slices, Mermaid diagrams, and Markdown rendering.
   Must remain `wasm32-unknown-unknown` clean (no OS filesystem/threading dependencies).
   - `docs.rs` and `docs/` (`schema.md`, `errors.md`) — single source of truth for the schema and error repair guides,
-    with deterministic filtered lookups (`lookup_schema`, `lookup_error`, `skill_help`) shared by `ikb skill show`,
+    with deterministic filtered lookups (`lookup_schema`, `lookup_error`, `resolve_help`, `skill_help`, `schema_topics` derived from `NODE_KINDS`) shared by `ikb skill show`,
     the `read` MCP `ikb_help` tool, and WASM `skillHelp`.
   - `prose.rs` — single CommonMark-backed (`pulldown-cmark`) reading of a Markdown file (`parse_markdown`, `strip_comments`,
     `paragraphs`, `resolve_span`): HTML comments, case-insensitive hidden `<!-- ikb` blocks, visible fenced `ikb` blocks,
@@ -22,15 +22,15 @@ The author and the agent edit the text; Iceberg checks it. The CLI and the MCP s
   - `dsl.rs` — the only Line-DSL parser, for `*.ikb` text, hidden `<!-- ikb ... -->` comments, and visible fenced `ikb` blocks of `.md` files.
     Reads `prose::parse_markdown`, keeps its index in `ParseResult.documents`, attaches hidden records without explicit `spans`
     to the first paragraph with text after their comment, and checks syntax, header/body conflicts, intervals and duplicate IDs.
-    A new field that holds a record ID goes in `ID_FIELDS`, or an NFD spelling of it dangles and `passage` won't walk it.
+    A new field that holds a record ID goes in the `record_refs!` table in `schema.rs` (it generates `Record::visit_refs` and `is_id_field`), or an NFD spelling of it dangles and `passage` won't walk it.
   - `passage.rs` — `ParseResult::attachments` resolves all spans and crossed paragraphs for edit notes and `query_passage`.
     The author sees records on `file` or `file:line`,
-    then records one step away (walking record JSON with `ID_FIELDS`) and each record's own `file:line`, capped at `MAX_LIMIT`.
+    then records one step away (walking `Record::visit_refs` over the parsed `Snapshot`) and each record's own `file:line`, capped at `MAX_LIMIT`.
   - `allow.rs` — `@allow` hashes and suppression. The hash covers records as written, so reading and formatting must not fill in
     defaults, and a new warning must list what it rests on in `witness_ids`, which `refs` is matched against.
-  - `schema.rs` — every record type, typed. Fields are in the order a brief lists them.
+  - `schema.rs` — every record type, typed, plus single-source descriptors: `Record::audience` (`Story`, `Telling`, `Editorial`), `PUBLIC_NODE_KINDS`, `Record::visit_refs`, non-empty `Targets`, and bounded `Distance` (`1..=5`). Fields are in the order a brief lists them.
   - `snapshot.rs`, `redaction.rs`, `projections.rs`, `slices.rs`, `mermaid.rs`, `dsl_render.rs`, `markdown.rs` — views,
-    redaction, bounded slices, diagrams, and rendering over `RawKbMaps`.
+    redaction, bounded slices (`Slice::spec` owns group, audience, whole-plan cutoffs, target kind, and summaries, driving both `slices.rs` and `mcp.rs`), unified record dating (`body_page`, `own_dates`, `placed_page` in `snapshot.rs`), diagrams, and rendering over `RawKbMaps`.
     A new field stays out of a restricted or redacted view until `View::public` and `redaction::body` list it: both
     fill the rest with `..Default::default()`, so do not copy a record there with `..x`.
   - `parts.rs` — what each `Part` of the outline holds. A Part's contents follow from page numbers, so no record lists
@@ -59,8 +59,8 @@ The author and the agent edit the text; Iceberg checks it. The CLI and the MCP s
   - `files.rs`, `text.rs` — all-or-none `.ikb` file writes for `fmt` (under the project lock), plus `prose`
     (reader-clean Markdown via `iceberg_core::strip_comments`) and `render`. `fmt` touches `.ikb` files only and keeps each
     record exactly as written, because an `@allow` hash covers that.
-  - `mcp.rs` — JSON-RPC by hand over stdio. `view_tools` is what a locked `pov-read` server offers. A new argument there
-    must choose only within the view, and `tests/mcp.rs` must send it with and without hidden records.
+  - `mcp.rs` — JSON-RPC by hand over stdio. `view_tools` derives its slice menus and descriptions from `Slice::for_mode` and `Slice::spec`. A new argument there
+    must choose only within the view, and `tests/mcp.rs` must send it with and without hidden records (testing all 22 slices via `Slice::ALL`).
   - `skills/SKILL.md` — CLI mechanics guide, built into the binary and printed by `ikb skill show` (which also
     serves filtered `schema` and `errors` lookups from `iceberg-core`). `tests/skill.rs` runs the commands in order
     and applies every repair in `rust/iceberg-core/docs/errors.md`.

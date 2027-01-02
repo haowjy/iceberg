@@ -62,8 +62,8 @@ fn every_idea_in_tests_ideas_checks_and_answers() {
         .collect();
     files.sort();
     assert!(
-        files.len() >= 19,
-        "expected at least 19 idea files in {}, found {}",
+        files.len() >= 48,
+        "expected at least 48 idea files in {}, found {}",
         ideas_dir.display(),
         files.len()
     );

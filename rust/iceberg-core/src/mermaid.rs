@@ -132,6 +132,7 @@ pub fn to_mermaid(
 fn near(snap: &Snapshot, center: &str, hops: usize) -> Result<BTreeSet<String>, ProjectionError> {
     let center = snap.node(center).ok_or(ProjectionError::NotFoundOrHidden)?;
     let mut links = node_links(snap);
+    // A closure connects a diagram, but does not rank a scene's neighbors.
     for (r, t) in snap.threads() {
         for id in &t.closed_by {
             link(&mut links, &r.id, id);

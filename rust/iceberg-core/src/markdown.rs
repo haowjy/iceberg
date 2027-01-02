@@ -1,6 +1,5 @@
 //! Markdown for reading or for pasting into a prompt.
 use super::*;
-use crate::dsl::is_id_field;
 use crate::parts::Telling;
 use crate::schema::*;
 use serde_json::Value;

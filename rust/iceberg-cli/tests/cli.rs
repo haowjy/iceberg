@@ -509,6 +509,20 @@ fn find_filters_and_pages() {
 }
 
 #[test]
+fn recall_locates_the_plant_not_the_start_of_its_validity() {
+    let dir = project();
+    dir.write(
+        "plant.ikb",
+        r#":: clue [Event committed] {"summary":"A clue","t_page":2,"valid_from_page":6}
+clue -foreshadows-> f:poison ^plant [committed] {}
+"#,
+    );
+    dir.ikb(&["recall", "f:poison"])
+        .exits(0)
+        .has("planted by clue (page 2,");
+}
+
+#[test]
 fn recall_and_slice_and_mermaid() {
     let dir = project();
     let plan = ":: t:cup [Thread committed] {\"summary\":\"Whose cup?\",\"commitment\":\"promised\",\"setup_event_id\":\"e:toast\"}\n\

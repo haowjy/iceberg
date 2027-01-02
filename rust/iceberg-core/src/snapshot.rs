@@ -175,19 +175,39 @@ impl Record {
             )
     }
 
-    pub(crate) fn own_dates(&self) -> Floors {
-        let (page, story) = match &self.body {
-            Body::Event(e) => (e.t_page, e.t_story),
-            Body::Part(p) => (p.from_page, None),
-            Body::Signal(s) => (s.t_page, s.t_story),
-            Body::Saying(s) => (s.t_page, s.t_story),
-            Body::Delivery(d) => (None, d.t_story),
-            Body::Reader(r) => (r.revealed_at_page, None),
-            _ => (None, None),
+    /// Explicit page on the record body itself, ignoring `valid_from_page`.
+    pub fn body_page(&self) -> Option<i64> {
+        match &self.body {
+            Body::Event(e) => e.t_page,
+            Body::Part(p) => p.from_page,
+            Body::Signal(s) => s.t_page,
+            Body::Saying(s) => s.t_page,
+            Body::Reader(r) => r.revealed_at_page,
+            _ => None,
+        }
+    }
+
+    /// Explicit page and story time on this record itself (without walking what it rests on).
+    pub fn own_dates(&self) -> Floors {
+        let story = match &self.body {
+            Body::Event(e) => e.t_story,
+            Body::Signal(s) => s.t_story,
+            Body::Saying(s) => s.t_story,
+            Body::Delivery(d) => d.t_story,
+            _ => None,
         };
         Floors {
-            page: self.valid_from_page.max(page),
+            page: self.valid_from_page.max(self.body_page()),
             story: self.valid_from_story.max(story),
+        }
+    }
+
+    /// Explicit page on this record, waiting for its target when it is a Reader assertion.
+    pub(crate) fn placed_page(&self, target_page: impl FnOnce(&str) -> Option<i64>) -> Option<i64> {
+        let page = self.own_dates().page?;
+        match &self.body {
+            Body::Reader(x) => Some(page).max(target_page(&x.target)),
+            _ => Some(page),
         }
     }
 }

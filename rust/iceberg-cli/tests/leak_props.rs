@@ -2,11 +2,9 @@
 //! (including line starts, CRLF endings, and hidden secret `<!-- ikb -->` records)
 //! never change any restricted (`pov` / `reader`) CLI or locked MCP answer.
 mod common;
-use common::Dir;
+use common::{Dir, McpServer};
 use proptest::prelude::*;
-use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use serde_json::json;
 
 const WORDS: &[&str] = &["river", "cup", "lamp", "smoke", "knife", "salt"];
 
@@ -157,59 +155,6 @@ plays(c:ann, zz, spy) ^zz_role [committed] {{"valid_from_page":2}}
     }
 }
 
-struct McpClient {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
-    next_id: i64,
-}
-
-impl McpClient {
-    fn start(dir: &Dir, args: &[&str]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_ikb"))
-            .arg("mcp")
-            .args(args)
-            .current_dir(dir.path(""))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdin = child.stdin.take().unwrap();
-        let stdout = BufReader::new(child.stdout.take().unwrap());
-        let mut client = Self {
-            child,
-            stdin,
-            stdout,
-            next_id: 1,
-        };
-        let _ = client.send("initialize", json!({"protocolVersion": "2025-11-25"}));
-        client
-    }
-
-    fn send(&mut self, method: &str, params: Value) -> Value {
-        let id = self.next_id;
-        self.next_id += 1;
-        let req = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        writeln!(self.stdin, "{req}").unwrap();
-        self.stdin.flush().unwrap();
-        let mut line = String::new();
-        self.stdout.read_line(&mut line).unwrap();
-        serde_json::from_str(&line).unwrap()
-    }
-
-    fn call(&mut self, name: &str, arguments: Value) -> Value {
-        self.send("tools/call", json!({"name": name, "arguments": arguments}))
-    }
-}
-
-impl Drop for McpClient {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 #[test]
 fn line_start_comment_repro_never_leaks_on_cli_or_locked_mcp() {
     for eol in ["\n", "\r\n"] {
@@ -279,8 +224,10 @@ fn line_start_comment_repro_never_leaks_on_cli_or_locked_mcp() {
             "9",
             "--include-quotes",
         ];
-        let mut mcp_a = McpClient::start(&bare, &lock);
-        let mut mcp_b = McpClient::start(&hidden, &lock);
+        let mut mcp_a = McpServer::start(&bare, &lock);
+        let mut mcp_b = McpServer::start(&hidden, &lock);
+        let _ = mcp_a.ask("initialize", json!({"protocolVersion": "2025-11-25"}));
+        let _ = mcp_b.ask("initialize", json!({"protocolVersion": "2025-11-25"}));
         for (tool, args) in [
             ("ikb_recall", json!({"record_id": "^r"})),
             ("ikb_find", json!({"query": "clue"})),
@@ -496,8 +443,10 @@ fn saying_non_interference_holds_on_cli_and_locked_mcp() {
         "--lock-page",
         "5",
     ];
-    let mut mcp_pov_a = McpClient::start(&dir_a, &pov_lock);
-    let mut mcp_pov_b = McpClient::start(&dir_b, &pov_lock);
+    let mut mcp_pov_a = McpServer::start(&dir_a, &pov_lock);
+    let mut mcp_pov_b = McpServer::start(&dir_b, &pov_lock);
+    let _ = mcp_pov_a.ask("initialize", json!({"protocolVersion": "2025-11-25"}));
+    let _ = mcp_pov_b.ask("initialize", json!({"protocolVersion": "2025-11-25"}));
     for (tool, args) in [
         ("ikb_pov", json!({})),
         ("ikb_pov", json!({"place_id":"p:wall","limit":2})),
@@ -546,8 +495,10 @@ fn saying_non_interference_holds_on_cli_and_locked_mcp() {
         "--lock-page",
         "5",
     ];
-    let mut mcp_r_a = McpClient::start(&dir_a_reader, &reader_lock);
-    let mut mcp_r_b = McpClient::start(&dir_b, &reader_lock);
+    let mut mcp_r_a = McpServer::start(&dir_a_reader, &reader_lock);
+    let mut mcp_r_b = McpServer::start(&dir_b, &reader_lock);
+    let _ = mcp_r_a.ask("initialize", json!({"protocolVersion": "2025-11-25"}));
+    let _ = mcp_r_b.ask("initialize", json!({"protocolVersion": "2025-11-25"}));
     for (tool, args) in [
         ("ikb_recall", json!({"record_id": "^heard"})),
         ("ikb_recall", json!({"record_id": "^nar_strange"})),

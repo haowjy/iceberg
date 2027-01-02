@@ -5,17 +5,22 @@ use std::{cmp::Reverse, collections::BinaryHeap};
 type Interval = (Option<i64>, Option<i64>);
 const WAIVERS: &[&str] = &["Fact", "Constraint"];
 
-type Scope<'a> = (&'a str, Option<&'a str>);
-type Claim<'a> = (&'a str, bool, Scope<'a>, &'a str, &'a str, Interval);
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Exclusive {
+    Location,
+    Custody,
+    Control,
+}
+
+type Scope<'a> = (bool, Option<&'a str>);
+type Claim<'a> = (&'a str, Exclusive, Scope<'a>, &'a str, &'a str, Interval);
 
 fn conflicts(mut claims: Vec<Claim<'_>>, report: &mut Report) {
-    claims.sort_unstable_by_key(|&(x, custody, scope, id, _, (start, _))| {
-        (x, custody, scope, start, id)
-    });
+    claims.sort_unstable_by_key(|&(x, kind, scope, id, _, (start, _))| (x, kind, scope, start, id));
     for group in claims.chunk_by(|a, b| (a.0, a.1, a.2) == (b.0, b.1, b.2)) {
         let mut ends = BinaryHeap::new();
-        let mut open: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-        for &(x, custody, _, id, owner, (start, end)) in group {
+        let mut open: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+        for (i, &(x, kind, _, id, owner, (start, end))) in group.iter().enumerate() {
             if !overlaps((start, end), (start, end)) {
                 continue;
             }
@@ -25,34 +30,35 @@ fn conflicts(mut claims: Vec<Claim<'_>>, report: &mut Report) {
                 }
                 ends.pop();
                 let ids = open.get_mut(other).unwrap();
-                ids.remove(old);
+                ids.remove(&old);
                 if ids.is_empty() {
                     open.remove(other);
                 }
             }
-            for (&other, ids) in &open {
-                if owner == other {
-                    continue;
+            let rivals = open.iter().filter(|&(&other, _)| owner != other);
+            if kind == Exclusive::Control {
+                // F2 reports only the earliest rival still open, not every pair.
+                if let Some(&first) = rivals.filter_map(|(_, ids)| ids.first()).min() {
+                    let prior = group[first].3;
+                    report.emit(TWO_CONTROLLERS, x, "controls", &[prior, id],
+                        "Exclusive control overlaps",
+                        format!("End {prior} or {id} with valid_until_story, or drop props.exclusive from one"));
                 }
-                for &prior in ids {
-                    let (code, field, message) = if custody {
-                        (TWO_HOLDERS, "holds", "Overlapping custody")
-                    } else {
-                        (TWO_LOCATIONS, "located_at", "Overlapping locations")
-                    };
-                    report.emit(
-                        code,
-                        x,
-                        field,
-                        &[prior, id],
-                        message,
-                        format!("Set valid_until_story on {prior} no later than {id} begins, or reject one of them"),
-                    );
+            } else {
+                let (code, field, message) = if kind == Exclusive::Custody {
+                    (TWO_HOLDERS, "holds", "Overlapping custody")
+                } else {
+                    (TWO_LOCATIONS, "located_at", "Overlapping locations")
+                };
+                for &index in rivals.flat_map(|(_, ids)| ids) {
+                    let prior = group[index].3;
+                    report.emit(code, x, field, &[prior, id], message,
+                        format!("Set valid_until_story on {prior} no later than {id} begins, or reject one of them"));
                 }
             }
-            open.entry(owner).or_default().insert(id);
+            open.entry(owner).or_default().insert(i);
             if let Some(t) = end {
-                ends.push(Reverse((t, owner, id)));
+                ends.push(Reverse((t, owner, i)));
             }
         }
     }
@@ -294,7 +300,6 @@ fn endpoints(rel: Rel) -> (&'static [&'static str], &'static [&'static str]) {
         Advances | Grants | Costs | Ends => (&["Event", "Part"], &["Want"]),
         Opposes => (&["Want"], &["Want"]),
         Needs => (&["Event", "Part", "Saying"], NODE_KINDS),
-        DisposedBy => (&["Thread"], &["Event", "Thread"]),
         Implies => (
             &["Constraint", "Fact"],
             &["Fact", "Constraint", "Group", "Event", "Edge"],
@@ -310,10 +315,9 @@ fn endpoints(rel: Rel) -> (&'static [&'static str], &'static [&'static str]) {
         ),
         MemberOf => (&["Char"], &["Group"]),
         Controls => (ENTITY, &["Place", "Object"]),
-        ShapedBy => (ENTITY, &["Event"]),
         Evokes => (&[], &["Image"]),
-        Contains | CausedBy | Foreshadows | PayoffFor | DependsOn | SimultaneousWith | Enables
-        | Rationalizes | CountsAgainst => (&[], &[]),
+        Contains | CausedBy | Foreshadows | PayoffFor | DependsOn | Enables | Rationalizes
+        | CountsAgainst => (&[], &[]),
     }
 }
 
@@ -438,7 +442,6 @@ impl Delivery {
             InitialFact => self.fact_id.as_ref() == Some(&b.target),
             SensoryClue => !secret && b.epistemic_state != Epistemic::KnowsTrue,
             VisualAction => !secret,
-            SystemNotice => false,
         }
     }
 }
@@ -453,7 +456,10 @@ impl<'a> Perception<'a> {
     ) {
         use Rel::*;
         let (src, dst) = (e.src.as_str(), e.dst.first());
-        let scope = (r.view(), r.frame_id.as_deref());
+        let scope = (
+            r.canon_status == Status::Hypothetical,
+            r.frame_id.as_deref(),
+        );
         let span = r.span();
         let exclusive = |x: &str, custody: bool| match live.get(x).map(|r| &r.body) {
             Some(Body::Char(_)) => !custody,
@@ -463,11 +469,13 @@ impl<'a> Perception<'a> {
         match e.rel {
             LocatedAt => {
                 if exclusive(src, false) {
-                    claims.push((src, false, scope, &r.id, dst, span));
+                    claims.push((src, Exclusive::Location, scope, &r.id, dst, span));
                 }
                 self.at.entry(src).or_default().push((dst, span));
             }
-            Holds if exclusive(dst, true) => claims.push((dst, true, scope, &r.id, src, span)),
+            Holds if exclusive(dst, true) => {
+                claims.push((dst, Exclusive::Custody, scope, &r.id, src, span))
+            }
             SightlineTo => self
                 .paths
                 .entry((src, dst))
@@ -592,14 +600,7 @@ pub(super) fn validate(
                 if let Some(parent) = &p.parent {
                     parallels_dag.add(parent, id);
                     if let Some(Body::Parallel(pp)) = live.get(parent.as_str()).map(|r| &r.body) {
-                        let two_distinct = match &pp.sides {
-                            Sides::Top(list) => list.len() >= 2,
-                            Sides::BySide(m) => {
-                                let mut vals = m.values();
-                                vals.next().is_some_and(|first| vals.any(|v| v != first))
-                            }
-                        };
-                        if !two_distinct {
+                        if pp.sides.distinct_pieces().len() < 2 {
                             report.emit(
                                 RECORD_INVALID,
                                 id,
@@ -919,7 +920,6 @@ pub(super) fn validate(
                     matches!(b.acquisition, Acquisition::Observed | Acquisition::Initial);
                 graph.reference(report, id, "target", &b.target, &[], remembered);
                 for (field, target, kinds) in [
-                    ("origin_event_id", &b.origin_event_id, &["Event"][..]),
                     ("source_event", &b.source_event, &["Event"][..]),
                     ("delivery_id", &b.delivery_id, &["Delivery", "Saying"][..]),
                 ] {
@@ -1445,15 +1445,8 @@ impl<'a> Canon<'a> {
                     truth_mode: Truth::UnknowableByDesign,
                     ..
                 })
-                | Body::Constraint(_)
-                | Body::Part(_)
-                | Body::Voice(_)
-                | Body::Image(_)
-                | Body::Problem(_)
-                | Body::Want(_)
-                | Body::Expectation(_)
-                | Body::Scheme(_)
-                | Body::Parallel(_) => continue,
+                | Body::Constraint(_) => continue,
+                _ if !r.is_story() => continue,
                 _ => r.tags(),
             };
             for tag in tags {
@@ -1587,8 +1580,15 @@ fn fiction(
                 if e.rel == Violates {
                     breach(live, &index, r, e, src, dst, report);
                 }
-                if e.rel == Controls && e.flag("exclusive") && overlaps(time, time) {
-                    claims.push(((b, r.view(), &r.frame_id), time, id, a));
+                if e.rel == Controls && e.flag("exclusive") {
+                    claims.push((
+                        b,
+                        Exclusive::Control,
+                        (false, r.frame_id.as_deref()),
+                        id,
+                        a,
+                        time,
+                    ));
                 }
                 let group = match e.rel {
                     Controls => src,
@@ -1620,25 +1620,7 @@ fn fiction(
             _ => {}
         }
     }
-    // Each later claim conflicts with the earliest one still open.
-    claims.sort_by_key(|&(asset, (start, _), id, _)| (asset, start, id));
-    for group in claims.chunk_by(|a, b| a.0 == b.0) {
-        let mut open: Vec<(Interval, &str, &str)> = Vec::new();
-        for &((asset, _, _), time, id, owner) in group {
-            open.retain(|&(prior, _, _)| overlaps(prior, time));
-            if let Some((_, rival, _)) = open.iter().find(|(_, _, other)| *other != owner) {
-                report.emit(
-                    TWO_CONTROLLERS,
-                    asset,
-                    "controls",
-                    &[rival, id],
-                    "Exclusive control overlaps",
-                    format!("End {rival} or {id} with valid_until_story, or drop props.exclusive from one"),
-                );
-            }
-            open.push((time, id, owner));
-        }
-    }
+    conflicts(claims, report);
 }
 
 /// F1 and F4 for one committed `violates` edge on a hard constraint.
