@@ -810,7 +810,13 @@ fn project_pov(
         &real_visible,
         |r| dated(r) || known.contains(r.id.as_str()),
         |r| !is_secret(r) || known.contains(r.id.as_str()),
-        |r, e| known.contains(r.id.as_str()) || !is_private(e),
+        // Hearing a tale is like having been there: it shows who was where with what,
+        // not what anyone felt or why it happened.
+        |r, e| {
+            known.contains(r.id.as_str())
+                || common(e)
+                || matches!(e.rel, Rel::LocatedAt | Rel::Holds) && !is_private(e)
+        },
     );
     edges.retain(|(_, e)| {
         real_visible.contains(e.src.as_str())

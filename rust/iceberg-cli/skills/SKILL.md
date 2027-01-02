@@ -111,7 +111,7 @@ ikb check
 - `common` facts reach everyone. For `local` facts and threads use `knows_true`, `suspects` or `uncertain`. A setup witness also sees a local thread. Use `knows_true` for secrets.
 - **`believes_false`, `misremembers`, `unaware`** never expose their target. For wrong guesses about a secret, write a separate `local` fact in the character's words.
 - Keep `Event.summary` safe for all present. Put lies and motives in `description` or separate records. Keep `public_role` safe across eras. `public_name` hides name and aliases. POV says `certain`/`disbelieves` and renders `lied_to` as `told_by`.
-- POV shows your own outgoing ties, positions and possessions you witness, paths between places, links marked `"props":{"public":true}` and links you know. `relates_to` is one-way (for shared ties like family, mark `public: true`, record both sides, or add a belief). For a cause or proof use `public` or a belief targeting the edge ID. `--place` or `--chars` puts the scene first. Only `--limit` shortens it.
+- POV shows your own outgoing ties, positions and possessions you witness, paths between places, links marked `"props":{"public":true}` and links you know. `relates_to` is one-way (for shared ties like family, mark `public: true`, record both sides, or add a belief). For a cause or proof use `public` or a belief targeting the edge ID. A tale shows its listeners who was where with what, never feelings or causes unless marked the same way. `--place` or `--chars` puts the scene first. Only `--limit` shortens it.
 
 Use `signal(concept, target, number)` for a measured change, not a belief. Write `-` in place of a missing signal target or an unknown `reader_knows` page.
 

@@ -3022,25 +3022,6 @@ fn superseded_telling_cannot_be_entered_via_inside() {
 }
 
 #[test]
-fn listener_sees_non_private_edges_inside_a_letter_or_tale() {
-    let story = r#"
-:: ann [Char committed] {"name":"Ann"}
-:: bo [Char committed] {"name":"Bo"}
-:: cy [Char committed] {"name":"Cy"}
-:: port [Place committed] {"name":"Port"}
-:: letter [Event committed] {"summary":"Ann reads Bo's letter","teller":"bo","observers":["ann"],"t_page":3,"t_story":6}
-:: fled [Event committed] {"summary":"Cy boarded the ship","frame_id":"letter","actors":["cy"],"location_id":"port","t_page":3,"t_story":2}
-cy -located_at-> port ^at_port [committed] {"frame_id":"letter","valid_from_page":3}
-cy -relates_to-> bo ^owes [committed] {"frame_id":"letter","valid_from_page":3,"props":{"frame":"owes fifty pounds"}}
-cy -relates_to-> bo ^hidden [committed] {"frame_id":"letter","valid_from_page":3,"props":{"public":false,"frame":"secretly hates him"}}
-"#;
-    let ann = view(story, &at_story(6, at_page(3, ProjectionKey::pov("ann"))));
-    assert!(ann.get("^at_port").is_some());
-    assert!(ann.get("^owes").is_some());
-    assert!(ann.get("^hidden").is_none());
-}
-
-#[test]
 fn flashback_overlap_uses_story_time() {
     let story = r#"
 :: ann [Char committed] {"name":"Ann"}
@@ -3052,4 +3033,46 @@ bo -located_at-> hall ^b [committed] {"valid_from_story":1,"valid_from_page":5}
     // Without a page cutoff, both were in the hall at story time 1 even though told on separate pages.
     let ann = view(story, &ProjectionKey::pov("ann"));
     assert!(ann.get("^b").is_some());
+}
+
+#[test]
+fn a_listener_learns_what_anyone_in_the_tale_would_have_seen() {
+    let story = |extra: &str| {
+        format!(
+            r#"
+:: ann [Char committed] {{"name":"Ann"}}
+:: bo [Char committed] {{"name":"Bo"}}
+:: cy [Char committed] {{"name":"Cy"}}
+:: port [Place committed] {{"name":"Port"}}
+:: ring [Object committed] {{"name":"Ring"}}
+:: letter [Event committed] {{"summary":"Ann reads Bo's letter","teller":"bo","observers":["ann"],"t_page":3,"t_story":6}}
+:: quarrel [Event committed] {{"summary":"Cy quarrels with Bo","frame_id":"letter","actors":["cy","bo"],"t_page":3,"t_story":1}}
+:: fled [Event committed] {{"summary":"Cy boards the ship","frame_id":"letter","actors":["cy"],"location_id":"port","t_page":3,"t_story":2}}
+cy -located_at-> port ^at_port [committed] {{"frame_id":"letter","valid_from_page":3}}
+cy -holds-> ring ^has_ring [committed] {{"frame_id":"letter","valid_from_page":3}}
+{extra}"#
+        )
+    };
+    let inner = |public: &str| {
+        story(&format!(
+            r#"cy -relates_to-> bo ^envies [committed] {{"frame_id":"letter","valid_from_page":3,"props":{{"frame":"envies him","public":{public}}}}}
+cy -located_at-> port ^lurks [committed] {{"frame_id":"letter","valid_from_page":3,"props":{{"public":{public}}}}}
+fled -caused_by-> quarrel ^why [committed] {{"frame_id":"letter","valid_from_page":3,"props":{{"public":{public}}}}}"#
+        ))
+    };
+    let key = at_story(6, at_page(3, ProjectionKey::pov("ann")));
+    let plain = transcript(&kb(&story("")), &key);
+    assert_same(&inner("false"), &plain, &key, "what a teller keeps back");
+
+    let unmarked = inner("true")
+        .replace(r#","public":true"#, "")
+        .replace(r#"{"public":true}"#, "{}");
+    let unmarked = project_snapshot(&kb(&unmarked), &key).unwrap();
+    for id in ["^envies", "^why"] {
+        assert!(!unmarked.records.contains_key(id), "guessed {id}");
+    }
+    let heard = project_snapshot(&kb(&inner("true")), &key).unwrap();
+    for id in ["^at_port", "^has_ring", "^lurks", "^envies", "^why"] {
+        assert!(heard.records.contains_key(id), "missing {id}");
+    }
 }
