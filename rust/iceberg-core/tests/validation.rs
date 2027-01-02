@@ -1151,6 +1151,36 @@ e:real -refutes-> e:bent ^ref [committed] {"frame_id":"e:parable","true_in_story
 }
 
 #[test]
+fn memberships_and_control_end_no_later_than_the_group() {
+    let story = r#"
+:: a [Char] {"name":"Al"}
+:: p [Place] {"name":"Pier"}
+:: g [Group] {"name":"Guild","valid_until_story":10}
+a -member_of-> g ^in {"valid_until_story":10}
+g -controls-> p ^run {"valid_until_story":9}
+"#;
+    let mut m = dsl(story);
+    assert!(check(&m).is_empty());
+    update(&mut m.edges, "^in", json!({"valid_until_story":11}));
+    update(
+        &mut m.edges,
+        "^run",
+        json!({"valid_from_story":10, "valid_until_story":null}),
+    );
+    let errors = check(&m);
+    assert_eq!(errors.len(), 2);
+    for d in errors {
+        assert_eq!(d.code, "group-dissolved");
+        assert_eq!(d.witness_ids, ["g"]);
+        assert!(d.advice.unwrap().contains("10"));
+    }
+    update(&mut m.nodes, "g", json!({"valid_until_story":null}));
+    assert!(check(&m).is_empty());
+    update(&mut m.nodes, "g", json!({"dissolved":true}));
+    assert!(!check(&m).is_empty());
+}
+
+#[test]
 fn each_change_of_hands_needs_a_new_scene() {
     let story = r#"
 :: a [Char] {"name":"Anna"}

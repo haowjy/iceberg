@@ -904,8 +904,6 @@ pub struct Group {
     pub public_face: String,
     pub leader_id: Option<String>,
     pub home_place_id: Option<String>,
-    #[serde(default)]
-    pub dissolved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]

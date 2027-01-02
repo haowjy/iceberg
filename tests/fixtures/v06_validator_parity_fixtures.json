@@ -1407,7 +1407,7 @@
       "maps": {
         "nodes": {
           "c:b": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"c:b\",\"kind\":\"Char\",\"name\":\"Bob\",\"provenance\":\"author_stated\",\"tags\":[]}",
-          "g:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"dissolved\":true,\"id\":\"g:1\",\"kind\":\"Group\",\"name\":\"Guild\",\"provenance\":\"author_stated\",\"tags\":[],\"valid_from_story\":5}"
+          "g:1": "{\"canon_status\":\"committed\",\"description\":\"\",\"id\":\"g:1\",\"kind\":\"Group\",\"name\":\"Guild\",\"provenance\":\"author_stated\",\"tags\":[],\"valid_until_story\":5}"
         },
         "edges": {
           "^m": "{\"canon_status\":\"committed\",\"dst\":\"g:1\",\"id\":\"^m\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"member_of\",\"src\":\"c:b\",\"valid_until_story\":6}"
@@ -1424,7 +1424,7 @@
           "^m"
         ]
       ],
-      "notes": "member_of edge overlapping a dissolved group fires F3."
+      "notes": "The group ends at 5 and the membership lasts until 6."
     },
     {
       "name": "e2_invalid_span_missing_doc_or_quote",

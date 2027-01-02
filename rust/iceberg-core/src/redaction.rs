@@ -145,7 +145,6 @@ fn body(body: Body) -> Body {
             lang: x.lang,
             leader_id: x.leader_id,
             home_place_id: x.home_place_id,
-            dissolved: x.dissolved,
             ..Default::default()
         }),
         Body::Constraint(x) => Body::Constraint(Constraint {

@@ -197,7 +197,7 @@ c:ann -controls-> p:cellar ^ann_runs [committed] {"props":{"exclusive":true},"va
 
 ## `F3_DEAD_LEADER_OR_DISSOLVED_GROUP`
 
-`leader-dead`: a group keeps a leader who has died. Name the next one, or end the group with `valid_until_story`. `group-dissolved`: a membership or control outlasts a `dissolved` group; end it with `valid_until_story`.
+`leader-dead`: a group keeps a leader who has died. Name the next one, or end the group with `valid_until_story`. `group-dissolved` means `member_of` or `controls` outlasts its group. Set the link’s `valid_until_story` at or before the group’s end.
 
 ```ikb
 :: g:guild [Group committed] {"name":"Vintners","leader_id":"c:ann"}

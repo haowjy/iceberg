@@ -967,6 +967,30 @@ pub(super) fn validate(
                     continue;
                 };
                 match e.rel {
+                    MemberOf | Controls if pack == Pack::Fiction => {
+                        let group = if e.rel == Controls { src } else { dst };
+                        let Some(end) = group.valid_until_story else {
+                            continue;
+                        };
+                        if matches!(group.body, Body::Group(_))
+                            && group.frame_id == r.frame_id
+                            && r.valid_until_story.is_none_or(|t| t > end)
+                        {
+                            let advice = if r.valid_from_story.is_some_and(|t| t >= end) {
+                                format!("Move {id} before {end} or remove it")
+                            } else {
+                                format!("Set valid_until_story on {id} to {end} or earlier")
+                            };
+                            report.emit(
+                                GROUP_DISSOLVED,
+                                id,
+                                "valid_until_story",
+                                &[&group.id],
+                                format!("{id} outlasts {} which ends at {end}", group.id),
+                                advice,
+                            );
+                        }
+                    }
                     Enables if !exempt => causal.add(a, b),
                     Contains => {
                         places.entry(frame).or_default().add(a, b);
@@ -1520,7 +1544,6 @@ fn fiction(
             }
             Body::Group(Group {
                 leader_id: Some(leader),
-                dissolved: false,
                 ..
             }) => {
                 if deaths
@@ -1554,32 +1577,6 @@ fn fiction(
                 }
                 if e.rel == Controls && e.flag("exclusive") {
                     claims.push((b, r.frame_id.as_deref(), id, a, time));
-                }
-                let group = match e.rel {
-                    Controls => src,
-                    MemberOf => dst,
-                    _ => continue,
-                };
-                if matches!(
-                    group.body,
-                    Body::Group(Group {
-                        dissolved: true,
-                        ..
-                    })
-                ) && group.frame_id == r.frame_id
-                    && overlaps(time, group.span())
-                {
-                    report.emit(
-                        GROUP_DISSOLVED,
-                        id,
-                        if e.rel == Controls { "src" } else { "dst" },
-                        &[&group.id],
-                        "Relation overlaps group dissolution",
-                        format!(
-                            "Set valid_until_story on {id} to before {} dissolves",
-                            group.id
-                        ),
-                    );
                 }
             }
             _ => {}
