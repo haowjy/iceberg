@@ -31,7 +31,6 @@ cat > world.ikb <<'IKB'
 :: c:bo [Char committed] {"name":"Bo"}
 :: p:hall [Place committed] {"name":"Great Hall"}
 :: p:cellar [Place committed] {"name":"Cellar"}
-c:ann -located_at-> p:hall ^ann_at [committed] {"valid_from_page":3,"valid_from_story":3}
 
 # The toast
 :: e:toast [Event committed] {"summary":"Bo proposes a toast","t_page":3,"t_story":3,"location_id":"p:hall","actors":["c:bo"],"observers":["c:ann"]}
@@ -41,7 +40,7 @@ IKB
 ikb check
 ```
 
-Everyone present, including observers, stays at an Event’s location until their next move. Use `located_at` between scenes. A `unique` object follows its holder until the next `holds` or `located_at`. Name it in the transfer Event’s `mentions`. Use `valid_until_story` or `valid_until_page` for an end without a successor.
+Everyone present, observers included, stays at the Event’s location until their next move. Use `located_at` between scenes. A `unique` object follows its holder until the next `holds` or `located_at`. Name it in the transfer Event’s `mentions`. Use `valid_until_story` or `valid_until_page` to leave a gap. When a Group ends, end `member_of` and `controls` by its `valid_until_story`.
 
 `ikb slice relations c:bo --kind located_at --page 3` gives Bo’s last place. Add `--mode pov --pov c:ann` for Ann’s last sighting.
 
@@ -112,10 +111,10 @@ ikb fmt
 ikb check
 ```
 
-- Facts, rules (`Constraint`) and Threads default to `local`. Use `knows_true`, `suspects` or `uncertain` to show one to a character. Seeing the setup alone never gives them the question. Set `visibility` to `common` for everyone or `secret` for knowledge only. A secret rule needs the same evidence as a secret Fact. `rigor` governs enforcement.
+- Facts, rules (`Constraint`) and Threads default to `local`. Show them through `knows_true`, `suspects` or `uncertain`. Witnessing a setup alone gives no question away. Use `common` for everyone or `secret` for knowledge only. `rigor` governs enforcement.
 - **`believes_false`, `misremembers`, `unaware`** never expose their target. For wrong guesses about a secret, write a separate `local` fact in the character's words.
 - Write names (`public_name` can replace a name), `public_role`, `public_face`, signs and `Event.summary` for everyone who sees them. Write `skills_and_limits` and `boundaries` as the character knows them. Keep private interpretations in `description`, `motive`, `wound` or `blind_spots`. POV says `certain`/`disbelieves` and renders `lied_to` as `told_by`.
-- Everyone listed on an Event knows the others are there, `observers` included. Leave off anyone unseen or elsewhere, and write what reaches them: `delivery(ada, visual_action)` with the `event_id` if she saw it, or `delivery(ada, sensory_clue) ^tap [committed] {"event_id":"e:below","summary":"Upstairs, Ada hears one clink."}` if she only heard. A clue gives away neither the room nor who made it.
+- Everyone at an Event knows who else is there. For an unseen witness use `delivery(ada, visual_action)` with the `event_id` and `summary`. For sound alone, `delivery(ada, sensory_clue) ^tap {"event_id":"e:below","summary":"One clink."}` gives away neither room nor source.
 - Leave permanent `connected_to`, `sightline_to` and `sound_bleeds_to` links undated. They show even at a page cut once both places are known. Mark secret paths `"props":{"public":false}`.
 - POV shows your own outgoing ties, positions and possessions you witness, links marked `"props":{"public":true}` and links you know. `relates_to` is one-way (for shared ties like family, mark `public: true`, record both sides, or add a belief). For a cause or proof use `public` or a belief targeting the edge ID. A tale shows its listeners who was where with what, never feelings or causes unless marked the same way. `--place` or `--chars` puts the scene first. Only `--limit` shortens it.
 
@@ -184,7 +183,7 @@ ikb check
 ## Planning, outline, tales, and schemes
 
 - A `promised` Thread opens at `setup_event_id` and closes at `payoff_event_id`. Put both on the Thread. Use `foreshadows` between scenes.
-- **Outline (`Part`):** nests via `parent_id`; `from_page` spans until the next sibling starts; optional `pace` (`scene`/`summary`/`pause`/`ellipsis`). `shape` counts turning points, `news`, questions, and sibling `join`s (`because`/`but`/`why later`/`then`). `questions` classifies suspense vs. curiosity and surprises. Low counts or `then` are questions, never faults.
+- **Outline** A `Part` runs from `from_page` until the next sibling starts. Set `parent_id` to inherit `level`, `voice`, `seen_by`, `distance` and `pace`. Override any of them. `shape` counts turns, news, questions and sibling joins (`because`/`but`/`why later`/`then`). `questions` tracks suspense, curiosity and surprises.
 - **Tales** use an Event with `teller` and `observers`. Inside, set `frame_id` to that Event. It supplies no page. Date records for `--page`/`--story` (`valid_from_page`/`valid_from_story` or dated evidence). `--inside EVENT_ID` enters the inner clock. Only authors see `true_in_story`.
 - **Schemes:** `Scheme` defines ordered `steps` and `roles`; `plays(WHAT, SCHEME, NAME)` assigns events/parts to steps and entities to roles (use `in` per storyline). See `ikb skill show schema Scheme` and `Play`.
 
@@ -208,7 +207,7 @@ e:toast -needs-> f:custom ^order [committed]
 :: tale [Event committed] {"summary":"Bo gives his account","teller":"c:bo","observers":["c:ann"],"t_page":8,"t_story":8}
 :: walk [Event committed] {"summary":"Bo walks home","frame_id":"tale","actors":["c:bo"],"t_page":9,"t_story":2,"true_in_story":false}
 :: gate [Event committed] {"summary":"The cook bars the gate","frame_id":"tale","actors":["c:cook"],"t_page":11,"t_story":4}
-believes(c:ann, walk, knows_true) ^taken [committed] {"acquisition":"lied_to","source_event":"tale"}
+believes(c:ann, walk, knows_true, lied_to, tale) ^taken [committed]
 :: welcome [Scheme committed] {"name":"Hospitality","steps":[{"name":"arrival"},{"name":"toast","by":"host"},{"name":"farewell","optional":true}],"roles":["host"]}
 plays(part:arrival, welcome, arrival) ^arrives [committed]
 plays(e:toast, welcome, toast) ^drink [committed]
