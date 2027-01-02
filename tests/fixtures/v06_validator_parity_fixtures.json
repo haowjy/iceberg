@@ -2,6 +2,48 @@
   "version": "0.7.0",
   "cases": [
     {
+      "name": "ages_hold_at_the_ends_of_story_time",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "ann": "{\"id\":\"ann\",\"kind\":\"Char\",\"name\":\"Ann\"}",
+          "outer": "{\"id\":\"outer\",\"kind\":\"Constraint\",\"name\":\"outer\",\"statement\":\"A year\",\"year\":12}",
+          "first": "{\"id\":\"first\",\"kind\":\"Event\",\"summary\":\"first\",\"t_story\":-9223372036854775808,\"ages\":{\"ann\":13}}",
+          "tale": "{\"id\":\"tale\",\"kind\":\"Event\",\"summary\":\"tale\",\"t_story\":-9223372036854775807,\"teller\":\"ann\"}",
+          "inner": "{\"id\":\"inner\",\"kind\":\"Constraint\",\"name\":\"inner\",\"statement\":\"A year\",\"year\":365,\"frame_id\":\"tale\"}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [],
+      "notes": "A year kept inside a tale is not the story's."
+    },
+    {
+      "name": "one_year_to_a_story",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "days": "{\"id\":\"days\",\"kind\":\"Constraint\",\"name\":\"days\",\"statement\":\"A year\",\"year\":365}",
+          "months": "{\"id\":\"months\",\"kind\":\"Constraint\",\"name\":\"months\",\"statement\":\"A year\",\"year\":12}"
+        },
+        "edges": {},
+        "deliveries": {},
+        "beliefs": {},
+        "reader": {},
+        "signals": {}
+      },
+      "expected_rule_ids": [
+        [
+          "R14_AGES",
+          "warning",
+          "months"
+        ]
+      ]
+    },
+    {
       "name": "ages_follow_the_year",
       "pack": "fiction",
       "maps": {

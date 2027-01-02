@@ -237,7 +237,7 @@ A warning, `voice-out-of-knowledge`: a `Voice` whose `knows` is `own` speaks abo
 
 ## `R14_AGES`
 
-Warnings about the `ages` on Events. `age-clash`: an age doesn't fit an earlier one, given how much story time has passed. Correct the age or the `t_story`, then the prose. `age-unchecked`: the Event has no `t_story`, or no `Constraint` has a `year`.
+Warnings about the `ages` on Events. `age-clash`: an age doesn't fit an earlier one, given how much story time has passed. Correct the age or the `t_story`, then the prose. `age-unchecked`: the Event has no `t_story`, or no `Constraint` has a `year`, or two do. Keep one.
 
 ```ikb
 :: k:calendar [Constraint committed] {"name":"The calendar","statement":"One step of story time is a day","visibility":"common","year":365}

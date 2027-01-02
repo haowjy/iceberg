@@ -10,6 +10,7 @@
 :: quay [Event] {"summary":"Ada sails","actors":["ada","finn"],"t_page":2,"t_story":196,"ages":{"ada":16}}
 :: three [Part] {"summary":"The return","level":"chapter","from_page":3}
 :: back [Event] {"summary":"Ada comes home","actors":["ada"],"t_page":3,"t_story":256,"ages":{"ada":21}}
+:: after [Event] {"summary":"The lantern burns out","t_page":4,"t_story":1456}
 -->
 Ada was thirteen the year they hung the lantern.
 

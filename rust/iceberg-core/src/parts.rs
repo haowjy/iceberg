@@ -788,7 +788,7 @@ impl<'a> Telling<'a> {
         let (mut first, mut last) = (None::<i64>, None::<i64>);
         let mut clock_frame: Option<Option<&str>> = None;
         let mut mixed_clocks = false;
-        let mut present = BTreeSet::new();
+        let mut last_seen = BTreeMap::new();
         for (r, e) in self
             .snap
             .events()
@@ -802,7 +802,12 @@ impl<'a> Telling<'a> {
             if let Some(at) = e.t_story {
                 let frame = r.frame_id.as_deref();
                 if frame.is_none() {
-                    present.extend(e.present_chars());
+                    for who in e.present_chars() {
+                        last_seen
+                            .entry(who)
+                            .and_modify(|t| *t = at.max(*t))
+                            .or_insert(at);
+                    }
                 }
                 match clock_frame {
                     None => clock_frame = Some(frame),
@@ -865,16 +870,16 @@ impl<'a> Telling<'a> {
         }
         if let (Some(first), Some(last)) = (first, last) {
             note.insert("story_time".into(), json!(last.abs_diff(first)));
-            let ages = self
-                .ages
-                .get_or_init(|| crate::ages::Ages::of(self.snap.records.values()));
-            let ages: Map<_, _> = present
-                .into_iter()
-                .filter_map(|who| Some((who.to_string(), json!(ages.at(who, last)?))))
-                .collect();
-            if !ages.is_empty() {
-                note.insert("ages".into(), json!(ages));
-            }
+        }
+        let ages = self
+            .ages
+            .get_or_init(|| crate::ages::Ages::of(self.snap.records.values()));
+        let ages: Map<_, _> = last_seen
+            .into_iter()
+            .filter_map(|(who, at)| Some((who.to_string(), json!(ages.at(who, at)?))))
+            .collect();
+        if !ages.is_empty() {
+            note.insert("ages".into(), json!(ages));
         }
         note.insert("used_elsewhere".into(), json!(used));
         note
