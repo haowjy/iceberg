@@ -190,12 +190,6 @@ fn project_cut(
         return Ok(cut(records, &q).0);
     }
     let (mut snap, dates) = raw_cut(records, &q, false);
-    // Once the target is cut, a private line about a want would look like
-    // ordinary audible speech with no visible target.
-    snap.records.retain(|_, r| {
-        !matches!(&r.body, Body::Saying(s)
-        if hidden_want(records, s, |target, _| dates.contains_key(&target.id)))
-    });
     match (key.mode, &key.pov_char_id, key.as_of_page) {
         (ProjectionMode::Pov, Some(pov), _) => {
             project_pov(&snap, &nfc(pov), scene, &undated_ids(&snap, &dates, &q), &q)
@@ -522,9 +516,7 @@ fn framed_contents<'a>(
             } else {
                 match &r.body {
                     Body::Edge(e) if edge_ok(r, e) => out.edges.push((r, e)),
-                    Body::Saying(s) if !hidden_want(&snap.records, s, |r, _| node_ok(r)) => {
-                        out.sayings.push((r, s))
-                    }
+                    Body::Saying(s) => out.sayings.push((r, s)),
                     Body::Signal(s) if !s.secret => out.signals.push((r, s.target.as_deref())),
                     _ => {}
                 }
@@ -580,17 +572,6 @@ fn framed_contents<'a>(
         }
     }
     out
-}
-
-fn hidden_want<'a>(
-    records: &'a Records,
-    s: &Saying,
-    known: impl Fn(&'a Record, &Want) -> bool,
-) -> bool {
-    s.target
-        .as_deref()
-        .and_then(|t| records.get(t))
-        .is_some_and(|r| matches!(&r.body, Body::Want(w) if !known(r, w)))
 }
 
 /// What character `pov` may see.
@@ -670,7 +651,6 @@ fn project_pov(
             frame_of(r, &snap.records).is_none()
                 && dated(r)
                 && (s.speaker == pov || s.heard_by(pov, |id| snap.get(id)))
-                && !hidden_want(&snap.records, s, want_known)
         })
         .collect();
     let heard: Ids = sayings
@@ -1005,11 +985,7 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
     }
     let sayings: Vec<_> = snap
         .sayings()
-        .filter(|(r, s)| {
-            frame_of(r, &snap.records).is_none()
-                && !undated.contains(r.id.as_str())
-                && !hidden_want(&snap.records, s, want_known)
-        })
+        .filter(|(r, _)| frame_of(r, &snap.records).is_none() && !undated.contains(r.id.as_str()))
         .collect();
     for (_, s) in &sayings {
         if s.speaker != NARRATOR_SPEAKER && !s.words.trim().is_empty() {

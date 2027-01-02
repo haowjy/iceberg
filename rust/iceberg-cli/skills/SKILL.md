@@ -10,17 +10,49 @@ description: |
 
 ## Plan small
 
-Write the outline as paragraphs. Pick **one question** worth tracking across chapters. Who knows about the poison before the toast? Start with the secret, the people and the moment someone learns it. Leave the menu, the seating and even whole chapters in prose. Add a record only when you need an answer: where the cup went, why one beat causes another, whether you paid off a promise.
+Write the outline as paragraphs first. Records don't retell it. Record only what you'll have to ask about later:
 
-For a whole outline, these three lines may be enough:
+- a secret, and who knows it
+- a thing that matters and changes hands
+- why one chapter leads to the next
+- a question you promise to answer
 
-```ikb
+Leave moods, menus and even whole chapters in prose. Two or three records a chapter is plenty.
+
+```bash
+mkdir -p drafts && cat > drafts/outline.md <<'MD'
+<!-- ikb
 :: ann [Char] {"name":"Ann"}
-:: poison [Fact] {"text":"The wine is poisoned","visibility":"secret"}
-believes(ann, poison, knows_true, initial) ^knows {"valid_from_page":3}
+:: bo [Char] {"name":"Bo"}
+:: cook [Char] {"name":"The cook"}
+:: letter [Object] {"name":"The letter","unique":true}
+:: forged [Fact] {"text":"The cook forged the letter","visibility":"secret"}
+believes(cook, forged, knows_true, initial) ^cook_knows
+:: one [Part] {"summary":"Found","from_page":100}
+:: found [Event] {"summary":"Ann finds the letter","t_page":100,"actors":["ann"],"mentions":["letter"]}
+ann -holds-> letter ^ann_has {"valid_from_page":100}
+-->
+A letter under Ann's plate says Bo stole the silver. She tells no one.
+
+<!-- ikb
+:: two [Part] {"summary":"Burned","from_page":200}
+:: burns [Event] {"summary":"Bo burns the letter","t_page":200,"actors":["bo"]}
+bo -holds-> letter ^bo_has {"valid_from_page":200}
+burns -caused_by-> found ^because
+-->
+Bo feeds it to the stove.
+
+<!-- ikb
+:: three [Part] {"summary":"Owned up","from_page":300}
+:: owns_up [Event] {"summary":"The cook owns up","t_page":300,"actors":["cook","ann"]}
+-->
+The cook tells Ann who wrote it.
+MD
+ikb --root drafts check          # the letter reached Bo with no scene for it
+ikb --root drafts slice shape    # chapter three joins by "then": why does the cook own up?
 ```
 
-Compare `ikb pov ann --page 2` with page 3. Stop there if that answers your question.
+Each answer is a question for the story, not always a fault. Fix the story, not only the record.
 
 Write one record per line in `*.ikb`, hidden `<!-- ikb ... -->` comments or visible fenced `ikb` blocks in Markdown. Omit empty `{}`; use arrays for lists. Nodes start with `::`; assertions (including edges) have `^id`. Keep IDs unique. See `ikb skill show schema <Kind|Section>` and `ikb skill show errors <code|rule>`. Commands accept `--json`.
 

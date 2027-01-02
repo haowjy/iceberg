@@ -271,7 +271,8 @@ e:meet -hinders-> w:dark ^blocks [committed] {"valid_from_page":2}
 e:meet -payoff_for-> x:bob ^turn_bob [committed] {}
 e:meet -needs-> f:oil ^need [committed] {"valid_from_page":2}
 reader_knows(^need, 2, reliable) ^r_need [committed] {}
-says(c:ann, w:oil, asserts) ^s_want [committed] {"event_id":"e:meet","words":"UNSEEN wish"}
+says(c:ann, w:oil, hides) ^s_want [committed] {"event_id":"e:meet"}
+says(c:bob, w:dark, denies) ^s_dark [committed] {"event_id":"e:meet"}
 says(c:bob, x:oil, asserts) ^s_guess [committed] {"event_id":"e:meet","words":"UNSEEN guess"}
 "#,
     ),
