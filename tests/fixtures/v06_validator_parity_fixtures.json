@@ -2,6 +2,32 @@
   "version": "0.7.0",
   "cases": [
     {
+      "name": "thread_ends_are_fields",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "q": "{\"id\":\"q\",\"kind\":\"Thread\",\"summary\":\"Who?\"}",
+          "e": "{\"id\":\"e\",\"kind\":\"Event\",\"summary\":\"A knock\"}"
+        },
+        "edges": {
+          "^hint": "{\"id\":\"^hint\",\"src\":\"e\",\"rel\":\"foreshadows\",\"dst\":\"q\"}",
+          "^answer": "{\"id\":\"^answer\",\"src\":\"e\",\"rel\":\"payoff_for\",\"dst\":\"q\"}"
+        }
+      },
+      "expected_rule_ids": [
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "^answer"
+        ],
+        [
+          "R1_DANGLING_REF",
+          "error",
+          "^hint"
+        ]
+      ]
+    },
+    {
       "name": "only_a_listener_can_learn_the_secret_of_the_tale",
       "pack": "fiction",
       "maps": {

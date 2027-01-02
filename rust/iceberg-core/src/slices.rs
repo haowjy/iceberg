@@ -674,10 +674,14 @@ fn open_setups(
     let touched = last_touched_pages(snap, page);
     let mut notes = Notes::new();
     let mut wanted = Vec::new();
-    for (r, t) in snap
-        .threads()
-        .filter(|(_, t)| tier.covers(t.commitment) && t.is_open())
-    {
+    for (r, t) in snap.threads().filter(|(_, t)| {
+        tier.covers(t.commitment)
+            && t.is_open()
+            && t.payoff_event_id
+                .as_deref()
+                .and_then(|id| snap.event(id)?.t_page)
+                .is_none()
+    }) {
         let note = notes.entry(r.id.clone()).or_default();
         let last = touched.get(r.id.as_str());
         if let Some(last) = last {
@@ -690,8 +694,7 @@ fn open_setups(
                 note.insert("stale_pages".into(), json!(stale));
             }
             if include_overdue {
-                let paid = t.payoff_event_id.as_deref().and_then(|id| snap.node(id));
-                overdue = t.target_payoff_page.is_some_and(|at| page > at) && paid.is_none();
+                overdue = t.target_payoff_page.is_some_and(|at| page > at);
                 note.insert("overdue".into(), json!(overdue));
             }
         }

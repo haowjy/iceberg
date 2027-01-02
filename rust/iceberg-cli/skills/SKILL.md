@@ -17,7 +17,7 @@ Write one record per line in `*.ikb`, hidden `<!-- ikb ... -->` comments in chap
 - Record what other beats rely on, contradict, conceal, promise or echo.
 - See `ikb skill show schema <Kind|Section>` or `ikb skill show errors <code|rule>`. Any command takes `--json`.
 
-End each record with JSON, even `{}`. List fields take arrays even for one item, e.g. `"traits":["terse"]`. Run these examples in order in an empty folder.
+Omit the status to plan (`[Event]` or just `^id`). Omit empty `{}` too. Use arrays for lists. Try these examples in an empty folder.
 
 ## Start
 
@@ -179,16 +179,16 @@ ikb check
 
 ## Planning, outline, tales, and schemes
 
-- **Payoffs & reader model:** `Thread` (`commitment: "promised"`), `Want` (`advances`/`hinders`/`grants`/`costs`/`ends`/`opposes`; `caused_by` for motivation), `Expectation` (`target`, `because_of`, `outcome`), and `needs` (prerequisite terms explained by `reader_knows`).
+- A `promised` Thread opens at `setup_event_id` and closes at `payoff_event_id`. Put both on the Thread. Use `foreshadows` between scenes.
 - **Outline (`Part`):** nests via `parent_id`; `from_page` spans until the next sibling starts; optional `pace` (`scene`/`summary`/`pause`/`ellipsis`). `shape` counts turning points, `news`, questions, and sibling `join`s (`because`/`but`/`why later`/`then`). `questions` classifies suspense vs. curiosity and surprises. Low counts or `then` are questions, never faults.
 - **Tales** use an Event with `teller` and `observers`. Inside, set `frame_id` to that Event. It supplies no page. Date records for `--page`/`--story` (`valid_from_page`/`valid_from_story` or dated evidence). `--inside EVENT_ID` enters the inner clock. Only authors see `true_in_story`.
 - **Schemes:** `Scheme` defines ordered `steps` and `roles`; `plays(WHAT, SCHEME, NAME)` assigns events/parts to steps and entities to roles (use `in` per storyline). See `ikb skill show schema Scheme` and `Play`.
 
 ```bash
 cat > plan.ikb <<'IKB'
-:: t:wine [Thread committed] {"summary":"Who poisoned the wine?","commitment":"promised","setup_event_id":"e:toast","target_payoff_page":40}
-:: e:duel [Event tentative] {"summary":"Ann accuses Bo","actors":["c:ann","c:bo"]}
-e:duel -depends_on-> f:poison ^duel_rests [tentative] {}
+:: t:wine [Thread] {"summary":"Who poisoned the wine?","commitment":"promised","setup_event_id":"e:toast","payoff_event_id":"e:duel","target_payoff_page":40}
+:: e:duel [Event] {"summary":"Ann accuses Bo","t_page":42,"actors":["c:ann","c:bo"]}
+e:duel -depends_on-> f:poison ^duel_rests
 :: t:guest [Thread committed] {"summary":"Can a guest drink first?","status":"blocked","closed_by":["f:custom"]}
 :: t:key [Thread committed] {"summary":"The cellar key","needs_plant_before_page":10}
 :: w:safe [Want committed] {"owner":"c:cook","for":"c:ann","aim":"keep","text":"Ann alive","visibility":"secret"}

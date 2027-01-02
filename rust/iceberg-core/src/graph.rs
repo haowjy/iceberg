@@ -1103,6 +1103,24 @@ pub(super) fn validate(
                         places.entry(frame).or_default().add(a, b);
                         inside.0.entry(b).or_default().push(a);
                     }
+                    Foreshadows | PayoffFor
+                        if matches!(src.body, Body::Event(_))
+                            && matches!(dst.body, Body::Thread(_)) =>
+                    {
+                        let field = if e.rel == Foreshadows {
+                            "setup_event_id"
+                        } else {
+                            "payoff_event_id"
+                        };
+                        report.emit(
+                            REF_WRONG_KIND,
+                            id,
+                            "dst",
+                            &[a, b],
+                            "Record the setup or answer on the Thread itself",
+                            format!("Remove {id} and set {field} on {b} to {a}"),
+                        );
+                    }
                     Foreshadows | PayoffFor if !exempt => {
                         let (setup, payoff) = if e.rel == Foreshadows {
                             (src, dst)

@@ -2,7 +2,7 @@
 
 ## Line-DSL
 
-One record per line; `#` starts a comment line. The JSON at the end holds every field the front of the line does not. Write `-` for an unknown reader page or a signal with no target. A line replaces the whole record.
+One record per line; `#` starts a comment line. Omit status for `tentative` (`[Event]` or bare `^id`), and omit empty `{}`. Write `-` for an unknown reader page or a signal with no target. A line replaces the whole record.
 
 ```dsl
 :: c:ann [Char committed] {"name":"Ann"}
@@ -130,8 +130,8 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 | `ends` | Event, Part | Want | author only; stops wanting it |
 | `opposes` | Want | Want | author only; conflicts either way |
 | `needs` | Event, Part, Saying | any node | author only; assumes reader knows `dst` here |
-| `foreshadows` | any | any | setup is `src`; `ground` |
-| `payoff_for` | any | any | payoff is `src`; `ground` |
+| `foreshadows` | any | any | setup is `src`. For Event → Thread use `setup_event_id` instead. `ground` |
+| `payoff_for` | any | any | payoff is `src`. For Event → Thread use `payoff_event_id` instead. `ground` |
 | `depends_on` | any | any | `src` depends on `dst`; `+` joins co-required premises; `ground` |
 | `counts_against` | any | any | author only; `src` questions `dst` (claim, step, or objection); `ground` |
 | `relates_to` | Char, Group | Char, Group | `trust`, `power`, `warmth`, `intimacy`, `friction` (-2..2), `public`, `status_label`, `frame` (one-way in POV unless `public: true` or believed) |
