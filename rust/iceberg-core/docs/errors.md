@@ -68,7 +68,7 @@ e:toast -caused_by-> e:brew ^cause [committed] {}
 
 ## `R4_SPATIAL_CYCLE_AND_MULTI_LOC`
 
-`overlapping-locations`: one person or unique object is in two places at once. `place-cycle`: a place contains itself. End the old location when the new one starts.
+`overlapping-locations`: one person or `unique` object is in two places at once. A room and its building count as one place. A held object is wherever its holder is, by `located_at` or by the Events they take part in. `place-cycle`: a place contains itself. If it moved, or someone picked it up, end the old location when that happens. If not, one record is wrong.
 
 ```ikb
 c:ann -located_at-> p:hall ^ann_at [committed] {"valid_until_story":5}

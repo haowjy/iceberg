@@ -1150,3 +1150,74 @@ e:real -refutes-> e:bent ^ref [committed] {"frame_id":"e:parable","true_in_story
     assert_eq!(diags[0].code, "dead-actor-acting");
     assert_eq!(diags[0].field.as_deref(), Some("teller"));
 }
+
+#[test]
+fn a_held_thing_is_where_its_holder_is() {
+    let found = |lines: &str| {
+        let story = format!(
+            r#"
+:: ivo [Char committed] {{"name":"Ivo"}}
+:: house [Place committed] {{"name":"House"}}
+:: kitchen [Place committed] {{"name":"Kitchen","parent_place_id":"house"}}
+:: quay [Place committed] {{"name":"Quay"}}
+:: spade [Object committed] {{"name":"Spade","unique":true}}
+spade -located_at-> house ^lies [committed] {{"valid_from_story":1}}
+{lines}"#
+        );
+        check(&dsl(&story))
+            .into_iter()
+            .map(|d| (d.rule_id, d.witness_ids))
+            .collect::<Vec<_>>()
+    };
+    let clash = |seen: &str| {
+        let mut ids = vec!["^has".to_string(), "^lies".into(), seen.into()];
+        ids.sort();
+        vec![("R4_SPATIAL_CYCLE_AND_MULTI_LOC".to_string(), ids)]
+    };
+    let dig = |t: i64, who: &str| {
+        format!(
+            r#":: dig [Event committed] {{"summary":"Digging",{who},"location_id":"quay","t_story":{t}}}"#
+        )
+    };
+    let has = r#"ivo -holds-> spade ^has [committed] {"valid_from_story":2}"#;
+    let there = r#"ivo -located_at-> quay ^there [committed] {"valid_from_story":2}"#;
+
+    assert_eq!(found(&format!("{has}\n{there}")), clash("^there"));
+    assert_eq!(
+        found(&format!("{has}\n{}", dig(3, r#""actors":["ivo"]"#))),
+        clash("dig")
+    );
+
+    // Nobody knows where he is, he is only spoken of, or he was there before he had it.
+    assert_eq!(found(has), []);
+    assert_eq!(
+        found(&format!(
+            "{has}\n{}",
+            dig(3, r#""mentions":["ivo","spade"]"#)
+        )),
+        []
+    );
+    assert_eq!(
+        found(&format!("{has}\n{}", dig(1, r#""actors":["ivo"]"#))),
+        []
+    );
+
+    // A room is inside its house, for a held thing and for a person.
+    let kitchen = r#"ivo -located_at-> kitchen ^cooks [committed] {"valid_from_story":2}
+ivo -located_at-> house ^home [committed] {}"#;
+    assert_eq!(found(&format!("{has}\n{kitchen}")), []);
+
+    // Saying when it left the house settles it.
+    let moved = r#"spade -located_at-> house ^lies [committed] {"valid_from_story":1,"valid_until_story":2}"#;
+    let story = format!("{has}\n{there}");
+    let fixed = dsl(&format!(
+        r#"
+:: ivo [Char committed] {{"name":"Ivo"}}
+:: house [Place committed] {{"name":"House"}}
+:: quay [Place committed] {{"name":"Quay"}}
+:: spade [Object committed] {{"name":"Spade","unique":true}}
+{moved}
+{story}"#
+    ));
+    assert!(check(&fixed).is_empty(), "{:?}", check(&fixed));
+}
