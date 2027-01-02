@@ -228,7 +228,7 @@ impl<'a> TellingIndex<'a> {
         };
         if latest.is_none() {
             if let Some(&rec) = self.records.get(target) {
-                if matches!(&rec.body, Body::Want(w) if w.owner == holder)
+                if matches!(&rec.body, Body::Want(w) if w.known_to(holder))
                     && Self::in_frame(rec, line)
                     && applies(rec.valid_from_story, rec.valid_until_story, at.story)
                     && applies(rec.valid_from_page, rec.valid_until_page, at.page)

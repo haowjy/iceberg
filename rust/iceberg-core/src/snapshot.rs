@@ -319,7 +319,8 @@ impl<'a> Cut<'a> {
                 .filter_map(|r| {
                     let old = r.supersedes.as_deref()?;
                     if !cut.statuses.contains(&r.canon_status)
-                        || (story_only && (r.is_author_only() || matches!(r.body, Body::Saying(_))))
+                        // Inside a tale a hidden outer claim cannot close the door.
+                        || (story_only && !matches!(&r.body, Body::Event(e) if e.teller.is_some()))
                     {
                         return None;
                     }

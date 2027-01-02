@@ -190,6 +190,12 @@ fn project_cut(
         return Ok(cut(records, &q).0);
     }
     let (mut snap, dates) = raw_cut(records, &q, false);
+    // Once the target is cut, a private line about a want would look like
+    // ordinary audible speech with no visible target.
+    snap.records.retain(|_, r| {
+        !matches!(&r.body, Body::Saying(s)
+        if hidden_want(records, s, |target, _| dates.contains_key(&target.id)))
+    });
     match (key.mode, &key.pov_char_id, key.as_of_page) {
         (ProjectionMode::Pov, Some(pov), _) => {
             project_pov(&snap, &nfc(pov), scene, &undated_ids(&snap, &dates, &q), &q)
@@ -232,9 +238,16 @@ fn exclude_claims(records: &Records, hidden: &mut HashSet<String>) {
         }
         let mut add = |id| claims.entry(id).or_default().push(r.id.as_str());
         match &r.body {
-            Body::Edge(e) => std::iter::once(e.src.as_str())
-                .chain(e.dst.iter())
-                .for_each(add),
+            Body::Edge(e) => {
+                // Even an explicitly public cause or obstacle is part of the author's
+                // plan when it connects a want to the story.
+                for end in std::iter::once(e.src.as_str()).chain(e.dst.iter()) {
+                    if matches!(records.get(end).map(|r| &r.body), Some(Body::Want(_))) {
+                        ed.insert(&r.id);
+                    }
+                    add(end);
+                }
+            }
             Body::Reader(x) => add(&x.target),
             Body::Belief(b) => {
                 add(&b.target);
@@ -360,6 +373,9 @@ fn undated_ids<'a>(snap: &'a Snapshot, dates: &Dates, q: &QueryContext) -> Ids<'
         // record that mentions them. Outer entities likewise need a link.
         Body::Char(_) | Body::Place(_) | Body::Object(_) | Body::Group(_) => r.frame_id.is_none(),
         Body::Fact(_) | Body::Constraint(_) => r.visibility() == Some(Visibility::Common),
+        Body::Want(_) => {
+            r.frame_id.is_none() && r.valid_from_story.is_none() && r.valid_from_page.is_none()
+        }
         Body::Edge(e) => geography(e) && r.frame_id.is_none(),
         _ => false,
     };
@@ -506,7 +522,9 @@ fn framed_contents<'a>(
             } else {
                 match &r.body {
                     Body::Edge(e) if edge_ok(r, e) => out.edges.push((r, e)),
-                    Body::Saying(s) => out.sayings.push((r, s)),
+                    Body::Saying(s) if !hidden_want(&snap.records, s, |r, _| node_ok(r)) => {
+                        out.sayings.push((r, s))
+                    }
                     Body::Signal(s) if !s.secret => out.signals.push((r, s.target.as_deref())),
                     _ => {}
                 }
@@ -562,6 +580,17 @@ fn framed_contents<'a>(
         }
     }
     out
+}
+
+fn hidden_want<'a>(
+    records: &'a Records,
+    s: &Saying,
+    known: impl Fn(&'a Record, &Want) -> bool,
+) -> bool {
+    s.target
+        .as_deref()
+        .and_then(|t| records.get(t))
+        .is_some_and(|r| matches!(&r.body, Body::Want(w) if !known(r, w)))
 }
 
 /// What character `pov` may see.
@@ -629,6 +658,8 @@ fn project_pov(
             .collect()
     };
     let (known, guessed) = (targets(true), targets(false));
+    let want_known =
+        |r: &Record, w: &Want| known.contains(r.id.as_str()) || dated(r) && w.known_to(pov);
     let deliveries: Vec<_> = snap
         .deliveries()
         .filter(|(r, d)| r.frame_id.is_none() && d.recipient_id == pov && dated(r))
@@ -639,6 +670,7 @@ fn project_pov(
             frame_of(r, &snap.records).is_none()
                 && dated(r)
                 && (s.speaker == pov || s.heard_by(pov, |id| snap.get(id)))
+                && !hidden_want(&snap.records, s, want_known)
         })
         .collect();
     let heard: Ids = sayings
@@ -698,6 +730,7 @@ fn project_pov(
 
     let permitted = |r: &Record| match &r.body {
         Body::Fact(_) | Body::Constraint(_) | Body::Thread(_) => grasped(r),
+        Body::Want(w) => want_known(r, w),
         Body::Object(o) => {
             let id = r.id.as_str();
             !o.concealed || held.contains(id) || known.contains(id)
@@ -826,7 +859,7 @@ fn project_pov(
                 roots.insert(id);
                 links.entry(id).or_default().extend(event_names(e));
             }
-            Body::Fact(_) | Body::Constraint(_) | Body::Thread(_) => {
+            Body::Fact(_) | Body::Constraint(_) | Body::Thread(_) | Body::Want(_) => {
                 roots.insert(id);
             }
             _ if known.contains(id) => {
@@ -854,7 +887,10 @@ fn project_pov(
         snap,
         &real_visible,
         |r| dated(r) || known.contains(r.id.as_str()),
-        |r| !is_secret(r) || known.contains(r.id.as_str()),
+        |r| match &r.body {
+            Body::Want(w) => want_known(r, w),
+            _ => !is_secret(r) || known.contains(r.id.as_str()),
+        },
         // Hearing a tale is like having been there: it shows who was where with what,
         // not what anyone felt or why it happened.
         |r, e| {
@@ -959,13 +995,21 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
         snap.get(id)
             .is_some_and(|r| r.frame_id.is_none() && matches!(r.body, Body::Event(_)))
     };
+    let want_known = |r: &Record, w: &Want| {
+        revealed.contains(r.id.as_str())
+            || w.visibility == Visibility::Common && !undated.contains(r.id.as_str())
+    };
     let mut named = revealed.clone();
     for (_, e) in snap.events().filter(|(r, _)| r.frame_id.is_none()) {
         named.extend(event_names(e));
     }
     let sayings: Vec<_> = snap
         .sayings()
-        .filter(|(r, _)| frame_of(r, &snap.records).is_none() && !undated.contains(r.id.as_str()))
+        .filter(|(r, s)| {
+            frame_of(r, &snap.records).is_none()
+                && !undated.contains(r.id.as_str())
+                && !hidden_want(&snap.records, s, want_known)
+        })
         .collect();
     for (_, s) in &sayings {
         if s.speaker != NARRATOR_SPEAKER && !s.words.trim().is_empty() {
@@ -1010,6 +1054,7 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
             Body::Fact(_) | Body::Constraint(_) => {
                 told || (!is_secret(r) && r.own_dates().page.is_some())
             }
+            Body::Want(w) => want_known(r, w),
             Body::Object(o) if o.concealed => told,
             _ => named.contains(r.id.as_str()),
         }
@@ -1023,7 +1068,10 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
         snap,
         &real_visible,
         |r| !undated.contains(r.id.as_str()) || revealed.contains(r.id.as_str()),
-        |r| !is_secret(r) || revealed.contains(r.id.as_str()),
+        |r| match &r.body {
+            Body::Want(w) => want_known(r, w),
+            _ => !is_secret(r) || revealed.contains(r.id.as_str()),
+        },
         edge_ok,
     );
     let mut all_edges: Vec<_> = edges
@@ -1315,6 +1363,17 @@ impl<'a> View<'a> {
                     ..Default::default()
                 })
             }
+            Body::Want(x) => Body::Want(Want {
+                text: x.text,
+                aim: x.aim,
+                owner: if self.ids.contains(x.owner.as_str()) {
+                    x.owner
+                } else {
+                    String::new()
+                },
+                for_who: self.reference(&x.for_who),
+                ..Default::default()
+            }),
             Body::Fact(x) => Body::Fact(Fact {
                 text: x.text,
                 observable_sign: x.observable_sign,

@@ -79,7 +79,7 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 | Kind | Fields |
 |---|---|
 | `Char` | **`name`**, `aliases` (list), `lang`, `lifecycle` (`alive`, `dead`, `incapacitated`, `absent`, `unborn`), `motive`, `wound` (strings), `boundaries`, `blind_spots`, `skills_and_limits` (string lists), `public_name` (replaces name in views, aliases stay private), `public_role` (all eras) |
-| `Want` | **`owner`** (`Char`/`Group`), **`text`**, `aim` (`get`, `keep`, `escape`), `for` (`Char`/`Group`), `from` (earlier `Want`), `visibility` (`local`, `common`, `secret`; use `believes(owner, want, unaware)` if self-unaware). Author only |
+| `Want` | **`owner`** (`Char`/`Group`), **`text`**, `aim` (`get`, `keep`, `escape`), `for` (`Char`/`Group`), `from` (earlier `Want`), `visibility` (`local`: owner knows, `common`: everyone knows, `secret`: even the owner needs explicit knowledge). POV shows the want, not `from` or its story links |
 | `Expectation` | **`target`** (any node), `text` (omit only when `target` is a `Fact`/`Event`/`Want` expected as stated), `outcome` (`confirmed`, `overturned`; omit if unsettled), `because_of` (list of cue IDs). Author only |
 | `Place` | **`name`**, `aliases` (list), `lang`, `parent_place_id` |
 | `Object` | **`name`**, `aliases` (list), `lang`, `unique` (one holder at a time), `concealed`, `condition` (`intact`, `damaged`, `consumed`, `lost`), `quantity` |

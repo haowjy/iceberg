@@ -157,14 +157,18 @@
           "e": "{\"id\":\"e\",\"kind\":\"Event\",\"summary\":\"Storm\",\"t_page\":2}",
           "f": "{\"id\":\"f\",\"kind\":\"Fact\",\"text\":\"The roof holds\"}",
           "x": "{\"id\":\"x\",\"kind\":\"Expectation\",\"target\":\"f\",\"because_of\":[\"e\"]}",
-          "x2": "{\"id\":\"x2\",\"kind\":\"Expectation\",\"target\":\"c\",\"text\":\"B will stay\",\"because_of\":[\"e\"]}"
+          "x2": "{\"id\":\"x2\",\"kind\":\"Expectation\",\"target\":\"c\",\"text\":\"B will stay\",\"because_of\":[\"e\"]}",
+          "v": "{\"id\":\"v\",\"kind\":\"Voice\",\"name\":\"B\",\"char_id\":\"c\"}"
+        },
+        "sayings": {
+          "^slip": "{\"id\":\"^slip\",\"speaker\":\"v\",\"target\":\"w\",\"how\":\"asserts\",\"words\":\"I want to go home.\"}"
         },
         "edges": {
           "^g": "{\"id\":\"^g\",\"src\":\"e\",\"rel\":\"grants\",\"dst\":\"w\"}",
           "^n": "{\"id\":\"^n\",\"src\":\"e\",\"rel\":\"needs\",\"dst\":\"f\"}"
         }
       },
-      "expected_rule_ids": []
+      "expected_rule_ids": [["R12_VOICE_KNOWLEDGE","warning","^slip"]]
     },
     {
       "name": "wrong_owner_and_truth",
