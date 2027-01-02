@@ -597,8 +597,10 @@ impl Page<'_> {
             let Some(r) = self.snap.get(id) else { continue };
             let Body::Part(p) = &r.body else { continue };
             out += &format!("{indent}- **{}** `{id}`", one_line(&p.summary));
-            let marks: Vec<_> = (!p.level.is_empty())
-                .then(|| one_line(&p.level))
+            let marks: Vec<_> = telling
+                .layout
+                .effective_level(id)
+                .map(one_line)
                 .into_iter()
                 .chain(r.marks())
                 .collect();

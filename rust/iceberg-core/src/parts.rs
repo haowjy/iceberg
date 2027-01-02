@@ -143,16 +143,13 @@ impl<'a> Layout<'a> {
             .find_map(|id| Some((pick(self.parts.get(id)?)?, id)))
     }
 
-    pub fn effective_voice(&self, id: &'a str) -> Option<(&'a str, &'a str)> {
-        self.inherit(id, |p| p.voice.as_deref())
-    }
-
     pub fn effective_seen_by(&self, id: &'a str) -> Option<(&'a str, &'a str)> {
         self.inherit(id, |p| p.seen_by.as_deref())
     }
 
-    pub fn effective_distance(&self, id: &'a str) -> Option<(Distance, &'a str)> {
-        self.inherit(id, |p| p.distance)
+    pub fn effective_level(&self, id: &'a str) -> Option<&'a str> {
+        self.inherit(id, |p| (!p.level.is_empty()).then_some(p.level.as_str()))
+            .map(|(level, _)| level)
     }
 
     pub fn innermost_at(&self, page: i64) -> Option<&'a str> {
@@ -751,16 +748,19 @@ impl<'a> Telling<'a> {
         let Some((&id, part)) = self.layout.parts.get_key_value(id) else {
             return note;
         };
-        if let Some((voice, _)) = self.layout.effective_voice(id) {
+        if let Some(level) = self.layout.effective_level(id) {
+            note.insert("level".into(), json!(level));
+        }
+        if let Some((voice, _)) = self.layout.inherit(id, |p| p.voice.as_deref()) {
             note.insert("voice".into(), json!(voice));
         }
         if let Some((seen_by, _)) = self.layout.effective_seen_by(id) {
             note.insert("seen_by".into(), json!(seen_by));
         }
-        if let Some((distance, _)) = self.layout.effective_distance(id) {
+        if let Some((distance, _)) = self.layout.inherit(id, |p| p.distance) {
             note.insert("distance".into(), json!(distance));
         }
-        if let Some(pace) = part.pace {
+        if let Some((pace, _)) = self.layout.inherit(id, |p| p.pace) {
             note.insert("pace".into(), json!(pace));
         }
         if let Some(dominant) = &part.dominant {

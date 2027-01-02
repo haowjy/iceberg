@@ -170,14 +170,27 @@ fn record_line(line: &str) -> Option<RecordLine<'_>> {
                 ],
             )
         } else if c.eat("believes(").is_some() {
-            (
-                "beliefs",
-                vec![
-                    ("holder", c.argument(',')?.into()),
-                    ("target", c.argument(',')?.into()),
-                    ("epistemic_state", c.argument(')')?.into()),
-                ],
-            )
+            let holder = c.argument(',')?;
+            let target = c.argument(',')?;
+            c.skip();
+            let mut fields = vec![
+                ("holder", holder.into()),
+                ("target", target.into()),
+                ("epistemic_state", c.word(&[',', ')'])?.into()),
+            ];
+            if c.close(',').is_some() {
+                fields.push(("acquisition", c.argument(',')?.into()));
+                let source = c.argument(')')?;
+                let key = if source.starts_with('^') {
+                    "delivery_id"
+                } else {
+                    "source_event"
+                };
+                fields.push((key, source.into()));
+            } else {
+                c.close(')')?;
+            }
+            ("beliefs", fields)
         } else if c.eat("reader_knows(").is_some() {
             let target = c.argument(',')?;
             let page = match c.argument(',')? {

@@ -92,7 +92,7 @@ ikb render --out notes.md                    # full author reference page (secre
 
 ## Secrets, beliefs, and POV limits
 
-For a spoken secret cite a hearable `says` with `words` in the belief’s `delivery_id`. At a telling, `asserts` with the telling’s `event_id` shows listeners that tale’s target fact even before they believe it. For backstory use `initial_fact`. For a silent act use `observed` with `source_event` (holder present, fact `about` that event). Omit `delivery_id` here, even for `visual_action`.
+Hearing is separate from believing. End `believes(…)` with acquisition and evidence. Use `told_by, ^line` for speech the listener hears, `initial, ^delivery` for backstory or `observed, event` for a silent act (witness present, fact `about` the Event). A tale’s `asserts` can show listeners a framed fact before they believe it.
 
 ```bash
 cat >> world.ikb <<'IKB'
@@ -102,10 +102,10 @@ cat >> world.ikb <<'IKB'
 :: k:toast [Constraint committed] {"name":"Toast etiquette","statement":"The host drinks first","layer":"norm","rigor":"soft","forbids_tags":["guest_first"]}
 c:cook -member_of-> g:staff ^staff [committed] {"props":{"role":"head cook"}}
 delivery(c:cook, initial_fact) ^vial [committed] {"fact_id":"f:poison","summary":"The cook saw the vial"}
-believes(c:cook, f:poison, knows_true) ^knew [committed] {"acquisition":"initial","delivery_id":"^vial"}
+believes(c:cook, f:poison, knows_true, initial, ^vial) ^knew [committed]
 signal(tension, c:ann, 0.8) ^fear [committed] {"t_page":3}
 says(c:cook, f:poison, asserts) ^warning [committed] {"event_id":"e:toast","to":["c:ann"],"private":true,"words":"Do not drink."}
-believes(c:ann, f:poison, knows_true) ^ann_knows [committed] {"acquisition":"told_by","delivery_id":"^warning"}
+believes(c:ann, f:poison, knows_true, told_by, ^warning) ^ann_knows [committed]
 reader_knows(f:poison, 12, reliable) ^reader_poison [committed]
 IKB
 ikb fmt

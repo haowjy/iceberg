@@ -5390,6 +5390,19 @@
   ],
   "dsl": [
     {
+      "name": "belief_with_evidence_in_header",
+      "files": [["beliefs.ikb","believes(a, f, knows_true, told_by, ^line) ^one\nbelieves(a, f, suspects, inferred, e) ^two [committed] {\"value\":\"salt\"}"]],
+      "maps": {
+        "beliefs": {
+          "^one": "{\"acquisition\":\"told_by\",\"canon_status\":\"tentative\",\"delivery_id\":\"^line\",\"epistemic_state\":\"knows_true\",\"holder\":\"a\",\"id\":\"^one\",\"target\":\"f\"}",
+          "^two": "{\"acquisition\":\"inferred\",\"canon_status\":\"committed\",\"epistemic_state\":\"suspects\",\"holder\":\"a\",\"id\":\"^two\",\"source_event\":\"e\",\"target\":\"f\",\"value\":\"salt\"}"
+        }
+      },
+      "locations": {"^one":["beliefs.ikb",1],"^two":["beliefs.ikb",2]},
+      "allows": [],
+      "errors": []
+    },
+    {
       "name": "plays_and_quoted_step_name",
       "files": [
         [
