@@ -47,7 +47,11 @@ struct Position<'a> {
 impl Position<'_> {
     fn start(&self, story: bool) -> Option<i64> {
         let d = self.record.own_dates();
-        if story { d.story } else { d.page }
+        if story {
+            d.story
+        } else {
+            d.page
+        }
     }
     fn until(&self, story: bool) -> Option<i64> {
         if story {
@@ -117,7 +121,12 @@ impl<'a> Moves<'a> {
                 Body::Place(Place {
                     parent_place_id: Some(parent),
                     ..
-                }) => out.inside.0.entry(&r.id).or_default().push((parent, scope(r))),
+                }) => out
+                    .inside
+                    .0
+                    .entry(&r.id)
+                    .or_default()
+                    .push((parent, scope(r))),
                 Body::Edge(e) if e.rel == Rel::Contains => {
                     out.inside
                         .0
@@ -168,7 +177,11 @@ impl<'a> Moves<'a> {
                 .zip(if story { dates.story } else { dates.page })
                 .is_some_and(|(end, t)| t >= end),
         };
-        let latest = steps.iter().filter(eligible).map(|p| p.start(story)).max()?;
+        let latest = steps
+            .iter()
+            .filter(eligible)
+            .map(|p| p.start(story))
+            .max()?;
         let at_latest: Vec<_> = steps
             .iter()
             .filter(eligible)
@@ -310,7 +323,10 @@ impl<'a> Moves<'a> {
                             who,
                             "position",
                             &[a, b],
-                            format!("{who} changes from {} to {} without a scene", old.at, current.at),
+                            format!(
+                                "{who} changes from {} to {} without a scene",
+                                old.at, current.at
+                            ),
                             format!("Name {who} in an Event's mentions after {a} and by {b}"),
                         );
                     }
@@ -343,7 +359,8 @@ impl Snapshot {
         q: &QueryContext,
         current: bool,
     ) -> (BTreeMap<String, String>, HashSet<String>, HashSet<String>) {
-        let (mut places, mut past, mut tentative) = (BTreeMap::new(), HashSet::new(), HashSet::new());
+        let (mut places, mut past, mut tentative) =
+            (BTreeMap::new(), HashSet::new(), HashSet::new());
         let edges = edges.map(|(r, e)| {
             if matches!(e.rel, Rel::LocatedAt | Rel::Holds) && q.expired(r) {
                 past.insert(r.id.clone());

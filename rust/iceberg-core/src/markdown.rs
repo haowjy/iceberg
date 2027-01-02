@@ -224,7 +224,13 @@ pub fn render_pov_markdown<'a>(
         .map(|r| bullet(r, &labels, names_only))
         .collect();
     push_section(&mut lines, "Inside tales", tale_rows);
-    let signs = traces.iter().map(|t| format!("- {}", one_line(&t.text)));
+    let signs = traces.iter().map(|t| {
+        if t.tentative {
+            format!("- [tentative] {}", one_line(&t.text))
+        } else {
+            format!("- {}", one_line(&t.text))
+        }
+    });
     push_section(&mut lines, "In plain sight", signs.collect());
     lines.join("\n")
 }

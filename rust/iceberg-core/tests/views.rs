@@ -134,6 +134,35 @@ hero -located_at-> forest ^t2 [committed] {"frame_id":"tale","valid_from_story":
     assert!(bo.get("^t2").is_some());
 }
 
+#[test]
+fn tentative_traces_and_derived_locations_are_marked() {
+    let story = r#"
+:: ann [Char committed] {"name":"Ann"}
+:: bo [Char committed] {"name":"Bo"}
+:: kitchen [Place committed] {"name":"Kitchen"}
+:: garden [Place committed] {"name":"Garden"}
+:: f1 [Fact tentative] {"text":"Maybe a secret door","visibility":"common","observable_sign":"Draft under the bookcase"}
+:: e1 [Event committed] {"summary":"Bo in kitchen","actors":["bo"],"location_id":"kitchen","t_story":10}
+:: e2 [Event tentative] {"summary":"Maybe Bo walks out","actors":["bo"],"location_id":"garden","t_story":20}
+"#;
+    let maps = kb(story);
+    let packet =
+        build_world_packet(&maps, &ProjectionKey::pov("ann"), "kitchen", &[], false, 15).unwrap();
+    assert!(packet
+        .render(Detail::Compact)
+        .contains("observable [tentative]: Draft under the bookcase"));
+    let md = render_pov_markdown(
+        &ProjectionKey::pov("ann"),
+        packet.items.iter().map(|i| &i.record),
+        &packet.traces,
+        false,
+    );
+    assert!(md.contains("- [tentative] Draft under the bookcase"));
+    let rel = run_slice(&maps, Slice::Relations, Some("bo"), &Default::default()).unwrap();
+    assert_eq!(rel.notes["bo"]["located_at"], "garden");
+    assert_eq!(rel.notes["bo"]["located_at_tentative"], true);
+}
+
 fn at_story(story: i64, key: ProjectionKey) -> ProjectionKey {
     ProjectionKey {
         as_of_story: Some(story),

@@ -416,10 +416,13 @@ fn during(r: &Record, ends: (Option<i64>, Option<i64>), event: &Event) -> bool {
     r.valid_from_story.is_none() && r.valid_from_page.is_none()
 }
 
-fn spans_overlap(a: &Record, a_end: (Option<i64>, Option<i64>), b: &Record, b_end: (Option<i64>, Option<i64>)) -> bool {
-    let hit = |x: (Option<i64>, Option<i64>), y: (Option<i64>, Option<i64>)| {
-        !matches!((x.0.max(y.0), [x.1, y.1].into_iter().flatten().min()), (Some(s), Some(e)) if s >= e)
-    };
+fn spans_overlap(
+    a: &Record,
+    a_end: (Option<i64>, Option<i64>),
+    b: &Record,
+    b_end: (Option<i64>, Option<i64>),
+) -> bool {
+    let hit = |x: (Option<i64>, Option<i64>), y: (Option<i64>, Option<i64>)| !matches!((x.0.max(y.0), [x.1, y.1].into_iter().flatten().min()), (Some(s), Some(e)) if s >= e);
     let a_s = (a.valid_from_story, a_end.0);
     let b_s = (b.valid_from_story, b_end.0);
     if (a_s.0.is_some() || a_s.1.is_some()) && (b_s.0.is_some() || b_s.1.is_some()) {
@@ -1475,6 +1478,8 @@ pub(crate) fn distances<'a>(
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ObservableTrace {
     pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tentative: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1504,10 +1509,13 @@ impl WorldViewPacket {
             let line = render_record(&i.record, detail);
             format!("{mark}{line}")
         });
-        let traces = self
-            .traces
-            .iter()
-            .map(|t| format!("observable: {}", t.text));
+        let traces = self.traces.iter().map(|t| {
+            if t.tentative {
+                format!("observable [tentative]: {}", t.text)
+            } else {
+                format!("observable: {}", t.text)
+            }
+        });
         let warning = self
             .truncated
             .then(|| "# Truncated. Omit the limit for the full scene.".to_owned());
@@ -1634,7 +1642,10 @@ pub fn build_world_packet(
                 _ => "",
             };
             if pov.is_some() && !sign.is_empty() {
-                traces.push(ObservableTrace { text: sign.into() });
+                traces.push(ObservableTrace {
+                    text: sign.into(),
+                    tentative: r.canon_status != Status::Committed,
+                });
             }
             WorldItem {
                 record: r.clone(),

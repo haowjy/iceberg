@@ -701,8 +701,14 @@ fn recalled(result: &Value) -> String {
             .as_i64()
             .map_or("no page".into(), |page| format!("page {page}"));
         let via = strings(&plant["via"]).join(", ");
+        let status = text(&plant["canon_status"]);
+        let mark = if !status.is_empty() && status != "committed" {
+            format!(" [{status}]")
+        } else {
+            String::new()
+        };
         lines.push(format!(
-            "planted by {} ({page}, via {via}): {}",
+            "planted by {}{mark} ({page}, via {via}): {}",
             text(&plant["id"]),
             text(&plant["label"])
         ));
@@ -782,8 +788,13 @@ fn scheme_text(result: &Value, full: bool) -> String {
     let mut lines = vec![if full {
         str_of(&result["dsl"]).to_string()
     } else {
+        let mark = if str_of(&result["dsl"]).contains(" tentative]") {
+            " tentative"
+        } else {
+            ""
+        };
         format!(
-            "{id} [Scheme] {} (clock {})",
+            "{id} [Scheme{mark}] {} (clock {})",
             str_of(&note["name"]),
             str_of(&note["clock"])
         )

@@ -1000,10 +1000,11 @@ fn relations(snap: &Snapshot, entity_id: &str, kind: Option<&str>, limit: usize)
     let mut notes = Notes::new();
     if kind.is_none_or(|k| k == "located_at") {
         if let Some(place) = snap.locations.get(entity_id) {
-            notes
-                .entry(root.id.clone())
-                .or_default()
-                .insert("located_at".into(), json!(place));
+            let note = notes.entry(root.id.clone()).or_default();
+            note.insert("located_at".into(), json!(place));
+            if snap.tentative_locations.contains(entity_id) {
+                note.insert("located_at_tentative".into(), json!(true));
+            }
             found.extend(snap.node(place));
         }
     }
