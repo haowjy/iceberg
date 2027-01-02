@@ -29,6 +29,7 @@ She put her ear to the brass grille.
 
 <!-- expect
 {"checks":[
+  {"args":["pov","ned","--page","3","--json"],"assertions":[{"raw_not_contains":"Ada"},{"raw_contains":"Bow"}]},
   {"args":["pov","ada","--page","1","--json"],"assertions":[{"path":"snapshot.nodes.box","absent":true}]},
   {"args":["pov","ada","--page","4","--json"],"assertions":[
     {"raw_contains":"Two taps"},{"raw_contains":"thin high note"},{"raw_contains":"No smoking"},

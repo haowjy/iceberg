@@ -333,10 +333,14 @@ fn keep_story(records: &mut Records, key: &ProjectionKey) {
             let Body::Event(e) = &mut r.body else {
                 continue;
             };
-            if r.frame_id.is_none() && e.observers.iter().any(|c| c == who) && !e.on_scene(who) {
+            if r.frame_id.is_some() {
+                continue;
+            }
+            // The people on stage need not know who is watching.
+            e.observers.retain(|c| c == who);
+            if !e.observers.is_empty() && !e.on_scene(who) {
                 e.actors.clear();
                 e.participants.clear();
-                e.observers.retain(|c| c == who);
                 e.kills.clear();
                 e.posthumous_actors.clear();
                 e.mentions.clear();
@@ -526,11 +530,6 @@ fn framed_contents<'a>(
                     add_ref(parent);
                 }
             }
-            Body::Constraint(c) => {
-                if let Some(who) = c.enforced_by.as_deref() {
-                    add_ref(who);
-                }
-            }
             _ => {}
         }
     }
@@ -696,20 +695,15 @@ fn project_pov(
         .map(|(_, e)| e.dst.first())
         .collect();
 
-    let attended = |r: &Record| match &r.body {
-        Body::Event(e) => {
-            let present = e.present_chars().any(|c| c == pov);
-            witnessed.contains(r.id.as_str()) || (present && dated(r))
-        }
-        _ => false,
-    };
     let permitted = |r: &Record| match &r.body {
         Body::Fact(_) | Body::Constraint(_) | Body::Thread(_) => grasped(r),
         Body::Object(o) => {
             let id = r.id.as_str();
             !o.concealed || held.contains(id) || known.contains(id)
         }
-        Body::Event(_) => attended(r),
+        Body::Event(e) => {
+            witnessed.contains(r.id.as_str()) || (dated(r) && e.present_chars().any(|c| c == pov))
+        }
         _ => true,
     };
     let allowed: Ids = snap
@@ -1291,7 +1285,6 @@ impl<'a> View<'a> {
             Body::Constraint(x) => Body::Constraint(Constraint {
                 name: x.name,
                 statement: x.statement,
-                enforced_by: self.reference(&x.enforced_by),
                 observable_sign: x.observable_sign,
                 ..Default::default()
             }),
