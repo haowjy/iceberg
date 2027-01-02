@@ -209,9 +209,9 @@ enum Cmd {
         chars: Vec<String>,
         #[command(flatten)]
         cuts: Cuts,
-        /// Most records of a scene, at most 15
-        #[arg(long, default_value_t = MAX_LIMIT)]
-        limit: usize,
+        /// Optionally shorten a scene to this many records
+        #[arg(long)]
+        limit: Option<usize>,
         /// compact drops spans and bookkeeping; names_only keeps one short line per record
         #[arg(long, default_value = "full", value_parser = one_of::<Detail>(DETAILS))]
         detail: Detail,

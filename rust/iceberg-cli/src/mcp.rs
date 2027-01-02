@@ -151,7 +151,7 @@ fn shared(mode: ProjectionMode) -> [Value; 5] {
     let from_zero = json!({"type": "integer", "minimum": 0});
     [
         json!({"query": text, "kinds": kinds, "limit": few, "offset": from_zero}),
-        json!({"place_id": text, "char_ids": list, "limit": few}),
+        json!({"place_id": text, "char_ids": list, "limit": {"type":"integer","minimum":1}}),
         json!({"record_id": text}),
         json!({
             "slice_name": {"type": "string", "enum": names},
@@ -238,8 +238,7 @@ fn author_tools() -> Vec<Tool> {
         ),
         Tool::new(
             "ikb_pov",
-            "What one character may know, for writing from their view. With place_id or char_ids, the limit things \
-             nearest to that scene. page (syuzhet) and story (fabula) stop at a page or story time. full detail adds \
+            "What one character may know, for writing from their view. With place_id or char_ids, nearest first, optionally shortened by limit. page (syuzhet) and story (fabula) stop at a page or story time. full detail adds \
              the raw records.",
             &["char_id"],
             with(with(pov, json!({"char_id": text})), with(cuts, levels.clone())),
@@ -323,7 +322,7 @@ fn view_tools(mode: ProjectionMode) -> Vec<Tool> {
     }
     let pov = Tool::new(
         "ikb_pov",
-        "Everything the character knows, or with a place or people, the limit things nearest them.",
+        "Everything the character knows. With a place or people, nearest first, optionally shortened by limit.",
         &[],
         with(pov, levels),
     );
@@ -510,7 +509,7 @@ fn read(
                 place: args.place_id.as_deref(),
                 chars: &args.char_ids,
                 known_only: locked,
-                limit,
+                limit: args.limit,
             };
             reads::pov(
                 project,

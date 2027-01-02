@@ -95,6 +95,8 @@ believes(c:ann,invented,knows_true) ^taken [committed] {"acquisition":"lied_to",
     (
         "reasons",
         r#"
+e:trip -caused_by-> e:meet ^undated_reason [committed] {}
+
 f:oil -depends_on-> e:meet + o:lamp ^pair [committed] {"valid_from_page":1}
 f:oil -caused_by-> e:meet + o:lamp ^joint_cause [committed] {"valid_from_page":1}
 f:oil -depends_on-> e:trip ^scope [committed] {"props":{"ground":"UNSEEN exception"},"valid_from_page":1}
@@ -271,6 +273,13 @@ says(c:bob, o:lamp, asserts) ^bob_private [committed] {"event_id":"e:meet","to":
 ];
 /// These leak only across the two audiences.
 const HIDDEN_FROM_ANN: &str = r#"
+c:bob -relates_to-> c:ann ^pity [committed] {"valid_from_page":2,"props":{"frame":"UNSEEN pity"},"supersedes":"^at_ann"}
+c:bob -located_at-> p:port ^offstage [committed] {"valid_from_page":7}
+c:cat -holds-> o:lamp ^later_hold [committed] {"valid_from_page":7}
+e:trip -caused_by-> e:meet ^why [committed] {"valid_from_page":5}
+f:oil -implies-> f:tide ^prove [committed] {"valid_from_page":5}
+f:oil -refutes-> f:tide ^disprove [committed] {"valid_from_page":5}
+
 :: f:irony [Fact committed] {"text":"UNSEEN irony","visibility":"secret"}
 reader_knows(f:irony, 3, reliable) ^r_irony [committed] {}
 reader_knows(f:oil, 5, reliable) ^r_oil2 [committed] {"exposure":"flagged"}
@@ -289,10 +298,13 @@ says(v:omniscient, o:lamp, asserts) ^nar_note [committed] {"t_page":2,"words":"U
 says(c:bob, o:lamp, asserts) ^bob_cat [committed] {"event_id":"e:meet","to":["c:cat"],"private":true,"words":"UNSEEN private line","supersedes":"^at_ann"}
 "#;
 const HIDDEN_FROM_READER: &str = r#"
+e:trip -caused_by-> e:meet ^reason [committed] {"valid_from_page":11,"supersedes":"^road"}
+
 believes(c:bob, f:oil, misremembers) ^b_bob [committed] {"acquisition":"assumed"}
 believes(c:cat, f:tide, suspects) ^b_cat [committed] {"acquisition":"assumed"}
 "#;
 const HIDDEN_IDS: &[&str] = &[
+    "^undated_reason",
     "par:sides",
     "par:return",
     "par:gap",
@@ -558,9 +570,9 @@ fn a_reference_to_a_hidden_record_reads_as_none() {
 :: t:shut [Thread committed] {"summary":"When?","setup_event_id":"e:meet"@{,"closed_by":["e:late"],"status":"refuted"}}
 :: p:yard [Place committed] {"name":"Yard"}
 :: g:guild [Group committed] {"name":"Guild"@{,"leader_id":"c:ghost","home_place_id":"p:lair"}}
-:: e:again [Event committed] {"summary":"Again","t_page":3,"location_id":"p:yard","actors":["c:ann"]@{,"mentions":["c:ghost"]}}
+:: e:again [Event committed] {"summary":"Again","t_page":3,"location_id":"p:yard","actors":["c:ann"]@{,"mentions":["f:killer"]}}
 c:ann -member_of-> g:guild ^guild [committed] {"valid_from_page":1}
-e:again -violates-> k:law ^breach [committed] {"valid_from_page":1,"props":{"detected":true@{,"waiver_ref":"f:killer","waiver_scope":"UNSEEN","cost_note":"UNSEEN"}}}
+e:again -violates-> k:law ^breach [committed] {"valid_from_page":1,"props":{"public":true,"detected":true@{,"waiver_ref":"f:killer","waiver_scope":"UNSEEN","cost_note":"UNSEEN"}}}
 :: e:unseen_p2 [Event committed] {"summary":"Bob alone","t_page":2,"location_id":"p:yard","actors":["c:bob"]}
 believes(c:ann, e:again, knows_true) ^b_again [committed] {"acquisition":"inferred","valid_from_page":1@{,"source_event":"e:unseen_p2"}}
 says(c:bob, o:lamp, asserts) ^say_ref [committed] {"event_id":"e:meet","words":"Bright lamp"@{,"to":["c:ghost"],"colored_by":"c:ghost"}}
@@ -632,6 +644,88 @@ believes(c:bob, f:denied, believes_false) ^b4 [committed] {"acquisition":"assume
     );
     let brief = render_dsl(snap.records.values(), Detail::Compact);
     assert!(brief.contains("believes(c:bob, f:sure, certain)") && !brief.contains("knows_true"));
+}
+
+#[test]
+fn proximity_requires_a_shared_place_or_a_meeting_at_the_time() {
+    let story = r#"
+:: a [Char committed] {"name":"Ada"}
+:: b [Char committed] {"name":"Bert"}
+:: c [Char committed] {"name":"Cal"}
+:: p [Place committed] {"name":"Pier"}
+:: q [Place committed] {"name":"Quay"}
+:: hat [Object committed] {"name":"Hat"}
+:: meeting [Event committed] {"summary":"Three meet","actors":["a","b","c"],"t_story":2}
+a -located_at-> p ^a [committed] {"valid_from_story":1}
+b -located_at-> p ^b [committed] {"valid_from_story":3}
+c -located_at-> q ^c [committed] {"valid_from_story":3}
+b -holds-> hat ^held [committed] {"valid_from_story":3}
+c -holds-> hat ^then [committed] {"valid_from_story":2}
+c -holds-> hat ^later [committed] {"valid_from_story":3}
+c -relates_to-> a ^pity [committed] {"valid_from_story":2}
+b -relates_to-> c ^friends [committed] {"props":{"public":true},"valid_from_story":2}
+a -member_of-> guild ^own [committed] {"valid_from_story":2}
+:: guild [Group committed] {"name":"Guild"}
+believes(a, ^pity, knows_true) ^learned [committed] {"acquisition":"inferred","valid_from_story":5}
+"#;
+    let before = view(story, &at_story(4, ProjectionKey::pov("a")));
+    let separate = story.replace(
+        "\"valid_from_story\":1}",
+        "\"valid_from_story\":1,\"valid_until_story\":3}",
+    );
+    let visits = view(&separate, &ProjectionKey::pov("a"));
+    assert!(visits.get("^b").is_none() && visits.get("^held").is_none());
+    for id in ["^a", "^b", "^held", "^then", "^friends", "^own", "guild"] {
+        assert!(before.get(id).is_some(), "missed {id}");
+    }
+    for id in ["^c", "q", "^later", "^pity"] {
+        assert!(before.get(id).is_none(), "leaked {id}");
+    }
+    let after = view(story, &at_story(5, ProjectionKey::pov("a")));
+    assert!(after.get("^pity").is_some() && after.get("^learned").is_some());
+}
+
+#[test]
+fn only_the_assertion_at_this_telling_discloses_its_secret() {
+    let story = r#"
+:: a [Char committed] {"name":"Ann"}
+:: b [Char committed] {"name":"Bo"}
+:: c [Char committed] {"name":"Cy"}
+:: t [Event committed] {"summary":"Tale","t_page":1,"teller":"b","observers":["a","c"]}
+:: u [Event committed] {"summary":"Second tale","t_page":2,"teller":"b","observers":["a","c"]}
+:: secret [Fact committed] {"frame_id":"t","text":"UNSEEN","visibility":"secret"}
+:: hidden [Fact committed] {"frame_id":"t","text":"UNSEEN"}
+:: shadow [Char committed] {"frame_id":"t","name":"UNSEEN stranger"}
+
+:: truth [Fact committed] {"frame_id":"t","text":"UNSEEN too","visibility":"secret"}
+believes(a, truth, knows_true) ^inside [committed] {"frame_id":"t","valid_from_page":1,"acquisition":"initial"}
+"#;
+    let line = r#"says(b, secret, asserts) ^line [committed] {"event_id":"t","words":"I did it","t_page":4,"private":true,"to":["a"]}"#;
+    let told = format!("{story}{line}");
+    let listener = at_page(4, ProjectionKey::pov("a"));
+    assert_same(
+        &told,
+        &transcript(&kb(story), &at_page(4, ProjectionKey::pov("c"))),
+        &at_page(4, ProjectionKey::pov("c")),
+        "whisper",
+    );
+    for key in [
+        at_page(3, ProjectionKey::pov("a")),
+        ProjectionKey::reader(4),
+    ] {
+        assert!(!json!(view(&told, &key)).to_string().contains("UNSEEN"));
+    }
+    let ann = view(&told, &listener);
+    assert!(ann.get("secret").is_some());
+    assert!(ann.get("hidden").is_none() && ann.get("truth").is_none());
+    for other in [
+        line.replace("asserts", "denies"),
+        line.replace("\"t\"", "\"u\""),
+        line.replace("I did it", " "),
+    ] {
+        let text = format!("{story}{other}\nbelieves(a, secret, knows_true) ^bad [committed] {{\"acquisition\":\"told_by\",\"delivery_id\":\"^line\"}}");
+        assert!(view(&text, &listener).get("secret").is_none());
+    }
 }
 
 #[test]
@@ -1750,6 +1844,42 @@ says(c:a, f:b, asserts) ^after [committed] {"t_story":3}
 }
 
 #[test]
+fn a_disclosure_places_an_image_and_pays_off_the_hint() {
+    let maps = kb(r#"
+:: image [Image committed] {"name":"Crow"}
+:: clue [Fact committed] {"text":"A black feather"}
+:: secret [Fact committed] {"text":"She keeps a crow","visibility":"secret"}
+:: end [Event committed] {"summary":"The bird flies free","t_page":8}
+clue -evokes-> image ^early [committed] {}
+end -evokes-> image ^late [committed] {}
+clue -foreshadows-> secret ^hint [committed] {}
+clue -foreshadows-> end ^flight [committed] {}
+reader_knows(clue, 3, reliable) ^first [committed] {}
+reader_knows(secret, 4, misreport) ^guess [committed] {}
+reader_knows(secret, 6, reliable) ^reveal [committed] {}
+"#);
+    let image = run_slice(&maps, Slice::Image, Some("image"), &Default::default()).unwrap();
+    assert_eq!(image.notes["image"]["order"], json!(["^early", "^late"]));
+    assert_eq!(image.notes["^early"]["page"], 3);
+    let open = |p| {
+        run_slice(
+            &maps,
+            Slice::OpenSetups,
+            None,
+            &SliceOptions {
+                as_of_page: Some(p),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .order
+    };
+    assert!(open(5).contains(&"^hint".into()));
+    assert_eq!(open(6), ["^flight", "clue"]);
+    assert!(open(8).is_empty());
+}
+
+#[test]
 fn appearances_follow_the_source_page_and_names_match_entire_words() {
     let maps = kb(r#"
 :: c:a [Char committed] {"name":"Ann"}
@@ -2393,9 +2523,9 @@ c:duke -located_at-> p:lair ^duke_real [committed] {{"valid_from_page":1,"valid_
 :: e:fire [Event committed] {{"summary":"Maren tells a story round the fire","teller":"c:teller","observers":["c:ann","c:ben","c:stranger"],"t_page":2,"t_story":5}}
 :: e:inside [Event committed] {{"summary":"The Duke confronts Outsider in the tower","frame_id":"e:fire","actors":["c:duke","c:outsider"],"location_id":"p:tower","t_page":2,"t_story":99{truth}}}
 :: e:later_beat [Event committed] {{"summary":"The tower falls","frame_id":"e:fire","t_page":8,"t_story":100}}
-:: f:lore [Fact committed] {{"text":"Iron binds the tower","frame_id":"e:fire"{truth}}}
+:: f:lore [Fact committed] {{"text":"Iron binds the tower","frame_id":"e:fire","valid_from_page":2{truth}}}
 :: f:tale_secret [Fact committed] {{"text":"Secret inside tale","frame_id":"e:fire","visibility":"secret"}}
-c:duke -located_at-> p:tower ^duke_tale [committed] {{"frame_id":"e:fire"{truth}}}
+c:duke -located_at-> p:tower ^duke_tale [committed] {{"frame_id":"e:fire","valid_from_page":2{truth}}}
 :: e:letter [Event committed] {{"summary":"Ann reads the chronicle","teller":"v:chron","observers":["c:ann"],"t_page":3,"t_story":6}}
 :: e:letter_beat [Event committed] {{"summary":"The road flooded","frame_id":"e:letter","t_page":3,"t_story":1{truth}}}
 "#
@@ -2799,4 +2929,150 @@ delivery(c, initial_fact) ^b [committed] {"summary":"first","fact_id":"f","seq":
     };
     let result = run_slice(&maps, Slice::WhatKnows, Some("c"), &options).unwrap();
     assert_eq!(result.order, ["c", "^a"]);
+}
+
+#[test]
+fn private_edges_and_locationless_meetings_do_not_leak_in_pov() {
+    let base = r#"
+:: a [Char committed] {"name":"Ann"}
+:: b [Char committed] {"name":"Bo"}
+:: hall [Place committed] {"name":"Hall"}
+:: e:call [Event committed] {"summary":"Ann and Bo speak","actors":["a","b"],"t_page":1,"t_story":1}
+a -located_at-> hall ^a_at [committed] {"valid_from_page":1,"valid_from_story":1}
+"#;
+    let hidden = format!(
+        "{base}\n\
+:: vault [Place committed] {{\"name\":\"Secret Vault\"}}\n\
+:: hideout [Place committed] {{\"name\":\"Bo's Hideout\"}}\n\
+:: dagger [Object committed] {{\"name\":\"Dagger\"}}\n\
+hall -connected_to-> vault ^secret_door [committed] {{\"valid_from_page\":1,\"valid_from_story\":1,\"props\":{{\"public\":false}}}}\n\
+b -located_at-> hall ^hides_here [committed] {{\"valid_from_page\":1,\"valid_from_story\":1,\"props\":{{\"public\":false}}}}\n\
+b -located_at-> hideout ^hides_away [committed] {{\"valid_from_page\":1,\"valid_from_story\":1}}\n\
+b -holds-> dagger ^secret_hold [committed] {{\"valid_from_page\":1,\"valid_from_story\":1,\"props\":{{\"public\":false}}}}\n"
+    );
+    let key = at_story(1, at_page(1, ProjectionKey::pov("a")));
+    assert_same(&hidden, &transcript(&kb(base), &key), &key, "private edges");
+
+    // A covert located_at must not vouch for another character's non-private holds edge.
+    let base_room = r#"
+:: a [Char committed] {"name":"Ann"}
+:: hall [Place committed] {"name":"Hall"}
+a -located_at-> hall ^a_at [committed] {"valid_from_page":1,"valid_from_story":1}
+"#;
+    let covert_in_room = format!(
+        "{base_room}\n\
+:: b [Char committed] {{\"name\":\"Bo\"}}\n\
+:: knife [Object committed] {{\"name\":\"Knife\"}}\n\
+b -located_at-> hall ^rafters [committed] {{\"valid_from_page\":1,\"valid_from_story\":1,\"props\":{{\"public\":false}}}}\n\
+b -holds-> knife ^carries [committed] {{\"valid_from_page\":1,\"valid_from_story\":1}}\n"
+    );
+    assert_same(
+        &covert_in_room,
+        &transcript(&kb(base_room), &key),
+        &key,
+        "covert located_at -> holds",
+    );
+}
+
+#[test]
+fn hidden_replacement_after_own_move_does_not_erase_visible_record() {
+    let base = r#"
+:: a [Char committed] {"name":"Ann"}
+:: b [Char committed] {"name":"Bo"}
+:: hall [Place committed] {"name":"Hall"}
+:: den [Place committed] {"name":"Den"}
+:: pier [Place committed] {"name":"Pier"}
+a -located_at-> hall ^a1 [committed] {"valid_from_story":1,"valid_from_page":1}
+a -located_at-> den ^a2 [committed] {"valid_from_story":2,"valid_from_page":2,"supersedes":"^a1"}
+b -located_at-> pier ^b0 [committed] {"valid_from_story":1,"valid_from_page":1,"props":{"public":true}}
+"#;
+    let with_hidden = format!(
+        "{base}\nb -located_at-> hall ^b1 [committed] {{\"valid_from_story\":2,\"valid_from_page\":2,\"supersedes\":\"^b0\"}}\n"
+    );
+    let key = at_story(2, at_page(2, ProjectionKey::pov("a")));
+    assert_same(
+        &with_hidden,
+        &transcript(&kb(base), &key),
+        &key,
+        "chained supersedes",
+    );
+    assert!(view(&with_hidden, &key).get("^b0").is_some());
+}
+
+#[test]
+fn superseded_telling_cannot_be_entered_via_inside() {
+    let maps = kb(r#"
+:: bo [Char committed] {"name":"Bo"}
+:: hero [Char committed] {"name":"Hero","frame_id":"e:old"}
+:: e:old [Event committed] {"summary":"Old tale","teller":"bo","t_page":1,"t_story":1}
+:: e:new [Event committed] {"summary":"New tale","teller":"bo","t_page":5,"t_story":5,"supersedes":"e:old"}
+:: e:beat [Event committed] {"summary":"Hero wins","frame_id":"e:old","actors":["hero"],"t_page":1,"t_story":1}
+"#);
+    let at = |page| ProjectionKey {
+        inside: Some("e:old".into()),
+        ..at_page(page, ProjectionKey::pov("hero"))
+    };
+    // Before e:new appears on page 5, e:old is still enterable.
+    assert!(project_snapshot(&maps, &at(2)).is_ok());
+    // Once e:new replaces e:old on page 5, e:old fails identically to a missing tale.
+    assert_eq!(
+        project_snapshot(&maps, &at(5)),
+        Err(ProjectionError::NotFoundOrHidden)
+    );
+}
+
+#[test]
+fn flashback_overlap_uses_story_time() {
+    let story = r#"
+:: ann [Char committed] {"name":"Ann"}
+:: bo [Char committed] {"name":"Bo"}
+:: hall [Place committed] {"name":"Hall"}
+ann -located_at-> hall ^a [committed] {"valid_from_story":1,"valid_from_page":1,"valid_until_page":2}
+bo -located_at-> hall ^b [committed] {"valid_from_story":1,"valid_from_page":5}
+"#;
+    // Without a page cutoff, both were in the hall at story time 1 even though told on separate pages.
+    let ann = view(story, &ProjectionKey::pov("ann"));
+    assert!(ann.get("^b").is_some());
+}
+
+#[test]
+fn a_listener_learns_what_anyone_in_the_tale_would_have_seen() {
+    let story = |extra: &str| {
+        format!(
+            r#"
+:: ann [Char committed] {{"name":"Ann"}}
+:: bo [Char committed] {{"name":"Bo"}}
+:: cy [Char committed] {{"name":"Cy"}}
+:: port [Place committed] {{"name":"Port"}}
+:: ring [Object committed] {{"name":"Ring"}}
+:: letter [Event committed] {{"summary":"Ann reads Bo's letter","teller":"bo","observers":["ann"],"t_page":3,"t_story":6}}
+:: quarrel [Event committed] {{"summary":"Cy quarrels with Bo","frame_id":"letter","actors":["cy","bo"],"t_page":3,"t_story":1}}
+:: fled [Event committed] {{"summary":"Cy boards the ship","frame_id":"letter","actors":["cy"],"location_id":"port","t_page":3,"t_story":2}}
+cy -located_at-> port ^at_port [committed] {{"frame_id":"letter","valid_from_page":3}}
+cy -holds-> ring ^has_ring [committed] {{"frame_id":"letter","valid_from_page":3}}
+{extra}"#
+        )
+    };
+    let inner = |public: &str| {
+        story(&format!(
+            r#"cy -relates_to-> bo ^envies [committed] {{"frame_id":"letter","valid_from_page":3,"props":{{"frame":"envies him","public":{public}}}}}
+cy -located_at-> port ^lurks [committed] {{"frame_id":"letter","valid_from_page":3,"props":{{"public":{public}}}}}
+fled -caused_by-> quarrel ^why [committed] {{"frame_id":"letter","valid_from_page":3,"props":{{"public":{public}}}}}"#
+        ))
+    };
+    let key = at_story(6, at_page(3, ProjectionKey::pov("ann")));
+    let plain = transcript(&kb(&story("")), &key);
+    assert_same(&inner("false"), &plain, &key, "what a teller keeps back");
+
+    let unmarked = inner("true")
+        .replace(r#","public":true"#, "")
+        .replace(r#"{"public":true}"#, "{}");
+    let unmarked = project_snapshot(&kb(&unmarked), &key).unwrap();
+    for id in ["^envies", "^why"] {
+        assert!(!unmarked.records.contains_key(id), "guessed {id}");
+    }
+    let heard = project_snapshot(&kb(&inner("true")), &key).unwrap();
+    for id in ["^at_port", "^has_ring", "^lurks", "^envies", "^why"] {
+        assert!(heard.records.contains_key(id), "missing {id}");
+    }
 }

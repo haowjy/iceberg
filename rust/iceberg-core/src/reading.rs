@@ -486,18 +486,7 @@ pub(crate) fn read(
     } else {
         let mut told = Reveals::new();
         let mut shown = Shown::new();
-        for (r, x) in snap.reader_assertions() {
-            if x.exposure == Exposure::Withheld
-                || (r.frame_id.is_some()
-                    && snap
-                        .get(&x.target)
-                        .is_some_and(|t| t.frame_id != r.frame_id))
-            {
-                continue;
-            }
-            let Some(p) = r.placed_page(|id| reading.dates.get(id).and_then(|d| d.page)) else {
-                continue;
-            };
+        for (r, x, p) in snap.disclosures() {
             if slice == Slice::Expectations {
                 let first = shown.entry(&x.target).or_insert((p, x.exposure));
                 if first.0 > p {

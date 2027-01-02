@@ -465,6 +465,45 @@ fn a_view_shows_only_what_its_character_knows() {
 }
 
 #[test]
+fn a_scene_is_complete_unless_explicitly_shortened() {
+    let dir = project();
+    let more: String = (1..=20).map(|i| format!(
+        ":: e{i} [Event committed] {{\"summary\":\"Toast {i}\",\"actors\":[\"c:ann\"],\"location_id\":\"p:hall\",\"t_page\":{i}}}\n"
+    )).collect();
+    dir.write("more.ikb", &more);
+    for scene in [["--place", "p:hall"], ["--chars", "c:bo"]] {
+        let mut args = vec!["pov", "c:ann"];
+        args.extend(scene);
+        let out = dir.ikb(&[&args[..], &["--json"]].concat()).exits(0).json();
+        assert!(out["budget"]["returned_records"].as_u64().unwrap() > 20);
+        assert_eq!(out["budget"]["truncated"], false);
+        for format in ["text", "md"] {
+            dir.ikb(&[&args[..], &["--format", format]].concat())
+                .exits(0)
+                .has("Toast 20")
+                .has("Toast 1")
+                .has("poisoned");
+            dir.ikb(&[&args[..], &["--format", format, "--limit", "2"]].concat())
+                .exits(0)
+                .has("Truncated");
+        }
+    }
+}
+
+#[test]
+fn wrong_types_name_the_field() {
+    let dir = project();
+    for (kind, field, body) in [
+        ("Char", "motive", r#"{"name":"Ron","motive":["hide"]}"#),
+        ("Event", "actors", r#"{"summary":"Escape","actors":"Ron"}"#),
+        ("Event", "t_page", r#"{"summary":"Escape","t_page":"one"}"#),
+    ] {
+        dir.write("bad.ikb", &format!(":: wrong [{kind} committed] {body}"));
+        dir.ikb(&["check"]).exits(2).has(field).has("invalid type");
+    }
+}
+
+#[test]
 fn find_filters_and_pages() {
     let dir = project();
     let ids = |args: &[&str]| {

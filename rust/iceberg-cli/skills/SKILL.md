@@ -1,23 +1,23 @@
 ---
 name: ikb
 description: |
-  CLI reference for Iceberg (`ikb`): story facts as inline hidden `<!-- ikb` blocks in `.md` chapters and `.ikb` files, data model, commands, slices, POV/secret limits, MCP, and error triage. Served by `ikb skill show`.
+  Iceberg (ikb) guide to story records, views, slices, MCP and checks.
 ---
 
 # Iceberg CLI Mechanics (`ikb`)
 
 > **Pre-1.0:** Commit or back up your files before upgrading `ikb`; newer versions may read them differently.
 
-Iceberg keeps a story's continuity facts as linked records, one per line, in `*.ikb` files, hidden `<!-- ikb ... -->` comments inside `.md` chapters, and visible fenced `ikb` blocks in `.md` notes. `ikb check` finds contradictions and drift.
+Write one record per line in `*.ikb`, hidden `<!-- ikb ... -->` comments in chapters or visible fenced `ikb` blocks in Markdown notes. Run `ikb check` for contradictions and drift.
 
 - **Nodes (16):** `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Group`, `Constraint`, plus author-only `Part`, `Voice`, `Image`, `Scheme`, `Parallel`, `Want`, `Expectation`, `Problem`.
 - **Assertions (7, IDs start with `^`):** edges (`src -rel-> dst ^id`), `delivery(...)`, `believes(...)`, `reader_knows(...)`, `signal(...)`, `says(...)`, `plays(...)`.
 - **Two clocks:** integer `t_story` (in-world, fabula) and `t_page` (reader order, syuzhet). Use one `t_page` unit project-wide (e.g. `chapter * 100 + scene`).
 - **Status:** `committed` is canon; `--include-tentative` adds `tentative` ideas, not `hypothetical` alternatives (use `recall` for one of those); `shelved`/`rejected` are retired.
-- **Record only what connects:** annotate beats that something else rests on, contradicts, conceals, promises, or echoes — never routine paragraphs, banter, or dead metaphors.
-- **Look up fields on demand:** `ikb skill show schema <Kind|Section>` (e.g. `Event`, `Belief`, `relations`, `directives`) and `ikb skill show errors <code|rule>`. Add `--json` to any command.
+- Record what other beats rely on, contradict, conceal, promise or echo.
+- See `ikb skill show schema <Kind|Section>` or `ikb skill show errors <code|rule>`. Any command takes `--json`.
 
-Write one line per record. End it with a JSON object, even if empty. Use a list even for one item: `"traits":["terse"]`, `"closed_by":["e:toast"]`. To cite exact prose, add `"spans":[{"doc_id":"story/ch01.md","quote":"Bo raised the cup"}]`. Run the examples below in order in an empty directory.
+End each record with JSON, even `{}`. List fields take arrays even for one item, e.g. `"traits":["terse"]`. Run these examples in order in an empty folder.
 
 ## Start
 
@@ -88,7 +88,7 @@ ikb render --out notes.md                    # full author reference page (secre
 
 ## Secrets, beliefs, and POV limits
 
-Secrets learned from speech take two steps: a hearable `says(...)` with `words`, then `believes(...)` citing it via `delivery_id`. Use `delivery(..., initial_fact)` for backstory secrets, or `acquisition: "observed"` + `source_event` for silent witnessed acts (character present in the same-frame event + `about` edge from the secret fact to that event).
+For a spoken secret cite a hearable `says` with `words` in the belief’s `delivery_id`. At a telling, `asserts` with the telling’s `event_id` shows listeners that tale’s target fact even before they believe it. For backstory use `initial_fact`. For a silent act use `observed` with `source_event` (holder present, fact `about` that event). Omit `delivery_id` here, even for `visual_action`.
 
 ```bash
 cat >> world.ikb <<'IKB'
@@ -108,16 +108,16 @@ ikb fmt
 ikb check
 ```
 
-- **`visibility`:** `common` = everyone; `local` (default) = holders of `knows_true`/`suspects`/`uncertain` (or witnesses of a thread's `setup_event_id`); `secret` = `knows_true` with authorized delivery/saying/observation only.
+- `common` facts reach everyone. For `local` facts and threads use `knows_true`, `suspects` or `uncertain`. A setup witness also sees a local thread. Use `knows_true` for secrets.
 - **`believes_false`, `misremembers`, `unaware`** never expose their target. For wrong guesses about a secret, write a separate `local` fact in the character's words.
-- **View scrubbing:** others see `Char.name` (or `public_name`, dropping `aliases`) and `public_role`, never `description`/`boundaries`/`skills_and_limits`. POV renders `certain`/`disbelieves` and shows `lied_to` as `told_by`. Heard/read `Saying`s with unseen or hidden targets show only speaker and words.
-- **Dates on cut views:** with `--page` or `--story`, records wait for the latest of their own dates and what they cite. Date edges/beliefs (`valid_from_page`/`valid_from_story`) or cite a dated event/delivery/saying.
+- Keep `Event.summary` safe for all present. Put lies and motives in `description` or separate records. Keep `public_role` safe across eras. `public_name` hides name and aliases. POV says `certain`/`disbelieves` and renders `lied_to` as `told_by`.
+- POV shows your own outgoing ties, positions and possessions you witness, paths between places, links marked `"props":{"public":true}` and links you know. `relates_to` is one-way (for shared ties like family, mark `public: true`, record both sides, or add a belief). For a cause or proof use `public` or a belief targeting the edge ID. A tale shows its listeners who was where with what, never feelings or causes unless marked the same way. `--place` or `--chars` puts the scene first. Only `--limit` shortens it.
 
 Use `signal(concept, target, number)` for a measured change, not a belief. Write `-` in place of a missing signal target or an unknown `reader_knows` page.
 
 ## Voices, sayings, images, and parallels
 
-- **`Saying`:** a `Char` speaks in-world; a `Voice` narrates (never heard in-world). Record a `Saying` when something rests on it, or it is a lie, mistake, withholding (`hides`; omit `words` for silence), delayed/shifting name (`names`/`angle`/`recognized_at`; in reader views, `recognized_at` keeps that person out of `event_id` until that page), recurring comparison (`likens` + `as`), or free indirect style (`colored_by`).
+- A `Char` speaks aloud. A `Voice` narrates. Record consequential lines, silences (`hides`, omit `words`), comparisons (`likens` + `as`), free indirect style (`colored_by`) or delayed names (`names` + `recognized_at` hides that person in the reader’s event until recognition).
 - **`Image` & `evokes`:** nest images with `parent_id`; add `"props":{"real":true}` on `evokes` when the image is literal in-world.
 - **`Parallel`:** direct comparison of specific records (`sides` list at top level; `in` + `{"side":"piece"}` map for nested rows, omitting gaps; `unspoken: true` flags implicit echoes; target the `Parallel` with a `Saying` when voiced). See `ikb skill show schema Parallel`.
 
@@ -179,7 +179,7 @@ ikb check
 
 - **Payoffs & reader model:** `Thread` (`commitment: "promised"`), `Want` (`advances`/`hinders`/`grants`/`costs`/`ends`/`opposes`; `caused_by` for motivation), `Expectation` (`target`, `because_of`, `outcome`), and `needs` (prerequisite terms explained by `reader_knows`).
 - **Outline (`Part`):** nests via `parent_id`; `from_page` spans until the next sibling starts; optional `pace` (`scene`/`summary`/`pause`/`ellipsis`). `shape` counts turning points, `news`, questions, and sibling `join`s (`because`/`but`/`why later`/`then`). `questions` classifies suspense vs. curiosity and surprises. Low counts or `then` are questions, never faults.
-- **Framed tales:** an `Event` with `teller` (`Char`/`Voice`) and `observers` (or dreamer in `actors`). Inner records carry `frame_id` and optional author-only `true_in_story`. Pass `--inside EVENT_ID` on any view or slice to stand inside the tale on its own `t_story` clock (people, places, things, groups and the outline carry over; nested tales stay tales).
+- **Tales** use an Event with `teller` and `observers`. Inside, set `frame_id` to that Event. It supplies no page. Date records for `--page`/`--story` (`valid_from_page`/`valid_from_story` or dated evidence). `--inside EVENT_ID` enters the inner clock. Only authors see `true_in_story`.
 - **Schemes:** `Scheme` defines ordered `steps` and `roles`; `plays(WHAT, SCHEME, NAME)` assigns events/parts to steps and entities to roles (use `in` per storyline). See `ikb skill show schema Scheme` and `Play`.
 
 ```bash

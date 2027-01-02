@@ -202,6 +202,11 @@ pub(crate) fn image_slice(
     if !is_image && items.is_empty() {
         return Err(err());
     }
+    let mut shown = HashMap::new();
+    for (_, x, page) in snap.disclosures() {
+        let first = shown.entry(x.target.as_str()).or_insert(page);
+        *first = page.min(*first);
+    }
     for (record, e) in snap.edges() {
         if e.rel == Rel::Evokes && family.contains(e.dst.first()) {
             items.push(Appearance {
@@ -209,7 +214,9 @@ pub(crate) fn image_slice(
                 image: e.dst.first(),
                 target: &e.src,
                 kind: "evokes",
-                page: Floors::of(record, &snap.records).page,
+                page: Floors::of(record, &snap.records)
+                    .page
+                    .or_else(|| shown.get(e.src.as_str()).copied()),
             });
         }
     }

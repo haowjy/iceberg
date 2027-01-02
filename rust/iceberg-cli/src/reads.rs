@@ -27,7 +27,7 @@ pub struct Scene<'a> {
     pub chars: &'a [String],
     /// Refuse a scene the character does not know, for a caller who is not trusted to choose it.
     pub known_only: bool,
-    pub limit: usize,
+    pub limit: Option<usize>,
 }
 
 /// What the character of `key` may see: everything, or with a scene the records nearest to it.
@@ -76,12 +76,23 @@ pub fn pov(
         &place,
         scene.chars,
         scene.known_only,
-        scene.limit,
+        scene.limit.unwrap_or(usize::MAX),
     )?;
-    let mut payload = json!({"mode": "world_packet", "rendered": match markdown {
-        true => render_pov_markdown(key, packet.items.iter().map(|i| &i.record), &packet.traces, names),
-        false => packet.render(detail),
-    }});
+    let rendered = if markdown {
+        let mut brief = render_pov_markdown(
+            key,
+            packet.items.iter().map(|i| &i.record),
+            &packet.traces,
+            names,
+        );
+        if packet.truncated {
+            brief.push_str("\n\n**Truncated. Omit the limit for the full scene.**");
+        }
+        brief
+    } else {
+        packet.render(detail)
+    };
+    let mut payload = json!({"mode": "world_packet", "rendered": rendered});
     if detail == Detail::Full {
         payload["packet"] = json!(packet);
     }

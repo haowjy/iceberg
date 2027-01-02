@@ -33,6 +33,8 @@ believes(c:ann, w:unseen, unaware) ^blind [committed] {"acquisition":"initial"}
 :: x:unseen [Expectation committed] {"target":"f:open","text":"UNSEEN weather","outcome":"overturned","because_of":["e:meet"]}
 e:meet -advances-> w:unseen ^advance [committed] {}
 e:meet -needs-> f:open ^needs [committed] {}
+c:bo -relates_to-> c:ann ^unseen_feeling [committed] {"valid_from_story":2,"valid_from_page":2,"props":{"public":false,"frame":"UNSEEN pity"},"supersedes":"^at_ann"}
+e:meet -caused_by-> f:open ^unseen_reason [committed] {"valid_from_story":2}
 :: c:unseen_villain [Char committed] {"name":"UNSEEN villain"}
 :: p:unseen_lair [Place committed] {"name":"UNSEEN lair"}
 :: g:unseen_cult [Group committed] {"name":"UNSEEN cult"}
@@ -114,6 +116,8 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("ikb_pov", json!({"detail": "full"})),
         ("ikb_pov", json!({"char_id": "c:unseen_villain"})),
         ("ikb_pov", json!({"char_ids": ["c:bo"]})),
+        ("ikb_pov", json!({"place_id":"p:hall", "limit":2})),
+        ("ikb_pov", json!({"place_id":"p:hall", "limit":20})),
         ("ikb_pov", json!({"char_ids": ["c:unseen_villain"]})),
         (
             "ikb_pov",
