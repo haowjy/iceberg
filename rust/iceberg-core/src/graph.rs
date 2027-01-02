@@ -1,151 +1,14 @@
 use super::*;
 use crate::parts::Layout;
-use crate::positions::*;
+use crate::positions::Moves;
 use schema::*;
 use std::{cmp::Reverse, collections::BinaryHeap};
 type Interval = (Option<i64>, Option<i64>);
 const WAIVERS: &[&str] = &["Fact", "Constraint"];
 
-/// Which place each place is inside.
-#[derive(Default)]
-struct Inside<'a>(HashMap<&'a str, Vec<&'a str>>);
-
-impl Inside<'_> {
-    /// Being in the kitchen and being in the house is being in one place.
-    fn same_place(&self, a: &str, b: &str) -> bool {
-        self.reaches(a, b) || self.reaches(b, a)
-    }
-
-    fn reaches(&self, from: &str, to: &str) -> bool {
-        let (mut seen, mut queue) = (HashSet::from([from]), vec![from]);
-        while let Some(place) = queue.pop() {
-            if place == to {
-                return true;
-            }
-            let outer = self.0.get(place).into_iter().flatten().copied();
-            queue.extend(outer.filter(|&p| seen.insert(p)));
-        }
-        false
-    }
-}
-
-/// Only a position on the same clock (or an undated starting position)
-/// can witness a scene. An explicit end never revives a prior visit.
-fn at_time<'a>(
-    steps: &'a [Position<'a>],
-    story: bool,
-    when: Option<i64>,
-) -> impl Iterator<Item = &'a Position<'a>> {
-    let latest = steps
-        .iter()
-        .filter_map(|p| p.start(story))
-        .filter(|&at| Some(at) <= when)
-        .max();
-    steps.iter().filter(move |p| {
-        p.start(story) == latest
-            && (latest.is_some() || p.start(!story).is_none())
-            && current((latest, p.until(story)), when)
-    })
-}
-
-/// A pickup, handoff or move needs its own evidence. An earlier pickup
-/// explains that change only, even when the item was mentioned many times.
-fn check_moves(live: &HashMap<&str, &Record>, moves: &Moves, inside: &Inside, report: &mut Report) {
-    let mut mentions: HashMap<_, Vec<_>> = HashMap::new();
-    for r in live.values() {
-        if let Body::Event(e) = &r.body {
-            for item in &e.mentions {
-                mentions
-                    .entry((scope(r), item.as_str()))
-                    .or_default()
-                    .push(r.own_dates());
-            }
-        }
-    }
-    for (&(world, who), steps) in moves {
-        let object = matches!(live[who].body, Body::Object(_));
-        let story = story_clock(steps);
-        let mut previous: Option<Position> = None;
-        for now in steps.chunk_by(|a, b| a.start(story) == b.start(story)) {
-            let current = *now.last().unwrap();
-            let time = current.start(story);
-            for (i, a) in now.iter().enumerate() {
-                for b in &now[i + 1..] {
-                    let mut evidence = vec![a.record.id.as_str(), b.record.id.as_str()];
-                    let (code, field) = if a.held && b.held {
-                        if a.at == b.at {
-                            continue;
-                        }
-                        (TWO_HOLDERS, "holds")
-                    } else {
-                        // A room and its building are compatible. A concurrent
-                        // location for a held object must agree with its keeper.
-                        let place = if b.held {
-                            let Some(p) = moves
-                                .get(&(world, b.at))
-                                .and_then(|steps| at_time(steps, story, time).next())
-                            else {
-                                continue;
-                            };
-                            evidence.push(&p.record.id);
-                            p.at
-                        } else {
-                            b.at
-                        };
-                        if inside.same_place(a.at, place) {
-                            continue;
-                        }
-                        (TWO_LOCATIONS, "located_at")
-                    };
-                    report.emit(
-                        code,
-                        who,
-                        field,
-                        &evidence,
-                        format!("Conflicting positions for {who} at the same time"),
-                        format!(
-                            "Give {} and {} different starts, or correct one",
-                            a.record.id, b.record.id
-                        ),
-                    );
-                }
-            }
-            if let Some(old) = previous {
-                let changed = old.held != current.held
-                    || if old.held {
-                        old.at != current.at
-                    } else {
-                        !inside.same_place(old.at, current.at)
-                    };
-                let explained = || {
-                    mentions.get(&(world, who)).into_iter().flatten().any(|d| {
-                        let at = if story { d.story } else { d.page };
-                        old.start(story) < at && at <= time
-                    })
-                };
-                if object && changed && !explained() {
-                    let (a, b) = (&old.record.id, &current.record.id);
-                    report.emit(
-                        MISSING_MOVE,
-                        who,
-                        "position",
-                        &[a, b],
-                        format!(
-                            "{who} changes from {} to {} without a scene",
-                            old.at, current.at
-                        ),
-                        format!("Name {who} in an Event's mentions after {a} and by {b}"),
-                    );
-                }
-            }
-            previous = Some(current);
-        }
-    }
-}
-
 type Claim<'a> = (&'a str, Option<&'a str>, &'a str, &'a str, Interval);
 
-fn conflicts(mut claims: Vec<Claim<'_>>, report: &mut Report) {
+fn check_exclusive_control(mut claims: Vec<Claim<'_>>, report: &mut Report) {
     claims.sort_unstable_by_key(|&(x, frame, id, _, (start, _))| (x, frame, start, id));
     for group in claims.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
         let mut ends = BinaryHeap::new();
@@ -333,27 +196,15 @@ impl<'a> Perception<'a> {
         let Some(loc) = ev.location_id.as_deref() else {
             return false;
         };
-        let Some(steps) = moves.get(&(scope(r), b.holder.as_str())) else {
-            return false;
-        };
-        let story = ev.t_story.is_some() && story_clock(steps);
-        let when = if story { ev.t_story } else { ev.t_page };
-        for p in at_time(steps, story, when) {
-            let h = p.at;
-            if h == loc {
-                return true;
-            }
-            if self
-                .paths
-                .get(&(h, loc))
-                .into_iter()
-                .flatten()
-                .any(|&pp| current(pp, ev.t_story))
-            {
-                return true;
-            }
-        }
-        false
+        moves.at_scene(r, &b.holder, ev).is_some_and(|h| {
+            h == loc
+                || self
+                    .paths
+                    .get(&(h, loc))
+                    .into_iter()
+                    .flatten()
+                    .any(|&pp| current(pp, ev.t_story))
+        })
     }
 }
 
@@ -594,8 +445,7 @@ pub(super) fn validate(
     let live = &graph.live;
     let mut perceptions: HashMap<_, Perception> = HashMap::new();
     let mut frames = Dag::default();
-    let moves = moves(live.values().copied(), |id| live.get(id).copied());
-    let mut inside = Inside::default();
+    let moves = Moves::new(live.values().copied(), |id| live.get(id).copied());
     let mut acting = Vec::new();
     let mut causal = Dag::default();
     let mut warrants = Dag::default();
@@ -642,7 +492,6 @@ pub(super) fn validate(
             }) => {
                 check("parent_place_id", parent, &["Place"]);
                 places.entry(frame).or_default().add(parent, id);
-                inside.0.entry(id).or_default().push(parent);
             }
             Body::Want(w) => {
                 check("owner", &w.owner, &["Char", "Group"]);
@@ -1121,7 +970,6 @@ pub(super) fn validate(
                     Enables if !exempt => causal.add(a, b),
                     Contains => {
                         places.entry(frame).or_default().add(a, b);
-                        inside.0.entry(b).or_default().push(a);
                     }
                     Foreshadows | PayoffFor
                         if matches!(src.body, Body::Event(_))
@@ -1230,7 +1078,7 @@ pub(super) fn validate(
             dag.check(PLACE_CYCLE, "parent_place_id", live, report);
         }
         fiction(live, &canon_deaths, report);
-        check_moves(live, &moves, &inside, report);
+        moves.check(live, report);
         for (e, c, field, frame, t) in acting {
             if all_deaths.get(&(c, frame)).is_some_and(|&d| t > d) {
                 report.emit(
@@ -1737,7 +1585,7 @@ fn fiction(
             _ => {}
         }
     }
-    conflicts(claims, report);
+    check_exclusive_control(claims, report);
 }
 
 /// F1 and F4 for one committed `violates` edge on a hard constraint.

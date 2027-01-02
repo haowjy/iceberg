@@ -24,6 +24,25 @@ fn at_page(page: i64, key: ProjectionKey) -> ProjectionKey {
 }
 
 #[test]
+fn the_specific_room_places_both_the_observer_and_their_bag() {
+    let story = r#"
+:: a [Char] {"name":"Al"}
+:: b [Char] {"name":"Bea"}
+:: house [Place] {"name":"House"}
+:: attic [Place] {"name":"Attic","parent_place_id":"house"}
+:: bag [Object] {"name":"Bag","unique":true}
+:: visit [Event] {"summary":"Bea watches","actors":["a"],"observers":["b"],"location_id":"attic","t_story":3}
+b -located_at-> house ^at {"valid_from_story":3}
+b -holds-> bag ^held {"valid_from_story":3}
+"#;
+    for key in [ProjectionKey::pov("a"), ProjectionKey::author()] {
+        let seen = view(story, &at_story(3, key));
+        assert_eq!(seen.locations["b"], "attic");
+        assert_eq!(seen.locations["bag"], "attic");
+    }
+}
+
+#[test]
 fn visible_positions_stop_once_and_only_for_the_witness() {
     let story = r#"
 :: a [Char] {"name":"Ada"}

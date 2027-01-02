@@ -1197,4 +1197,11 @@ ivo -holds-> spade ^has {"valid_from_story":2}
     ))
     .is_empty());
     assert!(check(&dsl(&story.replace("\"t_story\":2", "\"t_story\":3"))).is_empty());
+    let nested = story
+        .replace("-> house", "-> quay")
+        .replace("\"quay\",\"t_story\"", "\"kitchen\",\"t_story\"");
+    let also_home = r#"ivo -located_at-> house ^at {"valid_from_story":2}"#;
+    let found = check(&dsl(&format!("{nested}{also_home}")));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].witness_ids, ["^has", "^lies", "dig"]);
 }
