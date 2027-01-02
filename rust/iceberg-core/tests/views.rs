@@ -23,6 +23,42 @@ fn at_page(page: i64, key: ProjectionKey) -> ProjectionKey {
     }
 }
 
+#[test]
+fn visible_positions_stop_once_and_only_for_the_witness() {
+    let story = r#"
+:: a [Char] {"name":"Ada"}
+:: b [Char] {"name":"Ben"}
+:: c [Char] {"name":"Cy"}
+:: p [Place] {"name":"Pool"}
+:: q [Place] {"name":"Quay"}
+a -located_at-> p ^here {"valid_from_story":1}
+b -located_at-> p ^there {"valid_from_story":1}
+:: go [Event] {"summary":"Ada leaves","actors":["a"],"location_id":"q","t_story":2}
+a -located_at-> p ^back {"valid_from_story":6,"valid_until_story":7}
+"#;
+    let hidden = r#"
+:: s [Place] {"name":"Shed"}
+:: hide [Event] {"summary":"Ben walks out","participants":["b"],"location_id":"s","t_story":3}
+c -located_at-> p ^late {"valid_from_story":4,"valid_until_story":5}
+"#;
+    let full = format!("{story}{hidden}");
+    for time in [4, 5, 7] {
+        let key = at_story(time, ProjectionKey::pov("a"));
+        let seen = view(story, &key);
+        assert_eq!(seen, view(&full, &key));
+        assert_eq!(seen.locations["b"], "p");
+        assert_eq!(
+            seen.locations.get("a").map(String::as_str),
+            (time < 7).then_some("q")
+        );
+        assert!(seen.get("^here").is_none());
+    }
+    let actual = view(&full, &at_story(7, ProjectionKey::author()));
+    assert!(!actual.locations.contains_key("a"));
+    assert_eq!(actual.locations["b"], "s");
+    assert!(actual.get("^there").is_none());
+}
+
 fn at_story(story: i64, key: ProjectionKey) -> ProjectionKey {
     ProjectionKey {
         as_of_story: Some(story),

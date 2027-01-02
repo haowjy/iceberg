@@ -115,12 +115,12 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 
 | `rel` | `src` | `dst` | `props` / notes |
 |---|---|---|---|
-| `located_at` | any | Place | |
+| `located_at` | any | Place | A Char stays until their next location or Event as actor or participant. Use story time, or page order for page-only plans |
 | `contains` | any | any | |
 | `connected_to` | Place | Place | `door` (`open`, `closed`, `locked`), `travel_time`, `distance_band` (`adjacent`, `local`, `regional`, `distant`) |
 | `sightline_to` | Place | Place | |
 | `sound_bleeds_to` | Place | Place | |
-| `holds` | Char | Object | has it with them, wherever they are; to own it, use `controls` |
+| `holds` | Char | Object | A `unique` object travels with its keeper until the next `holds` or `located_at`. Name it in Event `mentions` after the old start and by the new one. For ownership use `controls` |
 | `caused_by` | any | any | effect is `src`; `+` joins co-required causes; `ground` |
 | `enables` | any | any | cause is `src`; `ground` |
 | `hinders` | Event, Part, Fact, Constraint, Char, Group, Object | Event, Part, Thread, Want | `severity` (`partial`, `full`) |

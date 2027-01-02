@@ -993,6 +993,16 @@ fn relations(snap: &Snapshot, entity_id: &str, kind: Option<&str>, limit: usize)
         return SliceResult::default();
     };
     let mut found = vec![root];
+    let mut notes = Notes::new();
+    if kind.is_none_or(|k| k == "located_at") {
+        if let Some(place) = snap.locations.get(entity_id) {
+            notes
+                .entry(root.id.clone())
+                .or_default()
+                .insert("located_at".into(), json!(place));
+            found.extend(snap.node(place));
+        }
+    }
     for (r, e) in snap.edges() {
         if e.src != root.id && !e.dst.contains(&root.id) {
             continue;
@@ -1009,5 +1019,5 @@ fn relations(snap: &Snapshot, entity_id: &str, kind: Option<&str>, limit: usize)
             }
         }
     }
-    bounded(limit, found)
+    bounded(limit, found).with_notes(notes)
 }

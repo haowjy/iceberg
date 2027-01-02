@@ -5,7 +5,7 @@
 use super::*;
 use crate::dsl::nfc;
 use crate::schema::*;
-use crate::snapshot::{cut, load};
+use crate::snapshot::{cut, load, raw_cut};
 use serde_json::Value;
 use std::collections::VecDeque;
 
@@ -186,10 +186,13 @@ fn project_cut(
     scene: &[&str],
     mut q: QueryContext,
 ) -> Result<Snapshot, ProjectionError> {
-    let (mut snap, dates) = cut(records, &q);
+    if key.mode == ProjectionMode::Author {
+        return Ok(cut(records, &q).0);
+    }
+    let (mut snap, dates) = raw_cut(records, &q, false);
     match (key.mode, &key.pov_char_id, key.as_of_page) {
         (ProjectionMode::Pov, Some(pov), _) => {
-            project_pov(&snap, &nfc(pov), scene, &undated_ids(&snap, &dates, &q))
+            project_pov(&snap, &nfc(pov), scene, &undated_ids(&snap, &dates, &q), &q)
         }
         (ProjectionMode::Reader, _, Some(page)) => {
             // A reader follows the pages, so what has a page needs no story time.
@@ -202,7 +205,7 @@ fn project_cut(
                 key,
             ))
         }
-        _ => Ok(snap),
+        _ => unreachable!(),
     }
 }
 
@@ -546,6 +549,7 @@ fn project_pov(
     pov: &str,
     scene: &[&str],
     undated: &Ids,
+    q: &QueryContext,
 ) -> Result<Snapshot, ProjectionError> {
     use Epistemic::*;
     if !matches!(snap.get(pov), Some(r) if matches!(r.body, Body::Char(_))) {
@@ -707,10 +711,21 @@ fn project_pov(
                 && (e.src == pov || known.contains(r.id.as_str()) || !is_private(e))
         })
         .collect();
+    // Only their own moves can end a visit used to witness other people.
+    let own = snap
+        .events()
+        .filter(|(r, _)| allowed.contains(r.id.as_str()))
+        .map(|(r, _)| r)
+        .chain(
+            locations
+                .iter()
+                .filter(|(_, e)| e.src == pov)
+                .map(|(r, _)| *r),
+        );
+    let visits = crate::positions::visits(own, pov, snap);
     let same_place = |position: &Record, place: &str, possession: &Record| {
-        locations.iter().any(|(ours, at)| {
-            at.src == pov
-                && at.dst.first() == place
+        visits.iter().any(|(at, ours)| {
+            *at == place
                 && ours.overlaps(position)
                 && ours.overlaps(possession)
                 && position.overlaps(possession)
@@ -757,7 +772,7 @@ fn project_pov(
         if !allowed.contains(e.src.as_str()) || !permitted_edge(r, e) {
             continue;
         }
-        if e.dst.iter().all(|d| allowed.contains(d)) {
+        if !q.expired(r) && e.dst.iter().all(|d| allowed.contains(d)) {
             let explicit = e.flag("public") || known.contains(r.id.as_str());
             if explicit {
                 roots.insert(&e.src);
@@ -831,7 +846,7 @@ fn project_pov(
 
     let mut view = View::new(Some(pov), None);
     view.add_nodes(snap, &visible);
-    view.add_edges(&edges);
+    view.add_edges(&edges, q);
     view.add_deliveries(&deliveries);
     view.add_sayings(&all_sayings);
     view.add_beliefs(&beliefs);
@@ -925,7 +940,11 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
             .is_some_and(|r| r.frame_id.is_none() && is_entity(r))
     };
     let mut introduced = Ids::new();
+    let q = key.query();
     for (r, e) in &edges {
+        if q.expired(r) {
+            continue;
+        }
         if revealed.contains(r.id.as_str()) {
             introduced.insert(e.src.as_str());
             introduced.extend(e.dst.iter());
@@ -986,7 +1005,7 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
 
     let mut view = View::new(None, key.include_quotes.then_some(page));
     view.add_nodes(snap, &visible);
-    view.add_edges(&all_edges);
+    view.add_edges(&all_edges, &q);
     let signals = snap
         .signals()
         .filter(|(r, s)| r.frame_id.is_none() && !s.secret && !undated.contains(r.id.as_str()))
@@ -1030,12 +1049,18 @@ impl<'a> View<'a> {
         }
     }
 
-    fn add_edges(&mut self, edges: &[(&'a Record, &'a Edge)]) {
+    fn add_edges(&mut self, edges: &[(&'a Record, &'a Edge)], q: &QueryContext) {
         let (mut warrants, plain): (Vec<_>, Vec<_>) = edges
             .iter()
             .filter(|(_, e)| self.ids.contains(e.src.as_str()))
             .partition(|(_, e)| !e.dst.iter().all(|d| self.ids.contains(d)));
-        let mut kept: Vec<&'a Record> = plain.into_iter().map(|(r, _)| r).collect();
+        let (places, past) = self.snap.positions(plain.iter().copied(), q, true);
+        self.snap.locations = places;
+        let mut kept: Vec<&'a Record> = plain
+            .into_iter()
+            .map(|(r, _)| r)
+            .filter(|r| !past.contains(&r.id))
+            .collect();
         let mut shown: Ids = kept.iter().map(|r| r.id.as_str()).collect();
         // A warrant can back another warrant, so each is shown once its target is.
         loop {

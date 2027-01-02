@@ -51,6 +51,8 @@ impl std::error::Error for ProjectionError {}
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
     pub records: Records,
+    /// Latest visible place by character or unique object, outside framed tales.
+    pub locations: BTreeMap<String, String>,
 }
 
 impl Serialize for Snapshot {
@@ -74,6 +76,9 @@ impl Serialize for Snapshot {
             if map != "plays" || !group.is_empty() {
                 out.serialize_entry(name, &group)?;
             }
+        }
+        if !self.locations.is_empty() {
+            out.serialize_entry("locations", &self.locations)?;
         }
         out.end()
     }
@@ -370,8 +375,9 @@ impl<'a> Cut<'a> {
         let floors = Floors::of(r, self.records);
         // A voice is judged when the line was spoken, even if the evidence
         // has since expired. The cutoff still excludes future information.
-        let historical =
-            self.history && matches!(r.body, Body::Belief(_) | Body::Fact(_) | Body::Edge(_));
+        let historical = self.history
+            && matches!(r.body, Body::Belief(_) | Body::Fact(_) | Body::Edge(_))
+            || matches!(&r.body,Body::Edge(e) if matches!(e.rel,Rel::LocatedAt|Rel::Holds));
         let outside = |at: Option<i64>, from: Option<i64>, until: Option<i64>| {
             at.is_some_and(|at| {
                 from.is_some_and(|t| t > at) || (!historical && until.is_some_and(|t| at >= t))
@@ -503,6 +509,21 @@ pub(crate) fn cut(records: &Records, q: &QueryContext) -> (Snapshot, Dates) {
 }
 
 pub(crate) fn cut_records(records: &Records, q: &QueryContext, history: bool) -> (Snapshot, Dates) {
+    let (mut snap, mut dates) = raw_cut(records, q, history);
+    if !history {
+        let current = q.as_of_story.is_some() || q.as_of_page.is_some();
+        let (places, past) = snap.positions(snap.edges(), q, current);
+        snap.locations = places;
+        for id in past {
+            snap.records.remove(&id);
+            dates.remove(&id);
+        }
+    }
+    (snap, dates)
+}
+
+/// Retain all positions until the viewer's evidence has been selected.
+pub(crate) fn raw_cut(records: &Records, q: &QueryContext, history: bool) -> (Snapshot, Dates) {
     let cut = Cut::new(records, q, history);
     let mut snap = Snapshot::default();
     let mut dates = Dates::new();

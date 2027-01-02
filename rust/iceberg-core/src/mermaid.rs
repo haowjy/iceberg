@@ -194,17 +194,8 @@ fn homes(snap: &Snapshot) -> HashMap<&str, &str> {
             homes.insert(&r.id, at);
         }
     }
-    // Without a cutoff the snapshot holds every past location, so the latest wins.
-    let mut at: Vec<_> = snap
-        .edges()
-        .filter(|(_, e)| e.rel == Rel::LocatedAt && homes.contains_key(e.dst.first()))
-        .filter(|(_, e)| {
-            matches!(snap.get(&e.src), Some(r) if matches!(r.body, Body::Char(_) | Body::Object(_)))
-        })
-        .collect();
-    at.sort_by_key(|(r, _)| (r.valid_from_story, r.valid_from_page, &r.id));
-    for (_, e) in at {
-        homes.insert(&e.src, e.dst.first());
+    for (who, place) in &snap.locations {
+        homes.insert(who, place);
     }
     // A fact may be about a rule, so rules are placed first.
     for rel in [Rel::BoundBy, Rel::About] {

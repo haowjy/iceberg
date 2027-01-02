@@ -718,7 +718,7 @@
       "notes": "Place containment cycle via parent_place_id + contains edge fires R4."
     },
     {
-      "name": "r4_multi_loc_overlap_same_frame",
+      "name": "r4_same_start_same_frame",
       "pack": "fiction",
       "maps": {
         "nodes": {
@@ -729,7 +729,7 @@
         },
         "edges": {
           "^l1": "{\"canon_status\":\"committed\",\"dst\":\"p:a\",\"frame_id\":\"inner\",\"id\":\"^l1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:lin\",\"valid_from_story\":1,\"valid_until_story\":5}",
-          "^l2": "{\"canon_status\":\"committed\",\"dst\":\"p:b\",\"frame_id\":\"inner\",\"id\":\"^l2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:lin\",\"valid_from_story\":4,\"valid_until_story\":8}"
+          "^l2": "{\"canon_status\":\"committed\",\"dst\":\"p:b\",\"frame_id\":\"inner\",\"id\":\"^l2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"located_at\",\"src\":\"c:lin\",\"valid_from_story\":1,\"valid_until_story\":8}"
         },
         "deliveries": {},
         "beliefs": {},
@@ -743,7 +743,7 @@
           "c:lin"
         ]
       ],
-      "notes": "Character located at two disjoint places with overlapping story time in same frame fires R4."
+      "notes": "Character located at two disjoint places with simultaneous starts in same frame fires R4."
     },
     {
       "name": "r4_multi_loc_distinct_frames_allowed",
@@ -1085,7 +1085,7 @@
       }
     },
     {
-      "name": "r8_duplicate_unique_custody_overlap",
+      "name": "r8_simultaneous_custody",
       "pack": "fiction",
       "maps": {
         "nodes": {
@@ -1095,7 +1095,7 @@
         },
         "edges": {
           "^h1": "{\"canon_status\":\"committed\",\"dst\":\"o:crown\",\"id\":\"^h1\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"holds\",\"src\":\"c:a\",\"valid_from_story\":1,\"valid_until_story\":5}",
-          "^h2": "{\"canon_status\":\"committed\",\"dst\":\"o:crown\",\"id\":\"^h2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"holds\",\"src\":\"c:b\",\"valid_from_story\":3,\"valid_until_story\":7}"
+          "^h2": "{\"canon_status\":\"committed\",\"dst\":\"o:crown\",\"id\":\"^h2\",\"props\":{},\"provenance\":\"author_stated\",\"rel\":\"holds\",\"src\":\"c:b\",\"valid_from_story\":1,\"valid_until_story\":7}"
         },
         "deliveries": {},
         "beliefs": {},
@@ -1109,10 +1109,10 @@
           "o:crown"
         ]
       ],
-      "notes": "Two chars holding same unique=True object over overlapping story times fires R8."
+      "notes": "Two chars holding same unique=True object at once fires R8."
     },
     {
-      "name": "r8_unique_custody_adjacent_handoff_allowed",
+      "name": "r8_unique_custody_missing_handoff",
       "pack": "fiction",
       "maps": {
         "nodes": {
@@ -1129,8 +1129,8 @@
         "reader": {},
         "signals": {}
       },
-      "expected_rule_ids": [],
-      "notes": "Adjacent half-open custody handoff [1,5) -> [5,7) is valid."
+      "expected_rule_ids": [["R8_DUPLICATE_UNIQUE_CUSTODY","warning","o:crown"]],
+      "notes": "Even an explicit end does not explain a change of hands."
     },
     {
       "name": "r9_duplicate_successor",

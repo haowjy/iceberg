@@ -12,7 +12,7 @@ Write one record per line in `*.ikb`, hidden `<!-- ikb ... -->` comments in chap
 
 - **Nodes (16):** `Char`, `Place`, `Object`, `Event`, `Fact`, `Thread`, `Group`, `Constraint`, plus author-only `Part`, `Voice`, `Image`, `Scheme`, `Parallel`, `Want`, `Expectation`, `Problem`.
 - **Assertions (7, IDs start with `^`):** edges (`src -rel-> dst ^id`), `delivery(...)`, `believes(...)`, `reader_knows(...)`, `signal(...)`, `says(...)`, `plays(...)`.
-- **Two clocks:** integer `t_story` (in-world, fabula) and `t_page` (reader order, syuzhet). Use one `t_page` unit project-wide (e.g. `chapter * 100 + scene`).
+- Use integer `t_page` for reading order and `t_story` for chronology. Date the Event once. Sayings and beliefs inherit dates from their evidence.
 - Reads include `tentative` plans. Use `--canon-only` for `committed` records. Author `recall` can also find `hypothetical`, `shelved` and `rejected` records by ID.
 - Record what other beats rely on, contradict, conceal, promise or echo.
 - See `ikb skill show schema <Kind|Section>` or `ikb skill show errors <code|rule>`. Any command takes `--json`.
@@ -40,6 +40,10 @@ c:ann -located_at-> p:hall ^ann_at [committed] {"valid_from_page":3,"valid_from_
 IKB
 ikb check
 ```
+
+Actors and participants stay at an Event’s location until their next move. Observers can be elsewhere. Use `located_at` for moves between scenes. A `unique` object follows its holder until the next `holds` or `located_at`. Name it in the transfer Event’s `mentions`. Use `valid_until_story` or `valid_until_page` for an end without a successor.
+
+`ikb slice relations c:bo --kind located_at --page 3` gives Bo’s last place. Add `--mode pov --pov c:ann` for Ann’s last sighting.
 
 ## Inline chapter records & reading
 
@@ -102,7 +106,7 @@ believes(c:cook, f:poison, knows_true) ^knew [committed] {"acquisition":"initial
 signal(tension, c:ann, 0.8) ^fear [committed] {"t_page":3}
 says(c:cook, f:poison, asserts) ^warning [committed] {"event_id":"e:toast","to":["c:ann"],"private":true,"words":"Do not drink."}
 believes(c:ann, f:poison, knows_true) ^ann_knows [committed] {"acquisition":"told_by","delivery_id":"^warning"}
-reader_knows(f:poison, 12, reliable) ^reader_poison [committed] {}
+reader_knows(f:poison, 12, reliable) ^reader_poison [committed]
 IKB
 ikb fmt
 ikb check
@@ -158,7 +162,7 @@ cat > story/ch02.md <<'MD'
 
 <!-- ikb
 :: e:confront [Event committed] {"summary":"Ann questions the cook","t_page":8,"t_story":4,"location_id":"p:cellar","actors":["c:ann"]}
-e:confront -caused_by-> e:flinch ^because_flinch [committed] {}
+e:confront -caused_by-> e:flinch ^because_flinch [committed]
 -->
 Down in the cellar, Ann asked why he had flinched.
 MD
@@ -192,12 +196,12 @@ e:duel -depends_on-> f:poison ^duel_rests
 :: t:guest [Thread committed] {"summary":"Can a guest drink first?","status":"blocked","closed_by":["f:custom"]}
 :: t:key [Thread committed] {"summary":"The cellar key","needs_plant_before_page":10}
 :: w:safe [Want committed] {"owner":"c:cook","for":"c:ann","aim":"keep","text":"Ann alive","visibility":"secret"}
-e:toast -hinders-> w:safe ^danger [committed] {}
-^warning -caused_by-> w:safe ^motive [committed] {}
+e:toast -hinders-> w:safe ^danger [committed]
+^warning -caused_by-> w:safe ^motive [committed]
 :: x:wine [Expectation committed] {"target":"f:poison","text":"The wine is safe","outcome":"overturned","because_of":["e:toast"]}
 reader_knows(f:custom, 5, reliable) ^custom [committed] {"exposure":"buried"}
-f:custom -foreshadows-> f:poison ^hint [committed] {}
-e:toast -needs-> f:custom ^order [committed] {}
+f:custom -foreshadows-> f:poison ^hint [committed]
+e:toast -needs-> f:custom ^order [committed]
 :: part:feast [Part committed] {"summary":"The feast","level":"chapter","from_page":1,"before":"Ann trusts Bo","change":"she is warned","after":"she watches him"}
 :: part:arrival [Part committed] {"summary":"Ann arrives","level":"scene","parent_id":"part:feast","from_page":1}
 :: part:warning [Part committed] {"summary":"The toast and the warning","level":"scene","parent_id":"part:feast","from_page":3,"pace":"scene"}
@@ -206,9 +210,9 @@ e:toast -needs-> f:custom ^order [committed] {}
 :: gate [Event committed] {"summary":"The cook bars the gate","frame_id":"tale","actors":["c:cook"],"t_page":11,"t_story":4}
 believes(c:ann, walk, knows_true) ^taken [committed] {"acquisition":"lied_to","source_event":"tale"}
 :: welcome [Scheme committed] {"name":"Hospitality","steps":[{"name":"arrival"},{"name":"toast","by":"host"},{"name":"farewell","optional":true}],"roles":["host"]}
-plays(part:arrival, welcome, arrival) ^arrives [committed] {}
-plays(e:toast, welcome, toast) ^drink [committed] {}
-plays(c:ann, welcome, host) ^hosts [committed] {}
+plays(part:arrival, welcome, arrival) ^arrives [committed]
+plays(e:toast, welcome, toast) ^drink [committed]
+plays(c:ann, welcome, host) ^hosts [committed]
 IKB
 ikb slice open_setups --page 45
 ikb slice readiness --page 12
@@ -241,8 +245,8 @@ sed -i.bak 's/The host always drinks first/The guest always drinks first/' world
 ikb check --format md
 cat >> plan.ikb <<'IKB'
 :: f:feast_premise [Fact committed] {"text":"Bo expects the custom to shield him at the toast"}
-part:feast -depends_on-> f:feast_premise ^feast_on [committed] {}
-e:toast -depends_on-> f:feast_premise ^toast_on [committed] {}
+part:feast -depends_on-> f:feast_premise ^feast_on [committed]
+e:toast -depends_on-> f:feast_premise ^toast_on [committed]
 :: prob:toast_risk [Problem committed] {"text":"Bo takes an unnecessary risk in public","on":["e:toast"],"tried":["added a distraction","made the hall dimmer"]}
 IKB
 ikb slice problems part:feast
@@ -254,11 +258,8 @@ ikb check
 
 | Instead of | Do |
 |---|---|
-| Recording every paragraph or line of dialogue | Record only beats/sayings something rests on, contradicts, hides, or echoes |
-| Literal `-->` inside JSON in `<!-- ikb` | Write `--\u003e` |
-| A second line with the same ID | Edit the existing line |
+| A second line with the same ID | Edit in place. For a saved Delivery use a new ID and `supersedes` |
 | `{"door":"locked"}` on an edge | `{"props":{"door":"locked"}}` |
 | Someone merely mentioned in `actors` | Put them in `mentions` |
-| `suspects` on a `secret` fact | `suspects` on a separate `local` fact in the character's words |
 | Undated edge expected in `--page N` | Set `valid_from_page` on it |
 | `spans` on a `Belief` when quote warns | Put `spans` on the `Event`/`Saying`, or quote exact prose |

@@ -68,20 +68,19 @@ e:toast -caused_by-> e:brew ^cause [committed] {}
 
 ## `R4_SPATIAL_CYCLE_AND_MULTI_LOC`
 
-`overlapping-locations`: one person or `unique` object is in two places at once. A room and its building count as one place. A held object is wherever its holder is, by `located_at` or by the Events they take part in. `place-cycle`: a place contains itself. If it moved, or someone picked it up, end the old location when that happens. If not, one record is wrong.
+`simultaneous-locations` means conflicting starts for one person or `unique` object. A room and its building agree. `place-cycle` means a place contains itself.
 
 ```ikb
-c:ann -located_at-> p:hall ^ann_at [committed] {"valid_until_story":5}
 c:ann -located_at-> p:cellar ^ann_down [committed] {"valid_from_story":5}
 ```
 
 ## `R8_DUPLICATE_UNIQUE_CUSTODY`
 
-`overlapping-custody`: two people hold a `unique` object at once. End the first `holds` when the second starts.
+`simultaneous-custody` means two people take one `unique` object at once. `unexplained-move` warns when it changes hands or place without a new Event naming it.
 
 ```ikb
 :: o:cup [Object committed] {"name":"Silver cup","unique":true}
-c:bo -holds-> o:cup ^bo_cup [committed] {"valid_until_story":3}
+:: pass [Event committed] {"summary":"Bo hands Ann the cup","mentions":["o:cup"],"t_story":3}
 c:ann -holds-> o:cup ^ann_cup [committed] {"valid_from_story":3}
 ```
 

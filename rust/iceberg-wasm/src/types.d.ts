@@ -270,6 +270,7 @@ export interface EdgeRecord extends KbRecord {
 
 /** Records by ID. */
 export interface Snapshot {
+  locations?: Record<string, string>;
   nodes: Record<string, KbRecord & { kind: NodeKind }>;
   edges: Record<string, EdgeRecord>;
   deliveries: Record<string, KbRecord>;
