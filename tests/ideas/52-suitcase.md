@@ -11,7 +11,7 @@
 ron -holds-> case ^carry [committed] {"valid_from_story":1,"valid_until_story":4,"valid_from_page":1,"valid_until_page":4}
 ron -relates_to-> ivy ^pity [committed] {"valid_from_story":1,"valid_from_page":1,"props":{"frame":"pities her"}}
 ivy -relates_to-> ron ^trust [committed] {"valid_from_story":1,"valid_from_page":1,"props":{"trust":2}}
-hall -connected_to-> shed ^door [committed] {"valid_from_story":1,"valid_from_page":1}
+hall -connected_to-> shed ^door [committed] {"props":{"public":true},"valid_from_story":1,"valid_from_page":1}
 ron -located_at-> shed ^gone [committed] {"valid_from_story":2,"valid_from_page":2}
 -->
 “Ma took the noon train,” Ron said. He had her suitcase by the string. Ivy was still at the window counting out the fare when he slipped into the parcel shed.

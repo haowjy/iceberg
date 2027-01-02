@@ -806,6 +806,21 @@
       "notes": "Listing the dead char in posthumous_actors exempts the event from R5."
     },
     {
+      "name": "r6_secret_rule",
+      "pack": "fiction",
+      "maps": {
+        "nodes": {
+          "a": "{\"id\":\"a\",\"kind\":\"Char\",\"name\":\"A\"}",
+          "k": "{\"id\":\"k\",\"kind\":\"Constraint\",\"name\":\"Toll\",\"statement\":\"Pay twice\",\"visibility\":\"secret\"}"
+        },
+        "beliefs": {
+          "^b": "{\"id\":\"^b\",\"holder\":\"a\",\"target\":\"k\",\"acquisition\":\"initial\",\"epistemic_state\":\"knows_true\"}"
+        }
+      },
+      "expected_rule_ids": [["R6_EPISTEMIC_LEAK", "error", "^b"]],
+      "notes": "A secret rule needs evidence just like a secret Fact."
+    },
+    {
       "name": "r6_epistemic_leak_secret_without_delivery",
       "pack": "fiction",
       "maps": {

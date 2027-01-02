@@ -318,6 +318,23 @@ fn keep_story(records: &mut Records, key: &ProjectionKey) {
     }
     exclude_claims(records, &mut hidden);
     records.retain(|id, _| !hidden.contains(id));
+    // An observer gets the summary and can hear speech, but has no seat in the room.
+    if let Some(who) = pov.as_deref() {
+        for r in records.values_mut() {
+            let Body::Event(e) = &mut r.body else {
+                continue;
+            };
+            if r.frame_id.is_none() && e.observers.iter().any(|c| c == who) && !e.on_scene(who) {
+                e.actors.clear();
+                e.participants.clear();
+                e.observers.retain(|c| c == who);
+                e.kills.clear();
+                e.posthumous_actors.clear();
+                e.mentions.clear();
+                e.location_id = None;
+            }
+        }
+    }
     for id in narration {
         if let Some(Record {
             body: Body::Saying(s),
@@ -346,10 +363,9 @@ fn undated_ids<'a>(snap: &'a Snapshot, dates: &Dates, q: &QueryContext) -> Ids<'
     let timeless = |r: &Record| match &r.body {
         // Inside a telling, undated names enter only through a dated
         // record that mentions them. Outer entities likewise need a link.
-        Body::Char(_) | Body::Place(_) | Body::Object(_) | Body::Group(_) | Body::Constraint(_) => {
-            r.frame_id.is_none()
-        }
-        Body::Fact(f) => f.visibility == Visibility::Common,
+        Body::Char(_) | Body::Place(_) | Body::Object(_) | Body::Group(_) => r.frame_id.is_none(),
+        Body::Fact(_) | Body::Constraint(_) => r.visibility() == Some(Visibility::Common),
+        Body::Edge(e) => geography(e) && r.frame_id.is_none(),
         _ => false,
     };
     snap.records
@@ -371,7 +387,7 @@ fn is_private(e: &Edge) -> bool {
 
 fn is_entity(r: &Record) -> bool {
     match &r.body {
-        Body::Char(_) | Body::Place(_) | Body::Group(_) | Body::Constraint(_) => true,
+        Body::Char(_) | Body::Place(_) | Body::Group(_) => true,
         Body::Object(o) => !o.concealed,
         _ => false,
     }
@@ -405,13 +421,15 @@ fn during(r: &Record, event: &Event) -> bool {
     r.valid_from_story.is_none() && r.valid_from_page.is_none()
 }
 
+fn geography(e: &Edge) -> bool {
+    matches!(
+        e.rel,
+        Rel::ConnectedTo | Rel::SightlineTo | Rel::SoundBleedsTo
+    )
+}
+
 fn common(e: &Edge) -> bool {
-    !is_private(e)
-        && (e.flag("public")
-            || matches!(
-                e.rel,
-                Rel::ConnectedTo | Rel::SightlineTo | Rel::SoundBleedsTo
-            ))
+    !is_private(e) && (e.flag("public") || geography(e))
 }
 
 #[derive(Default)]
@@ -535,7 +553,7 @@ fn framed_contents<'a>(
 
 /// What character `pov` may see.
 ///
-/// A Fact or Thread needs a reason to be here: it is common, they know it, or it is theirs to guess at.
+/// A Fact, Constraint or Thread needs a reason to be here: it is common, they know it, or it is theirs to guess at.
 fn project_pov(
     snap: &Snapshot,
     pov: &str,
@@ -563,7 +581,7 @@ fn project_pov(
             let Some(target) = snap.get(&b.target) else {
                 return false;
             };
-            let secret = target.secret_fact();
+            let secret = target.secret_fact_or_rule();
             let Some(id) = &b.delivery_id else {
                 return !secret
                     || (target.frame_id.is_none()
@@ -620,33 +638,40 @@ fn project_pov(
             let target = snap.get(s.target.as_deref()?)?;
             (s.speaker != pov
                 && snap.get(&s.speaker).is_some_and(|r| r.frame_id.is_none())
-                && matches!(target.body, Body::Fact(_))
+                && matches!(target.body, Body::Fact(_) | Body::Constraint(_))
                 && s.tells_from(target, |id| snap.get(id)))
             .then_some(target.id.as_str())
         })
         .collect();
-    let observed = || factual().filter(|b| b.acquisition == Acquisition::Observed);
-    let grasped = |r: &Record, visibility| {
+
+    let grasped = |r: &Record| {
         let id = r.id.as_str();
-        known.contains(id) || (visibility == Visibility::Local && guessed.contains(id))
-    };
-    let knows_fact = |r: &Record| {
-        matches!(&r.body, Body::Fact(f) if
-        r.frame_id.is_none() && (f.visibility == Visibility::Common || grasped(r, f.visibility)))
+        r.frame_id.is_none()
+            && (known.contains(id)
+                || match r.visibility() {
+                    Some(Visibility::Common) => !matches!(r.body, Body::Thread(_)) || dated(r),
+                    Some(Visibility::Local) => guessed.contains(id),
+                    _ => false,
+                })
     };
     let mut witnessed: Ids = deliveries
         .iter()
         .filter(|(_, d)| {
-            d.fact_id
-                .as_deref()
-                .is_none_or(|id| snap.get(id).is_some_and(knows_fact))
+            d.channel == Channel::VisualAction
+                && d.fact_id
+                    .as_deref()
+                    .is_none_or(|id| snap.get(id).is_some_and(grasped))
         })
         .filter_map(|(_, d)| d.event_id.as_deref())
         .collect();
-    for b in observed() {
-        if snap.get(&b.target).is_some_and(|r| {
-            r.frame_id.is_some() || matches!(r.body, Body::Fact(_)) && !knows_fact(r)
-        }) {
+    // Only direct observations add witnesses here. A delivery grants exactly
+    // the access of its channel above, even when a belief cites it.
+    for b in factual().filter(|b| b.acquisition == Acquisition::Observed && b.delivery_id.is_none())
+    {
+        if snap
+            .get(&b.target)
+            .is_some_and(|r| r.frame_id.is_some() || r.visibility().is_some() && !grasped(r))
+        {
             continue;
         }
         witnessed.insert(&b.target);
@@ -670,20 +695,7 @@ fn project_pov(
         _ => false,
     };
     let permitted = |r: &Record| match &r.body {
-        Body::Fact(_) => knows_fact(r),
-        Body::Thread(t) => {
-            let open_to_them = match t.visibility {
-                Visibility::Common => true,
-                Visibility::Local => t
-                    .setup_event_id
-                    .as_deref()
-                    .and_then(|id| snap.get(id))
-                    .filter(|e| e.frame_id.is_none())
-                    .is_some_and(attended),
-                Visibility::Secret => false,
-            };
-            grasped(r, t.visibility) || (open_to_them && dated(r))
-        }
+        Body::Fact(_) | Body::Constraint(_) | Body::Thread(_) => grasped(r),
         Body::Object(o) => {
             let id = r.id.as_str();
             !o.concealed || held.contains(id) || known.contains(id)
@@ -698,7 +710,7 @@ fn project_pov(
         .collect();
     let meetings: Vec<_> = snap
         .events()
-        .filter(|(r, _)| allowed.contains(r.id.as_str()))
+        .filter(|(r, e)| allowed.contains(r.id.as_str()) && e.on_scene(pov))
         .map(|(_, e)| e)
         .collect();
     // A road into the room does not put us there. Even without a
@@ -764,24 +776,26 @@ fn project_pov(
             continue;
         }
         if e.dst.iter().all(|d| allowed.contains(d)) {
-            if e.flag("public") || known.contains(r.id.as_str()) {
+            let explicit = e.flag("public") || known.contains(r.id.as_str());
+            if explicit {
                 roots.insert(&e.src);
             }
-            for d in e.dst.iter() {
-                link(&mut links, &e.src, d);
+            // A path between known rooms cannot introduce a hidden room.
+            if explicit || !geography(e) {
+                for d in e.dst.iter() {
+                    link(&mut links, &e.src, d);
+                }
             }
         }
         edges.push((r, e));
     }
-    let is_rule =
-        |id: &str| matches!(snap.get(id), Some(r) if matches!(r.body, Body::Constraint(_)));
     for &id in &allowed {
         match &snap.records[id].body {
             Body::Event(e) => {
                 roots.insert(id);
                 links.entry(id).or_default().extend(event_names(e));
             }
-            Body::Fact(_) | Body::Thread(_) => {
+            Body::Fact(_) | Body::Constraint(_) | Body::Thread(_) => {
                 roots.insert(id);
             }
             _ if known.contains(id) => {
@@ -803,7 +817,7 @@ fn project_pov(
     let real_visible: Ids = allowed
         .iter()
         .copied()
-        .filter(|id| reached.contains_key(id) || is_rule(id))
+        .filter(|id| reached.contains_key(id))
         .collect();
     let framed = framed_contents(
         snap,
@@ -933,6 +947,8 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
         if revealed.contains(r.id.as_str()) {
             introduced.insert(e.src.as_str());
             introduced.extend(e.dst.iter());
+        } else if geography(e) && !e.flag("public") {
+            continue;
         } else if let Some(d) = e.dst.single() {
             for (a, b) in [(e.src.as_str(), d), (d, e.src.as_str())] {
                 if (on_page(a) || named.contains(a) && entity(a)) && entity(b) {
@@ -951,8 +967,8 @@ fn project_reader(snap: &Snapshot, page: i64, undated: &Ids, key: &ProjectionKey
                     && (r.own_dates().page.is_some()
                         || t.setup_event_id.as_deref().is_some_and(on_page)))
             }
-            Body::Fact(f) => {
-                told || (f.visibility != Visibility::Secret && r.own_dates().page.is_some())
+            Body::Fact(_) | Body::Constraint(_) => {
+                told || (!is_secret(r) && r.own_dates().page.is_some())
             }
             Body::Object(o) if o.concealed => told,
             _ => named.contains(r.id.as_str()),
@@ -1164,8 +1180,8 @@ impl<'a> View<'a> {
             id: r.id.clone(),
             canon_status: r.canon_status,
             content_rating: r.content_rating,
-            provenance: r.provenance,
-            attestation: r.attestation.filter(|_| !group),
+            provenance: Default::default(),
+            attestation: None,
             valid_from_story: r.valid_from_story.filter(|_| !group),
             valid_until_story: None,
             valid_from_page: r.valid_from_page.filter(|_| !group),
@@ -1193,17 +1209,12 @@ impl<'a> View<'a> {
                 // That a `public_name` was used at all would give away the other name.
                 let shown = Char {
                     name: if renamed { x.public_name } else { x.name },
-                    aliases: if renamed { Vec::new() } else { x.aliases },
                     lang: x.lang,
-                    lifecycle: x.lifecycle,
                     public_role: x.public_role,
                     ..Default::default()
                 };
                 Body::Char(if own {
                     Char {
-                        motive: x.motive,
-                        wound: x.wound,
-                        blind_spots: x.blind_spots,
                         skills_and_limits: x.skills_and_limits,
                         boundaries: x.boundaries,
                         ..shown
@@ -1213,20 +1224,14 @@ impl<'a> View<'a> {
                 })
             }
             Body::Place(x) => Body::Place(Place {
-                description: x.description,
                 name: x.name,
-                aliases: x.aliases,
                 lang: x.lang,
                 parent_place_id: self.reference(&x.parent_place_id),
                 ..Default::default()
             }),
             Body::Object(x) => Body::Object(Object {
-                description: x.description,
                 name: x.name,
-                aliases: x.aliases,
                 lang: x.lang,
-                unique: x.unique,
-                concealed: x.concealed,
                 condition: x.condition,
                 quantity: x.quantity,
                 ..Default::default()
@@ -1236,9 +1241,6 @@ impl<'a> View<'a> {
                 t_story: x.t_story,
                 t_page: x.t_page,
                 location_id: self.reference(&x.location_id),
-                role: x.role,
-                track: x.track,
-                turn_type: x.turn_type,
                 actors: self.references(&x.actors),
                 participants: self.references(&x.participants),
                 observers: self.references(&x.observers),
@@ -1250,7 +1252,6 @@ impl<'a> View<'a> {
                 } else {
                     self.reference(&x.teller)
                 },
-                staging_pos: x.staging_pos,
                 ..Default::default()
             }),
             Body::Thread(x) => {
@@ -1259,23 +1260,16 @@ impl<'a> View<'a> {
                 Body::Thread(Thread {
                     summary: x.summary,
                     status: if unseen { ThreadStatus::Open } else { x.status },
-                    affect_type: x.affect_type,
-                    mode: x.mode,
-                    truth_mode: x.truth_mode,
-                    track: x.track,
                     parent_id: self.reference(&x.parent_id),
                     setup_event_id: self.reference(&x.setup_event_id),
                     payoff_event_id: self.reference(&x.payoff_event_id),
                     visible_sign: x.visible_sign,
-                    visibility: x.visibility,
                     closed_by: if unseen { Vec::new() } else { x.closed_by },
                     ..Default::default()
                 })
             }
             Body::Fact(x) => Body::Fact(Fact {
                 text: x.text,
-                visibility: x.visibility,
-                truth_mode: x.truth_mode,
                 observable_sign: x.observable_sign,
                 ..Default::default()
             }),
@@ -1286,27 +1280,28 @@ impl<'a> View<'a> {
                 ..Default::default()
             }),
             Body::Constraint(x) => Body::Constraint(Constraint {
-                description: x.description,
                 name: x.name,
-                layer: x.layer,
-                rigor: x.rigor,
                 statement: x.statement,
-                cost_or_consequence: x.cost_or_consequence,
                 enforced_by: self.reference(&x.enforced_by),
                 observable_sign: x.observable_sign,
-                exception_or_dissent: x.exception_or_dissent,
                 ..Default::default()
             }),
             Body::Edge(x) => {
-                let waiver_shown = x
-                    .props
-                    .get("waiver_ref")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|id| self.ids.contains(id));
                 let public = |key: &str| {
                     Prop::of(x.rel, key).is_some()
-                        && (waiver_shown
-                            || !matches!(key, "waiver_ref" | "waiver_scope" | "cost_note"))
+                        && (matches!(
+                            key,
+                            "door"
+                                | "distance_band"
+                                | "travel_time"
+                                | "role"
+                                | "status_label"
+                                | "trust"
+                                | "power"
+                                | "warmth"
+                                | "intimacy"
+                                | "friction"
+                        ) || self.own_char.is_none() && key == "frame")
                 };
                 Body::Edge(Edge {
                     props: x.props.into_iter().filter(|(key, _)| public(key)).collect(),
@@ -1435,7 +1430,7 @@ pub(crate) fn distances<'a>(
     dist
 }
 
-/// The outward sign of a Fact or Thread the character already knows of. A hidden one leaves none.
+/// The outward sign of a Fact, Constraint or Thread the character already knows of. A hidden one leaves none.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ObservableTrace {
     pub text: String,
@@ -1594,6 +1589,7 @@ pub fn build_world_packet(
             let sign = match &r.body {
                 Body::Fact(f) => &f.observable_sign,
                 Body::Thread(t) => &t.visible_sign,
+                Body::Constraint(c) => &c.observable_sign,
                 _ => "",
             };
             if pov.is_some() && !sign.is_empty() {

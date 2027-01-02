@@ -313,14 +313,9 @@ impl Record {
             None
         }
     }
-    pub(crate) fn secret_fact(&self) -> bool {
-        matches!(
-            self.body,
-            Body::Fact(Fact {
-                visibility: Visibility::Secret,
-                ..
-            })
-        )
+    pub(crate) fn secret_fact_or_rule(&self) -> bool {
+        matches!(self.body, Body::Fact(_) | Body::Constraint(_))
+            && self.visibility() == Some(Visibility::Secret)
     }
     pub(crate) fn overlaps(&self, other: &Record) -> bool {
         let has_story = |r: &Record| r.valid_from_story.is_some() || r.valid_until_story.is_some();
@@ -350,7 +345,7 @@ fn endpoints(rel: Rel) -> (&'static [&'static str], &'static [&'static str]) {
         ConnectedTo | SightlineTo | SoundBleedsTo => (PLACE, PLACE),
         RelatesTo => (ENTITY, ENTITY),
         About => (
-            &["Fact"],
+            &["Fact", "Constraint"],
             &["Char", "Group", "Constraint", "Place", "Object", "Event"],
         ),
         Hinders => (
@@ -981,7 +976,7 @@ pub(super) fn validate(
                     graph.reference(report, id, "event_id", t, &["Event"], true);
                 }
                 if let Some(t) = &d.fact_id {
-                    graph.reference(report, id, "fact_id", t, &["Fact"], true);
+                    graph.reference(report, id, "fact_id", t, &["Fact", "Constraint"], true);
                 }
             }
             Body::Belief(b) => {
@@ -1141,7 +1136,7 @@ pub(super) fn validate(
                         }
                     }
                     About
-                        if matches!(src.body, Body::Fact(_))
+                        if matches!(src.body, Body::Fact(_) | Body::Constraint(_))
                             && matches!(dst.body, Body::Event(_)) =>
                     {
                         perception.about_event.insert((a, b));
@@ -1226,7 +1221,7 @@ pub(super) fn validate(
         for (&id, &r) in live {
             let Body::Belief(b) = &r.body else { continue };
             let target = records.get(&b.target);
-            let secret = target.is_some_and(Record::secret_fact);
+            let secret = target.is_some_and(Record::secret_fact_or_rule);
             let event = target.is_some_and(|t| matches!(t.body, Body::Event(_)));
             if b.modality == Modality::Lens
                 || !(b.acquisition == Acquisition::Observed
@@ -1242,11 +1237,11 @@ pub(super) fn validate(
             let (code, message, advice) = if b.epistemic_state == Epistemic::KnowsTrue
                 && live
                     .get(target_id.as_str())
-                    .is_some_and(|r| r.secret_fact())
+                    .is_some_and(|r| r.secret_fact_or_rule())
             {
                 (
                     LEAK_SECRET,
-                    "Secret fact requires an initial_fact Delivery (fact_id), a hearable Saying about that fact with non-empty words, or direct observation of an event the secret fact is about",
+                    "Secret fact or rule requires an initial_fact Delivery (fact_id), a hearable Saying with non-empty words, or direct observation of an event it is about",
                     format!("Record a Saying about {target_id} with words that {holder} can hear (or an initial_fact delivery to {holder}), and set delivery_id on {id}; or for direct observation (including visual_action) remove delivery_id, set acquisition='observed', and cite a source_event where {holder} is present and {target_id} is about it"),
                 )
             } else {
@@ -1425,7 +1420,7 @@ fn hidden_secrets(live: &HashMap<&str, &Record>, report: &mut Report) {
             | Epistemic::Uncertain
             | Epistemic::BelievesFalse
             | Epistemic::Misremembers
-                if live.get(pair.1).is_some_and(|t| t.secret_fact()) =>
+                if live.get(pair.1).is_some_and(|t| t.secret_fact_or_rule()) =>
             {
                 guesses.push((id, pair));
             }

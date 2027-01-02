@@ -154,6 +154,7 @@ fn body(body: Body) -> Body {
             layer: x.layer,
             rigor: x.rigor,
             statement: stub(&x.statement),
+            visibility: x.visibility,
             cost_or_consequence: stub(&x.cost_or_consequence),
             enforced_by: x.enforced_by,
             forbids_tags: x.forbids_tags,

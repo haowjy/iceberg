@@ -78,16 +78,16 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 
 | Kind | Fields |
 |---|---|
-| `Char` | **`name`**, `aliases` (list), `lang`, `lifecycle` (`alive`, `dead`, `incapacitated`, `absent`, `unborn`), `motive`, `wound` (strings), `boundaries`, `blind_spots`, `skills_and_limits` (string lists), `public_name` (masks name and aliases), `public_role` (all eras) |
+| `Char` | **`name`**, `aliases` (list), `lang`, `lifecycle` (`alive`, `dead`, `incapacitated`, `absent`, `unborn`), `motive`, `wound` (strings), `boundaries`, `blind_spots`, `skills_and_limits` (string lists), `public_name` (replaces name in views, aliases stay private), `public_role` (all eras) |
 | `Want` | **`owner`** (`Char`/`Group`), **`text`**, `aim` (`get`, `keep`, `escape`), `for` (`Char`/`Group`), `from` (earlier `Want`), `visibility` (`local`, `common`, `secret`; use `believes(owner, want, unaware)` if self-unaware). Author only |
 | `Expectation` | **`target`** (any node), `text` (omit only when `target` is a `Fact`/`Event`/`Want` expected as stated), `outcome` (`confirmed`, `overturned`; omit if unsettled), `because_of` (list of cue IDs). Author only |
 | `Place` | **`name`**, `aliases` (list), `lang`, `parent_place_id` |
 | `Object` | **`name`**, `aliases` (list), `lang`, `unique` (one holder at a time), `concealed`, `condition` (`intact`, `damaged`, `consumed`, `lost`), `quantity` |
 | `Event` | **`summary`** (all present see it, put hidden motives and lies in `description` or separate records), `t_story`, `t_page`, `location_id`, character lists `actors`, `participants`, `observers`, `kills`, `posthumous_actors`; `mentions` (list of node IDs, mentioned only), `role` (`turning_point`, `texture`), `turn_type` (`conflict`, `juxtaposition`, `revelation`, `decision`), `track`, `teller` (`Char` or `Voice` telling a tale to `observers`; `Voice` shows as `"narrator"` to readers and is omitted in POV), `staging_pos` |
 | `Fact` | **`text`**, `visibility` (`local` default, `common` everyone, `secret` needs disclosure), `role` (`background`, `clue`, `red_herring`, `secret`, `alibi`, `anomaly`, `claim`, `evidence`, `tombstone`), `truth_mode`, `observable_sign`, `mutability` (`invariant`, `evolving`, `conditional`), `decay_after_story` |
-| `Thread` | **`summary`**, `commitment` (`promised` nags in `open_setups`, `ambient`, `dropped`), `status` (`planted`, `open`, `advanced`, `resolved`, `blocked`, `refuted`, `parked`), `setup_event_id`, `payoff_event_id`, `target_payoff_page`, `needs_plant_before_page`, `last_touched_page`, `closed_by` (list of IDs), `parent_id`, `visibility`, `stakes` (object with ID lists `at_risk`, `for_char`), `visible_sign`, `truth_mode`, `track`, `affect_type` (`promise`, `yearning`, `anticipation`, `comfort`), `mode` (`linear`, `recurring`, `ritual`) |
+| `Thread` | **`summary`**, `commitment` (`promised` nags in `open_setups`, `ambient`, `dropped`), `status` (`planted`, `open`, `advanced`, `resolved`, `blocked`, `refuted`, `parked`), `setup_event_id`, `payoff_event_id`, `target_payoff_page`, `needs_plant_before_page`, `last_touched_page`, `closed_by` (list of IDs), `parent_id`, `visibility` (`local` by default, setup alone grants no POV access), `stakes` (object with ID lists `at_risk`, `for_char`), `visible_sign`, `truth_mode`, `track`, `affect_type` (`promise`, `yearning`, `anticipation`, `comfort`), `mode` (`linear`, `recurring`, `ritual`) |
 | `Group` | **`name`**, `aliases` (list), `lang`, `group_kind`, `public_face`, `leader_id`, `home_place_id`, `dissolved` |
-| `Constraint` | **`name`**, **`statement`**, `layer` (`diegetic`, `norm`, `contract`, `style` author-only narration rule), `rigor` (`hard`, `soft`, `opaque`), `cost_or_consequence`, `enforced_by`, `forbids_tags` (list of strings), `observable_sign`, `exception_or_dissent` |
+| `Constraint` | **`name`**, **`statement`**, `visibility` (as for `Fact`), `layer` (`diegetic`, `norm`, `contract`, `style` author-only narration rule), `rigor` (`hard`, `soft`, `opaque`), `cost_or_consequence`, `enforced_by`, `forbids_tags` (list of strings), `observable_sign`, `exception_or_dissent` |
 | `Part` | **`summary`**, `level` (volume, chapter, beat, section), `parent_id`, `from_page` (runs until the next sibling starts), `before`, `change`, `after`, `voice` (`Voice`/`Char`), `seen_by` (`Char`), `distance` (`1`..`5`), `pace` (`scene`, `summary`, `pause`, `ellipsis`), `dominant`. Children inherit `voice`, `seen_by`, `distance`. Author only |
 | `Scheme` | **`name`**, **`steps`** (ordered `{name, means?, by?, optional?}`), `roles` (list of distinct names), `clock` (`page`, `story`, `none`). Author only |
 | `Parallel` | **`sides`** (list of 2+ distinct IDs at top level, or `{"side":"piece"}` map inside `in`; omit sides with no counterpart, a piece may appear on multiple sides), `in` (enclosing `Parallel`; nests), `match` (`same`, `opposite`, `changed`), `ground`, `through` (list of joining IDs), `measure` (standard ID), `unspoken` (flag implicit echoes; target the `Parallel` with a `Saying` when voiced). Author only |
@@ -102,7 +102,7 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 | Record | Fields |
 |---|---|
 | Edge | **`src`**, **`rel`**, **`dst`** (or `a + b` on `depends_on`/`caused_by`), `props` (`public: true` for common knowledge) |
-| Delivery | **`recipient_id`**, **`channel`** (`visual_action`, `sensory_clue`, `initial_fact`), **`summary`**, `fact_id`, `event_id`, `t_story`, `seq` (ties go highest first). For secret acts omit `delivery_id` and use `observed` + `source_event` instead of `visual_action` |
+| Delivery | **`recipient_id`**, **`channel`** (`visual_action`, `sensory_clue`, `initial_fact`), **`summary`**, `fact_id` (`Fact` or `Constraint`), `event_id` (a `sensory_clue` shares only its summary), `t_story`, `seq` (ties go highest first). For secret acts omit `delivery_id` and use `observed` + `source_event` instead of `visual_action` |
 | Belief | **`holder`**, **`target`**, **`epistemic_state`** (`knows_true`, `believes_false`, `suspects`, `unaware`, `uncertain`, `misremembers`), **`acquisition`** (`observed`, `told_by`, `inferred`, `assumed`, `lied_to`, `initial`), `delivery_id` (`Delivery`/`Saying`), `source_event`, `value` (scalar), `modality` (`factual`, `lens`) |
 | Reader | **`target`**, `revealed_at_page`, `exposure` (`withheld`, `buried`, `prominent`, `flagged`), `reliability` (`reliable`, `misreport`, `underreport`, `ambiguous`) |
 | Signal | **`concept`**, **`value`**, `target`, `t_page`, `t_story`, `note`, `secret` |
@@ -135,7 +135,7 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 | `depends_on` | any | any | `src` depends on `dst`; `+` joins co-required premises; `ground` |
 | `counts_against` | any | any | author only; `src` questions `dst` (claim, step, or objection); `ground` |
 | `relates_to` | Char, Group | Char, Group | `trust`, `power`, `warmth`, `intimacy`, `friction` (-2..2), `public`, `status_label`, `frame` (one-way in POV unless `public: true` or believed) |
-| `about` | Fact | Char, Group, Constraint, Place, Object, Event | |
+| `about` | Fact, Constraint | Char, Group, Constraint, Place, Object, Event | |
 | `implies` | Constraint, Fact | Fact, Constraint, Group, Event, or `implies`/`refutes` edge | |
 | `refutes` | Fact, Event, Object | Fact, Event | |
 | `bound_by` | Char, Group, Place, Object, Event, Voice, Part | Constraint | `exempt`, `ground` (author only with `ground`) |

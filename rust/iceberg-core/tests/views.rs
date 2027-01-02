@@ -565,9 +565,9 @@ reader_knows(c:zed, 1, reliable) ^r_zed [committed] {}
 fn a_reference_to_a_hidden_record_reads_as_none() {
     // Each `@{...}` is there only in the story that hides something.
     let story = r#"
-:: k:law [Constraint committed] {"name":"Law","statement":"No fire"@{,"enforced_by":"c:ghost"}}
-:: t:open [Thread committed] {"summary":"Who?","setup_event_id":"e:meet"@{,"parent_id":"t:a_plot","payoff_event_id":"e:late","closed_by":["e:late"],"status":"resolved"}}
-:: t:shut [Thread committed] {"summary":"When?","setup_event_id":"e:meet"@{,"closed_by":["e:late"],"status":"refuted"}}
+:: k:law [Constraint committed] {"name":"Law","statement":"No fire","visibility":"common","valid_from_page":1@{,"enforced_by":"c:ghost"}}
+:: t:open [Thread committed] {"summary":"Who?","visibility":"common","setup_event_id":"e:meet"@{,"parent_id":"t:a_plot","payoff_event_id":"e:late","closed_by":["e:late"],"status":"resolved"}}
+:: t:shut [Thread committed] {"summary":"When?","visibility":"common","setup_event_id":"e:meet"@{,"closed_by":["e:late"],"status":"refuted"}}
 :: p:yard [Place committed] {"name":"Yard"}
 :: g:guild [Group committed] {"name":"Guild"@{,"leader_id":"c:ghost","home_place_id":"p:lair"}}
 :: e:again [Event committed] {"summary":"Again","t_page":3,"location_id":"p:yard","actors":["c:ann"]@{,"mentions":["f:killer"]}}
@@ -630,17 +630,7 @@ believes(c:bob, f:denied, believes_false) ^b4 [committed] {"acquisition":"assume
     let snap = view(text, &ProjectionKey::pov("c:bob"));
     assert_eq!(
         ids(&snap),
-        [
-            "^b1",
-            "^b2",
-            "c:bob",
-            "e:here",
-            "f:common",
-            "f:hunch",
-            "f:sure",
-            "t:common",
-            "t:witnessed"
-        ]
+        ["^b1", "^b2", "c:bob", "e:here", "f:common", "f:hunch", "f:sure", "t:common",]
     );
     let brief = render_dsl(snap.records.values(), Detail::Compact);
     assert!(brief.contains("believes(c:bob, f:sure, certain)") && !brief.contains("knows_true"));
@@ -802,7 +792,7 @@ fn a_record_waits_for_the_latest_of_its_dates() {
 :: e:seen [Event committed] {"summary":"x","actors":["c:bob"],"t_page":5,"t_story":3}
 :: e:early_note [Event committed] {"summary":"x","actors":["c:bob"],"valid_from_page":2,"t_page":6,"t_story":1}
 :: f:rain [Fact committed] {"text":"x","valid_from_page":2,"valid_from_story":1}
-:: t:why [Thread committed] {"summary":"x","setup_event_id":"e:seen","valid_from_page":1,"valid_from_story":1}
+:: t:why [Thread committed] {"summary":"x","visibility":"common","setup_event_id":"e:seen","valid_from_page":1,"valid_from_story":1}
 delivery(c:bob, visual_action) ^d [committed] {"event_id":"e:seen","fact_id":"f:rain","summary":"x","valid_from_page":1}
 believes(c:bob, f:rain, knows_true) ^b [committed] {"acquisition":"observed","delivery_id":"^d","valid_from_page":1}
 "#;
@@ -2520,7 +2510,7 @@ fn a_telling_is_remembered_by_its_listeners_without_leaking_truth_or_outside_edg
 :: p:tower [Place committed] {{"name":"Tower"}}
 :: e:arrive [Event committed] {{"summary":"Ann enters the hall","actors":["c:ann"],"location_id":"p:hall","t_page":1,"t_story":1}}
 c:duke -located_at-> p:lair ^duke_real [committed] {{"valid_from_page":1,"valid_from_story":1}}
-:: e:fire [Event committed] {{"summary":"Maren tells a story round the fire","teller":"c:teller","observers":["c:ann","c:ben","c:stranger"],"t_page":2,"t_story":5}}
+:: e:fire [Event committed] {{"summary":"Maren tells a story round the fire","teller":"c:teller","participants":["c:ann","c:ben","c:stranger"],"t_page":2,"t_story":5}}
 :: e:inside [Event committed] {{"summary":"The Duke confronts Outsider in the tower","frame_id":"e:fire","actors":["c:duke","c:outsider"],"location_id":"p:tower","t_page":2,"t_story":99{truth}}}
 :: e:later_beat [Event committed] {{"summary":"The tower falls","frame_id":"e:fire","t_page":8,"t_story":100}}
 :: f:lore [Fact committed] {{"text":"Iron binds the tower","frame_id":"e:fire","valid_from_page":2{truth}}}

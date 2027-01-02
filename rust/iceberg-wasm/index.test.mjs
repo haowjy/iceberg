@@ -130,7 +130,7 @@ const bo = { mode: "pov", pov_char_id: "c:bo" };
 
 test("a view holds only what its audience may see", () => {
   const pov = iceberg.projectPov(story, "c:bo", { as_of_page: 1 });
-  assert.deepEqual(Object.keys(pov.nodes), ["c:bo", "e:wait", "p:hall", "t:who"]);
+  assert.deepEqual(Object.keys(pov.nodes), ["c:bo", "e:wait", "p:hall"]);
   assert.ok(!JSON.stringify(pov).includes("SECRET"));
   assert.ok(!("f:key" in iceberg.projectReader(story, 4).nodes));
   assert.equal(iceberg.projectReader(story, 5).nodes["f:key"].text, "SECRET key");

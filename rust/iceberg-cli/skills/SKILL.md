@@ -108,10 +108,12 @@ ikb fmt
 ikb check
 ```
 
-- `common` facts reach everyone. For `local` facts and threads use `knows_true`, `suspects` or `uncertain`. A setup witness also sees a local thread. Use `knows_true` for secrets.
+- Facts, rules (`Constraint`) and Threads default to `local`. Use `knows_true`, `suspects` or `uncertain` to show one to a character. Seeing the setup alone never gives them the question. Set `visibility` to `common` for everyone or `secret` for knowledge only. A secret rule needs the same evidence as a secret Fact. `rigor` governs enforcement.
 - **`believes_false`, `misremembers`, `unaware`** never expose their target. For wrong guesses about a secret, write a separate `local` fact in the character's words.
-- Keep `Event.summary` safe for all present. Put lies and motives in `description` or separate records. Keep `public_role` safe across eras. `public_name` hides name and aliases. POV says `certain`/`disbelieves` and renders `lied_to` as `told_by`.
-- POV shows your own outgoing ties, positions and possessions you witness, paths between places, links marked `"props":{"public":true}` and links you know. `relates_to` is one-way (for shared ties like family, mark `public: true`, record both sides, or add a belief). For a cause or proof use `public` or a belief targeting the edge ID. A tale shows its listeners who was where with what, never feelings or causes unless marked the same way. `--place` or `--chars` puts the scene first. Only `--limit` shortens it.
+- Write names (`public_name` can replace a name), `public_role`, `public_face`, signs and `Event.summary` for everyone who sees them. Write `skills_and_limits` and `boundaries` as the character knows them. Keep private interpretations in `description`, `motive`, `wound` or `blind_spots`. POV says `certain`/`disbelieves` and renders `lied_to` as `told_by`.
+- `actors` and `participants` share the room. `observers` get the summary and audible lines. For a sound alone, leave her off the Event and write `delivery(ada, sensory_clue) ^tap [committed] {"event_id":"e:below","summary":"Upstairs, Ada hears one clink."}` The Event dates the sound without giving away the room or who made it.
+- Leave permanent `connected_to`, `sightline_to` and `sound_bleeds_to` links undated. They show even at a page cut once both places are known. Mark secret paths `"props":{"public":false}`.
+- POV shows your own outgoing ties, positions and possessions you witness, links marked `"props":{"public":true}` and links you know. `relates_to` is one-way (for shared ties like family, mark `public: true`, record both sides, or add a belief). For a cause or proof use `public` or a belief targeting the edge ID. A tale shows its listeners who was where with what, never feelings or causes unless marked the same way. `--place` or `--chars` puts the scene first. Only `--limit` shortens it.
 
 Use `signal(concept, target, number)` for a measured change, not a belief. Write `-` in place of a missing signal target or an unknown `reader_knows` page.
 
