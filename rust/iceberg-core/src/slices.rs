@@ -5,7 +5,7 @@ use super::*;
 use crate::dsl::nfc;
 use crate::parts::Telling;
 use crate::projections::*;
-use crate::refactor::{problems_slice, visit_dependencies, without_slice};
+use crate::refactor::{problems_slice, without_slice, Dependencies};
 use crate::schema::*;
 use crate::snapshot::{cut, load};
 use crate::telling::{image_slice, told_slice, voice_slice};
@@ -413,7 +413,7 @@ pub fn slice_records(
             let links = dependency_links(&snap, slice == Slice::TraceForward);
             let hops = options.max_hops.unwrap_or(MAX_HOPS);
             let result = trace(&snap, &target, &links, hops, limit);
-            if hops == 0 {
+            if hops == 0 || slice == Slice::TraceForward {
                 result
             } else {
                 crate::refactor::with_reasons(&snap, result, limit, None, None)
@@ -917,28 +917,8 @@ fn reader_knows(snap: &Snapshot, limit: usize) -> SliceResult {
     bounded(limit, found.flatten())
 }
 
-pub(crate) type Dependencies<'a> = HashMap<&'a str, Vec<(&'a str, Option<&'a Record>)>>;
-
-/// Each record's direct dependents (`forward`) or dependencies, with the edge that says so.
-pub(crate) fn dependency_links(snap: &Snapshot, forward: bool) -> Dependencies<'_> {
-    let mut links = Dependencies::new();
-    visit_dependencies(snap, |link| {
-        if !link.explains() {
-            return;
-        }
-        let (parent, child, edge) = (link.from, link.to, link.edge);
-        let (from, to) = if forward {
-            (parent, child)
-        } else {
-            (child, parent)
-        };
-        // Forward, the edge itself already appears as a dependent of each endpoint.
-        links
-            .entry(from)
-            .or_default()
-            .push((to, if forward { None } else { edge }));
-    });
-    links
+fn dependency_links(snap: &Snapshot, forward: bool) -> Dependencies<'_> {
+    refactor::dependency_links(snap.records.values(), |id| snap.get(id), |_| false, forward)
 }
 
 /// Follow `links` from one record.

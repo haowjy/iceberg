@@ -2217,7 +2217,10 @@ c:ann -relates_to-> c:bo ^bond [committed] {"keep":true}
         full.notes["part:act"]["lost"]["premise"],
         json!(["f:premise"])
     );
-    assert!(!full.order.iter().any(|id| id.starts_with('^')));
+    assert_eq!(
+        full.order.iter().filter(|id| id.starts_with('^')).count(),
+        full.totals["assertions"]
+    );
 
     // Keeps are prioritized so a tight limit still includes them while preserving truthful totals.
     let tight = run_slice(
@@ -2759,7 +2762,7 @@ fn recognized_at_masks_disguised_people_in_reader_views_until_recognition_page()
 :: e:boast [Event committed] {"frame_id":"e:tale","summary":"Cutts boasts","actors":["c:cutts"],"t_page":30,"t_story":30}
 :: e:run [Event committed] {"frame_id":"e:tale","summary":"Three men chase Bob","actors":["c:bob","c:smith","c:cutts","c:lewis"],"t_page":65,"t_story":65}
 says(v:old, c:cutts, names) ^mask_cutts [committed] {"frame_id":"e:tale","event_id":"e:run","t_page":65,"words":"three men","recognized_at":68}
-says(v:old, c:lewis, names) ^mask_lewis [committed] {"frame_id":"e:tale","event_id":"e:run","t_page":65,"words":"three men","recognized_at":70}
+says(v:old, c:lewis, names) ^mask_second [committed] {"frame_id":"e:tale","event_id":"e:run","t_page":65,"words":"three men","recognized_at":70}
 "#;
     let bare_story = r#"
 :: c:bob [Char committed] {"name":"Bob"}
@@ -2772,7 +2775,7 @@ says(v:old, c:lewis, names) ^mask_lewis [committed] {"frame_id":"e:tale","event_
 :: e:run [Event committed] {"frame_id":"e:tale","summary":"Three men chase Bob","actors":["c:bob","c:smith"],"t_page":65,"t_story":65}
 :: f:unseen [Fact committed] {"frame_id":"e:tale","text":"UNSEEN","visibility":"secret"}
 says(v:old, f:unseen, asserts) ^mask_cutts [committed] {"frame_id":"e:tale","event_id":"e:run","t_page":65,"words":"three men"}
-says(v:old, f:unseen, asserts) ^mask_lewis [committed] {"frame_id":"e:tale","event_id":"e:run","t_page":65,"words":"three men"}
+says(v:old, f:unseen, asserts) ^mask_second [committed] {"frame_id":"e:tale","event_id":"e:run","t_page":65,"words":"three men"}
 "#;
     let bare_maps = kb(bare_story);
     let maps = kb(story);

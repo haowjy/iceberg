@@ -19,6 +19,8 @@ believes(c:ann, f:open, knows_true) ^cold [committed] {"acquisition":"observed",
 reader_knows(f:open, 2, reliable) ^r_open [committed] {}
 "#;
 const HIDDEN: &str = r#"
+:: k:unseen [Constraint committed] {"name":"UNSEEN rule","statement":"UNSEEN penalty","visibility":"secret"}
+c:ann -bound_by-> k:unseen ^unseen_law [committed] {"valid_from_page":1,"valid_from_story":1}
 :: par:unseen_foils [Parallel committed] {"sides":["c:ann","c:bo"],"measure":"g:guild","through":["e:meet"],"valid_from_page":2}
 :: par:unseen_echo [Parallel committed] {"in":"par:unseen_foils","sides":{"c:ann":"e:meet","c:bo":"^cold"},"match":"changed","unspoken":true}
 says(c:bo,par:unseen_echo,asserts) ^unseen_line [committed] {"words":"UNSEEN argument","event_id":"e:meet"}

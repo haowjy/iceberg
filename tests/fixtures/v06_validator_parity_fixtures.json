@@ -4228,6 +4228,31 @@
       "expected": []
     },
     {
+      "name": "fact_revision_reaches_dialogue_delivery_and_consequences",
+      "ctx": {},
+      "before": {"nodes":{"f":"{\"id\":\"f\",\"kind\":\"Fact\",\"text\":\"Full\"}"}},
+      "after": {
+        "nodes": {
+          "f": "{\"id\":\"f\",\"kind\":\"Fact\",\"text\":\"Empty\"}",
+          "c": "{\"id\":\"c\",\"kind\":\"Char\",\"name\":\"Cam\"}",
+          "a": "{\"id\":\"a\",\"kind\":\"Event\",\"summary\":\"Lift\"}",
+          "b": "{\"id\":\"b\",\"kind\":\"Event\",\"summary\":\"Spill\"}"
+        },
+        "edges": {
+          "^p": "{\"id\":\"^p\",\"src\":\"a\",\"rel\":\"depends_on\",\"dst\":\"f\"}",
+          "^q": "{\"id\":\"^q\",\"src\":\"b\",\"rel\":\"caused_by\",\"dst\":\"a\"}"
+        },
+        "sayings": {"^s":"{\"id\":\"^s\",\"speaker\":\"c\",\"target\":\"f\",\"how\":\"asserts\",\"words\":\"Full.\"}"},
+        "deliveries": {"^d":"{\"id\":\"^d\",\"recipient_id\":\"c\",\"channel\":\"initial_fact\",\"fact_id\":\"f\",\"summary\":\"Full\"}"}
+      },
+      "expected": [
+        ["R7_STALE_DEPENDENCY","stale-dependent","warning","^d","target"],
+        ["R7_STALE_DEPENDENCY","stale-dependent","warning","^s","target"],
+        ["R7_STALE_DEPENDENCY","stale-dependent","warning","a","target"],
+        ["R7_STALE_DEPENDENCY","stale-dependent","warning","b","target"]
+      ]
+    },
+    {
       "name": "delivery_edit_in_place",
       "ctx": {},
       "before": {

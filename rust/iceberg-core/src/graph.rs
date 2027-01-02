@@ -562,7 +562,6 @@ pub(super) fn validate(
     let mut scenes: Vec<Claim> = Vec::new();
     let mut inside = Inside::default();
     let mut acting = Vec::new();
-    let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut causal = Dag::default();
     let mut warrants = Dag::default();
     let mut parents = Dag::default();
@@ -992,14 +991,9 @@ pub(super) fn validate(
                         graph.reference(report, id, field, t, kinds, remembered);
                     }
                 }
-                dependents.entry(&b.target).or_default().push(id);
-                if let Some(source) = &b.source_event {
-                    dependents.entry(source).or_default().push(id);
-                }
             }
             Body::Reader(Reader { target, .. }) => {
                 graph.reference(report, id, "target", target, &[], true);
-                dependents.entry(target).or_default().push(id);
             }
             Body::Saying(s) => {
                 check("speaker", &s.speaker, &["Voice", "Char"]);
@@ -1028,7 +1022,6 @@ pub(super) fn validate(
                 target: Some(t), ..
             }) => {
                 check("target", t, &[]);
-                dependents.entry(t).or_default().push(id);
             }
             Body::Edge(e) => {
                 let (a, b) = (e.src.as_str(), e.dst.first());
@@ -1087,9 +1080,6 @@ pub(super) fn validate(
                     graph.reference(report, id, "dst", dst, to, e.rel == DependsOn);
                 }
                 if e.rel == DependsOn {
-                    for dst in e.dst.iter() {
-                        dependents.entry(dst).or_default().push(a);
-                    }
                     continue;
                 }
                 if e.rel == CausedBy {
@@ -1262,6 +1252,15 @@ pub(super) fn validate(
         }
         hidden_secrets(live, report);
     }
+    if seeds.is_empty() && graph.history.is_empty() {
+        return;
+    }
+    let dependents = refactor::dependency_links(
+        live.values().copied(),
+        |id| live.get(id).copied(),
+        |id| graph.history.contains_key(id),
+        true,
+    );
     // The bool marks a change that started in scaffolding, which only warns built (committed, non-scaffolding) records.
     let mut reached: HashSet<(&str, bool)> = HashSet::new();
     let mut causes: HashMap<&str, BTreeSet<&str>> = HashMap::new();
@@ -1271,8 +1270,14 @@ pub(super) fn validate(
         .chain(graph.history.keys().copied())
         .map(|id| (id, records.get(id).is_some_and(|r| r.scaffolding)))
         .collect();
+    let changed: HashSet<_> = seeds.iter().map(String::as_str).collect();
     while let Some((x, scaffolding)) = queue.pop() {
-        for &y in dependents.get(x).into_iter().flatten() {
+        for &(y, edge) in dependents.get(x).into_iter().flatten() {
+            // An edited reason directly affects the conclusion. From a premise,
+            // the direct link already names that conclusion and its witness.
+            if (edge.is_some() || changed.contains(y)) && !changed.contains(x) {
+                continue;
+            }
             causes.entry(y).or_default().insert(x);
             if reached.insert((y, scaffolding)) {
                 queue.push((y, scaffolding));
@@ -1280,6 +1285,10 @@ pub(super) fn validate(
         }
     }
     for (&id, &r) in live {
+        // A bare link has no wording to revise. Its conclusion gets the warning.
+        if matches!(&r.body, Body::Edge(e) if e.props.is_empty()) {
+            continue;
+        }
         let built = r.canon_status == Status::Committed && !r.scaffolding;
         if !(reached.contains(&(id, false)) || (built && reached.contains(&(id, true)))) {
             continue;
@@ -1291,7 +1300,7 @@ pub(super) fn validate(
                 STALE_BELIEF,
                 "REMEMBERED_SUPERSEDED_FACT: check belief",
                 format!(
-                    "Supersede {id} if {} no longer believes it now that {cause} changed",
+                    "Revise {id} if {} no longer believes it now that {cause} changed",
                     b.holder
                 ),
             )
@@ -1299,7 +1308,7 @@ pub(super) fn validate(
             (
                 STALE_DEPENDENT,
                 "STALE_WORLD_DEPENDENCY: check dependent",
-                format!("Supersede {id} if it no longer holds now that {cause} changed"),
+                format!("Revise {id} if it no longer holds now that {cause} changed"),
             )
         };
         report.emit(code, id, "target", &witnesses, message, advice);

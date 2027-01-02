@@ -92,7 +92,8 @@ A warning: something this rests on changed or left canon. `stale-belief`, `stale
 `suppression-stale`: a record that an `@allow` names changed or is gone, so the warning it covered is back. Reread the records, then set the hash the advice gives, or delete the `@allow`.
 
 ```ikb
-f:fear -depends_on-> f:clean ^rests [committed] {}
+f:fear -depends_on-> f:poison ^rests [rejected] {"disposition_reason":"The guests feared the clean wine"}
+f:fear -depends_on-> f:clean ^new [committed] {}
 ```
 
 ## `R7_REOPENABLE_BRANCH`

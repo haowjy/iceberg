@@ -173,6 +173,22 @@ fn disk_and_git_skip_links_and_excluded_folders() {
 }
 
 #[test]
+fn a_rewrite_reaches_speech_delivery_and_indirect_effects() {
+    let story = include_str!("../../../tests/ideas/56-pink.md");
+    let dir = Dir::new(&[("iceberg.toml", ""), ("scene.md", story)]);
+    dir.commit();
+    dir.edit("scene.md", "shift is cancelled", "shift starts at six");
+    let answer = dir.ikb(&["check", "--json"]).exits(0).json();
+    let warnings = answer["diagnostics"].as_array().unwrap();
+    for id in ["^line", "^notice", "^read", "^reason", "leave", "meet"] {
+        assert!(
+            warnings.iter().any(|d| d["subject_id"] == id),
+            "{id}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
 fn ripple_and_trust_against_a_commit() {
     let dir = committed();
     dir.ikb(&["check"]).exits(0).has("compared with HEAD (");
@@ -268,7 +284,8 @@ fn a_warning_is_suppressed_until_a_record_it_names_changes() {
     dir.append("world.ikb", &(allow.replace('…', "SECRETREASON") + "\n"));
     dir.ikb(&["check"])
         .exits(0)
-        .lacks("stale-dependent")
+        .lacks("world.ikb:5: warning [stale-dependent]")
+        .has("world.ikb:7: warning [stale-dependent]")
         .lacks("SECRETREASON")
         .has("1 suppressed");
     dir.ikb(&["check", "--include-suppressed"])

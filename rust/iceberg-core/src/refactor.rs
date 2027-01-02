@@ -11,6 +11,8 @@ use std::rc::Rc;
 #[derive(Clone, Copy, PartialEq)]
 enum Strength {
     Must,
+    /// Deleting an effect also removes the line giving its cause. Editing it does not change its cause.
+    Endpoint,
     /// A comparison needs its sides. Each side merely answers the others.
     Side,
     Reason,
@@ -30,11 +32,23 @@ pub(crate) struct Link<'a> {
 
 /// The same links for tracing in either direction, taking records out, and finding causes.
 /// An edge is both a record that needs its endpoints and evidence for a link between them.
-pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Link<'a>)) {
+pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, emit: impl FnMut(Link<'a>)) {
+    visit(snap.records.values(), |id| snap.get(id), |_| false, emit)
+}
+
+fn visit<'a>(
+    records: impl Iterator<Item = &'a Record>,
+    get: impl Fn(&str) -> Option<&'a Record>,
+    retired: impl Fn(&str) -> bool,
+    mut emit: impl FnMut(Link<'a>),
+) {
     use Strength::*;
     let mut reveals = BTreeMap::new();
+    let present = |id: &str| get(id).is_some() || retired(id);
     let mut add = |from: &'a str, to: &'a str, strength, word, edge| {
-        if snap.get(from).is_some() && snap.get(to).is_some() {
+        // Retired endpoints get their own dangling-reference or reopening
+        // diagnostic. Only live links can supply the two ends of a story arc.
+        if get(to).is_some() && (get(from).is_some() || strength != End && retired(from)) {
             emit(Link {
                 from,
                 to,
@@ -44,7 +58,7 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
             });
         }
     };
-    for r in snap.records.values() {
+    for r in records {
         let id = r.id.as_str();
         let mut needs = |from: Option<&'a String>, strength, word| {
             if let Some(from) = from {
@@ -63,16 +77,16 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
             }
             Body::Edge(e) => {
                 let (a, b) = (e.src.as_str(), e.dst.first());
-                add(a, id, Must, "source", None);
-                for dst in e.dst.iter() {
-                    add(dst, id, Must, "destination", None);
-                }
-                let mut link = |from, to, strength, word| add(from, to, strength, word, Some(r));
+                let mut effect = None;
+                let mut link = |from, to, strength, word| {
+                    effect = Some(to);
+                    add(from, to, strength, word, Some(r));
+                };
                 match e.rel {
                     Rel::DependsOn
                         if !e.dst.is_joint()
-                            && snap.get(a).is_some_and(|r| matches!(r.body, Body::Part(_)))
-                            && snap.get(b).is_some_and(|r| matches!(r.body, Body::Fact(_))) =>
+                            && get(a).is_some_and(|r| matches!(r.body, Body::Part(_)))
+                            && get(b).is_some_and(|r| matches!(r.body, Body::Fact(_))) =>
                     {
                         link(b, a, End, "premise");
                     }
@@ -84,7 +98,7 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
                         };
                         // Trace every premise. The sweep takes them out together at
                         // the edge, which itself falls on the first missing endpoint.
-                        if e.dst.iter().all(|d| snap.get(d).is_some()) {
+                        if e.dst.iter().all(present) {
                             for dst in e.dst.iter() {
                                 link(dst, a, Reason, word);
                             }
@@ -100,9 +114,17 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
                             (a, b)
                         };
                         link(plant, payoff, End, "plant");
-                        link(payoff, plant, End, "payoff");
+                        add(payoff, plant, End, "payoff", Some(r));
                     }
                     _ => {}
+                }
+                let mut endpoint = |from, field| {
+                    let strength = if effect == Some(from) { Endpoint } else { Must };
+                    add(from, id, strength, field, None);
+                };
+                endpoint(a, "source");
+                for dst in e.dst.iter() {
+                    endpoint(dst, "destination");
                 }
             }
             Body::Event(e) => {
@@ -171,10 +193,43 @@ pub(crate) fn visit_dependencies<'a>(snap: &'a Snapshot, mut emit: impl FnMut(Li
         }
     }
     for (to, only) in reveals {
-        if let (Some(from), Some(Body::Fact(_))) = (only, snap.get(to).map(|r| &r.body)) {
+        if let (Some(from), Some(Body::Fact(_))) = (only, get(to).map(|r| &r.body)) {
             add(from, to, End, "reveal", None);
         }
     }
+}
+
+/// Tracing and revision warnings follow the same directed links. A sole reveal
+/// or a payoff can leave something hanging on deletion, but cannot cause it.
+pub(crate) type Dependencies<'a> = HashMap<&'a str, Vec<(&'a str, Option<&'a Record>)>>;
+
+pub(crate) fn dependency_links<'a>(
+    records: impl Iterator<Item = &'a Record>,
+    get: impl Fn(&str) -> Option<&'a Record>,
+    retired: impl Fn(&str) -> bool,
+    forward: bool,
+) -> Dependencies<'a> {
+    let mut links = Dependencies::new();
+    visit(records, get, retired, |link| {
+        if !link.explains() {
+            return;
+        }
+        if !forward {
+            links
+                .entry(link.to)
+                .or_default()
+                .push((link.from, link.edge));
+        } else if link.strength != Strength::Endpoint && !matches!(link.word, "payoff" | "reveal") {
+            links.entry(link.from).or_default().push((link.to, None));
+            if let Some(edge) = link.edge {
+                links
+                    .entry(&edge.id)
+                    .or_default()
+                    .push((link.to, Some(edge)));
+            }
+        }
+    });
+    links
 }
 
 #[derive(Default)]
@@ -280,7 +335,7 @@ impl<'a> DepIndex<'a> {
                     continue;
                 }
                 let falls = match link.strength {
-                    Strength::Must | Strength::Side => true,
+                    Strength::Must | Strength::Endpoint | Strength::Side => true,
                     Strength::Reason => {
                         loss.reasons += 1;
                         loss.reasons == inputs.reasons
@@ -316,6 +371,7 @@ struct Impact<'a> {
     removed: HashSet<&'a str>,
     losses: HashMap<&'a str, Loss>,
     counts: Counts,
+    assertions: Vec<&'a Record>,
 }
 
 impl Loss {
@@ -351,18 +407,20 @@ impl<'a> Telling<'a> {
             ("falls", 0),
             ("shaken", 0),
             ("left_hanging", 0),
-            ("assertions", 0),
             ("keeps", keeps),
         ]);
+        let mut assertions = Vec::new();
         for (&id, loss) in &losses {
             let r = &self.snap.records[id];
             if (r.is_node() && !matches!(r.body, Body::Parallel(_))) || r.keep {
                 *counts.get_mut(loss.status()).unwrap() += 1;
             } else if loss.fell_at.is_some() {
-                *counts.get_mut("assertions").unwrap() += 1;
+                assertions.push(r);
             }
         }
+        counts.insert("assertions", assertions.len());
         Impact {
+            assertions,
             removed,
             losses,
             counts,
@@ -516,13 +574,11 @@ pub(crate) fn without_slice<'a>(
         }
     }
     result.notes.retain(|_, note| !note.is_empty());
-    Ok(with_reasons(
-        snap,
-        result,
-        limit,
-        Some(&telling.deps),
-        Some(removed),
-    ))
+    let mut result = with_reasons(snap, result, limit, Some(&telling.deps), Some(removed));
+    let mut assertions = impact.assertions;
+    assertions.sort_by_key(|r| &r.id);
+    result.extend(limit, assertions);
+    Ok(result)
 }
 
 fn live<'a>(snap: &'a Snapshot, id: &'a str, seen: &mut HashSet<&'a str>) -> bool {

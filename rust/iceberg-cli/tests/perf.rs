@@ -166,7 +166,8 @@ says(a{n}, par:last{n}, asserts) ^line{n} [committed] {{}}"#).unwrap();
         let report = answer.json();
         match args[1] {
             "parallels" => assert_eq!(report["notes"]["par:last0"]["said_anyway"], true),
-            "without" | "trace_forward" => assert_eq!(report["order"], json!(["p0", "q0"])),
+            "without" => assert_eq!(report["order"], json!(["p0", "q0", "^line0", "par:last0"])),
+            "trace_forward" => assert_eq!(report["order"], json!(["p0", "q0"])),
             "--json" => assert_eq!(report["edit_notes"][0]["counterparts"], json!(["q0"])),
             _ => assert_eq!(report["warning_count"], 0),
         }

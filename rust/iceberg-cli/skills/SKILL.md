@@ -231,7 +231,7 @@ Trace dependents before editing (`ikb slice trace_forward ID`); edit the line in
 When fixes keep failing or excuses (`rationalizes`) pile up:
 1. Record each `Problem` (`text`, `on`, `tried`, `because_of`) and any `rationalizes` edges.
 2. Run `ikb slice problems [PART]` to see shared causes and enclosing premises.
-3. Run `ikb slice without ID` on a premise or `Part` to see what `falls`, is `shaken`, is `left_hanging`, and which author `"keep":true` records are touched. **Zero falls does not mean safe to cut** (unwritten links, mood, and voice aren't counted).
+3. Run `ikb slice without ID` on a premise or `Part` to see what `falls`, is `shaken`, is `left_hanging`, and which author `"keep":true` records are touched. Each separate reason can support a scene by itself. Join required premises with `+`. The slice lists lost assertions too, up to the record limit. Counts cover the whole plan.
 4. Use joint `+` edges (`depends_on`/`caused_by`) for co-required reasons, `props.ground` to limit reach, `counts_against` to question a claim/edge, and `says(char, ^edge, denies)` for disagreement. Only the author may modify a `keep` record or remove its support.
 
 ```bash
