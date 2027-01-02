@@ -211,6 +211,17 @@ fn body(body: Body) -> Body {
                 .collect(),
             ..Default::default()
         }),
+        Body::Parallel(x) => Body::Parallel(Parallel {
+            sides: x.sides,
+            parent: x.parent,
+            kind: x.kind,
+            ground: stub(&x.ground),
+            through: x.through,
+            measure: x.measure,
+            unspoken: x.unspoken,
+            tags: x.tags,
+            ..Default::default()
+        }),
         Body::Play(p) => Body::Play(Play {
             what: p.what,
             scheme: p.scheme,

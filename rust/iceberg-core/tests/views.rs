@@ -66,6 +66,17 @@ signal(fortune, c:ann, 0.7) ^sig_fortune [committed] {"note":"Ann gains footing"
 /// Each hidden record is tied to one that both views can see, so a filter that runs too late shows.
 const HIDDEN: &[(&str, &str)] = &[
     (
+        "parallels",
+        r#"
+:: par:sides [Parallel committed] {"valid_from_page":1,"sides":["c:ann","c:bob"],"measure":"c:cat","through":["e:meet"]}
+:: par:return [Parallel committed] {"in":"par:sides","sides":{"c:ann":"e:meet","c:bob":"e:trip"},"match":"opposite","ground":"UNSEEN difference","unspoken":true}
+:: par:gap [Parallel committed] {"in":"par:sides","sides":{"c:bob":"^lamp"}}
+:: par:three [Parallel committed] {"valid_from_page":1,"sides":["o:lamp","f:tide","e:meet"]}
+says(c:bob,par:return,asserts) ^says_it [committed] {"event_id":"e:meet","words":"UNSEEN echo"}
+reader_knows(par:return,4,reliable) ^read_echo [committed] {}
+"#,
+    ),
+    (
         "reasons",
         r#"
 f:oil -depends_on-> e:meet + o:lamp ^pair [committed] {"valid_from_page":1}
@@ -262,6 +273,12 @@ believes(c:bob, f:oil, misremembers) ^b_bob [committed] {"acquisition":"assumed"
 believes(c:cat, f:tide, suspects) ^b_cat [committed] {"acquisition":"assumed"}
 "#;
 const HIDDEN_IDS: &[&str] = &[
+    "par:sides",
+    "par:return",
+    "par:gap",
+    "par:three",
+    "^says_it",
+    "^read_echo",
     "^pair",
     "^joint_cause",
     "^view",
@@ -2256,4 +2273,71 @@ e:act -depends_on-> f:b ^second [committed] {}
     let out = run_slice(&only, Slice::Without, Some("f:c"), &Default::default()).unwrap();
     assert_eq!(out.notes["e:act"]["status"], "falls");
     assert_eq!(out.notes["e:act"]["lost"], json!({"depends_on":["^first"]}));
+}
+
+#[test]
+fn parallels_render_redact_and_stay_out_of_restricted_search() {
+    let text = r#"
+<!-- ikb
+:: c:ann [Char committed] {"name":"Ann"}
+:: c:bo [Char committed] {"name":"Bo"}
+:: e:a [Event committed] {"summary":"First act","t_page":1}
+:: e:b [Event committed] {"summary":"Second act","t_page":4}
+:: par:foils [Parallel committed] {"sides":["c:ann","c:bo"],"ground":"GORE foil note","description":"GORE detail","content_rating":"mature"}
+:: par:acts [Parallel committed] {"in":"par:foils","sides":{"c:ann":"e:a","c:bo":"e:b"},"match":"opposite","ground":"GORE contrast","unspoken":true,"content_rating":"mature"}
+:: par:gap [Parallel committed] {"in":"par:foils","sides":{"c:ann":"e:a"}}
+-->
+Ann opened the gate.
+
+<!-- ikb
+:: e:other [Event committed] {"summary":"Later","t_page":5}
+-->
+Bo locked it behind her.
+"#;
+    let parsed = parse_dsl_files(&[("ch1.md".into(), text.into())]);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let maps = &parsed.maps;
+
+    let snap = project_snapshot(maps, &ProjectionKey::author()).unwrap();
+    let acts = snap.get("par:acts").unwrap();
+    for detail in [Detail::Full, Detail::Compact, Detail::NamesOnly] {
+        let line = render_record(acts, detail);
+        assert!(
+            line.contains("c:ann") && line.contains("e:a"),
+            "{detail:?}: {line}"
+        );
+    }
+    let md = render_project_markdown_with_passages(maps, &parsed.passages, &parsed.documents, "")
+        .unwrap();
+    assert!(md.contains("## Parallels"), "{md}");
+    assert!(md.contains("Ann: First act"), "{md}");
+    assert!(!md.contains("`-`"), "{md}");
+
+    let general = SliceOptions {
+        max_content_rating: Some(ContentRating::General),
+        ..Default::default()
+    };
+    let slice = run_slice(maps, Slice::Parallels, Some("c:ann"), &general).unwrap();
+    assert!(!slice.dsl.contains("GORE"), "{}", slice.dsl);
+    assert!(slice.dsl.contains(REDACTED), "{}", slice.dsl);
+    assert_eq!(slice.notes["par:gap"]["missing_on"], json!(["c:bo"]));
+    assert_eq!(slice.notes["par:acts"]["said_anyway"], json!(false));
+
+    // Restricted find refuses kind=Parallel without naming Parallel in the allowed list.
+    let err = find_records(
+        maps,
+        &ProjectionKey::pov("c:ann"),
+        "foil",
+        Some(&["Parallel".into()]),
+        15,
+        0,
+    )
+    .unwrap_err();
+    assert!(!err.to_string().contains("Parallel,"));
+    assert!(
+        find_records(maps, &ProjectionKey::pov("c:ann"), "GORE", None, 15, 0)
+            .unwrap()
+            .nodes
+            .is_empty()
+    );
 }

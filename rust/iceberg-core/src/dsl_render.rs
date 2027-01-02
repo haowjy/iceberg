@@ -164,6 +164,7 @@ impl Record {
                 Body::Image(_) => Body::Image(Default::default()),
                 Body::Problem(_) => Body::Problem(Default::default()),
                 Body::Scheme(_) => Body::Scheme(Default::default()),
+                Body::Parallel(_) => Body::Parallel(Default::default()),
                 Body::Want(_) => Body::Want(Default::default()),
                 Body::Expectation(_) => Body::Expectation(Default::default()),
                 Body::Play(_) => Body::Play(Default::default()),
@@ -282,6 +283,7 @@ impl Record {
             Body::Fact(_) | Body::Problem(_) | Body::Want(_) => "text",
             Body::Expectation(ref x) if x.text.is_some() => "text",
             Body::Expectation(_) => "target",
+            Body::Parallel(ref x) if !x.ground.is_empty() => "ground",
             Body::Event(_) | Body::Thread(_) | Body::Part(_) => "summary",
             _ => "name",
         }
@@ -351,6 +353,17 @@ pub fn render_record(rec: &Record, detail: Detail) -> String {
             match (&s.target, s.how) {
                 (Some(t), Some(h)) => format!("says({}, {}, {})", s.speaker, t, word(&h)),
                 _ => format!("says({})", s.speaker),
+            },
+        ),
+        Body::Parallel(p) => (
+            &["sides"],
+            match &p.sides {
+                Sides::Top(ids) => ids.join(" | "),
+                Sides::BySide(map) => map
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
             },
         ),
         _ => (&label_only[..], one_line(rec.label().unwrap_or_default())),

@@ -9,6 +9,7 @@ mod knowledge;
 mod markdown;
 mod merge;
 mod mermaid;
+mod parallels;
 mod parts;
 mod passage;
 mod projections;

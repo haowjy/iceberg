@@ -39,6 +39,9 @@ escape -depends_on-> confession ^admission [committed] {}
 clock -counts_against-> ^way ^doubt [committed] {}
 says(c:ann, ^way, asserts) ^accept [committed] {}
 says(c:cook, ^way, denies) ^reject [committed] {}
+:: par:foils [Parallel committed] {"sides":["c:ann","c:cook"],"through":["e:toast"]}
+:: par:verdicts [Parallel committed] {"in":"par:foils","sides":{"c:ann":"^accept","c:cook":"^reject"},"match":"opposite","ground":"Whether the key and hour prove escape","unspoken":true}
+:: par:alone [Parallel committed] {"in":"par:foils","sides":{"c:cook":"^s_warn"}}
 ```
 
 A `*.ikb` file holds these lines as they are. A `.md` file holds them in hidden `<!-- ikb ... -->` comments (in any letter case) above the paragraph they describe — each record attaches to the next paragraph below its comment (blank lines or not, unattached only if no paragraph follows) — or in visible fenced `ikb` blocks in story notes. Any other HTML comment is ignored, and literal code (fenced or indented code blocks, inline code spans) is never treated as a record or stripped. Write `--\u003e` inside JSON strings instead of `-->` so a record never closes its HTML comment early.
@@ -86,6 +89,7 @@ All also take `description` and `tags`. **Bold** is required.
 | `Constraint` | **`name`**, **`statement`**, `layer` (`diegetic` a law of the world, `norm` a custom, `contract` a promise about the book, `style` an author-only rule for the telling), `rigor` (`hard`, `soft`, `opaque`), `cost_or_consequence`, `enforced_by`, `forbids_tags`, `observable_sign`, `exception_or_dissent` |
 | `Part` | **`summary`**, `level` (your word: volume, chapter, beat, section), `parent_id` (the Part it sits in), `from_page` (it runs until the next Part starts, so everything dated in between is in it), `words`, `before`, `change`, `after` (the situation going in, what turns, the situation coming out), `voice` (who tells it: `Voice` or `Char`), `seen_by` (`Char` whose eyes it follows), `distance` (`1` far off to `5` inside the thoughts), `dominant` (the record the rest of it serves). Nested Parts inherit `voice`, `seen_by` and `distance`. Author only: no `pov` or `reader` view shows one |
 | `Scheme` | **`name`**, **`steps`** in order (each has a unique `name`, optionally `means` in one line, `by` naming a role and `optional` default false), `roles` (distinct names), `clock` (`page` default, `story`, `none` for repeats without order). Author only |
+| `Parallel` | **`sides`** (a list of 2+ distinct record IDs at top level, or a `{"side":"piece"}` map inside `in`; omit sides with no counterpart, and the same piece may appear on more than one side), `in` (enclosing `Parallel` ID; may nest), `match` (`same`, `opposite`, `changed`), `ground` (how they agree or part), `through` (record IDs joining the sides in the story), `measure` (record ID they are judged against), `unspoken` (leave it to the reader). Author only |
 | `Voice` | **`name`**, `char_id` (when it is a character's own), `person` (`first`, `second`, `third`), `tense` (`past`, `present`), `knows` (`everything`, or `own`: what its character believes; default `own` with `char_id`, `everything` without), `to` (`Char` or `Group` whom the telling addresses), `traits` (how it talks, in words). Author only |
 | `Image` | **`name`**, `parent_id` (a larger `Image` it sits inside, e.g. ember inside fire). Author only |
 | `Problem` | **`text`**, `on` (records or Parts where it shows), `because_of` (what it comes from, once you have an idea), `tried` (each fix that did not hold, in words), `status` (`open` default, `fixed`, `accepted` the author likes it that way). Author only |
@@ -144,6 +148,8 @@ All also take `description` and `tags`. **Bold** is required.
 | `evokes` | any | Image | `real` (true when the thing itself is real in the story; omit for mood), `ground` |
 
 `anachrony` on any causal or setup edge exempts it from time order. Only the author sets it.
+
+In the example, `par:alone` omits `c:ann`, so the cook's warning has no answer from Ann. A `Saying` targeting `par:verdicts` names the contrast itself. `ikb slice parallels c:ann` shows where the pieces fall in page order, which stand alone and which comparisons characters voice.
 
 One line makes one reason. In the Line-DSL example `key + hour` work together; the confession stands alone. The clock challenges the inference `^way`. Point `counts_against` at `escape` to challenge the claim itself, or at `^doubt` to challenge an objection; neither refutes anything. A saying about an edge is author only even when it includes spoken words.
 

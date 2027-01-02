@@ -350,6 +350,24 @@ f:excuse -rationalizes-> e:scene2 ^rat [committed] {"valid_from_page":15}
   assert.ok(iceberg.skillHelp("errors:keep-unauthored").includes("keep-unauthored"));
 });
 
+test("a parallel and the line that names it change neither restricted view", () => {
+  const base = `
+:: a [Char committed] {"name":"Ann"}
+:: b [Char committed] {"name":"Bo"}
+:: e [Event committed] {"summary":"Meeting","actors":["a","b"],"t_page":1,"t_story":1}
+`;
+  const extra = `
+:: par:foils [Parallel committed] {"sides":["a","b"],"through":["e"],"unspoken":true,"valid_from_page":1}
+says(a, par:foils, asserts) ^line [committed] {"event_id":"e","words":"We're alike."}
+`;
+  const bare = iceberg.parseDslFiles([["story.ikb", base]]).maps;
+  const full = iceberg.parseDslFiles([["story.ikb", base + extra]]).maps;
+  assert.equal(iceberg.runSlice(full, "parallels", "b").notes["par:foils"].said_anyway, true);
+  assert.deepEqual(iceberg.runSlice(full, "without", "a").notes.a.counterparts, ["b"]);
+  assert.deepEqual(iceberg.projectReader(full, 1), iceberg.projectReader(bare, 1));
+  assert.deepEqual(iceberg.projectPov(full, "a"), iceberg.projectPov(bare, "a"));
+});
+
 test("joint reasons, nested objections, edge sayings and style rules work through wasm without leaking", () => {
   const parsed = iceberg.parseDslFiles([["reasons.ikb", `
 :: c:ann [Char committed] {"name":"Ann"}

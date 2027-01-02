@@ -62,33 +62,34 @@ fn unread(e: &ParseDiagnostic) -> CheckRow {
     }
 }
 
-fn same_record(before: &RawKbMaps, after: &RawKbMaps, id: &str) -> bool {
-    let get = |maps: &RawKbMaps| -> Option<Value> {
-        let json = maps.maps().iter().find_map(|(_, m)| m.get(id))?;
-        let mut v: Value = serde_json::from_str(json).ok()?;
-        v.sort_all_objects();
-        Some(v)
-    };
-    matches!((get(before), get(after)), (Some(a), Some(b)) if a == b)
-}
-
 /// Compare each unchanged record's attachments in span order. A move with
 /// identical paragraph text is harmless. Ambiguity has its own diagnostic.
 fn edit_notes(after: &ParseResult, before: &ParseResult) -> Result<Vec<EditNote>> {
-    if before.documents == after.documents && before.passages == after.passages {
+    if before.documents == after.documents
+        && before.passages == after.passages
+        && before.maps == after.maps
+    {
         return Ok(vec![]);
     }
     let old_snap = passage_snapshot(&before.maps)?;
     let snap = passage_snapshot(&after.maps)?;
+    // Edited, removed or superseded.
+    let changed: BTreeSet<&str> = old_snap
+        .records
+        .iter()
+        .filter(|(id, old)| snap.records.get(*id) != Some(old))
+        .map(|(id, _)| id.as_str())
+        .collect();
     let old = before.attachments(&old_snap);
     let current = after.attachments(&snap);
     type Group = (Option<String>, BTreeSet<String>);
-    let mut groups: BTreeMap<(&str, Option<usize>), Group> = BTreeMap::new();
+    let mut groups: BTreeMap<(&str, Option<usize>, bool), Group> = BTreeMap::new();
+    let mut touched = changed.clone();
     for (id, entries) in old {
         let Some(new) = current.get(id) else {
             continue;
         };
-        if entries.is_empty() || !same_record(&before.maps, &after.maps, id) {
+        if entries.is_empty() || changed.contains(id) {
             continue;
         }
         for (i, entry) in entries.iter().enumerate() {
@@ -101,16 +102,18 @@ fn edit_notes(after: &ParseResult, before: &ParseResult) -> Result<Vec<EditNote>
             }
             let sites = next.map_or(&[][..], |a| a.sites.as_slice());
             if sites.is_empty() {
+                touched.insert(id);
                 groups
-                    .entry((first.file, None))
+                    .entry((first.file, None, false))
                     .or_default()
                     .1
                     .insert(id.into());
             }
             for (j, site) in sites.iter().enumerate() {
                 if entry.sites.get(j).is_none_or(|p| p.text != site.text) {
+                    touched.insert(id);
                     groups
-                        .entry((site.file, Some(site.line)))
+                        .entry((site.file, Some(site.line), false))
                         .or_insert_with(|| (Some(preview(site.text)), BTreeSet::new()))
                         .1
                         .insert(id.into());
@@ -118,14 +121,28 @@ fn edit_notes(after: &ParseResult, before: &ParseResult) -> Result<Vec<EditNote>
             }
         }
     }
+    let counterparts = old_snap.counterparts(&touched, &snap);
+    for &id in &changed {
+        let here = after.locations.get(id).filter(|_| snap.get(id).is_some());
+        if let (true, Some(at)) = (
+            counterparts.contains_key(id),
+            here.or_else(|| before.locations.get(id)),
+        ) {
+            groups
+                .entry((&at.file, here.map(|p| p.line), true))
+                .or_default()
+                .1
+                .insert(id.into());
+        }
+    }
     if groups.is_empty() {
         return Ok(vec![]);
     }
     let deps = DependencyGraph::build(&snap);
     let mut notes = Vec::new();
-    for ((file, line), (preview, records)) in groups {
+    for ((file, line, record_change), (preview, records)) in groups {
         let mut affected = BTreeSet::new();
-        for id in &records {
+        for id in records.iter().filter(|_| !record_change) {
             for dep in deps.all_dependents(id) {
                 for site in current[dep.id.as_str()].iter().flat_map(|a| &a.sites) {
                     if site.file != file || Some(site.line) != line {
@@ -134,10 +151,18 @@ fn edit_notes(after: &ParseResult, before: &ParseResult) -> Result<Vec<EditNote>
                 }
             }
         }
+        let counterparts: BTreeSet<_> = records
+            .iter()
+            .filter_map(|id| counterparts.get(id.as_str()))
+            .flatten()
+            .map(|id| id.to_string())
+            .collect();
         notes.push(EditNote {
             file: file.into(),
             line,
             removed: line.is_none(),
+            record_change,
+            counterparts: counterparts.into_iter().collect(),
             preview,
             records: records.into_iter().collect(),
             rests_on_passages: affected

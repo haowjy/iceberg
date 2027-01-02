@@ -113,7 +113,7 @@ A warning, `unresolved-refutation`: two live committed canon facts overlap in th
 
 ## `R2_CAUSAL_CYCLE`
 
-A chain leads back to its own start. `causal-cycle` through `caused_by` and `enables`, `thread-parent-cycle`, `part-parent-cycle` and `image-parent-cycle` through `parent_id`, `want-from-cycle` through `from`, `warrant-cycle` through `implies` edges. Remove the link that is not true, or reject it to keep the reason.
+A chain leads back to its own start. `causal-cycle` through `caused_by` and `enables`, `thread-parent-cycle`, `part-parent-cycle` and `image-parent-cycle` through `parent_id`, `want-from-cycle` through `from`, `parallel-in-cycle` through `in`, `warrant-cycle` through `implies` edges. Remove the link that is not true, or reject it to keep the reason.
 
 ```ikb
 e:brew -caused_by-> e:toast ^back [rejected] {"disposition_reason":"The toast did not cause the brewing"}

@@ -178,6 +178,7 @@ fn editorial(rec: &Record) -> bool {
         | Body::Want(_)
         | Body::Expectation(_)
         | Body::Scheme(_)
+        | Body::Parallel(_)
         | Body::Play(_) => true,
         Body::Edge(e) => {
             matches!(
@@ -968,6 +969,7 @@ impl<'a> View<'a> {
             | Body::Want(_)
             | Body::Expectation(_)
             | Body::Scheme(_)
+            | Body::Parallel(_)
             | Body::Play(_) => {
                 unreachable!("author-only record")
             }
@@ -1101,6 +1103,12 @@ pub(crate) fn node_links(snap: &Snapshot) -> Links<'_> {
             }
             Body::Problem(p) => {
                 for id in p.on.iter().chain(&p.because_of) {
+                    link(&mut links, &n.id, id);
+                }
+                vec![]
+            }
+            Body::Parallel(p) => {
+                for id in p.pieces().chain(p.refs().map(|(_, id)| id)) {
                     link(&mut links, &n.id, id);
                 }
                 vec![]
