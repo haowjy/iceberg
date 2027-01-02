@@ -64,12 +64,12 @@ ikb render --out notes.md                    # full author reference page (secre
 | Group | Slice | Target | Answers |
 |---|---|---|---|
 | **World & POV** | `what_knows` | `char_id` | What one character knows (POV-safe) |
-| | `sightlines` | `place_id` | Places reachable by sight/sound (`--max-hops`) |
+| | `sightlines` | `place_id` | Sight and sound paths, even through closed doors (`--max-hops`) |
 | | `relations` | `entity_id` | Edges touching an entity (`--kind`) |
 | | `reader_knows` | — | What the reader has been shown (Reader-safe) |
 | **Planning & Pacing** | `open_setups` | — | Open `promised` threads & setups (`--commitment`) |
 | | `needs_plant` | — | Threads needing an earlier plant (`--before-page`) |
-| | `readiness` | — | Unready planned scenes (`--page` = draft frontier) |
+| | `readiness` | — | Unready scenes (`--page` = draft frontier). One informed actor per secret suffices |
 | | `shape` | `[part_id]` | Outline `Part`s, counts, and `because`/`but`/`then` joins |
 | | `questions` | `[thread_id]` | Openings, suspense/curiosity, surprises, scene movement |
 | | `scheme` | `scheme_id` | `Scheme` steps and roles by storyline |
@@ -224,7 +224,7 @@ ikb check
 
 ## Changing the past & refactoring
 
-Trace dependents before editing (`ikb slice trace_forward ID`); edit on a git branch for what-ifs, or add a new ID with `"supersedes":"OLD_ID"` to keep history.
+Trace dependents before editing (`ikb slice trace_forward ID`); edit the line in place (deliveries too). Git keeps earlier drafts. Add a new ID with `"supersedes":"OLD_ID"` to keep history.
 
 When fixes keep failing or excuses (`rationalizes`) pile up:
 1. Record each `Problem` (`text`, `on`, `tried`, `because_of`) and any `rationalizes` edges.

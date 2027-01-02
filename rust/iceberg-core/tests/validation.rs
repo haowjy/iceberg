@@ -156,10 +156,7 @@ believes(c, e, knows_true) ^b [committed] {"source_event":"e","delivery_id":"^d"
     assert!(check(&m).is_empty());
     let mut changed = m.clone();
     update(&mut changed.deliveries, "^d", json!({"summary":"Changed"}));
-    assert_eq!(
-        tx(&m, &changed).new_errors[0].rule_id,
-        "E4_KIND_IMMUTABILITY"
-    );
+    assert!(tx(&m, &changed).ok);
 }
 
 #[test]
@@ -375,7 +372,7 @@ fn remembered_history_and_signal_propagation() {
 }
 
 #[test]
-fn perception_blocker_and_secret_delivery() {
+fn explicit_sightline_and_secret_delivery() {
     let mut m = setup();
     put(&mut m.nodes, "q", json!({"kind":"Place","name":"Q"}));
     update(&mut m.nodes, "e", json!({"location_id":"q"}));
@@ -389,6 +386,8 @@ fn perception_blocker_and_secret_delivery() {
     assert!(check(&m).is_empty());
     edge(&mut m, "^door", "q", "connected_to", "p");
     update(&mut m.edges, "^door", json!({"props":{"door":"closed"}}));
+    assert!(check(&m).is_empty());
+    m.edges.remove("^view");
     assert_eq!(rules(&m), ["R6_EPISTEMIC_LEAK"]);
     update(&mut m.nodes, "f", json!({"visibility":"secret"}));
     put(&mut m.nodes, "c2", json!({"kind":"Char","name":"B"}));

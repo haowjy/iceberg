@@ -918,7 +918,7 @@
       "notes": "Two-pass committed isolation: tentative Saying cannot authorize a committed BeliefAssertion."
     },
     {
-      "name": "r6_closed_door_blocks_direct_observation",
+      "name": "r6_glass_door",
       "pack": "fiction",
       "maps": {
         "nodes": {
@@ -941,14 +941,8 @@
         "reader": {},
         "signals": {}
       },
-      "expected_rule_ids": [
-        [
-          "R6_EPISTEMIC_LEAK",
-          "error",
-          "^b1"
-        ]
-      ],
-      "notes": "Locked door blocks both sightline and sound_bleed for direct observation without delivery."
+      "expected_rule_ids": [],
+      "notes": "An explicit sightline or sound path works through a locked door."
     },
     {
       "name": "r7_stale_dependency_on_superseded_and_rejected",
@@ -4219,7 +4213,7 @@
       "expected": []
     },
     {
-      "name": "delivery_rewritten",
+      "name": "delivery_edit_in_place",
       "ctx": {},
       "before": {
         "nodes": {
@@ -4245,15 +4239,7 @@
         "reader": {},
         "signals": {}
       },
-      "expected": [
-        [
-          "E4_KIND_IMMUTABILITY",
-          "delivery-rewritten",
-          "error",
-          "^d",
-          "content"
-        ]
-      ]
+      "expected": []
     },
     {
       "name": "memory_shelved_with_reason",

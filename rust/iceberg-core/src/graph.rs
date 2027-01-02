@@ -219,8 +219,7 @@ impl<'a> Dag<'a> {
 struct Perception<'a> {
     about_event: HashSet<(&'a str, &'a str)>,
     at: HashMap<&'a str, Vec<(&'a str, Interval)>>,
-    paths: HashMap<(&'a str, &'a str), Vec<(bool, Interval)>>,
-    doors: HashMap<(&'a str, &'a str, bool), Vec<Interval>>,
+    paths: HashMap<(&'a str, &'a str), Vec<Interval>>,
 }
 
 impl<'a> Perception<'a> {
@@ -284,22 +283,14 @@ impl<'a> Perception<'a> {
             if h == loc {
                 return true;
             }
-            let mut checked = [false, false];
-            for &(audio, pp) in self.paths.get(&(h, loc)).into_iter().flatten() {
-                let channel = usize::from(audio);
-                if checked[channel] || !current(pp, ev.t_story) {
-                    continue;
-                }
-                checked[channel] = true;
-                let blocked = self
-                    .doors
-                    .get(&(h, loc, audio))
-                    .into_iter()
-                    .flatten()
-                    .any(|&dp| current(dp, ev.t_story));
-                if !blocked {
-                    return true;
-                }
+            if self
+                .paths
+                .get(&(h, loc))
+                .into_iter()
+                .flatten()
+                .any(|&pp| current(pp, ev.t_story))
+            {
+                return true;
             }
         }
         false
@@ -553,24 +544,8 @@ impl<'a> Perception<'a> {
             Holds if exclusive(dst, true) => {
                 claims.push((dst, Exclusive::Custody, scope, &r.id, src, span))
             }
-            SightlineTo => self
-                .paths
-                .entry((src, dst))
-                .or_default()
-                .push((false, span)),
-            SoundBleedsTo => self.paths.entry((dst, src)).or_default().push((true, span)),
-            ConnectedTo => {
-                if let Some(door @ ("closed" | "locked")) =
-                    e.props.get("door").and_then(|v| v.as_str())
-                {
-                    for (a, b) in [(src, dst), (dst, src)] {
-                        self.doors.entry((a, b, false)).or_default().push(span);
-                        if door == "locked" {
-                            self.doors.entry((a, b, true)).or_default().push(span);
-                        }
-                    }
-                }
-            }
+            SightlineTo => self.paths.entry((src, dst)).or_default().push(span),
+            SoundBleedsTo => self.paths.entry((dst, src)).or_default().push(span),
             _ => {}
         }
     }

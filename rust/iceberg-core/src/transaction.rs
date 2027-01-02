@@ -332,17 +332,6 @@ fn envelope(
                             ),
                         )
                         .kinds(r.kind(), &[old.kind()]);
-                } else if matches!(old.body, Body::Delivery(_))
-                    && !same_content(&previous[id], json, &[])
-                {
-                    report.emit(
-                        DELIVERY_REWRITTEN,
-                        id,
-                        "content",
-                        &[id],
-                        "Delivery is immutable; supersede with a new ID",
-                        format!("Supersede {id} with a delivery that has a new ID"),
-                    );
                 } else if old.invariant() {
                     Retcon { allowed, report }.edit(old, r, &previous[id], json);
                 }

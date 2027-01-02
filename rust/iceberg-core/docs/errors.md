@@ -121,11 +121,11 @@ e:brew -caused_by-> e:toast ^back [rejected] {"disposition_reason":"The toast di
 
 ## `E4_KIND_IMMUTABILITY`
 
-A record keeps its kind for good. `id-in-two-maps`: two lines give the same ID, and the message names both; merge them, or give one a new ID. `kind-changed`: use a new ID. `delivery-rewritten`: what was delivered stays delivered, so put the line back and supersede it.
+A record keeps its kind for good. `id-in-two-maps`: two lines give the same ID, and the message names both; merge them, or give one a new ID. `kind-changed`: use a new ID.
 
 ```ikb
-delivery(c:ann, initial_fact) ^told [committed] {"fact_id":"f:poison","summary":"Ann knew beforehand"}
-delivery(c:ann, initial_fact) ^told_2 [committed] {"supersedes":"^told","fact_id":"f:poison","summary":"Ann knew from the start"}
+:: bell [Object committed] {"name":"Bell"}
+:: clerk [Char committed] {"name":"Bell"}
 ```
 
 ## `E3_INVALID_INTERVAL`
