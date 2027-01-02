@@ -122,7 +122,7 @@ export interface ParseResult {
 export interface PassageOptions {
   canon_only?: boolean;
   detail?: Detail;
-  /** 1 to 15, the default. */
+  /** All, unless given. */
   limit?: number;
 }
 
@@ -286,7 +286,7 @@ export type RecordKind = NodeKind | "Edge" | "Delivery" | "Belief" | "Reader" | 
 
 export interface FindOptions {
   kinds?: RecordKind[];
-  /** 1 to 15, the default. */
+  /** 15, unless given. */
   limit?: number;
   offset?: number;
 }
@@ -338,7 +338,7 @@ export interface SliceOptions extends PovOptions {
   /** `needs_plant`: only Threads that need their plant by this page. */
   before_page?: number;
   detail?: Detail;
-  /** 1 to 15 (default 15), except trace_forward: any positive count, default all. */
+  /** All, unless given. */
   limit?: number;
 }
 

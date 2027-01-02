@@ -77,7 +77,7 @@ IKB
 ikb check
 ```
 
-Use integers: `t_page` for reading order (leave gaps), `t_story` for chronology. Sayings and beliefs inherit dates from evidence. **Draft from the page before the scene**: `ikb pov c:ann --page 2 --format md` for the toast. Page 3 includes its Events; use that to check afterwards. Don't give a blind writer the author's outline.
+Use integers: `t_page` for reading order (leave gaps), `t_story` for chronology. Sayings and beliefs inherit dates from evidence. **Draft from the page before the scene**: `ikb pov c:ann --page 2 --format md` for the toast. Page 3 includes its Events; use that to check afterwards. A tie with no date was always true, so date one that starts later. If it has only a story date, pass `--story` as well. Don't give a blind writer the author's outline.
 
 Everyone present stays until their next move (`ikb slice relations c:bo --kind located_at`). Use `located_at` between scenes. A `unique` object travels with its holder until another `holds` or `located_at`. Put it in Event `mentions` with the new holder present or at the new place. End intervals with `valid_until_story` or `valid_until_page` (exclusive), including memberships and control when a Group ends.
 
@@ -95,7 +95,7 @@ ikb mermaid --center p:hall --hops 1         # cluster, causal, or dynamics diag
 ikb render --out notes.md                    # full author reference page (secrets included)
 ```
 
-- `--detail compact` drops spans/bookkeeping; `names_only` is shorter. Slices and `passage` cap at 15 (`truncated`), except `trace_forward`: all within four hops unless limited.
+- `--detail compact` drops spans/bookkeeping; `names_only` is shorter. Reads give every match unless you pass `--limit`; `find` gives 15 at a time.
 - `--include-quotes` is reader-only and shows a dated record's first explicit quote (only the author reads live file paragraphs).
 - **MCP server:** `ikb mcp` serves author tools (`--profile read`) or a zero-leak locked view (`--profile pov-read --lock-mode pov --lock-pov c:ann --lock-page 3` or `--lock-mode reader --lock-page 3`; add `--lock-inside EVENT_ID` to lock inside a tale).
 
@@ -251,7 +251,7 @@ Edit records in place. Git keeps drafts. Use `supersedes` for in-story revisions
 When fixes keep failing or excuses (`rationalizes`) pile up:
 1. Record each `Problem` (`text`, `on`, `tried`, `because_of`) and any `rationalizes` edges.
 2. Run `ikb slice problems [PART]` to see shared causes and enclosing premises.
-3. Run `ikb slice without ID` on a premise or `Part` to see what `falls`, is `shaken`, is `left_hanging`, and which author `"keep":true` records are touched. The slice names lost assertions up to the record limit. Counts cover the whole plan.
+3. Run `ikb slice without ID` on a premise or `Part` to see what `falls`, is `shaken`, is `left_hanging`, and which author `"keep":true` records are touched. Counts cover the whole plan.
 4. Separate reasons are alternatives. `needs` is reader context, never a cause. Use `+` on `depends_on` or `caused_by` for reasons needed together, `props.ground` to limit reach, `counts_against` to question a claim/edge, and `says(char, ^edge, denies)` for disagreement. Only the author may modify a `keep` record or remove its support.
 
 ```bash

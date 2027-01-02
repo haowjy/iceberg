@@ -186,9 +186,9 @@ enum Cmd {
         /// Markdown file or FILE.md:LINE
         #[arg(value_name = "FILE.md[:LINE]")]
         target: String,
-        /// Most records in total, at most 15
-        #[arg(long, default_value_t = MAX_LIMIT)]
-        limit: usize,
+        /// Most records in total (default: all)
+        #[arg(long)]
+        limit: Option<usize>,
         /// compact drops spans and bookkeeping; names_only keeps one short line per record
         #[arg(long, default_value = "compact", value_parser = one_of::<Detail>(DETAILS))]
         detail: Detail,
@@ -228,8 +228,8 @@ enum Cmd {
         kind: Vec<String>,
         #[command(flatten)]
         view: View,
-        /// Most matches, at most 15
-        #[arg(long, default_value_t = MAX_LIMIT)]
+        /// Most matches
+        #[arg(long, default_value_t = PAGE_SIZE)]
         limit: usize,
         /// Skip the first N matches
         #[arg(long, default_value_t = 0)]

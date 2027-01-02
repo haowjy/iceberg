@@ -1,6 +1,6 @@
 //! Bounded reads of the author's records, or of what a character or a reader may see of them.
 //!
-//! Except for forward traces, slices return at most `MAX_LIMIT` records, so everything is filtered before `bounded`, never after.
+//! A slice returns every match unless it is given a limit, so everything is filtered before the limit, never after.
 use super::*;
 use crate::dsl::nfc;
 use crate::parts::Telling;
@@ -342,16 +342,8 @@ pub fn slice_records(
             return invalid(format!("slice '{name}' does not take {option}"));
         }
     }
-    let limit = if slice == Slice::TraceForward {
-        if options.limit == Some(0) {
-            return invalid("limit must be positive");
-        }
-        options.limit.unwrap_or(usize::MAX)
-    } else {
-        let limit = options.limit.unwrap_or(MAX_LIMIT);
-        check_limit(limit)?;
-        limit
-    };
+    let limit = options.limit.unwrap_or(usize::MAX);
+    check_limit(limit)?;
     if let Some(hops) = options.max_hops.filter(|h| *h > MAX_HOPS) {
         return invalid(format!("max_hops must be in [0, {MAX_HOPS}], got {hops}"));
     }
@@ -491,11 +483,6 @@ fn slice_view(
         Slice::Relations => relations(&view, target, options.kind.as_deref(), limit),
         _ => unreachable!("author-only slice refused above"),
     })
-}
-
-/// What rests on a record of `snap`, itself first.
-pub fn dependents(snap: &Snapshot, id: &str) -> SliceResult {
-    trace(snap, id, &dependency_links(snap, true), MAX_HOPS, MAX_LIMIT)
 }
 
 /// Unbounded forward dependency graph built once from a snapshot for edit-impact analysis.
