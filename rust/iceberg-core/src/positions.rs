@@ -5,7 +5,7 @@ use schema::*;
 
 /// Which place each place is inside.
 #[derive(Default)]
-struct Inside<'a>(HashMap<&'a str, Vec<(&'a str, &'a Record)>>);
+struct Inside<'a>(HashMap<&'a str, Vec<(&'a str, Scope<'a>)>>);
 
 impl Inside<'_> {
     /// Being in the kitchen and being in the house is being in one place.
@@ -14,23 +14,16 @@ impl Inside<'_> {
     }
 
     fn reaches(&self, world: Scope, from: &str, to: &str) -> bool {
-        if from == to {
-            return true;
-        }
         let (mut seen, mut queue) = (HashSet::from([from]), vec![from]);
         while let Some(place) = queue.pop() {
             if place == to {
                 return true;
             }
-            let outer = self
-                .0
-                .get(place)
-                .into_iter()
-                .flatten()
-                .filter_map(|&(parent, r)| {
-                    (scope(r) == world || scope(r) == (false, None)).then_some(parent)
-                });
-            queue.extend(outer.filter(|&p| seen.insert(p)));
+            for &(parent, s) in self.0.get(place).into_iter().flatten() {
+                if (s == world || s == (false, None)) && seen.insert(parent) {
+                    queue.push(parent);
+                }
+            }
         }
         false
     }
@@ -53,12 +46,8 @@ struct Position<'a> {
 
 impl Position<'_> {
     fn start(&self, story: bool) -> Option<i64> {
-        let dates = self.record.own_dates();
-        if story {
-            dates.story
-        } else {
-            dates.page
-        }
+        let d = self.record.own_dates();
+        if story { d.story } else { d.page }
     }
     fn until(&self, story: bool) -> Option<i64> {
         if story {
@@ -66,6 +55,9 @@ impl Position<'_> {
         } else {
             self.record.valid_until_page
         }
+    }
+    fn dated_other_only(&self, story: bool) -> bool {
+        self.start(story).is_none() && self.start(!story).is_some()
     }
 }
 
@@ -84,15 +76,10 @@ pub(crate) struct Moves<'a> {
     inside: Inside<'a>,
 }
 
-/// Never compare a story number with a page number. Prefer the story clock
-/// (a later chapter can be a flashback), falling back to page-only plans.
+/// Prefer the story clock whenever any move has a story time (so flashbacks
+/// never overwrite later scenes); fall back to page order for page-only plans.
 fn story_clock(steps: &[Position]) -> bool {
-    !steps
-        .iter()
-        .any(|p| p.start(true).is_none() && p.start(false).is_some())
-        || steps
-            .iter()
-            .any(|p| p.start(false).is_none() && p.start(true).is_some())
+    steps.iter().any(|p| p.start(true).is_some())
 }
 
 impl<'a> Moves<'a> {
@@ -130,15 +117,13 @@ impl<'a> Moves<'a> {
                 Body::Place(Place {
                     parent_place_id: Some(parent),
                     ..
-                }) => {
-                    out.inside.0.entry(&r.id).or_default().push((parent, r));
-                }
+                }) => out.inside.0.entry(&r.id).or_default().push((parent, scope(r))),
                 Body::Edge(e) if e.rel == Rel::Contains => {
                     out.inside
                         .0
                         .entry(e.dst.first())
                         .or_default()
-                        .push((&e.src, r));
+                        .push((&e.src, scope(r)));
                 }
                 Body::Edge(e) if e.rel == Rel::LocatedAt => add(&e.src, e.dst.first(), false),
                 Body::Edge(e) if e.rel == Rel::Holds => add(e.dst.first(), &e.src, true),
@@ -170,27 +155,30 @@ impl<'a> Moves<'a> {
         let story =
             story_clock(steps) && !matches!(moment, Moment::Scene(Floors { story: None, .. }));
         let eligible = |p: &&Position| match moment {
-            Moment::View(_) => true,
+            Moment::View(_) => !p.dated_other_only(story),
             Moment::Scene(dates) => match p.start(story) {
                 Some(start) => Some(start) <= if story { dates.story } else { dates.page },
                 None => p.start(!story).is_none(),
             },
         };
-        let latest = steps
+        let expired = |p: &Position| match moment {
+            Moment::View(q) => q.expired(p.record),
+            Moment::Scene(dates) => p
+                .until(story)
+                .zip(if story { dates.story } else { dates.page })
+                .is_some_and(|(end, t)| t >= end),
+        };
+        let latest = steps.iter().filter(eligible).map(|p| p.start(story)).max()?;
+        let at_latest: Vec<_> = steps
             .iter()
             .filter(eligible)
-            .map(|p| p.start(story))
-            .max()?;
-        self.best(steps.iter().filter(eligible).copied().filter(|p| {
-            p.start(story) == latest
-                && match moment {
-                    Moment::View(q) => !q.expired(p.record),
-                    Moment::Scene(dates) => p
-                        .until(story)
-                        .zip(if story { dates.story } else { dates.page })
-                        .is_none_or(|(end, t)| t < end),
-                }
-        }))
+            .filter(|p| p.start(story) == latest)
+            .copied()
+            .collect();
+        if at_latest.iter().any(expired) {
+            return None;
+        }
+        self.best(at_latest.into_iter())
     }
 
     /// A unique object moves with its keeper. Only a character can hold it.
@@ -203,15 +191,44 @@ impl<'a> Moves<'a> {
     }
 
     pub(crate) fn at_scene(&self, r: &Record, who: &str, ev: &Event) -> Option<&'a str> {
-        self.at(
-            scope(r),
-            who,
-            Moment::Scene(Floors {
-                page: ev.t_page,
-                story: ev.t_story,
-            }),
-        )
-        .map(|p| p.at)
+        let when = Moment::Scene(Floors {
+            page: ev.t_page,
+            story: ev.t_story,
+        });
+        self.at(scope(r), who, when).map(|p| p.at)
+    }
+
+    /// Inferred `(valid_until_story, valid_until_page)` for every real-world
+    /// `located_at` and `holds` edge, closed by the next move on its track.
+    pub(crate) fn ends(&self) -> HashMap<&'a str, (Option<i64>, Option<i64>)> {
+        let mut out = HashMap::new();
+        for (&(world, _), steps) in &self.tracks {
+            if world != (false, None) {
+                continue;
+            }
+            let story = story_clock(steps);
+            let mut next = None;
+            for group in steps
+                .chunk_by(|a, b| a.start(story) == b.start(story))
+                .rev()
+            {
+                for p in group {
+                    if !matches!(p.record.body, Body::Edge(_)) || p.dated_other_only(story) {
+                        continue;
+                    }
+                    let (mut us, mut up) = (p.record.valid_until_story, p.record.valid_until_page);
+                    if let Some(end) = next {
+                        let until = if story { &mut us } else { &mut up };
+                        *until = Some(until.unwrap_or(end).min(end));
+                    }
+                    out.insert(p.record.id.as_str(), (us, up));
+                }
+                if !group[0].dated_other_only(story) {
+                    next = group[0].start(story);
+                }
+            }
+        }
+        out
     }
 
     /// A pickup, handoff or move needs its own evidence. An earlier pickup
@@ -231,8 +248,13 @@ impl<'a> Moves<'a> {
         for (&(world, who), steps) in &self.tracks {
             let object = matches!(live[who].body, Body::Object(_));
             let story = story_clock(steps);
+            let on_clock: Vec<_> = steps
+                .iter()
+                .copied()
+                .filter(|p| !p.dated_other_only(story))
+                .collect();
             let mut previous: Option<Position> = None;
-            for now in steps.chunk_by(|a, b| a.start(story) == b.start(story)) {
+            for now in on_clock.chunk_by(|a, b| a.start(story) == b.start(story)) {
                 let current = self.best(now.iter().copied()).unwrap();
                 let time = current.start(story);
                 for (i, a) in now.iter().enumerate() {
@@ -244,8 +266,6 @@ impl<'a> Moves<'a> {
                             }
                             (TWO_HOLDERS, "holds")
                         } else {
-                            // A room and its building are compatible. A concurrent
-                            // location for a held object must agree with its keeper.
                             let Some(p) =
                                 self.place(world, *b, Moment::Scene(b.record.own_dates()))
                             else {
@@ -279,23 +299,18 @@ impl<'a> Moves<'a> {
                         } else {
                             !self.inside.same_place(world, old.at, current.at)
                         };
-                    let explained = || {
-                        mentions.get(&(world, who)).into_iter().flatten().any(|d| {
-                            let at = if story { d.story } else { d.page };
-                            old.start(story) < at && at <= time
-                        })
-                    };
-                    if object && changed && !explained() {
+                    let explained = mentions.get(&(world, who)).into_iter().flatten().any(|d| {
+                        let at = if story { d.story } else { d.page };
+                        old.start(story) < at && at <= time
+                    });
+                    if object && changed && !explained {
                         let (a, b) = (&old.record.id, &current.record.id);
                         report.emit(
                             MISSING_MOVE,
                             who,
                             "position",
                             &[a, b],
-                            format!(
-                                "{who} changes from {} to {} without a scene",
-                                old.at, current.at
-                            ),
+                            format!("{who} changes from {} to {} without a scene", old.at, current.at),
                             format!("Name {who} in an Event's mentions after {a} and by {b}"),
                         );
                     }
@@ -304,46 +319,6 @@ impl<'a> Moves<'a> {
             }
         }
     }
-}
-
-/// Temporary bounds for witnessing. Inferred ends never go on a record we return.
-pub(crate) fn visits<'a>(
-    own: impl Iterator<Item = &'a Record>,
-    pov: &'a str,
-    snap: &'a Snapshot,
-) -> Vec<(&'a str, Record)> {
-    let mut moves = Moves::new(own, |id| (id == pov).then(|| snap.get(id)).flatten());
-    let steps = moves
-        .tracks
-        .remove(&((false, None), pov))
-        .unwrap_or_default();
-    let story = story_clock(&steps);
-    let mut visits = Vec::new();
-    let mut next = None;
-    for group in steps
-        .chunk_by(|a, b| a.start(story) == b.start(story))
-        .rev()
-    {
-        for p in group {
-            // An Event proves a meeting then, not that the character
-            // watched the room afterward. It still ends a prior visit.
-            if !matches!(p.record.body, Body::Edge(_)) {
-                continue;
-            }
-            let mut r = p.record.clone();
-            if let Some(end) = next {
-                let until = if story {
-                    &mut r.valid_until_story
-                } else {
-                    &mut r.valid_until_page
-                };
-                *until = Some(until.unwrap_or(end).min(end));
-            }
-            visits.push((p.at, r));
-        }
-        next = group[0].start(story);
-    }
-    visits
 }
 
 impl QueryContext {
@@ -367,9 +342,8 @@ impl Snapshot {
         edges: impl Iterator<Item = (&'a Record, &'a Edge)>,
         q: &QueryContext,
         current: bool,
-    ) -> (BTreeMap<String, String>, HashSet<String>) {
-        let mut places = BTreeMap::new();
-        let mut past = HashSet::new();
+    ) -> (BTreeMap<String, String>, HashSet<String>, HashSet<String>) {
+        let (mut places, mut past, mut tentative) = (BTreeMap::new(), HashSet::new(), HashSet::new());
         let edges = edges.map(|(r, e)| {
             if matches!(e.rel, Rel::LocatedAt | Rel::Holds) && q.expired(r) {
                 past.insert(r.id.clone());
@@ -377,30 +351,33 @@ impl Snapshot {
             r
         });
         let moves = Moves::new(self.nodes().chain(edges), |id| self.get(id));
+        let when = Moment::View(q);
         for (&(world, who), steps) in &moves.tracks {
+            if world != (false, None) {
+                continue;
+            }
             let story = story_clock(steps);
-            let p = steps.last().unwrap();
+            let latest = steps.last().unwrap().start(story);
             if current {
                 for step in steps {
-                    if matches!(step.record.body, Body::Edge(_))
-                        && step.start(story) < p.start(story)
-                    {
+                    if matches!(step.record.body, Body::Edge(_)) && step.start(story) < latest {
                         past.insert(step.record.id.clone());
                     }
                 }
             }
-            if world == (false, None) {
-                let when = Moment::View(q);
-                if let Some(p) = moves
-                    .at(world, who, when)
-                    .and_then(|p| moves.place(world, p, when))
-                {
+            if let Some(pos) = moves.at(world, who, when) {
+                if let Some(p) = moves.place(world, pos, when) {
                     if self.node(p.at).is_some() {
+                        if pos.record.canon_status != Status::Committed
+                            || p.record.canon_status != Status::Committed
+                        {
+                            tentative.insert(who.to_owned());
+                        }
                         places.insert(who.to_owned(), p.at.to_owned());
                     }
                 }
             }
         }
-        (places, past)
+        (places, past, tentative)
     }
 }

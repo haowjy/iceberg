@@ -53,6 +53,8 @@ pub struct Snapshot {
     pub records: Records,
     /// Latest visible place by character or unique object, outside framed tales.
     pub locations: BTreeMap<String, String>,
+    /// Characters or unique objects whose latest visible place comes from a non-committed record.
+    pub(crate) tentative_locations: HashSet<String>,
 }
 
 impl Serialize for Snapshot {
@@ -511,8 +513,9 @@ pub(crate) fn cut(records: &Records, q: &QueryContext) -> (Snapshot, Dates) {
 pub(crate) fn cut_records(records: &Records, q: &QueryContext, latest: bool) -> (Snapshot, Dates) {
     let (mut snap, mut dates) = raw_cut(records, q, false);
     let current = latest || q.as_of_story.is_some() || q.as_of_page.is_some();
-    let (places, past) = snap.positions(snap.edges(), q, current);
+    let (places, past, tentative) = snap.positions(snap.edges(), q, current);
     snap.locations = places;
+    snap.tentative_locations = tentative;
     for id in past {
         snap.records.remove(&id);
         dates.remove(&id);

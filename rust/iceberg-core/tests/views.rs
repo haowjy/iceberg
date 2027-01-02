@@ -80,6 +80,60 @@ c -located_at-> p ^late {"valid_from_story":4,"valid_until_story":5}
     assert!(actual.get("^there").is_none());
 }
 
+#[test]
+fn departures_and_handoffs_stop_later_witnessing_without_closing_by_hand() {
+    let story = r#"
+:: ann [Char committed] {"name":"Ann"}
+:: bo [Char committed] {"name":"Bo"}
+:: cy [Char committed] {"name":"Cy"}
+:: kitchen [Place committed] {"name":"Kitchen"}
+:: garden [Place committed] {"name":"Garden"}
+:: knife [Object committed] {"name":"Knife","unique":true}
+:: ring [Object committed] {"name":"Ring","unique":true}
+bo -located_at-> kitchen ^bo_k [committed] {"valid_from_story":10}
+bo -holds-> ring ^bo_ring [committed] {"valid_from_story":10}
+bo -located_at-> garden ^bo_g [committed] {"valid_from_story":20}
+:: give [Event committed] {"summary":"Bo hands ring to Ann","actors":["bo","ann"],"location_id":"garden","mentions":["ring"],"t_story":20}
+ann -holds-> ring ^ann_ring [committed] {"valid_from_story":20}
+bo -holds-> knife ^bo_knife [committed] {"valid_from_story":25}
+cy -located_at-> kitchen ^cy_k [committed] {"valid_from_story":25}
+:: meet [Event committed] {"summary":"Cy meets Bo","actors":["cy","bo"],"location_id":"garden","t_story":30}
+"#;
+    let cy = view(story, &at_story(35, ProjectionKey::pov("cy")));
+    assert!(cy.get("^bo_k").is_none());
+    assert!(cy.get("^bo_ring").is_none());
+    assert!(cy.get("^bo_knife").is_some());
+}
+
+#[test]
+fn valid_until_ends_same_start_event_and_flashback_keeps_story_clock_and_tales_keep_history() {
+    let story = r#"
+:: ann [Char committed] {"name":"Ann"}
+:: bo [Char committed] {"name":"Bo"}
+:: hero [Char committed] {"name":"Hero"}
+:: london [Place committed] {"name":"London"}
+:: paris [Place committed] {"name":"Paris"}
+:: cafe [Place committed] {"name":"Cafe"}
+:: castle [Place committed] {"name":"Castle"}
+:: forest [Place committed] {"name":"Forest"}
+:: e_now [Event committed] {"summary":"Now","actors":["ann"],"location_id":"london","t_page":1,"t_story":100}
+ann -located_at-> cafe ^c [committed] {"valid_from_page":2}
+:: e_past [Event committed] {"summary":"Past","actors":["ann"],"location_id":"paris","t_page":20,"t_story":10}
+:: e_bo [Event committed] {"summary":"Bo here","actors":["bo"],"location_id":"london","t_page":1,"t_story":10}
+bo -located_at-> london ^bo_end [committed] {"valid_from_story":10,"valid_until_story":20}
+:: tale [Event committed] {"summary":"A tale","teller":"ann","actors":["ann","bo"],"location_id":"london","t_page":1,"t_story":10}
+hero -located_at-> castle ^t1 [committed] {"frame_id":"tale","valid_from_story":1,"valid_from_page":1}
+hero -located_at-> forest ^t2 [committed] {"frame_id":"tale","valid_from_story":2,"valid_from_page":2}
+"#;
+    let by_page = view(story, &at_page(20, ProjectionKey::author()));
+    assert_eq!(by_page.locations["ann"], "london");
+    let at_25 = view(story, &at_story(25, ProjectionKey::author()));
+    assert!(!at_25.locations.contains_key("bo"));
+    let bo = view(story, &at_page(5, ProjectionKey::pov("bo")));
+    assert!(bo.get("^t1").is_some());
+    assert!(bo.get("^t2").is_some());
+}
+
 fn at_story(story: i64, key: ProjectionKey) -> ProjectionKey {
     ProjectionKey {
         as_of_story: Some(story),

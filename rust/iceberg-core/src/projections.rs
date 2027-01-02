@@ -397,23 +397,36 @@ fn event_names(e: &Event) -> impl Iterator<Item = &str> {
 
 /// A remembered meeting vouches for a position or a possession only
 /// if it held then. Prefer story time when the two records share it.
-fn during(r: &Record, event: &Event) -> bool {
+fn during(r: &Record, ends: (Option<i64>, Option<i64>), event: &Event) -> bool {
     let active = |t, start: Option<i64>, end: Option<i64>| {
         start.is_none_or(|s| s <= t) && end.is_none_or(|e| t < e)
     };
     if let Some(t) = event
         .t_story
-        .filter(|_| r.valid_from_story.is_some() || r.valid_until_story.is_some())
+        .filter(|_| r.valid_from_story.is_some() || ends.0.is_some())
     {
-        return active(t, r.valid_from_story, r.valid_until_story);
+        return active(t, r.valid_from_story, ends.0);
     }
     if let Some(p) = event
         .t_page
-        .filter(|_| r.valid_from_page.is_some() || r.valid_until_page.is_some())
+        .filter(|_| r.valid_from_page.is_some() || ends.1.is_some())
     {
-        return active(p, r.valid_from_page, r.valid_until_page);
+        return active(p, r.valid_from_page, ends.1);
     }
     r.valid_from_story.is_none() && r.valid_from_page.is_none()
+}
+
+fn spans_overlap(a: &Record, a_end: (Option<i64>, Option<i64>), b: &Record, b_end: (Option<i64>, Option<i64>)) -> bool {
+    let hit = |x: (Option<i64>, Option<i64>), y: (Option<i64>, Option<i64>)| {
+        !matches!((x.0.max(y.0), [x.1, y.1].into_iter().flatten().min()), (Some(s), Some(e)) if s >= e)
+    };
+    let a_s = (a.valid_from_story, a_end.0);
+    let b_s = (b.valid_from_story, b_end.0);
+    if (a_s.0.is_some() || a_s.1.is_some()) && (b_s.0.is_some() || b_s.1.is_some()) {
+        hit(a_s, b_s)
+    } else {
+        hit(a_s, b_s) && hit((a.valid_from_page, a_end.1), (b.valid_from_page, b_end.1))
+    }
 }
 
 fn geography(e: &Edge) -> bool {
@@ -711,26 +724,42 @@ fn project_pov(
                 && (e.src == pov || known.contains(r.id.as_str()) || !is_private(e))
         })
         .collect();
-    // Only their own moves can end a visit used to witness other people.
-    let own = snap
-        .events()
-        .filter(|(r, _)| allowed.contains(r.id.as_str()))
-        .map(|(r, _)| r)
-        .chain(
-            locations
-                .iter()
-                .filter(|(_, e)| e.src == pov)
-                .map(|(r, _)| *r),
-        );
-    let visits = crate::positions::visits(own, pov, snap);
+    // Inferred ends for witnessing only: an unseen departure stops a visit
+    // from overlapping later scenes, without ever marking the returned record.
+    let world_moves = crate::positions::Moves::new(
+        snap.events()
+            .filter(|(r, _)| r.frame_id.is_none() && (allowed.contains(r.id.as_str()) || dated(r)))
+            .map(|(r, _)| r)
+            .chain(
+                dated_edges
+                    .iter()
+                    .filter(|(_, e)| matches!(e.rel, Rel::LocatedAt | Rel::Holds))
+                    .map(|(r, _)| *r),
+            ),
+        |id| snap.get(id),
+    );
+    let ends = world_moves.ends();
+    let end_of = |r: &Record| {
+        ends.get(r.id.as_str())
+            .copied()
+            .unwrap_or((r.valid_until_story, r.valid_until_page))
+    };
+    let overlaps = |a: &Record, b: &Record| spans_overlap(a, end_of(a), b, end_of(b));
+    let visits: Vec<_> = locations
+        .iter()
+        .filter(|(_, e)| e.src == pov)
+        .map(|(r, e)| (e.dst.first(), *r))
+        .collect();
     let same_place = |position: &Record, place: &str, possession: &Record| {
         visits.iter().any(|(at, ours)| {
             *at == place
-                && ours.overlaps(position)
-                && ours.overlaps(possession)
-                && position.overlaps(possession)
+                && overlaps(ours, position)
+                && overlaps(ours, possession)
+                && overlaps(position, possession)
         }) || meetings.iter().any(|m| {
-            m.location_id.as_deref() == Some(place) && during(position, m) && during(possession, m)
+            m.location_id.as_deref() == Some(place)
+                && during(position, end_of(position), m)
+                && during(possession, end_of(possession), m)
         })
     };
     let permitted_edge = |r: &Record, e: &Edge| {
@@ -754,7 +783,7 @@ fn project_pov(
             Holds => {
                 meetings
                     .iter()
-                    .any(|m| during(r, m) && m.present_chars().any(|c| c == e.src))
+                    .any(|m| during(r, end_of(r), m) && m.present_chars().any(|c| c == e.src))
                     || locations
                         .iter()
                         .any(|(p, at)| at.src == e.src && same_place(p, at.dst.first(), r))
@@ -1058,8 +1087,9 @@ impl<'a> View<'a> {
     fn add_edges(&mut self, edges: &[(&'a Record, &'a Edge)], q: &QueryContext) {
         // A known position that ended prevents an older one from returning,
         // even if its place is no longer reachable in this view.
-        let (places, past) = self.snap.positions(edges.iter().copied(), q, true);
+        let (places, past, tentative) = self.snap.positions(edges.iter().copied(), q, true);
         self.snap.locations = places;
+        self.snap.tentative_locations = tentative;
         let (mut warrants, plain): (Vec<_>, Vec<_>) = edges
             .iter()
             .filter(|(r, e)| self.ids.contains(e.src.as_str()) && !past.contains(&r.id))

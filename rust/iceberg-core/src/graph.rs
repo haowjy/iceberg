@@ -228,18 +228,6 @@ impl Record {
         matches!(self.body, Body::Fact(_) | Body::Constraint(_))
             && self.visibility() == Some(Visibility::Secret)
     }
-    pub(crate) fn overlaps(&self, other: &Record) -> bool {
-        let has_story = |r: &Record| r.valid_from_story.is_some() || r.valid_until_story.is_some();
-        if has_story(self) && has_story(other) {
-            overlaps(self.span(), other.span())
-        } else {
-            overlaps(self.span(), other.span())
-                && overlaps(
-                    (self.valid_from_page, self.valid_until_page),
-                    (other.valid_from_page, other.valid_until_page),
-                )
-        }
-    }
 
     fn span(&self) -> Interval {
         (self.valid_from_story, self.valid_until_story)
