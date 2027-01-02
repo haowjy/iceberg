@@ -155,7 +155,7 @@ fn shared(mode: ProjectionMode) -> [Value; 5] {
         json!({"record_id": text}),
         json!({
             "slice_name": {"type": "string", "enum": names},
-            "target_id": text, "limit": few, "kind": text,
+            "target_id": text, "limit": {"type":"integer","minimum":1}, "kind": text,
             "max_hops": {"type": "integer", "minimum": 0, "maximum": 4},
         }),
         json!({
@@ -173,7 +173,7 @@ fn detail(levels: &[&str]) -> Value {
 fn slice_description(mode: ProjectionMode) -> String {
     let available = Slice::for_mode(mode);
     let mut parts = vec![format!(
-        "Answer one question about the story, with at most {MAX_LIMIT} records."
+        "Answer one question about the story, at most {MAX_LIMIT} records except trace_forward (all unless limited)."
     )];
     let group = |s: &Slice| {
         if mode == ProjectionMode::Author {
@@ -536,7 +536,7 @@ fn read(
                 commitment: args.commitment,
                 before_page: args.before_page,
                 detail,
-                limit: Some(limit),
+                limit: args.limit,
                 ..SliceOptions::for_key(key)
             };
             reads::slice(project, slice, args.target_id.as_deref(), &options)

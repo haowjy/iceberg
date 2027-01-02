@@ -17,8 +17,8 @@ enum Strength {
     Side,
     Reason,
     End,
-    /// Who and where. A scene has to be recast without them, but they don't explain it.
-    Setting,
+    /// Cast, place, mentions and reader context call for revision, not collapse.
+    Context,
 }
 
 #[derive(Clone, Copy)]
@@ -104,7 +104,7 @@ fn visit<'a>(
                             }
                         }
                     }
-                    Rel::Needs => link(b, a, Reason, "needs"),
+                    Rel::Needs => link(b, a, Context, "needs"),
                     Rel::Rationalizes => link(b, a, Reason, "rationalizes"),
                     Rel::Enables => link(a, b, Reason, "enabler"),
                     Rel::PayoffFor | Rel::Foreshadows => {
@@ -128,12 +128,15 @@ fn visit<'a>(
                 }
             }
             Body::Event(e) => {
-                needs(e.location_id.as_ref(), Setting, "place");
+                needs(e.location_id.as_ref(), Context, "place");
+                for item in &e.mentions {
+                    needs(Some(item), Context, "mentions");
+                }
                 for who in e.present_chars().collect::<BTreeSet<_>>() {
                     if Some(who) == e.teller.as_deref() {
                         add(who, id, Must, "teller", None);
                     } else {
-                        add(who, id, Setting, "character", None);
+                        add(who, id, Context, "character", None);
                     }
                 }
             }
@@ -211,7 +214,7 @@ pub(crate) fn dependency_links<'a>(
 ) -> Dependencies<'a> {
     let mut links = Dependencies::new();
     visit(records, get, retired, |link| {
-        if !link.explains() {
+        if !link.explains() && !matches!(link.word, "needs" | "mentions") {
             return;
         }
         if !forward {
@@ -250,13 +253,13 @@ struct Inputs<'a> {
 pub(crate) struct Loss {
     reasons: usize,
     ends: usize,
-    setting: bool,
+    context: bool,
     fell_at: Option<usize>,
 }
 
 impl Link<'_> {
     pub(crate) fn explains(&self) -> bool {
-        !matches!(self.strength, Strength::Setting | Strength::Side)
+        !matches!(self.strength, Strength::Context | Strength::Side)
     }
 
     pub(crate) fn side(&self) -> bool {
@@ -348,8 +351,8 @@ impl<'a> DepIndex<'a> {
                                 other.strength == Strength::End && other.from != link.from
                             })
                     }
-                    Strength::Setting => {
-                        loss.setting = true;
+                    Strength::Context => {
+                        loss.context = true;
                         false
                     }
                 };
@@ -376,7 +379,7 @@ struct Impact<'a> {
 
 impl Loss {
     pub(crate) fn breaks_keep(&self) -> bool {
-        self.fell_at.is_some() || self.ends > 0 || self.setting
+        self.fell_at.is_some() || self.ends > 0 || self.context
     }
 
     fn status(&self) -> &'static str {

@@ -299,7 +299,7 @@ reader_knows(f:term, 4, reliable) ^r_term [committed] {"exposure":"prominent"}
         .ikb(&["slice", "without", "f:term", "--json"])
         .exits(0)
         .json();
-    assert_eq!(no_term["notes"]["p:body"]["status"], "shaken");
+    assert_eq!(no_term["notes"]["p:body"]["status"], "left_hanging");
 }
 
 #[test]

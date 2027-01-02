@@ -115,13 +115,6 @@ fn bullet(r: &Record, labels: &HashMap<&str, String>, names_only: bool) -> Strin
                 (Some(t), Some(h)) if s.words.is_empty() => {
                     format!("{} {} {}", name(&s.speaker), spaced(&word(&h)), name(t))
                 }
-                (Some(t), Some(h)) => format!(
-                    "{} {} {}: “{}”",
-                    name(&s.speaker),
-                    spaced(&word(&h)),
-                    name(t),
-                    one_line(&s.words)
-                ),
                 _ => format!("{}: “{}”", name(&s.speaker), one_line(&s.words)),
             },
         ),

@@ -260,7 +260,13 @@ impl<'a> Reading<'a> {
         }
     }
 
-    fn expectation_row(&mut self, r: &'a Record, x: &'a Expectation, shown: &Shown, settled: bool) {
+    fn expectation_row(
+        &mut self,
+        r: &'a Record,
+        x: &'a Expectation,
+        shown: &Shown,
+        answer: Option<i64>,
+    ) {
         let mut page = r.own_dates().page;
         for cause in &x.because_of {
             if let Some(d) = self.dates.get(cause) {
@@ -276,31 +282,39 @@ impl<'a> Reading<'a> {
         let outcome = match x.outcome {
             Some(Outcome::Confirmed) => "confirmed",
             Some(Outcome::Overturned) => "overturned",
-            None if x.text.is_none() && settled => "confirmed",
+            None if x.text.is_none() && answer.is_some() => "confirmed",
             None => "open",
         };
-        self.add(
-            r,
-            page,
-            json!({
-                "target": x.target, "expects": expects,
-                "because_of": x.because_of, "outcome": outcome
-            }),
-        );
+        let mut note = json!({
+            "target": x.target, "expects": expects,
+            "because_of": x.because_of, "outcome": outcome
+        });
+        if let Some((answer, _)) = answer.zip(page).filter(|(answer, cue)| answer < cue) {
+            note["already_revealed_at"] = json!(answer);
+        }
+        self.add(r, page, note);
     }
 
     fn expectations(&mut self, target: &str, told: &Reveals<'a>, shown: &Shown<'a>) {
         let snap = self.snap;
+
+        // A character's introduction doesn't settle a prediction about them.
+        // Keep explicit payoffs separate even for guesses about the same person.
+        let mut payoffs = HashMap::new();
+        for (_, e) in snap.edges().filter(|(_, e)| e.rel == Rel::PayoffFor) {
+            if let Some(turn) = self.turn_of(&e.src, told) {
+                let first = payoffs.entry(e.dst.first()).or_insert(turn);
+                if (turn.0, &turn.2.id) < (first.0, &first.2.id) {
+                    *first = turn;
+                }
+            }
+        }
         if target.is_empty() {
-            let payoff_turns: HashSet<&str> = snap
-                .edges()
-                .filter(|(_, e)| e.rel == Rel::PayoffFor && self.turn_of(&e.src, told).is_some())
-                .map(|(_, e)| e.dst.first())
-                .collect();
             for (r, x) in snap.expectations() {
-                let settled =
-                    self.turn_of(&x.target, told).is_some() || payoff_turns.contains(r.id.as_str());
-                self.expectation_row(r, x, shown, settled);
+                let turn = self
+                    .turn_of(&x.target, told)
+                    .or_else(|| payoffs.get(r.id.as_str()).copied());
+                self.expectation_row(r, x, shown, turn.map(|t| t.0));
             }
             return;
         }
@@ -318,10 +332,11 @@ impl<'a> Reading<'a> {
             .filter(|(r, x)| expect_only.map_or(x.target == subject, |id| r.id == id))
             .collect();
         let matched_ids: HashSet<&str> = matched.iter().map(|(r, _)| r.id.as_str()).collect();
-        let reveal = self.turn_of(subject, told).or_else(|| {
-            snap.edges()
-                .filter(|(_, e)| e.rel == Rel::PayoffFor && matched_ids.contains(e.dst.first()))
-                .filter_map(|(_, e)| self.turn_of(&e.src, told))
+        let turn = self.turn_of(subject, told);
+        let reveal = turn.or_else(|| {
+            matched_ids
+                .iter()
+                .filter_map(|id| payoffs.get(id).copied())
                 .min_by_key(|(p, _, r)| (*p, &r.id))
         });
         if let Some((page, _, rec)) = reveal {
@@ -336,7 +351,13 @@ impl<'a> Reading<'a> {
                     .or_else(|| shown.get(cause.as_str()).map(|&(p, _)| p));
                 self.context.push((page, cause.as_str()));
             }
-            self.expectation_row(r, x, shown, reveal.is_some());
+            self.expectation_row(
+                r,
+                x,
+                shown,
+                turn.or_else(|| payoffs.get(r.id.as_str()).copied())
+                    .map(|t| t.0),
+            );
         }
         for (r, b) in snap.beliefs().filter(|(_, b)| {
             b.target == subject

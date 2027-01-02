@@ -1,6 +1,6 @@
 //! Bounded reads of the author's records, or of what a character or a reader may see of them.
 //!
-//! A slice returns at most `MAX_LIMIT` records, so everything is filtered before `bounded`, never after.
+//! Except for forward traces, slices return at most `MAX_LIMIT` records, so everything is filtered before `bounded`, never after.
 use super::*;
 use crate::dsl::nfc;
 use crate::parts::Telling;
@@ -64,7 +64,7 @@ macro_rules! slices {
 slices! {
     "World & POV" {
         WhatKnows: Pov, Required("char_id"), "what the character knows";
-        Sightlines: Shared, Required("place_id"), "places reachable by sight or sound (max_hops)";
+        Sightlines: Shared, Required("place_id"), "outgoing sight and sound, incoming sound (max_hops)";
         Relations: Shared, Required("entity_id"), "edges touching an entity (kind)";
         ReaderKnows: Reader, None, "what the reader has been shown";
     }
@@ -342,8 +342,16 @@ pub fn slice_records(
             return invalid(format!("slice '{name}' does not take {option}"));
         }
     }
-    let limit = options.limit.unwrap_or(MAX_LIMIT);
-    check_limit(limit)?;
+    let limit = if slice == Slice::TraceForward {
+        if options.limit == Some(0) {
+            return invalid("limit must be positive");
+        }
+        options.limit.unwrap_or(usize::MAX)
+    } else {
+        let limit = options.limit.unwrap_or(MAX_LIMIT);
+        check_limit(limit)?;
+        limit
+    };
     if let Some(hops) = options.max_hops.filter(|h| *h > MAX_HOPS) {
         return invalid(format!("max_hops must be in [0, {MAX_HOPS}], got {hops}"));
     }
@@ -369,7 +377,7 @@ pub fn slice_records(
     let key = options.key();
     key.check()?;
     if options.mode != ProjectionMode::Author {
-        return slice_view(maps, slice, &target, options, &key);
+        return slice_view(maps, slice, &target, options, &key, limit);
     }
 
     if slice == Slice::WhatKnows {
@@ -459,6 +467,7 @@ fn slice_view(
     target: &str,
     options: &SliceOptions,
     key: &ProjectionKey,
+    limit: usize,
 ) -> Result<SliceResult, ProjectionError> {
     if options.commitment.is_some() {
         return invalid("commitment is for author mode only: no other view shows it");
@@ -468,7 +477,6 @@ fn slice_view(
         return invalid("what_knows answers only for the character who is asking");
     }
     let view = project_snapshot(maps, key)?;
-    let limit = options.limit.unwrap_or(MAX_LIMIT);
     let hops = options.max_hops;
     Ok(match slice {
         Slice::WhatKnows => what_knows(&view, target, limit),
@@ -583,28 +591,42 @@ fn sightlines(snap: &Snapshot, place_id: &str, max_hops: usize, limit: usize) ->
         .edges()
         .filter(|(_, e)| e.rel == Rel::ConnectedTo)
         .collect();
-    let mut outgoing: HashMap<&str, Vec<(&Record, &Edge)>> = HashMap::new();
+    let mut paths: HashMap<_, Vec<_>> = HashMap::new();
     for (r, e) in snap.edges() {
         if matches!(e.rel, Rel::SoundBleedsTo | Rel::SightlineTo) {
-            outgoing.entry(&e.src).or_default().push((r, e));
+            paths
+                .entry((e.src.as_str(), false))
+                .or_default()
+                .push((r, e.dst.first()));
+            if e.rel == Rel::SoundBleedsTo {
+                paths
+                    .entry((e.dst.first(), true))
+                    .or_default()
+                    .push((r, e.src.as_str()));
+            }
         }
     }
     let mut found = vec![start];
     let mut seen = HashSet::from([start.id.as_str()]);
-    let mut queue = VecDeque::from([(start.id.as_str(), 0)]);
-    while let Some((id, depth)) = queue.pop_front() {
+    // Follow incoming sound separately: A -> room <- B doesn't let A hear B.
+    let mut queue = VecDeque::from([((place_id, false), 0), ((place_id, true), 0)]);
+    let mut visited = HashSet::new();
+    while let Some((path, depth)) = queue.pop_front() {
         if depth >= max_hops {
             continue;
         }
-        for &(r, e) in outgoing.get(id).into_iter().flatten() {
-            let Some(to) = place(e.dst.first()) else {
+        if !visited.insert(path) {
+            continue;
+        }
+        for &(r, next) in paths.get(&path).into_iter().flatten() {
+            let Some(to) = place(next) else {
                 continue;
             };
             found.push(r);
             if seen.insert(&to.id) {
                 found.push(to);
-                queue.push_back((&to.id, depth + 1));
             }
+            queue.push_back(((next, path.1), depth + 1));
         }
     }
     found.extend(

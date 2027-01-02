@@ -102,7 +102,7 @@ of lines.
   only a reader with `include_quotes` sees one, the first span of a record that is itself dated by the page. Later spans
   may come from later chapters.
 - **Slices stay bounded.** A Thread nags (`open_setups`) only when its `commitment` is `promised`. `needs_plant`,
-  `readiness`, `shape`, `questions`, `tales`, `scheme`, `wants`, `expectations`, `needs`, `parallels`, `without` and `problems` read the whole plan (a page or story cutoff would remove what they look for). A slice returns at most 15
+  `readiness`, `shape`, `questions`, `tales`, `scheme`, `wants`, `expectations`, `needs`, `parallels`, `without` and `problems` read the whole plan (a page or story cutoff would remove what they look for). `trace_forward` returns every match within its hop bound unless given a limit. Other slices return at most 15
   records, so filter before bounding, never after. `what_knows` is cut from `project_pov`, so it can never show more than
   `ikb pov`.
 - **A `pov-read` MCP server's callers are the ones it hides things from.** No tool, parameter, schema, or error may name
