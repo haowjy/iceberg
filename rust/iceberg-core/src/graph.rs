@@ -15,7 +15,63 @@ enum Exclusive {
 type Scope<'a> = (bool, Option<&'a str>);
 type Claim<'a> = (&'a str, Exclusive, Scope<'a>, &'a str, &'a str, Interval);
 
-fn conflicts(mut claims: Vec<Claim<'_>>, report: &mut Report) {
+/// Which place each place is inside.
+#[derive(Default)]
+struct Inside<'a>(HashMap<&'a str, Vec<&'a str>>);
+
+impl Inside<'_> {
+    /// Being in the kitchen and being in the house is being in one place.
+    fn same_place(&self, a: &str, b: &str) -> bool {
+        self.reaches(a, b) || self.reaches(b, a)
+    }
+
+    fn reaches(&self, from: &str, to: &str) -> bool {
+        let (mut seen, mut queue) = (HashSet::from([from]), vec![from]);
+        while let Some(place) = queue.pop() {
+            if place == to {
+                return true;
+            }
+            let outer = self.0.get(place).into_iter().flatten().copied();
+            queue.extend(outer.filter(|&p| seen.insert(p)));
+        }
+        false
+    }
+}
+
+/// A held thing is wherever its holder is. `scenes` place people by the Events they take part in.
+fn held_elsewhere(claims: &[Claim], scenes: &[Claim], inside: &Inside, report: &mut Report) {
+    let mut at: HashMap<_, Vec<_>> = HashMap::new();
+    for &(x, kind, scope, id, place, span) in claims.iter().chain(scenes) {
+        if kind == Exclusive::Location {
+            at.entry((x, scope)).or_default().push((id, place, span));
+        }
+    }
+    for &(x, kind, scope, hold, holder, span) in claims {
+        if kind != Exclusive::Custody {
+            continue;
+        }
+        let (Some(rests), Some(whereabouts)) = (at.get(&(x, scope)), at.get(&(holder, scope)))
+        else {
+            continue;
+        };
+        for &(rest, place, resting) in rests {
+            let both = intersect(span, resting);
+            let elsewhere = whereabouts
+                .iter()
+                .filter(|&&(_, other, when)| {
+                    overlaps(both, when) && overlaps(both, both) && !inside.same_place(place, other)
+                })
+                .min_by_key(|&&(id, _, (start, _))| (start, id));
+            if let Some(&(shown, other, _)) = elsewhere {
+                report.emit(TWO_LOCATIONS, x, "located_at", &[rest, hold, shown],
+                    format!("{x} lies in {place} while {holder} has it in {other}"),
+                    format!("Set valid_until_story on {rest} no later than {hold} begins, or date {hold} to when {holder} really has it"));
+            }
+        }
+    }
+}
+
+fn conflicts(mut claims: Vec<Claim<'_>>, inside: &Inside, report: &mut Report) {
     claims.sort_unstable_by_key(|&(x, kind, scope, id, _, (start, _))| (x, kind, scope, start, id));
     for group in claims.chunk_by(|a, b| (a.0, a.1, a.2) == (b.0, b.1, b.2)) {
         let mut ends = BinaryHeap::new();
@@ -35,7 +91,9 @@ fn conflicts(mut claims: Vec<Claim<'_>>, report: &mut Report) {
                     open.remove(other);
                 }
             }
-            let rivals = open.iter().filter(|&(&other, _)| owner != other);
+            let rivals = open.iter().filter(|&(&other, _)| {
+                owner != other && !(kind == Exclusive::Location && inside.same_place(owner, other))
+            });
             if kind == Exclusive::Control {
                 // F2 reports only the earliest rival still open, not every pair.
                 if let Some(&first) = rivals.filter_map(|(_, ids)| ids.first()).min() {
@@ -248,10 +306,12 @@ impl<'a> Perception<'a> {
     }
 }
 
+fn intersect(a: Interval, b: Interval) -> Interval {
+    (a.0.max(b.0), [a.1, b.1].into_iter().flatten().min())
+}
+
 fn overlaps(a: Interval, b: Interval) -> bool {
-    let start = a.0.max(b.0);
-    let end = [a.1, b.1].into_iter().flatten().min();
-    !matches!((start, end), (Some(s), Some(e)) if s >= e)
+    !matches!(intersect(a, b), (Some(s), Some(e)) if s >= e)
 }
 
 impl Record {
@@ -529,6 +589,8 @@ pub(super) fn validate(
     let mut perceptions: HashMap<_, Perception> = HashMap::new();
     let mut frames = Dag::default();
     let mut claims = Vec::new();
+    let mut scenes: Vec<Claim> = Vec::new();
+    let mut inside = Inside::default();
     let mut acting = Vec::new();
     let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut causal = Dag::default();
@@ -576,6 +638,7 @@ pub(super) fn validate(
             }) => {
                 check("parent_place_id", parent, &["Place"]);
                 places.entry(frame).or_default().add(parent, id);
+                inside.0.entry(id).or_default().push(parent);
             }
             Body::Want(w) => {
                 check("owner", &w.owner, &["Char", "Group"]);
@@ -901,6 +964,21 @@ pub(super) fn validate(
                 if let Some(loc) = location_id {
                     check("location_id", loc, &["Place"]);
                 }
+                if let (Some(place), Some(t)) = (location_id, *t_story) {
+                    let scope = (r.canon_status == Status::Hypothetical, frame);
+                    let when = (Some(t), Some(t.saturating_add(1)));
+                    let there = actors.iter().chain(participants);
+                    scenes.extend(there.filter(|c| !posthumous_actors.contains(*c)).map(|c| {
+                        (
+                            c.as_str(),
+                            Exclusive::Location,
+                            scope,
+                            id,
+                            place.as_str(),
+                            when,
+                        )
+                    }));
+                }
                 if let Some(t) = *t_story {
                     for c in kills {
                         death(c, frame, t, r.canon_status);
@@ -1061,7 +1139,10 @@ pub(super) fn validate(
                 };
                 match e.rel {
                     Enables if !exempt => causal.add(a, b),
-                    Contains => places.entry(frame).or_default().add(a, b),
+                    Contains => {
+                        places.entry(frame).or_default().add(a, b);
+                        inside.0.entry(b).or_default().push(a);
+                    }
                     Foreshadows | PayoffFor if !exempt => {
                         let (setup, payoff) = if e.rel == Foreshadows {
                             (src, dst)
@@ -1151,7 +1232,8 @@ pub(super) fn validate(
             dag.check(PLACE_CYCLE, "parent_place_id", live, report);
         }
         fiction(live, &canon_deaths, report);
-        conflicts(claims, report);
+        held_elsewhere(&claims, &scenes, &inside, report);
+        conflicts(claims, &inside, report);
         for (e, c, field, frame, t) in acting {
             if all_deaths.get(&(c, frame)).is_some_and(|&d| t > d) {
                 report.emit(
@@ -1637,7 +1719,7 @@ fn fiction(
             _ => {}
         }
     }
-    conflicts(claims, report);
+    conflicts(claims, &Inside::default(), report);
 }
 
 /// F1 and F4 for one committed `violates` edge on a hard constraint.

@@ -120,7 +120,7 @@ All also take `description` (text) and `tags` (list of strings). **Bold** is req
 | `connected_to` | Place | Place | `door` (`open`, `closed`, `locked`), `travel_time`, `distance_band` (`adjacent`, `local`, `regional`, `distant`) |
 | `sightline_to` | Place | Place | |
 | `sound_bleeds_to` | Place | Place | |
-| `holds` | Char | Object | |
+| `holds` | Char | Object | has it with them, wherever they are; to own it, use `controls` |
 | `caused_by` | any | any | effect is `src`; `+` joins co-required causes; `ground` |
 | `enables` | any | any | cause is `src`; `ground` |
 | `hinders` | Event, Part, Fact, Constraint, Char, Group, Object | Event, Part, Thread, Want | `severity` (`partial`, `full`) |
